@@ -68,3 +68,27 @@
 - PDF 预览不需要 `webPreferences.plugins`。
 
 **打包**：`npm run dist:mac` 产出未签名 arm64 dmg（约 170MB，主要是 Electron + 内置 git + Vditor 资源）。
+
+---
+
+## 2026-10-16 · 多视角代码评审 + 修复 + DeepSeek 实测
+
+**评审**：6 个视角（git 流程、需求覆盖、安全、渲染层、作业/设置、打包运行时）各配一个对抗式验证者。43 条发现，42 条被复现确认（2 critical、9 high、19 medium、12 low），全部修复，每条都有回归测试（单元测试 189 → 275）。
+
+**重要设计变更（推翻了早先的实现，SPEC 相应段落以此为准）**：
+- **自动暂存只暂存已跟踪文件**（`git stash push -m springsense-autostash`，不再 `-u`，删掉了 `git clean` 补丁）。原因：老师新增的文件和学生未提交的新文件同名时，旧方案在完成冲突后会 drop 掉唯一保存学生文件的 stash（critical，可复现的数据丢失）。现在未跟踪文件留在工作区；合并前若与传入的新文件同名，学生的文件改名为 `xxx（我的）.md` 并通过 `SyncResult.notice` 告知。
+- **stashPending 时绝不创建第二个自动暂存**（否则旧 stash 会被孤立）；恢复失败时先回滚部分应用的改动，stash 仍是唯一副本，可在界面上点"恢复暂存的修改"重试（`courses.restoreStash`），错误信息会点名挡路的文件。
+- **锁**：网络 fetch 用独立的 `${id}:fetch` 锁，本地 stash/merge/pop 用课程锁；文件写入（保存/新建/重命名/删除/存图）也走课程锁，避免和合并交错，又不会被网络卡住。顺序规则：持有课程锁时可以再拿 fetch 锁，反之不行。
+- **坑**：`git rev-parse --verify stash@{0}^3^{commit}` 在 git 2.53 上会错误地解析成 stash 提交本身——判断 stash 是否含未跟踪部分要用 `rev-parse --verify --quiet <ref>^3`。
+- 添加课程后立即合并课程库（之前只 fetch 不 merge，新作业文件夹是空的）。
+- "已提交"的定义改为：作业库与课程库（以合并基点为准的三点 diff）在该文件夹有差异。安全撤回后会回到"未开始/编辑中"。
+- AI 提取改为后台自动进行（列表里有 pending 就启动单一任务，并发 3），不再需要手动刷新；相对日期以 README 最后修改的提交时间为基准，`PROMPT_VERSION=2`。
+- 名字明确是作业的文件夹（`assignment-*`、`Project-*`、`*exam*`、`作业*`…）永远算作业，AI 只用来排除含糊的目录（如 `CODE/`）。实测发现 AI 把只讲 API Key 配置的 AIL `assignment-1` 判为"非作业"，会被默认隐藏。
+- 编辑器：关闭窗口/退出/重新加载时若有未保存修改，弹原生对话框"保存并关闭 / 不保存 / 取消"；"提交并推送"先自动保存所有未保存的标签页；"恢复到此版本"前把当前内容备份到 `<userData>/backups/`。
+- 安全：Vditor 关闭代码块预览（echarts/mermaid 会执行课程库里的代码）；加 CSP（无 `unsafe-eval`；Vditor 工具栏图标脚本用 sha256 放行，**升级 vditor 时要重算**，命令在 index.html 注释里）；hwfile:// 与文件 API 做 realpath 防符号链接越界；权限请求一律拒绝（除主窗口全屏）；单实例锁。
+- SSH：`UserKnownHostsFile` 的值里给路径加双引号（ssh 会按空白切分，"Application Support" 有空格），shell 层统一用单引号；内置 GitHub 官方主机公钥；`useKey` 只接受列出的密钥。网络命令有低速超时 + 15 分钟硬上限。
+- 打包：`mac.identity: '-'` ad-hoc 签名（`codesign --verify --strict` 通过），下载后的 dmg 提示"无法验证开发者"而不是"已损坏"。
+
+**DeepSeek 实测**（`tests/live/deepseek.live.test.ts`，默认跳过）：5 门课 18 个文件夹，已知截止时间全部正确（Math1 A1 9/29 21:00、PHY1 A3"本周日"→10/11 21:00、AIM 10/16 23:59），无截止时间的不编造，`CODE/` 判为非作业，标题/摘要/提交要求质量好。
+
+**E2E**：18 个用例在开发版与打包后的 .app 上全部通过；SSH 公钥真实上传（201）并用新密钥连接成功——测试在用户 GitHub 账号上留下一把公钥 "SpringSense Homework (Kevins-MacBook-Pro.local)"，用户自行删除。

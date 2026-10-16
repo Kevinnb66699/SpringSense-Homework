@@ -3,6 +3,8 @@
 > 本文件是并行开发的唯一依据。需求背景与用户决策见 `docs/DEVLOG.md`，项目规则见 `CLAUDE.md`。
 > 契约文件（**不得修改签名**，确需修改请在汇报里提出）：`src/shared/types.ts`、`src/shared/api.ts`、`src/main/core/{context,config,gitRunner,repo,errors}.ts`、各 stub 文件中的导出签名。
 
+> **2026-10-16 更新**：代码评审后的修复改变了若干行为（自动暂存只含已跟踪文件、同名未跟踪文件改名、锁的拆分、"已提交"的定义、后台提取、未保存修改保护、CSP 等）。以下各节中与之冲突的描述以 `docs/DEVLOG.md` 的"多视角代码评审 + 修复"条目和代码为准。
+
 ## 0. 架构
 
 ```
