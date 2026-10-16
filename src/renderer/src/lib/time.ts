@@ -18,6 +18,15 @@ export function formatDeadline(deadline: string, now = new Date()): string {
   return d.format(d.year() === now.getFullYear() ? 'M月D日 ddd HH:mm' : 'YYYY年M月D日 ddd HH:mm')
 }
 
+/** 本机不在北京时间（UTC+8）时，返回"北京时间 10月18日 21:00"作为补充说明（课程截止时间以北京时间为准）；否则 null */
+export function beijingHint(deadline: string): string | null {
+  const d = new Date(deadline)
+  if (-d.getTimezoneOffset() === 480) return null
+  const bj = new Date(d.getTime() + 480 * 60e3)
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `北京时间 ${bj.getUTCMonth() + 1}月${bj.getUTCDate()}日 ${pad(bj.getUTCHours())}:${pad(bj.getUTCMinutes())}`
+}
+
 /** 还剩 2 天 5 小时 / 还剩 3 小时 12 分 / 已截止 3 天 */
 export function formatCountdown(deadline: string, now = new Date()): string {
   const ms = new Date(deadline).getTime() - now.getTime()

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Space, Typography } from 'antd'
-import { formatCountdown, formatDeadline, urgencyOf } from '../lib/time'
+import { beijingHint, formatCountdown, formatDeadline, urgencyOf } from '../lib/time'
 
 const COLORS = { none: undefined, normal: undefined, soon: '#d48806', urgent: '#cf1322', overdue: '#8c8c8c' } as const
 
@@ -13,9 +13,11 @@ export default function DeadlineCountdown({ deadline }: { deadline: string | nul
   }, [])
   if (!deadline) return <Typography.Text type="secondary">未注明截止时间</Typography.Text>
   const u = urgencyOf(deadline, now)
+  const hint = beijingHint(deadline)
   return (
     <Space size={6}>
       <Typography.Text>{formatDeadline(deadline, now)}</Typography.Text>
+      {hint && <Typography.Text type="secondary">（{hint}）</Typography.Text>}
       <Typography.Text strong={u === 'urgent'} style={{ color: COLORS[u] }}>
         {formatCountdown(deadline, now)}
       </Typography.Text>
