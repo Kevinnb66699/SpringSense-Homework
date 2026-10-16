@@ -14,11 +14,11 @@ function useSyncAction(
   return async (courseId) => {
     try {
       const r = await run(courseId)
-      if (r.ok) {
-        fb.success(texts.ok(r))
-        if (r.notice) void message.info({ content: r.notice, duration: 10 })
-      } else if (r.conflict) fb.warning(texts.conflict)
+      if (r.ok) fb.success(texts.ok(r))
+      else if (r.conflict) fb.warning(texts.conflict)
       else fb.error(new ApiError(r.error ?? texts.failed, r.detail), texts.failed)
+      // 出现冲突或失败时也可能已经改名了文件，同样要告诉用户
+      if (r.notice) void message.info({ content: r.notice, duration: 10 })
     } catch (err) {
       fb.error(err, texts.failed)
     }

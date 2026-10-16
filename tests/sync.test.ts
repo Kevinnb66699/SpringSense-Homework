@@ -1,9 +1,10 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Course } from '@shared/types'
 import { completeConflict, resolveConflict } from '../src/main/core/conflicts'
 import { getCourseStatus } from '../src/main/core/courses'
+import * as files from '../src/main/core/files'
 import { asideName, mergeIncoming, retryRestoreAutostash, syncCourse } from '../src/main/core/sync'
 import {
   cloneFixtureCourse,
@@ -35,6 +36,8 @@ afterEach(() => removeDir(root))
 
 const read = (p: string): string => readFileSync(join(course.localPath, p), 'utf8')
 const stashSubjects = async (): Promise<string[]> => (await git(course.localPath, ['stash', 'list', '--format=%s'])).split('\n').filter(Boolean)
+const statusLines = async (): Promise<string[]> =>
+  (await git(course.localPath, ['status', '--porcelain', '--untracked-files=all'])).split('\n').filter(Boolean).sort()
 const parents = async (rev = 'HEAD'): Promise<number> => (await git(course.localPath, ['rev-list', '--parents', '-n', '1', rev])).trim().split(' ').length - 1
 
 async function studentCommit(files: Record<string, string>, message: string): Promise<void> {
@@ -172,6 +175,87 @@ describe('syncCourse', () => {
     await fx.teacherCommit({ 'assignment-04/README.md': '# 作业 4' }, 'Publish 04')
     expect(await syncCourse(ctx, course.id)).toMatchObject({ ok: true, newCommits: 1 })
     expect(read('assignment-04/README.md')).toBe('# 作业 4')
+  })
+
+  // 自动暂存内部的 reset --hard 会把删除的已跟踪文件放回原处，并删掉占着这个位置的未跟踪文件夹/文件（它们不在暂存里）
+  it('keeps an untracked folder made where a tracked file was deleted', async () => {
+    await studentCommit({ 'assignment-01/data': 'placeholder\n', '.gitignore': '*.log\n' }, 'data file')
+    rmSync(join(course.localPath, 'assignment-01/data'))
+    writeLocal(course, { 'assignment-01/data/result.csv': 'MY RESULTS\n', 'assignment-01/data/run.log': 'ignored\n' })
+    await fx.teacherCommit({ 'assignment-03/README.md': '# 作业 3' }, 'Publish 03')
+    const r = await syncCourse(ctx, course.id)
+    // 暂存恢复后原位置又空出来，改回原名，用户看不出任何变化
+    expect(r).toEqual({ courseId: course.id, ok: true, newCommits: 1 })
+    expect(read('assignment-01/data/result.csv')).toBe('MY RESULTS\n')
+    expect(read('assignment-01/data/run.log')).toBe('ignored\n')
+    expect(read('assignment-03/README.md')).toBe('# 作业 3')
+    expect(await statusLines()).toEqual([' D assignment-01/data', '?? assignment-01/data/result.csv'])
+    expect(await stashSubjects()).toEqual([])
+  })
+
+  it('keeps an untracked file made where a tracked folder was deleted', async () => {
+    await studentCommit({ 'assignment-01/starter/a.py': 'a\n', 'assignment-01/starter/b.py': 'b\n' }, 'starter')
+    rmSync(join(course.localPath, 'assignment-01/starter'), { recursive: true })
+    writeLocal(course, { 'assignment-01/starter': 'MY FILE\n' })
+    await fx.teacherCommit({ 'assignment-03/README.md': '# 作业 3' }, 'Publish 03')
+    expect(await syncCourse(ctx, course.id)).toEqual({ courseId: course.id, ok: true, newCommits: 1 })
+    expect(read('assignment-01/starter')).toBe('MY FILE\n')
+    expect(await statusLines()).toEqual([' D assignment-01/starter/a.py', ' D assignment-01/starter/b.py', '?? assignment-01/starter'])
+    expect(await stashSubjects()).toEqual([])
+  })
+
+  it('reports the renamed folder when the restore cannot free its place', async () => {
+    await studentCommit({ 'assignment-01/data': 'placeholder\n' }, 'data file')
+    rmSync(join(course.localPath, 'assignment-01/data'))
+    writeLocal(course, { 'assignment-01/data/result.csv': 'MY RESULTS\n' })
+    await fx.teacherCommit({ 'assignment-03/README.md': '# 作业 3' }, 'Publish 03')
+    const run = ctx.git.run
+    ctx.git.run = async (args, opts) =>
+      args[0] === 'stash' && args[1] === 'pop' ? { stdout: '', stderr: 'error: simulated failure', exitCode: 1 } : run(args, opts)
+    const r = await syncCourse(ctx, course.id)
+    expect(r).toMatchObject({ ok: false })
+    expect(r.notice).toBe('你在已删除的 assignment-01/data 原处新建的同名文件或文件夹已改名为 assignment-01/data（我的），以免合并时被覆盖')
+    expect(read('assignment-01/data（我的）/result.csv')).toBe('MY RESULTS\n')
+    expect(await stashSubjects()).toEqual(['On main: springsense-autostash'])
+  })
+
+  it('a case-only folder rename by the teacher makes no （我的） copies of tracked files', async () => {
+    await fx.teacherCommit({ 'Lab1/Answer.md': 'template\n', 'Lab1/README.md': 'readme\n' }, 'Lab1')
+    expect((await syncCourse(ctx, course.id)).ok).toBe(true)
+    await studentCommit({ 'Lab1/Answer.md': 'MY ANSWER\n' }, 'answer')
+    const teacher = join(root, 'remote', 'teacher-work')
+    await git(teacher, ['mv', 'Lab1', 'tmp-lab'])
+    await git(teacher, ['mv', 'tmp-lab', 'lab1'])
+    await git(teacher, ['commit', '-m', 'rename case'])
+    await git(teacher, ['push', 'origin', 'HEAD:main'])
+    expect(await syncCourse(ctx, course.id)).toEqual({ courseId: course.id, ok: true, newCommits: 1 })
+    expect(await statusLines()).toEqual([])
+    expect(readdirSync(course.localPath).flatMap((d) => (/^lab1$/i.test(d) ? readdirSync(join(course.localPath, d)) : [])).sort()).toEqual([
+      'Answer.md',
+      'README.md'
+    ])
+  })
+
+  it('a save cannot land between the autostash and its restore', async () => {
+    writeLocal(course, { 'assignment-01/README.md': 'my edit\n' })
+    await fx.teacherCommit({ 'assignment-03/README.md': '# 作业 3' }, 'Publish 03')
+    const order: string[] = []
+    let saving: Promise<void> | undefined
+    const run = ctx.git.run
+    ctx.git.run = async (args, opts) => {
+      const r = await run(args, opts)
+      if (args[0] === 'stash' && args[1] === 'push')
+        saving = files.write(ctx, course.id, 'assignment-01/README.md', 'saved during sync\n').then(() => {
+          order.push('save')
+        })
+      if (args[0] === 'stash' && args[1] === 'pop') order.push('pop')
+      return r
+    }
+    expect(await syncCourse(ctx, course.id)).toMatchObject({ ok: true, newCommits: 1 })
+    await saving
+    expect(order).toEqual(['pop', 'save'])
+    expect(read('assignment-01/README.md')).toBe('saved during sync\n')
+    expect(await stashSubjects()).toEqual([])
   })
 
   it('asideName finds a free name next to the file', () => {

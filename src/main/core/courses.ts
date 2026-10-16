@@ -1,11 +1,11 @@
 // 课程（作业库 fork + 课程库 upstream）的添加、clone、状态、修改与移除
-import { existsSync, mkdirSync, rmSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { buildRepoUrl, courseIdOf, parseRepoUrl } from '@shared/githubUrl'
 import type { Course, CourseInspectResult, CourseStatus, ParsedRepoUrl } from '@shared/types'
 import type { CourseRuntimeState } from './config'
 import { getConflictState } from './conflicts'
-import { requireCourse, setBusy, type AppContext, type BusyInfo } from './context'
+import { getBusy, requireCourse, setBusy, withWorktreeLock, type AppContext, type BusyHandle, type BusyInfo } from './context'
 import { errorDetail, UserError } from './errors'
 import { getRepo } from './githubApi'
 import { countCommits, currentBranch, isRepo, statusEntries } from './repo'
@@ -135,7 +135,13 @@ export async function addCourse(ctx: AppContext, input: { originUrl: string; ups
         c.courses = c.courses.filter((x) => x.id !== id)
         delete c.courseState[id]
       })
-      if (!existed) rmSync(course.localPath, { recursive: true, force: true })
+      // 删不掉（如 Windows 上文件仍被占用）时保留原来的错误
+      if (!existed)
+        try {
+          rmSync(course.localPath, { recursive: true, force: true })
+        } catch {
+          /* 忽略 */
+        }
       ctx.emit({ type: 'courses-changed' })
       throw err
     }
@@ -154,19 +160,21 @@ export async function addCourse(ctx: AppContext, input: { originUrl: string; ups
 async function mergeUpstreamAfterClone(ctx: AppContext, courseId: string): Promise<void> {
   const course = requireCourse(ctx, courseId)
   if (!course.upstreamUrl) return
-  setBusy(ctx, courseId, { phase: 'merge', message: '正在合并课程更新' })
+  const busy = setBusy(ctx, courseId, { phase: 'merge', message: '正在合并课程更新' })
   try {
     const r = await mergeIncoming(ctx, course, 'upstream')
     updateCourseState(ctx, courseId, (s) => {
-      if (r.ok) s.lastSyncAt = ctx.now().toISOString()
-      else if (!r.conflict) s.lastError = { message: r.error ?? '合并课程库更新失败', detail: r.detail }
+      if (r.ok) {
+        s.lastSyncAt = ctx.now().toISOString()
+        delete s.lastError
+      } else if (!r.conflict) s.lastError = { message: r.error ?? '合并课程库更新失败', detail: r.detail }
     })
   } catch (err) {
     updateCourseState(ctx, courseId, (s) => {
       s.lastError = { message: err instanceof Error ? err.message : String(err), detail: errorDetail(err) }
     })
   } finally {
-    setBusy(ctx, courseId, null)
+    busy.release()
   }
 }
 
@@ -190,8 +198,9 @@ async function remoteHeadBranch(ctx: AppContext, cwd: string, remote: string): P
 export async function cloneCourse(ctx: AppContext, course: Course): Promise<void> {
   const cwd = course.localPath
   let lastEmit = 0
+  let busy: BusyHandle | null = null
   const progress = (info: BusyInfo): void => {
-    setBusy(ctx, course.id, info)
+    busy?.update(info)
     const now = Date.now()
     if (now - lastEmit < 200) return
     lastEmit = now
@@ -200,27 +209,48 @@ export async function cloneCourse(ctx: AppContext, course: Course): Promise<void
   try {
     if (isRepo(cwd)) await ctx.git.runOk(['remote', 'set-url', 'origin', course.originUrl], { cwd })
     else {
-      mkdirSync(ctx.paths.repos, { recursive: true })
-      progress({ phase: 'clone', message: '正在下载作业库' })
-      await ctx.git.runOk(['clone', '--progress', course.originUrl, cwd], {
-        cwd: ctx.paths.repos,
-        network: true,
-        onStderrLine: (line) => {
-          const m = /(Receiving objects|Resolving deltas):\s+(\d+)%/.exec(line)
-          if (!m) return
-          const percent = Number(m[2])
-          progress({ phase: 'clone', message: `${m[1] === 'Receiving objects' ? '正在下载作业库' : '正在处理文件'} ${percent}%`, percent })
+      const st = lstatSync(cwd, { throwIfNoEntry: false })
+      if (st && !(st.isDirectory() && readdirSync(cwd).length === 0)) throw new UserError(`本地目录已存在且不是这门课的仓库：${cwd}`)
+      const start: BusyInfo = { phase: 'clone', message: '正在下载作业库' }
+      busy = setBusy(ctx, course.id, start)
+      progress(start)
+      // 先 clone 到临时目录，成功后再改名：clone 失败或被中断时 localPath 不会留下半成品仓库（isRepo 只看 .git 是否存在）
+      const tmp = join(ctx.paths.repos, '.cloning', course.id)
+      rmSync(tmp, { recursive: true, force: true })
+      mkdirSync(join(ctx.paths.repos, '.cloning'), { recursive: true })
+      try {
+        await ctx.git.runOk(['clone', '--progress', course.originUrl, tmp], {
+          cwd: ctx.paths.repos,
+          network: true,
+          onStderrLine: (line) => {
+            const m = /(Receiving objects|Resolving deltas):\s+(\d+)%/.exec(line)
+            if (!m) return
+            const percent = Number(m[2])
+            progress({ phase: 'clone', message: `${m[1] === 'Receiving objects' ? '正在下载作业库' : '正在处理文件'} ${percent}%`, percent })
+          }
+        })
+        if (st) rmdirSync(cwd)
+        renameSync(tmp, cwd)
+      } catch (err) {
+        try {
+          rmSync(tmp, { recursive: true, force: true })
+        } catch {
+          /* 下次 clone 前会再清理 */
         }
-      })
+        throw err
+      }
     }
 
     const branch = (await currentBranch(ctx, cwd)) ?? (course.branch || 'main')
     let upstreamBranch = course.upstreamBranch
     if (course.upstreamUrl) {
       await setUpstreamRemote(ctx, cwd, course.upstreamUrl)
-      setBusy(ctx, course.id, { phase: 'fetch', message: '正在获取课程库' })
+      const fetching: BusyInfo = { phase: 'fetch', message: '正在获取课程库' }
+      if (busy) busy.update(fetching)
+      else busy = setBusy(ctx, course.id, fetching)
       await emitCourseStatus(ctx, course.id)
-      await ctx.git.runOk(['fetch', 'upstream'], { cwd, network: true })
+      // 同步可能在这时获取更新（clone 阶段才会跳过），两个 fetch 不能同时写 refs/remotes
+      await withFetchLock(ctx, course.id, () => ctx.git.runOk(['fetch', 'upstream'], { cwd, network: true }))
       if (!upstreamBranch) upstreamBranch = (await remoteHeadBranch(ctx, cwd, 'upstream')) ?? ''
     }
 
@@ -237,14 +267,14 @@ export async function cloneCourse(ctx: AppContext, course: Course): Promise<void
       x.upstreamBranch = upstreamBranch || 'main'
     })
   } finally {
-    setBusy(ctx, course.id, null)
+    busy?.release()
   }
 }
 
 export async function getCourseStatus(ctx: AppContext, courseId: string): Promise<CourseStatus> {
   const course = requireCourse(ctx, courseId)
   const st = courseState(ctx, courseId)
-  const busy = ctx.runtime.busy.get(courseId)
+  const busy = getBusy(ctx, courseId)
   const status: CourseStatus = {
     course,
     state: { kind: 'ok' },
@@ -333,12 +363,15 @@ export async function updateCourse(ctx: AppContext, courseId: string, patch: { n
 export async function removeCourse(ctx: AppContext, courseId: string, opts: { deleteLocal: boolean }): Promise<void> {
   requireCourse(ctx, courseId)
   await ctx.withCourseLock(courseId, async () => {
-    const course = requireCourse(ctx, courseId)
-    if (opts.deleteLocal && existsSync(course.localPath)) await ctx.shell.trash(course.localPath)
-    ctx.config.update((c) => {
-      c.courses = c.courses.filter((x) => x.id !== courseId)
-      for (const key of Object.keys(c.overrides)) if (key.startsWith(`${courseId}/`)) delete c.overrides[key]
-      delete c.courseState[courseId]
+    // 工作区锁：保存文件不走课程锁，不能写进正在移走的目录
+    await withWorktreeLock(ctx, courseId, async () => {
+      const course = requireCourse(ctx, courseId)
+      if (opts.deleteLocal && existsSync(course.localPath)) await ctx.shell.trash(course.localPath)
+      ctx.config.update((c) => {
+        c.courses = c.courses.filter((x) => x.id !== courseId)
+        for (const key of Object.keys(c.overrides)) if (key.startsWith(`${courseId}/`)) delete c.overrides[key]
+        delete c.courseState[courseId]
+      })
     })
   })
   ctx.emit({ type: 'courses-changed' })

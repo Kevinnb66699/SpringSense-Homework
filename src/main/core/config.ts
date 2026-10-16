@@ -9,6 +9,8 @@ export interface CourseRuntimeState {
   lastError?: { message: string; detail?: string }
   /** 冲突发生时记录的完整文件列表（已解决的文件不再出现在 git 的 unmerged 列表里，需要靠它显示"已解决 ✓"） */
   conflict?: { kind: ConflictKind; source: 'upstream' | 'origin'; files: string[] }
+  /** 合并冲突时为合并改名挪开的文件 [原路径, 新路径]；完成或放弃合并后原路径空着的改回原名 */
+  movedAside?: [string, string][]
 }
 
 export interface AppConfig {

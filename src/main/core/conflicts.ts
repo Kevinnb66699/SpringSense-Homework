@@ -3,11 +3,11 @@ import { readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ConflictChoice, ConflictFile, ConflictKind, ConflictState, Course, FileContent, SyncResult } from '@shared/types'
 import { courseState, emitCourseStatus, updateCourseState } from './courses'
-import { requireCourse, type AppContext } from './context'
+import { requireCourse, withWorktreeLock, type AppContext } from './context'
 import { UserError } from './errors'
 import { hasMergeHead, identityArgs, isRepo, revParse } from './repo'
 import { pushWithRetry } from './submit'
-import { commitError, dropAutostash, findAutostash, restoreStash } from './sync'
+import { commitError, dropAutostash, findAutostash, moveBack, restoreStash } from './sync'
 
 const TEXT_LIMIT = 5 * 1024 * 1024
 const DATA_LIMIT = 10 * 1024 * 1024
@@ -85,6 +85,7 @@ export async function getConflictState(ctx: AppContext, course: Course): Promise
     if (saved)
       updateCourseState(ctx, course.id, (s) => {
         delete s.conflict
+        delete s.movedAside
       })
     return null
   }
@@ -145,114 +146,138 @@ export async function conflictVersions(
  * 被一起移过来的我的文件），传入的一方并没有删除它，选"传入的"也保留这个文件。
  */
 export async function resolveConflict(ctx: AppContext, course: Course, path: string, choice: ConflictChoice): Promise<ConflictState> {
-  return ctx.withCourseLock(course.id, async () => {
-    const c = requireCourse(ctx, course.id)
-    const cwd = c.localPath
-    try {
-      const state = await requireConflict(ctx, c)
-      const file = requireFile(state, path)
-      // 已解决（git add/rm 过）的文件：从 resolve-undo 记录恢复冲突阶段后再选
-      if (file.resolved) await ctx.git.runOk(['update-index', '--unresolve', '--', path], { cwd })
-      const stages = (await unmergedStages(ctx, cwd, [path])).get(path)
-      if (!stages) throw new UserError('无法重新选择这个文件的版本')
-      const side = sides(state.kind)
-      const onlyMine = !stages[side.incoming] && !stages[1]
-      const stage = choice === 'mine' || onlyMine ? side.mine : side.incoming
-      if (stages[stage]) {
-        await ctx.git.runOk(['checkout', stage === 2 ? '--ours' : '--theirs', '--', path], { cwd })
-        await ctx.git.runOk(['add', '--', path], { cwd })
-      } else await ctx.git.runOk(['rm', '-q', '--', path], { cwd })
-      return await requireConflict(ctx, c)
-    } finally {
-      await emitCourseStatus(ctx, c.id)
-    }
-  })
+  return ctx.withCourseLock(course.id, () =>
+    withWorktreeLock(ctx, course.id, async () => {
+      const c = requireCourse(ctx, course.id)
+      const cwd = c.localPath
+      try {
+        const state = await requireConflict(ctx, c)
+        const file = requireFile(state, path)
+        // 已解决（git add/rm 过）的文件：从 resolve-undo 记录恢复冲突阶段后再选
+        if (file.resolved) await ctx.git.runOk(['update-index', '--unresolve', '--', path], { cwd })
+        const stages = (await unmergedStages(ctx, cwd, [path])).get(path)
+        if (!stages) throw new UserError('无法重新选择这个文件的版本')
+        const side = sides(state.kind)
+        const onlyMine = !stages[side.incoming] && !stages[1]
+        const stage = choice === 'mine' || onlyMine ? side.mine : side.incoming
+        if (stages[stage]) {
+          await ctx.git.runOk(['checkout', stage === 2 ? '--ours' : '--theirs', '--', path], { cwd })
+          await ctx.git.runOk(['add', '--', path], { cwd })
+        } else await ctx.git.runOk(['rm', '-q', '--', path], { cwd })
+        return await requireConflict(ctx, c)
+      } finally {
+        await emitCourseStatus(ctx, c.id)
+      }
+    })
+  )
 }
 
 /** 用户手动编辑（去掉冲突标记）后标记为已解决 */
 export async function markConflictResolved(ctx: AppContext, course: Course, path: string): Promise<ConflictState> {
-  return ctx.withCourseLock(course.id, async () => {
-    const c = requireCourse(ctx, course.id)
-    const cwd = c.localPath
-    try {
-      requireFile(await requireConflict(ctx, c), path)
-      const abs = join(cwd, path)
-      if (isFile(abs)) {
-        if (!isBinaryFile(abs) && /^(<<<<<<<|>>>>>>>) /m.test(readFileSync(abs, 'utf8')))
-          throw new UserError('文件里还有冲突标记（<<<<<<< / >>>>>>>），请先编辑掉')
-        await ctx.git.runOk(['add', '--', path], { cwd })
-      } else await ctx.git.runOk(['rm', '-q', '--ignore-unmatch', '--', path], { cwd })
-      return await requireConflict(ctx, c)
-    } finally {
-      await emitCourseStatus(ctx, c.id)
-    }
-  })
+  return ctx.withCourseLock(course.id, () =>
+    withWorktreeLock(ctx, course.id, async () => {
+      const c = requireCourse(ctx, course.id)
+      const cwd = c.localPath
+      try {
+        requireFile(await requireConflict(ctx, c), path)
+        const abs = join(cwd, path)
+        if (isFile(abs)) {
+          if (!isBinaryFile(abs) && /^(<<<<<<<|>>>>>>>) /m.test(readFileSync(abs, 'utf8')))
+            throw new UserError('文件里还有冲突标记（<<<<<<< / >>>>>>>），请先编辑掉')
+          await ctx.git.runOk(['add', '--', path], { cwd })
+        } else await ctx.git.runOk(['rm', '-q', '--ignore-unmatch', '--', path], { cwd })
+        return await requireConflict(ctx, c)
+      } finally {
+        await emitCourseStatus(ctx, c.id)
+      }
+    })
+  )
 }
 
 /** 全部解决后完成：merge → 提交合并并恢复暂存（来自远端作业库时再推送）；stash → 改动留作未提交修改并删除暂存 */
 export async function completeConflict(ctx: AppContext, course: Course): Promise<SyncResult> {
   return ctx.withCourseLock(course.id, async () => {
     const c = requireCourse(ctx, course.id)
-    const cwd = c.localPath
-    const ok: SyncResult = { courseId: c.id, ok: true, newCommits: 0 }
     try {
-      const state = await requireConflict(ctx, c)
-      const pending = state.files.filter((f) => !f.resolved).length
-      if (pending) throw new UserError(`还有 ${pending} 个文件没有处理`)
-
-      if (state.kind === 'stash') {
-        await ctx.git.runOk(['reset', '-q'], { cwd })
-        const ref = await findAutostash(ctx, cwd)
-        const notice = ref ? await dropAutostash(ctx, cwd, ref) : undefined
-        updateCourseState(ctx, c.id, (s) => {
-          delete s.stashPending
-          delete s.conflict
-        })
-        // 推送前合并远端作业库引起的冲突：用户点的是"提交并推送"，解决完接着推送
-        const result = state.source === 'origin' ? await pushMerged(ctx, c, ok) : ok
-        return notice ? { ...result, notice } : result
-      }
-
-      const args = [...identityArgs(ctx), 'commit', '--no-edit']
-      const r = await ctx.git.run(args, { cwd })
-      if (r.exitCode !== 0) throw commitError(args, r)
-      updateCourseState(ctx, c.id, (s) => {
-        delete s.conflict
-      })
-      const restored = await restoreStash(ctx, c, state.source)
-      // 恢复暂存冲突：解决那次冲突后再推送
-      if (restored.conflict) return restored
-      return state.source === 'origin' ? await pushMerged(ctx, c, restored) : restored
+      const { result, source } = await withWorktreeLock(ctx, c.id, () => completeLocally(ctx, c))
+      // 推送前合并远端作业库引起的冲突：用户点的是"提交并推送"，解决完接着推送（推送不在工作区锁内）；
+      // 恢复暂存时又冲突的，解决那次冲突后再推送
+      return source === 'origin' && !result.conflict ? await pushMerged(ctx, c, result) : result
     } finally {
       await emitCourseStatus(ctx, c.id)
       ctx.emit({ type: 'assignments-changed' })
     }
   })
+}
+
+/** completeConflict 的本地部分（提交合并、恢复或删除暂存）。调用方须持有 course lock 与工作区锁 */
+async function completeLocally(ctx: AppContext, c: Course): Promise<{ result: SyncResult; source: 'upstream' | 'origin' }> {
+  const cwd = c.localPath
+  const ok: SyncResult = { courseId: c.id, ok: true, newCommits: 0 }
+  const state = await requireConflict(ctx, c)
+  const pending = state.files.filter((f) => !f.resolved).length
+  if (pending) throw new UserError(`还有 ${pending} 个文件没有处理`)
+
+  if (state.kind === 'stash') {
+    await ctx.git.runOk(['reset', '-q'], { cwd })
+    const ref = await findAutostash(ctx, cwd)
+    const notice = ref ? await dropAutostash(ctx, cwd, ref) : undefined
+    updateCourseState(ctx, c.id, (s) => {
+      delete s.stashPending
+      delete s.conflict
+    })
+    return { result: notice ? { ...ok, notice } : ok, source: state.source }
+  }
+
+  // 提交前读：提交后 MERGE_HEAD 消失，别处的 getConflictState 会清掉这份记录
+  const moved = courseState(ctx, c.id).movedAside ?? []
+  const args = [...identityArgs(ctx), 'commit', '--no-edit']
+  const r = await ctx.git.run(args, { cwd })
+  if (r.exitCode !== 0) throw commitError(args, r)
+  updateCourseState(ctx, c.id, (s) => {
+    delete s.conflict
+    delete s.movedAside
+  })
+  const restored = await restoreStash(ctx, c, state.source)
+  // 合并前改名挪开的文件（冲突时已在 notice 里说明）：原位置空出来的改回原名
+  await moveBack(cwd, moved)
+  return { result: restored, source: state.source }
 }
 
 /** 合并的是远端作业库（推送被拒后）：完成后接着推送；推送失败写在 error 里（合并本身已完成） */
 async function pushMerged(ctx: AppContext, c: Course, result: SyncResult): Promise<SyncResult> {
   const pushed = await pushWithRetry(ctx, c)
-  if (pushed.conflict) return { courseId: c.id, ok: false, newCommits: 0, conflict: pushed.conflict }
-  if (!pushed.pushed && !result.error) return { ...result, error: pushed.pushError ?? '推送失败' }
-  return result
+  const notice = [result.notice, pushed.notice].filter(Boolean).join('；')
+  const withNotice = (r: SyncResult): SyncResult => (notice ? { ...r, notice } : r)
+  if (pushed.conflict) return withNotice({ courseId: c.id, ok: false, newCommits: 0, conflict: pushed.conflict })
+  if (!pushed.pushed && !result.error) return withNotice({ ...result, error: pushed.pushError ?? '推送失败' })
+  return withNotice(result)
 }
 
-/** 放弃这次合并（仅 merge），并恢复自动暂存的修改 */
+/** 放弃这次合并（仅 merge），恢复自动暂存的修改，并把合并前改名挪开的文件改回原名 */
 export async function abortConflict(ctx: AppContext, course: Course): Promise<SyncResult> {
-  return ctx.withCourseLock(course.id, async () => {
-    const c = requireCourse(ctx, course.id)
-    try {
-      const state = await requireConflict(ctx, c)
-      if (state.kind !== 'merge') throw new UserError('这类冲突不能放弃，请为每个文件选择要保留的版本')
-      await ctx.git.runOk(['merge', '--abort'], { cwd: c.localPath })
-      updateCourseState(ctx, c.id, (s) => {
-        delete s.conflict
-      })
-      return await restoreStash(ctx, c, state.source)
-    } finally {
-      await emitCourseStatus(ctx, c.id)
-      ctx.emit({ type: 'assignments-changed' })
-    }
-  })
+  return ctx.withCourseLock(course.id, () =>
+    withWorktreeLock(ctx, course.id, async () => {
+      const c = requireCourse(ctx, course.id)
+      try {
+        const state = await requireConflict(ctx, c)
+        if (state.kind !== 'merge') throw new UserError('这类冲突不能放弃，请为每个文件选择要保留的版本')
+        // 放弃前读：放弃后 MERGE_HEAD 消失，别处的 getConflictState 会清掉这份记录
+        const moved = courseState(ctx, c.id).movedAside ?? []
+        await ctx.git.runOk(['merge', '--abort'], { cwd: c.localPath })
+        updateCourseState(ctx, c.id, (s) => {
+          delete s.conflict
+          delete s.movedAside
+        })
+        const restored = await restoreStash(ctx, c, state.source)
+        const left = await moveBack(c.localPath, moved)
+        if (!left.length) return restored
+        const notice = `这些文件的原位置已被占用，没能改回原名：${left.map(([a, b]) => `${b}（原名 ${a}）`).join('、')}`
+        return { ...restored, notice: [restored.notice, notice].filter(Boolean).join('；') }
+      } finally {
+        await emitCourseStatus(ctx, c.id)
+        ctx.emit({ type: 'assignments-changed' })
+      }
+    })
+  )
 }

@@ -12,8 +12,11 @@ export interface ExtractInput {
   readme: string | null
   files: string[]
   publishedAt: string | null // 课程库中首次加入该文件夹的提交时间
-  /** 课程库中最后一次修改该文件夹 README 的提交时间；相对日期（"本周日"）以它为基准，没有时用 publishedAt */
-  readmeUpdatedAt: string | null
+  /**
+   * 截止时间写入时间：README 里写截止时间的那一行（deadlineLine）以现在的文字首次出现在课程库的提交时间，找不到这一行时为 README 最后修改时间。
+   * 相对日期（"本周日"）和没写年份的日期以它为基准，之后老师改 README 别处不会挪动截止时间；没有时用 publishedAt
+   */
+  deadlineWrittenAt: string | null
   now: string
 }
 
@@ -28,13 +31,13 @@ export interface Extracted {
 }
 
 /** 提示词或结果处理方式变化时递增，使旧缓存失效 */
-export const PROMPT_VERSION = '2'
+export const PROMPT_VERSION = '3'
 
 const TIMEOUT_MS = 60000
 const DAY = 24 * 3600e3
 const WEEKDAY_NAMES = ['', '一', '二', '三', '四', '五', '六', '日']
 
-const SYSTEM_PROMPT = `你是课程作业信息提取助手。用户会给出课程仓库里一个顶层文件夹的信息：课程名、文件夹名、文件夹发布时间、README 更新时间、相对日期的基准、当前时间、日历、文件列表和 README 全文。请提取结构化信息，只输出一个 JSON 对象，不要输出任何其它文字。
+const SYSTEM_PROMPT = `你是课程作业信息提取助手。用户会给出课程仓库里一个顶层文件夹的信息：课程名、文件夹名、文件夹发布时间、截止时间写入时间、相对日期的基准、当前时间、日历、文件列表和 README 全文。请提取结构化信息，只输出一个 JSON 对象，不要输出任何其它文字。
 
 JSON 格式（字段必须齐全）：
 {
@@ -56,7 +59,7 @@ JSON 格式（字段必须齐全）：
 
 截止时间规则（必须严格遵守）：
 - 时区一律按北京时间（UTC+8）理解和输出。
-- 相对日期（"本周日""这周五""下周三""明天""周五"）一律以用户消息中的【相对日期的基准】推算：通常是 README 更新时间（老师最后一次修改 README 的时间，截止时间一般随 README 一起写下）；README 更新时间未知时用文件夹发布时间，两者都未知才用当前时间。不要以当前时间为基准。一周从周一开始、到周日结束：
+- 相对日期（"本周日""这周五""下周三""明天""周五"）一律以用户消息中的【相对日期的基准】推算：通常是截止时间写入时间（README 里写截止时间的那一行最早出现的时间，老师之后改 README 别处不影响它；找不到这一行时为 README 最后修改时间）；截止时间写入时间未知时用文件夹发布时间，两者都未知才用当前时间。不要以当前时间为基准。一周从周一开始、到周日结束：
   · "本周X"/"这周X" = 基准时间所在那一周的星期X；
   · "下周X" = 基准时间所在周的下一周的星期X；
   · 只写"周X"/"星期X"（没有"本""这""下"）= 基准时间之后最近的那个星期X；
@@ -70,7 +73,7 @@ JSON 格式（字段必须齐全）：
 
 /** 不含课程名：课程改名不需要重新提取 */
 export function extractionCacheKey(input: ExtractInput): string {
-  const parts = [PROMPT_VERSION, input.dir, input.readme ?? '', input.files.join('\n'), input.publishedAt ?? '', input.readmeUpdatedAt ?? '']
+  const parts = [PROMPT_VERSION, input.dir, input.readme ?? '', input.files.join('\n'), input.publishedAt ?? '', input.deadlineWrittenAt ?? '']
   return createHash('sha256').update(parts.join('\0')).digest('hex')
 }
 
@@ -162,17 +165,17 @@ function validDate(iso: string | null): Date | null {
 function buildUserMessage(input: ExtractInput): string {
   const now = validDate(input.now) ?? new Date()
   const published = validDate(input.publishedAt)
-  const readmeAt = validDate(input.readmeUpdatedAt)
-  const baseLabel = readmeAt ? 'README 更新时间' : published ? '文件夹发布时间' : '当前时间'
+  const writtenAt = validDate(input.deadlineWrittenAt)
+  const baseLabel = writtenAt ? '截止时间写入时间' : published ? '文件夹发布时间' : '当前时间'
   return [
     `课程：${input.courseName}`,
     `文件夹：${input.dir}`,
     `文件夹发布时间：${published ? describeTime(published) : '未知'}`,
-    `README 更新时间：${readmeAt ? describeTime(readmeAt) : '未知'}`,
+    `截止时间写入时间：${writtenAt ? describeTime(writtenAt) : '未知'}`,
     `当前时间：${describeTime(now)}`,
     `相对日期的基准：${baseLabel}`,
     `日历（以${baseLabel}所在周为"本周"）：`,
-    ...calendar(readmeAt ?? published ?? now),
+    ...calendar(writtenAt ?? published ?? now),
     '文件列表：',
     ...(input.files.length ? input.files.map((f) => `  ${f}`) : ['  （无）']),
     input.readme ? `README 全文：\n<<<\n${input.readme}\n>>>` : 'README：（没有 README）'

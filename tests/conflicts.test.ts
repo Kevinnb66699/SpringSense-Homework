@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Course, FileContent } from '@shared/types'
@@ -154,6 +154,55 @@ describe('merge conflicts (committed changes)', () => {
     expect(await stashSubjects()).toEqual([])
     expect(await getConflictState(ctx, course)).toBeNull()
     expect(await getCourseStatus(ctx, course.id)).toMatchObject({ state: { kind: 'ok' }, stashPending: false, behindUpstream: 1 })
+  })
+
+  /** 合并冲突，且合并前改名挪开了两个文件：与老师新文件同名的未跟踪答案、删除已跟踪文件后在原处建的文件夹 */
+  async function conflictWithMovedFiles(): Promise<void> {
+    await studentCommit({ [FILE]: 'student version\n', 'assignment-01/data': 'placeholder\n' }, 'my edit')
+    rmSync(join(cwd(), 'assignment-01/data'))
+    writeLocal(course, { 'assignment-01/data/result.csv': 'MY RESULTS\n', 'assignment-02/answer.md': 'MY ANSWER\n' })
+    await fx.teacherCommit({ [FILE]: 'teacher version\n', 'assignment-02/answer.md': '# template\n' }, 'Teacher edit')
+    const r = await syncCourse(ctx, course.id)
+    expect(r.conflict?.kind).toBe('merge')
+    expect(r.notice).toBe(
+      '课程库新增的 assignment-02/answer.md 与你未提交的文件同名，你的文件已改名为 assignment-02/answer（我的）.md；' +
+        '你在已删除的 assignment-01/data 原处新建的同名文件或文件夹已改名为 assignment-01/data（我的），以免合并时被覆盖'
+    )
+    expect(read('assignment-01/data（我的）/result.csv')).toBe('MY RESULTS\n')
+    expect(read('assignment-02/answer（我的）.md')).toBe('MY ANSWER\n')
+  }
+
+  it('abort renames the files moved aside for the merge back', async () => {
+    await conflictWithMovedFiles()
+    expect(await abortConflict(ctx, course)).toEqual({ courseId: course.id, ok: true, newCommits: 0 })
+    expect(read('assignment-02/answer.md')).toBe('MY ANSWER\n')
+    expect(read('assignment-01/data/result.csv')).toBe('MY RESULTS\n')
+    expect(await statusLines()).toEqual([' D assignment-01/data', '?? assignment-01/data/result.csv', '?? assignment-02/answer.md'])
+    expect(await stashSubjects()).toEqual([])
+    expect(ctx.config.get().courseState[course.id].movedAside).toBeUndefined()
+  })
+
+  it('abort reports files it cannot rename back', async () => {
+    await conflictWithMovedFiles()
+    // 冲突期间又改了被暂存删除的文件：恢复暂存被挡住，它的位置仍被占用
+    writeLocal(course, { 'assignment-01/data': 'edited during the conflict\n' })
+    const r = await abortConflict(ctx, course)
+    expect(r.ok).toBe(false)
+    expect(r.error).toContain('assignment-01/data')
+    expect(r.notice).toBe('这些文件的原位置已被占用，没能改回原名：assignment-01/data（我的）（原名 assignment-01/data）')
+    expect(read('assignment-01/data（我的）/result.csv')).toBe('MY RESULTS\n')
+    expect(read('assignment-02/answer.md')).toBe('MY ANSWER\n')
+  })
+
+  it('complete renames back what the merge left free; colliding files keep their new name', async () => {
+    await conflictWithMovedFiles()
+    await resolveConflict(ctx, course, FILE, 'mine')
+    expect(await completeConflict(ctx, course)).toEqual({ courseId: course.id, ok: true, newCommits: 0 })
+    expect(read('assignment-01/data/result.csv')).toBe('MY RESULTS\n')
+    expect(read('assignment-02/answer.md')).toBe('# template\n')
+    expect(read('assignment-02/answer（我的）.md')).toBe('MY ANSWER\n')
+    expect(await stashSubjects()).toEqual([])
+    expect(ctx.config.get().courseState[course.id].movedAside).toBeUndefined()
   })
 
   it('teacher deleted a file the student modified', async () => {

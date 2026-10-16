@@ -10,10 +10,12 @@
         qR4U4J…  = vditor/dist/js/icons/ant.js（Vditor 用 XHR 取回后作为内联脚本插入，提供工具栏图标；vditor 3.11.3）
         Z2/iFz…  = @vitejs/plugin-react 在 dev 下注入的 React Refresh 前导脚本（打包后不存在，无影响）
       frame-src hwfile:：PDF 预览用 iframe 加载 hwfile:// 地址。
+      img-src https:：老师的 README 常引用远程图片（GitHub 上传的图片 github.com/user-attachments/…、Classroom 截止时间徽章等），
+        Vditor 只把相对路径改写成 hwfile://，绝对地址原样加载。图片不能执行脚本；只放开图片，媒体/iframe/脚本/网络请求仍不允许远程地址。
     -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' 'sha256-qR4U4J3Ne5n0m3uNzGMB/tZ3TWJUf89OlxdXqjqALDM=' 'sha256-Z2/iFzh9VMlVkEOar1f/oSHWwQk3ve1qk/C2WdsC4Xk='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: hwfile:; media-src 'self' blob: hwfile:; frame-src hwfile:; font-src 'self' data:; connect-src 'self' hwfile:; object-src 'none'; base-uri 'none'"
+      content="default-src 'self'; script-src 'self' 'sha256-qR4U4J3Ne5n0m3uNzGMB/tZ3TWJUf89OlxdXqjqALDM=' 'sha256-Z2/iFzh9VMlVkEOar1f/oSHWwQk3ve1qk/C2WdsC4Xk='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: hwfile: https:; media-src 'self' blob: hwfile:; frame-src hwfile:; font-src 'self' data:; connect-src 'self' hwfile:; object-src 'none'; base-uri 'none'"
     />
     <title>SpringSense Homework</title>
   </head>

@@ -61,11 +61,12 @@ const AMPM_AFTER = /^\s*([ap]\.?m\.?)(?![a-z])/i
 const STRONG_LINE = /截止|deadline|\bdue\b/i
 const WEAK_LINE = /提交/
 
-/** 按时段换算成 24 小时制：下午/傍晚/晚上/pm 的 1–11 点加 12；中午 1–5 点加 12；晚上 12 点 = 当天 23:59 */
+/** 按时段换算成 24 小时制：下午/傍晚/晚上/pm 的 1–11 点加 12；中午 1–5 点加 12；凌晨/am 12 点 = 当天 0 点；晚上 12 点 = 当天 23:59 */
 function withPeriod(hour: number, minute: number, period: string | undefined): { hour: number; minute: number } | null {
   const p = period?.toLowerCase().replace(/\./g, '')
   if (p === '晚上' && hour === 12) return { hour: 23, minute: 59 }
-  if ((p === '下午' || p === '傍晚' || p === '晚上' || p === 'pm') && hour < 12) hour += 12
+  if ((p === '凌晨' || p === 'am') && hour === 12) hour = 0
+  else if ((p === '下午' || p === '傍晚' || p === '晚上' || p === 'pm') && hour < 12) hour += 12
   else if (p === '中午' && hour < 6) hour += 12
   return hour <= 23 ? { hour, minute } : null
 }
@@ -139,24 +140,33 @@ function cleanLine(line: string): string {
  * 只在含"截止 / deadline / due / 提交"的行里找日期（先找明确写截止的行），不在全文乱抓。
  * 同一行先找关键字后面的日期（"发布：10月9日；截止：10月16日"），没有再看整行。
  */
-function findDeadline(readme: string, base: Date): { deadline: string; text: string } | null {
+function findDeadline(readme: string, base: Date): { deadline: string; text: string; line: string } | null {
   const lines = readme.split(/\r?\n/)
   for (const re of [STRONG_LINE, WEAK_LINE]) {
     for (const line of lines) {
       const k = re.exec(line)
       if (!k) continue
       const d = dateInLine(line.slice(k.index), base) ?? dateInLine(line, base)
-      if (d) return { deadline: toBeijingIso(d), text: cleanLine(line) }
+      if (d) return { deadline: toBeijingIso(d), text: cleanLine(line), line }
     }
   }
   return null
 }
 
+/**
+ * README 里写截止时间的那一行（去掉首尾空白）：规则能从中识别出日期的行，没有则取第一行含"截止 / deadline / due"的；都没有为 null。
+ * 用来找老师写下截止时间的提交，作为相对日期的基准（之后改 README 别处不影响）。哪一行与基准无关，这里随便给一个基准。
+ */
+export function deadlineLine(readme: string): string | null {
+  const line = findDeadline(readme, new Date())?.line ?? readme.split(/\r?\n/).find((l) => STRONG_LINE.test(l))
+  return line?.trim() || null
+}
+
 const NON_ASSIGNMENT_DIR = /^(code|src|data|assets|resources|docs|slides|lib|utils)$/i
 const ASSIGNMENT_DIR = /assign|homework|hw|project|lab|exam|quiz|test|作业|实验|练习|考试/i
 const ASSIGNMENT_README = /作业|截止|提交|deadline/i
-/** 名字明确是作业的文件夹（assignment-1、Project-2、hw3、intro_exam、作业 4…） */
-const CLEARLY_ASSIGNMENT_DIR = /^(?:assignment|assign|homework|hw|project|lab|quiz|exam)[-_ ]?\d+$|exam|作业|实验|练习|考试/i
+/** 名字明确是作业的文件夹（assignment-1、Project-2、hw3、intro_exam、final-exam、quiz、作业 4…）；exam / quiz 须是独立的词（examples 不算） */
+const CLEARLY_ASSIGNMENT_DIR = /^(?:assignment|assign|homework|hw|project|lab|quiz|exam)[-_ ]?\d+$|(?:^|[-_ ])(?:exam|quiz)(?=$|[-_ \d])|作业|实验|练习|考试/i
 
 /** 文件夹名明确是作业时，不让 AI 的判断把它藏起来（如只讲环境配置的 assignment-1） */
 export function looksLikeAssignmentDir(dir: string): boolean {
@@ -184,9 +194,9 @@ function requirementsOf(readme: string | null): string[] {
   return out
 }
 
-/** 相对日期的基准：README 更新时间 → 文件夹发布时间 → 当前时间 */
+/** 相对日期的基准：截止时间写入时间 → 文件夹发布时间 → 当前时间 */
 function relativeBase(input: ExtractInput): Date {
-  for (const iso of [input.readmeUpdatedAt, input.publishedAt]) {
+  for (const iso of [input.deadlineWrittenAt, input.publishedAt]) {
     const d = iso ? new Date(iso) : null
     if (d && !Number.isNaN(d.getTime())) return d
   }

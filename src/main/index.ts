@@ -76,17 +76,17 @@ function denyPermissions(): void {
   session.defaultSession.setPermissionCheckHandler((_wc, permission, _origin, details) => allowed(permission, details.isMainFrame))
 }
 
-/** 请求渲染进程保存全部未保存的编辑；10 秒没有回应视为失败 */
-function requestSaveAll(wc: WebContents): Promise<boolean> {
+/** 请求渲染进程保存全部未保存的编辑；10 秒没有回应视为超时（之后才到的回复被忽略） */
+function requestSaveAll(wc: WebContents): Promise<'ok' | 'failed' | 'timeout'> {
   const id = ++saveSeq
   return new Promise((done) => {
-    const timer = setTimeout(() => finish(false), 10_000)
-    const finish = (ok: boolean): void => {
+    const timer = setTimeout(() => finish('timeout'), 10_000)
+    const finish = (r: 'ok' | 'failed' | 'timeout'): void => {
       clearTimeout(timer)
       saveRequests.delete(id)
-      done(ok)
+      done(r)
     }
-    saveRequests.set(id, { wcId: wc.id, done: finish })
+    saveRequests.set(id, { wcId: wc.id, done: (ok) => finish(ok ? 'ok' : 'failed') })
     wc.send('save-all-request', id)
   })
 }
@@ -134,13 +134,24 @@ function guardUnsaved(win: BrowserWindow): void {
         quitting = false
         return
       }
-      if (response === 0 && !(await requestSaveAll(wc))) {
+      const saved = response === 0 ? await requestSaveAll(wc) : 'ok'
+      if (saved !== 'ok') {
+        // 保存失败或超时都不关闭窗口，编辑器里的内容保持原样
         quitting = false
-        await dialog.showMessageBox(win, {
-          type: 'error',
-          message: '保存失败',
-          detail: `有文件没能保存，已取消${verb}。请在编辑器里检查后重试，或者选择"不保存"。`
-        })
+        await dialog.showMessageBox(
+          win,
+          saved === 'timeout'
+            ? {
+                type: 'error',
+                message: '保存超时',
+                detail: `10 秒内没能保存完，已取消${verb}，编辑器里的内容都还在。请稍等片刻再${verb}；如果一直保存不了，请在编辑器里检查。`
+              }
+            : {
+                type: 'error',
+                message: '保存失败',
+                detail: `有文件没能保存，已取消${verb}。请在编辑器里检查后重试，或者选择"不保存"。`
+              }
+        )
         return
       }
       if (win.isDestroyed()) return

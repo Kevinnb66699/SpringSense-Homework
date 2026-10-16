@@ -13,7 +13,7 @@ export interface GitResult {
 
 export interface GitRunOptions {
   cwd: string
-  /** 访问远端（clone / fetch / push / ls-remote）时设为 true，会注入 Token / SSH 认证环境变量 */
+  /** 访问远端（clone / fetch / push / ls-remote）时设为 true：注入 Token / SSH 认证环境变量，长时间没有输出时中止 */
   network?: boolean
   env?: Record<string, string>
   stdin?: string
@@ -40,8 +40,8 @@ export interface AuthConfig {
 export interface GitRunnerConfig {
   getSource(): { source: GitSource; systemPath: string | null }
   getAuth(): AuthConfig
-  /** 网络命令的硬上限（毫秒），默认 15 分钟；测试里调小 */
-  networkTimeoutMs?: number
+  /** 网络命令连续多久没有任何输出就判定卡住并中止（毫秒），默认 5 分钟；测试里调小 */
+  networkIdleTimeoutMs?: number
 }
 
 /** 每条 git 命令都带的参数：路径按字面匹配（文件名里的 [ ] * 不当通配符）、关闭路径转义（中文文件名原样输出）、关闭颜色 */
@@ -49,7 +49,14 @@ const BASE_ARGS = ['--literal-pathspecs', '-c', 'core.quotepath=false', '-c', 'c
 
 /** 网络命令额外的参数：HTTPS 连续 60 秒低于 1KB/s 即中止（git 默认永不超时） */
 const NETWORK_ARGS = ['-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=60']
-const NETWORK_TIMEOUT_MS = 15 * 60 * 1000
+/**
+ * 网络命令没有总时长上限（慢但仍在传输的大仓库 clone 不能被杀掉，clone/fetch 无法续传），
+ * 只在连续这么久 stdout/stderr 都没有输出时中止；clone/fetch/push 自动加 --progress，传输中约每秒都有输出
+ */
+const NETWORK_IDLE_TIMEOUT_MS = 5 * 60 * 1000
+const PROGRESS_COMMANDS = new Set(['clone', 'fetch', 'push'])
+/** 中止时先 SIGTERM（让 git 清理半成品），过了宽限期还没退出再 SIGKILL */
+const KILL_GRACE_MS = 5000
 
 /** GitHub 官方公布的 SSH 主机公钥，预置进应用的 known_hosts，首次连接不再"信任第一次见到的" */
 export const GITHUB_HOST_KEYS = [
@@ -141,7 +148,7 @@ export async function ensureKnownHosts(path: string): Promise<void> {
 type ExecResult = { stdout: string | Buffer; stderr: string; exitCode: number }
 
 export function createGitRunner(config: GitRunnerConfig): GitRunner {
-  const networkTimeoutMs = config.networkTimeoutMs ?? NETWORK_TIMEOUT_MS
+  const networkIdleTimeoutMs = config.networkIdleTimeoutMs ?? NETWORK_IDLE_TIMEOUT_MS
 
   async function envFor(opts: GitRunOptions): Promise<Record<string, string>> {
     if (!opts.network) return { ...BASE_ENV, ...(opts.env ?? {}) }
@@ -151,10 +158,39 @@ export function createGitRunner(config: GitRunnerConfig): GitRunner {
     return { ...BASE_ENV, ...buildAuthEnv(auth), ...(opts.env ?? {}) }
   }
 
-  /** 超过硬上限被杀掉：按 git 的 fatal 返回 128，stderr 末尾的 "timed out" 让 explainGitError 给出"网络超时" */
+  /** 无响应被杀掉：按 git 的 fatal 返回 128，stderr 末尾的 "timed out" 让 explainGitError 给出"网络超时" */
   function timedOut(stderr: string, binary: boolean): ExecResult {
-    const note = `fatal: timed out after ${Math.round(networkTimeoutMs / 1000)}s, killed by SpringSense Homework`
+    const note = `fatal: timed out: no network activity for ${Math.round(networkIdleTimeoutMs / 1000)}s, killed by SpringSense Homework`
     return { stdout: binary ? Buffer.alloc(0) : '', stderr: `${stderr}\n${note}`.trim(), exitCode: 128 }
+  }
+
+  /**
+   * stdout / stderr 连续 networkIdleTimeoutMs 没有输出就杀掉进程，并把 state.timedOut 置为 true。
+   * 只发信号：调用方照常等进程真正退出（'close'）再返回，免得 git 还在清理半成品时调用方就去删目录或重试。
+   */
+  function watchIdle(child: ChildProcess, state: { timedOut: boolean }): void {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const arm = (): void => {
+      if (state.timedOut) return
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        state.timedOut = true
+        child.kill()
+        timer = setTimeout(() => child.kill('SIGKILL'), KILL_GRACE_MS)
+      }, networkIdleTimeoutMs)
+    }
+    child.stdout?.on('data', arm)
+    child.stderr?.on('data', arm)
+    child.once('exit', () => {
+      clearTimeout(timer)
+      // git 已退出，但它启动的 ssh 等子进程可能还占着同一个输出管道，'close' 不再等它们
+      if (state.timedOut) {
+        child.stdout?.destroy()
+        child.stderr?.destroy()
+      }
+    })
+    child.once('error', () => clearTimeout(timer))
+    arm()
   }
 
   function attachLines(child: ChildProcess, onLine?: (line: string) => void): void {
@@ -169,25 +205,28 @@ export function createGitRunner(config: GitRunnerConfig): GitRunner {
   }
 
   async function exec(args: string[], opts: GitRunOptions, binary: boolean): Promise<ExecResult> {
-    const full = [...BASE_ARGS, ...(opts.network ? NETWORK_ARGS : []), ...args]
+    const progress = opts.network && PROGRESS_COMMANDS.has(args[0]) && !args.includes('--progress')
+    const full = [...BASE_ARGS, ...(opts.network ? NETWORK_ARGS : []), ...(progress ? [args[0], '--progress', ...args.slice(1)] : args)]
     const env = await envFor(opts)
-    // 网络命令有硬上限，保证卡住的 fetch/push 不会一直占着课程锁
-    const timeout = opts.network ? networkTimeoutMs : 0
+    // 网络命令卡住（长时间没有任何输出）时中止，保证 fetch/push 不会一直占着课程锁
+    const idle = { timedOut: false }
     const { source, systemPath } = config.getSource()
     if (source === 'bundled') {
-      const signal = timeout ? AbortSignal.timeout(timeout) : undefined
       try {
         const r = await dugiteExec(full, opts.cwd, {
           env,
           stdin: opts.stdin,
           encoding: binary ? 'buffer' : 'utf8',
-          signal,
-          processCallback: (child) => attachLines(child, opts.onStderrLine)
+          processCallback: (child) => {
+            attachLines(child, opts.onStderrLine)
+            if (opts.network) watchIdle(child, idle)
+          }
         })
         const stderr = Buffer.isBuffer(r.stderr) ? r.stderr.toString('utf8') : r.stderr
+        if (idle.timedOut) return timedOut(stderr, binary)
         return { stdout: r.stdout, stderr, exitCode: r.exitCode }
       } catch (err) {
-        if (!signal?.aborted) throw err
+        if (!idle.timedOut) throw err
         return timedOut(String((err as { stderr?: unknown }).stderr ?? ''), binary)
       }
     }
@@ -198,20 +237,13 @@ export function createGitRunner(config: GitRunnerConfig): GitRunner {
       child.stdout.on('data', (c: Buffer) => out.push(c))
       child.stderr.on('data', (c: Buffer) => err.push(c))
       attachLines(child, opts.onStderrLine)
-      const timer = timeout
-        ? setTimeout(() => {
-            child.kill()
-            resolve(timedOut(Buffer.concat(err).toString('utf8'), binary))
-          }, timeout)
-        : undefined
-      child.on('error', (e) => {
-        clearTimeout(timer)
-        reject(e)
-      })
+      if (opts.network) watchIdle(child, idle)
+      child.on('error', reject)
       child.on('close', (code) => {
-        clearTimeout(timer)
+        const stderr = Buffer.concat(err).toString('utf8')
+        if (idle.timedOut) return resolve(timedOut(stderr, binary))
         const stdout = Buffer.concat(out)
-        resolve({ stdout: binary ? stdout : stdout.toString('utf8'), stderr: Buffer.concat(err).toString('utf8'), exitCode: code ?? 1 })
+        resolve({ stdout: binary ? stdout : stdout.toString('utf8'), stderr, exitCode: code ?? 1 })
       })
       if (opts.stdin !== undefined) child.stdin.end(opts.stdin)
       else child.stdin.end()

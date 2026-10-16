@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { CommitInfo, Course } from '@shared/types'
@@ -246,5 +246,28 @@ describe('history', () => {
     expect(readLocal('assignment-02/README.md')).toBe(DEFAULT_COURSE_FILES['assignment-02/README.md'])
     expect(readLocal('CODE/readme.md')).toBe(DEFAULT_COURSE_FILES['CODE/readme.md'])
     await expect(discard(ctx, course.id, ['/etc/hosts'])).rejects.toThrow('非法路径')
+  })
+
+  it.runIf(process.platform !== 'win32')('discard removes symlinks that point outside the repo or nowhere, without reading through them', async () => {
+    await setup()
+    const outside = join(root, 'outside')
+    mkdirSync(outside)
+    writeFileSync(join(outside, 'secret.txt'), 'SECRET')
+    const a1 = join(course.localPath, 'assignment-01')
+    symlinkSync('README.md', join(a1, 'tracked.md'))
+    await git(course.localPath, ['add', 'assignment-01/tracked.md'])
+    await git(course.localPath, ['commit', '-m', 'tracked link'])
+    renameSync(join(a1, 'tracked.md'), join(root, 'old-link'))
+    symlinkSync(join(outside, 'secret.txt'), join(a1, 'tracked.md')) // 已跟踪的链接被改成指到仓库外
+    symlinkSync(join(outside, 'secret.txt'), join(a1, 'link.txt'))
+    symlinkSync(join(outside, 'missing.txt'), join(a1, 'dangling.txt'))
+    expect(await statusOf()).toEqual([' M assignment-01/tracked.md', '?? assignment-01/dangling.txt', '?? assignment-01/link.txt'])
+    await discard(ctx, course.id, ['assignment-01/link.txt', 'assignment-01/dangling.txt', 'assignment-01/tracked.md'])
+    expect(await statusOf()).toEqual([])
+    expect(readLocal('assignment-01/tracked.md')).toBe(DEFAULT_COURSE_FILES['assignment-01/README.md'])
+    expect(ctx.trashed.sort()).toEqual([join(a1, 'dangling.txt'), join(a1, 'link.txt')])
+    expect(readFileSync(join(outside, 'secret.txt'), 'utf8')).toBe('SECRET')
+    expect(existsSync(join(ctx.paths.userData, 'backups'))).toBe(false)
+    expect(readdirSync(outside)).toEqual(['secret.txt'])
   })
 })

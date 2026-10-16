@@ -329,7 +329,7 @@ describe('未保存修改', () => {
     expect(win.destroyed).toBe(false)
   })
 
-  it('渲染进程 10 秒没有回应保存请求 → 视为失败', async () => {
+  it('渲染进程 10 秒没有回应保存请求 → 提示保存超时，窗口保留；迟到的保存结果不会关闭窗口', async () => {
     const e = await loadMain()
     const win = e.windows[0]
     markUnsaved(e, win)
@@ -340,7 +340,33 @@ describe('未保存修改', () => {
     expect(e.dialog.showMessageBox).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(1_000)
     expect(e.dialog.showMessageBox).toHaveBeenCalledTimes(2)
+    const shown = e.dialog.showMessageBox.mock.calls[1][1] as { type: string; message: string; detail: string }
+    expect(shown).toMatchObject({ type: 'error', message: '保存超时' })
+    expect(shown.detail).toContain('已取消关闭')
     expect(win.destroyed).toBe(false)
+    // 超时之后渲染进程才回复"已保存"：不能据此关闭窗口（用户已被告知取消了关闭）
+    replySaveAll(e, win, true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(win.destroyed).toBe(false)
+    // 仍有未保存修改：下次关闭照常询问
+    win.close()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(e.dialog.showMessageBox).toHaveBeenCalledTimes(3)
+    expect(win.destroyed).toBe(false)
+  })
+
+  it('⌘Q 时保存超时 → 不退出，提示里写明已取消退出', async () => {
+    const e = await loadMain()
+    const win = e.windows[0]
+    markUnsaved(e, win)
+    vi.useFakeTimers()
+    e.dialog.showMessageBox.mockResolvedValueOnce({ response: 0, checkboxChecked: false })
+    e.app.quit()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(e.dialog.showMessageBox.mock.calls[1][1]).toMatchObject({ type: 'error', message: '保存超时' })
+    expect((e.dialog.showMessageBox.mock.calls[1][1] as { detail: string }).detail).toContain('已取消退出')
+    expect(win.destroyed).toBe(false)
+    expect(e.app.quit).toHaveBeenCalledTimes(1)
   })
 
   it('⌘Q 退出：询问后继续退出，不会反复询问', async () => {

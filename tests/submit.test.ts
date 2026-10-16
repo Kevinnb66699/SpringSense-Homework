@@ -1,10 +1,12 @@
-import { chmodSync, existsSync, mkdirSync, truncateSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ConflictState, Course } from '@shared/types'
+import { withWorktreeLock } from '../src/main/core/context'
+import { getCourseStatus } from '../src/main/core/courses'
 import { statusEntries } from '../src/main/core/repo'
 import { listChanges, push, submit } from '../src/main/core/submit'
-import { mergeIncoming } from '../src/main/core/sync'
+import { mergeIncoming, syncCourse } from '../src/main/core/sync'
 import {
   cloneFixtureCourse,
   createCourseFixture,
@@ -256,5 +258,87 @@ describe('submit / push', () => {
     expect(r).toMatchObject({ committed: true, pushed: false })
     expect(r.conflict).toMatchObject({ kind: 'merge', source: 'origin' })
     expect(r.conflict!.files.map((f) => f.path)).toEqual(['assignment-01/README.md'])
+  })
+
+  /** 学生提交并推送 files，之后另一台电脑又推送了一个提交（本地推送会被拒绝，先合并 origin） */
+  async function pushedThenRemoteAhead(files: Record<string, string>, remote: Record<string, string>): Promise<void> {
+    writeLocal(course, files)
+    await git(course.localPath, ['add', '-A'])
+    await git(course.localPath, ['commit', '-m', 'tracked files'])
+    await git(course.localPath, ['push', 'origin', 'HEAD:main'])
+    await fx.remoteStudentCommit(remote, 'upload from web')
+  }
+  const readLocal = (rel: string): string => readFileSync(join(course.localPath, rel), 'utf8')
+
+  it('the pre-push merge keeps a folder made where a tracked file was deleted, and reports renamed files', async () => {
+    await setup()
+    await pushedThenRemoteAhead({ 'assignment-01/data': 'placeholder\n' }, { 'assignment-02/notes.md': 'web notes\n' })
+    rmSync(join(course.localPath, 'assignment-01/data'))
+    writeLocal(course, { 'assignment-01/data/result.csv': 'MY RESULTS\n', 'assignment-02/notes.md': 'my notes\n', 'assignment-01/a.md': 'a' })
+    const r = await submit(ctx, course.id, { paths: ['assignment-01/a.md'], message: 'mine' })
+    expect(r).toMatchObject({
+      committed: true,
+      pushed: true,
+      notice: '远端作业库里的 assignment-02/notes.md 与你未提交的文件同名，你的文件已改名为 assignment-02/notes（我的）.md'
+    })
+    expect(readLocal('assignment-01/data/result.csv')).toBe('MY RESULTS\n')
+    expect(readLocal('assignment-02/notes（我的）.md')).toBe('my notes\n')
+    expect(await statusOf()).toEqual([' D assignment-01/data', '?? assignment-01/data/result.csv', '?? assignment-02/notes（我的）.md'])
+    expect(await head(fx.originBare, 'main')).toBe(await head(course.localPath))
+  })
+
+  it('the pre-push merge keeps a file made where a tracked folder was deleted', async () => {
+    await setup()
+    await pushedThenRemoteAhead({ 'assignment-01/starter/a.py': 'a\n', 'assignment-01/starter/b.py': 'b\n' }, { 'assignment-02/web.md': 'web\n' })
+    rmSync(join(course.localPath, 'assignment-01/starter'), { recursive: true })
+    writeLocal(course, { 'assignment-01/starter': 'MY FILE\n', 'assignment-01/a.md': 'a' })
+    const r = await submit(ctx, course.id, { paths: ['assignment-01/a.md'], message: 'mine' })
+    expect(r).toEqual({ committed: true, pushed: true, commit: r.commit })
+    expect(readLocal('assignment-01/starter')).toBe('MY FILE\n')
+    expect(await statusOf()).toEqual([' D assignment-01/starter/a.py', ' D assignment-01/starter/b.py', '?? assignment-01/starter'])
+  })
+
+  it('a sync and a submit running at the same time each clear only their own busy state', async () => {
+    await setup()
+    const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+    const offline = { stdout: '', stderr: 'fatal: unable to access: Could not resolve host: github.com', exitCode: 128 }
+    const run = ctx.git.run
+    ctx.git.run = async (args, opts) => {
+      if (args[0] !== 'fetch' && args[0] !== 'push') return run(args, opts)
+      await sleep(300)
+      return offline
+    }
+    writeLocal(course, { 'assignment-01/a.md': 'a' })
+    const syncing = syncCourse(ctx, course.id)
+    await sleep(50)
+    const submitting = submit(ctx, course.id, { paths: ['assignment-01/a.md'], message: 'x' })
+    const [synced, submitted] = await Promise.all([syncing, submitting])
+    expect(synced.ok).toBe(false)
+    expect(submitted).toMatchObject({ committed: true, pushed: false })
+    expect(ctx.runtime.busy.has(course.id)).toBe(false)
+    expect((await getCourseStatus(ctx, course.id)).state).toMatchObject({ kind: 'error', message: synced.error })
+  })
+
+  it('never holds the worktree lock during network operations', async () => {
+    await setup()
+    const run = ctx.git.run
+    const seen: [string, boolean][] = []
+    ctx.git.run = async (args, opts) => {
+      if (opts.network) {
+        const free = await Promise.race([
+          withWorktreeLock(ctx, course.id, async () => true),
+          new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 2000))
+        ])
+        seen.push([args[0], free])
+      }
+      return run(args, opts)
+    }
+    await fx.teacherCommit({ 'assignment-03/README.md': '# 作业 3' }, 'Publish 03')
+    await fx.remoteStudentCommit({ 'assignment-02/网页上传.md': 'web' }, 'upload from web')
+    writeLocal(course, { 'assignment-01/README.md': 'uncommitted\n', 'assignment-01/a.md': 'a' })
+    expect((await syncCourse(ctx, course.id)).ok).toBe(true)
+    expect(await submit(ctx, course.id, { paths: ['assignment-01/a.md'], message: 'mine' })).toMatchObject({ pushed: true })
+    expect(seen.map(([cmd]) => cmd)).toEqual(['fetch', 'fetch', 'push', 'fetch', 'push'])
+    expect(seen.every(([, free]) => free)).toBe(true)
   })
 })

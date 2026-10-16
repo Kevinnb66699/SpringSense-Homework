@@ -100,11 +100,11 @@ describe.runIf(posixOnly)('git runner network handling (stubs, no network)', () 
     expect(readFileSync(knownHostsPath, 'utf8')).toBe(`example.com ssh-ed25519 AAAAother\n${GITHUB_HOST_KEYS.join('\n')}\n`)
   })
 
-  it('a stalled network command is killed at the hard cap and reported as 网络超时 (bundled git)', async () => {
+  it('bundled git: a network command with no output is killed after the idle timeout and reported as 网络超时', async () => {
     root = makeTempDir('runner-')
     const bin = join(root, 'bin')
     writeScript(join(bin, 'ssh'), 'exec sleep 30')
-    const git = runner({ networkTimeoutMs: 800 })
+    const git = runner({ networkIdleTimeoutMs: 800 })
     const opts = { cwd: root, network: true, env: { PATH: `${bin}${delimiter}${process.env.PATH}` } }
     const started = Date.now()
     const r = await git.run(['ls-remote', 'git@github.com:owner/repo.git'], opts)
@@ -116,23 +116,71 @@ describe.runIf(posixOnly)('git runner network handling (stubs, no network)', () 
     expect((err as GitError).message).toMatch(/^网络超时/)
   })
 
-  it('system git: network commands get low-speed limits and a hard cap; local commands do not', async () => {
+  it('bundled git: a slow transfer that keeps printing is not killed, however long it runs in total', async () => {
+    root = makeTempDir('runner-')
+    const bin = join(root, 'bin')
+    // 7 秒内每 0.5 秒输出一行（总时长远超 3 秒的无响应超时），然后以 git 的方式失败
+    writeScript(join(bin, 'ssh'), `i=0\nwhile [ $i -lt 14 ]; do echo "progress $i" >&2; sleep 0.5; i=$((i+1)); done\nexit 1`)
+    const started = Date.now()
+    const r = await runner({ networkIdleTimeoutMs: 3000 }).run(['ls-remote', 'git@github.com:owner/repo.git'], {
+      cwd: root,
+      network: true,
+      env: { PATH: `${bin}${delimiter}${process.env.PATH}` }
+    })
+    expect(Date.now() - started).toBeGreaterThan(6500)
+    expect(r.stderr).toContain('progress 13')
+    expect(r.stderr).not.toContain('timed out')
+  })
+
+  it('system git: network commands get low-speed limits, --progress and the idle timeout; local commands do not', async () => {
     root = makeTempDir('runner-')
     const argsFile = join(root, 'git-args.txt')
     const fakeGit = join(root, 'bin', 'git')
     writeScript(fakeGit, `printf '%s\\n' "$@" > '${argsFile}'\n[ "$FAKE_HANG" = 1 ] && exec sleep 30\nexit 0`)
-    const git = runner({ getSource: () => ({ source: 'system', systemPath: fakeGit }), networkTimeoutMs: 800 })
+    const system = { getSource: () => ({ source: 'system' as const, systemPath: fakeGit }) }
+    const git = runner(system)
+    const argsAfter = (sub: string): string[] => {
+      const args = readFileSync(argsFile, 'utf8').trim().split('\n')
+      return args.slice(args.indexOf(sub))
+    }
 
     await git.run(['status'], { cwd: root })
     expect(readFileSync(argsFile, 'utf8')).not.toContain('http.lowSpeedLimit')
     await git.run(['fetch', 'origin'], { cwd: root, network: true })
     const args = readFileSync(argsFile, 'utf8').trim().split('\n')
     expect(args.slice(args.indexOf('http.lowSpeedLimit=1000') - 1, args.indexOf('fetch'))).toEqual(['-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=60'])
+    // 有进度输出才能区分"慢"和"卡住"
+    expect(argsAfter('fetch')).toEqual(['fetch', '--progress', 'origin'])
+    await git.run(['push', 'origin', 'HEAD:refs/heads/main'], { cwd: root, network: true })
+    expect(argsAfter('push')).toEqual(['push', '--progress', 'origin', 'HEAD:refs/heads/main'])
+    await git.run(['clone', '--progress', 'url', 'dest'], { cwd: root, network: true })
+    expect(argsAfter('clone')).toEqual(['clone', '--progress', 'url', 'dest'])
+    await git.run(['ls-remote', 'url'], { cwd: root, network: true })
+    expect(argsAfter('ls-remote')).toEqual(['ls-remote', 'url'])
+    await git.run(['fetch', 'origin'], { cwd: root })
+    expect(argsAfter('fetch')).toEqual(['fetch', 'origin'])
 
     const started = Date.now()
-    const err = await git.runOk(['push', 'origin'], { cwd: root, network: true, env: { FAKE_HANG: '1' } }).catch((e: unknown) => e)
+    const err = await runner({ ...system, networkIdleTimeoutMs: 800 })
+      .runOk(['push', 'origin'], { cwd: root, network: true, env: { FAKE_HANG: '1' } })
+      .catch((e: unknown) => e)
     expect(Date.now() - started).toBeLessThan(5000)
     expect((err as GitError).message).toMatch(/^网络超时/)
+  })
+
+  it('after an idle kill the runner waits for git to finish exiting before returning', async () => {
+    root = makeTempDir('runner-')
+    const mark = join(root, 'exited')
+    const fakeGit = join(root, 'bin', 'git')
+    // 收到 SIGTERM 后还要清理 0.5 秒（像 git clone 删除半成品目录）才退出；装好 trap 后才输出 ready
+    writeScript(fakeGit, [`trap 'kill $pid; sleep 0.5; echo done > "${mark}"; exit 1' TERM`, 'sleep 30 </dev/null >/dev/null 2>&1 &', 'pid=$!', 'echo ready >&2', 'wait'].join('\n'))
+    // 无响应超时要比 sh 启动并装好 trap 的时间长，否则 trap 还没装上就被杀
+    const git = runner({ getSource: () => ({ source: 'system', systemPath: fakeGit }), networkIdleTimeoutMs: 5000 })
+    const r = await git.run(['clone', 'url', 'dest'], { cwd: root, network: true })
+    expect(r.exitCode).toBe(128)
+    expect(r.stderr).toContain('ready')
+    expect(r.stderr).toContain('timed out')
+    expect(existsSync(mark)).toBe(true)
   })
 })
 

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from '../lib/api'
 import { useFeedback } from '../lib/feedback'
 import { baseName, errorText, isMarkdownPath, isUnder, previewKindOf, type TabKind } from './fileKind'
-import { useUnsavedGuard } from './useUnsavedGuard'
+import { trackAutosave, useUnsavedGuard } from './useUnsavedGuard'
 
 export interface EditorTab {
   path: string
@@ -224,13 +224,19 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
   }, [])
 
   // 离开工作区时自动保存未保存的标签（HashRouter 无法拦截导航）。
-  // 父组件的清理先于编辑器卸载执行，此时仍能取到编辑器里的最新内容
+  // 父组件的清理先于编辑器卸载执行，此时仍能取到编辑器里的最新内容；写完之前关闭窗口会先等它写完，失败时提示
   useEffect(
     () => () => {
-      for (const t of tabsRef.current) {
-        if (!dirtyNow(t)) continue
-        api.files.write(courseId, t.path, latestValue(t)).catch((err) => console.error('[autosave]', t.path, err))
-      }
+      const writes = tabsRef.current.filter(dirtyNow).map((t) =>
+        api.files.write(courseId, t.path, latestValue(t)).then(
+          () => true,
+          (err) => {
+            feedback.error(err, `自动保存「${baseName(t.path)}」失败`)
+            return false
+          }
+        )
+      )
+      if (writes.length) trackAutosave(Promise.all(writes).then((rs) => rs.every(Boolean)))
     },
     [courseId]
   )

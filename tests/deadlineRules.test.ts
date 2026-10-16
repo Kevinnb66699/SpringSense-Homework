@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { extractByRules, looksLikeAssignmentDir } from '../src/main/core/deadlineRules'
+import { deadlineLine, extractByRules, looksLikeAssignmentDir } from '../src/main/core/deadlineRules'
 import type { ExtractInput } from '../src/main/core/extractor'
 
 function input(readme: string | null, publishedAt: string | null = '2026-10-08T14:56:16+08:00', dir = 'assignment-02'): ExtractInput {
-  return { courseName: '2026-PHY1', dir, readme, files: [], publishedAt, readmeUpdatedAt: null, now: '2026-10-16T10:00:00+08:00' }
+  return { courseName: '2026-PHY1', dir, readme, files: [], publishedAt, deadlineWrittenAt: null, now: '2026-10-16T10:00:00+08:00' }
 }
 
 const deadlineOf = (readme: string, publishedAt?: string): string | null => extractByRules(input(readme, publishedAt)).deadline
@@ -75,9 +75,14 @@ describe('extractByRules · 日期格式', () => {
     expect(extractByRules(input('截止：本周日 21:00', null)).deadline).toBe('2026-10-18T21:00:00+08:00')
   })
 
-  it('相对日期优先以 README 更新时间为基准（文件夹可能更早就建好了）', () => {
-    const r = extractByRules({ ...input('截止时间：本周日 21:00', '2026-09-29T10:00:00+08:00'), readmeUpdatedAt: '2026-10-13T09:00:00+08:00' })
+  it('相对日期优先以截止时间写入时间为基准（文件夹可能更早就建好了）', () => {
+    const r = extractByRules({ ...input('截止时间：本周日 21:00', '2026-09-29T10:00:00+08:00'), deadlineWrittenAt: '2026-10-13T09:00:00+08:00' })
     expect(r.deadline).toBe('2026-10-18T21:00:00+08:00')
+  })
+
+  it('缺年份以截止时间写入时间推断年份', () => {
+    const r = extractByRules({ ...input('截止时间：10月16日 21:00', '2026-09-20T10:00:00+08:00'), deadlineWrittenAt: '2026-09-20T10:00:00+08:00' })
+    expect(r.deadline).toBe('2026-10-16T21:00:00+08:00')
   })
 
   it.each([
@@ -95,7 +100,13 @@ describe('extractByRules · 日期格式', () => {
     ['Deadline: 2026-10-16 9:00 pm', '2026-10-16T21:00:00+08:00'],
     ['Deadline: 2026-10-16 9:00 a.m.', '2026-10-16T09:00:00+08:00'],
     ['Due 10/16 11pm', '2026-10-16T23:00:00+08:00'],
-    ['Due 10/16 12 pm', '2026-10-16T12:00:00+08:00']
+    ['Due 10/16 12 pm', '2026-10-16T12:00:00+08:00'],
+    // 午夜 12 点是当天 0 点，不是中午
+    ['截止：10月16日 12:00 am', '2026-10-16T00:00:00+08:00'],
+    ['截止：10月16日 12am', '2026-10-16T00:00:00+08:00'],
+    ['Due 10/16 12:30 a.m.', '2026-10-16T00:30:00+08:00'],
+    ['截止：10月16日 凌晨 12 点', '2026-10-16T00:00:00+08:00'],
+    ['截止：10月16日凌晨12:00', '2026-10-16T00:00:00+08:00']
   ])('时段：%s', (line, expected) => {
     expect(deadlineOf(`# 作业\n\n${line}\n`, pub)).toBe(expected)
   })
@@ -146,10 +157,26 @@ describe('extractByRules · 其它字段', () => {
 })
 
 describe('looksLikeAssignmentDir', () => {
-  it.each(['Assignment-1', 'assignment-03', 'Project-2', 'hw3', 'intro_exam', 'lab_1', '作业 4', 'exam-final'])('%s → 作业', (dir) => {
-    expect(looksLikeAssignmentDir(dir)).toBe(true)
+  it.each(['Assignment-1', 'assignment-03', 'Project-2', 'hw3', 'intro_exam', 'lab_1', '作业 4', 'exam-final', 'final-exam', 'exam1', 'Midterm Exam 2', 'quiz', 'weekly_quiz'])(
+    '%s → 作业',
+    (dir) => {
+      expect(looksLikeAssignmentDir(dir)).toBe(true)
+    }
+  )
+  it.each(['CODE', 'tests', 'data', 'showcase', 'assets', 'projects-template', 'examples', 'example', 'Example-code', 'sample-exams', 'quizzes'])(
+    '%s → 不确定（交给 AI）',
+    (dir) => {
+      expect(looksLikeAssignmentDir(dir)).toBe(false)
+    }
+  )
+})
+
+describe('deadlineLine', () => {
+  it('取规则识别出截止时间的那一行，去掉首尾空白', () => {
+    expect(deadlineLine('# 作业 2\n\n## 截止时间说明\n- 提交到 2026-10-01 新建的仓库\n  - 截止时间：本周日 21:00  \n')).toBe('- 截止时间：本周日 21:00')
   })
-  it.each(['CODE', 'tests', 'data', 'showcase', 'assets', 'projects-template'])('%s → 不确定（交给 AI）', (dir) => {
-    expect(looksLikeAssignmentDir(dir)).toBe(false)
+  it('规则识别不出日期时取第一行含截止关键字的；都没有为 null', () => {
+    expect(deadlineLine('# Project\n\nDue: end of next month\n')).toBe('Due: end of next month')
+    expect(deadlineLine('# 作业 1\n\n完成练习\n')).toBeNull()
   })
 })

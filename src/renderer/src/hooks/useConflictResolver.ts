@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { App } from 'antd'
 import type { ConflictChoice, ConflictState, FileContent, SyncResult } from '@shared/types'
 import { api, ApiError } from '../lib/api'
 import { useFeedback } from '../lib/feedback'
-import { useUnsavedGuard } from './useUnsavedGuard'
+import { trackAutosave, useUnsavedGuard } from './useUnsavedGuard'
 
 export interface ConflictVersions {
   mine: FileContent | null
@@ -15,6 +16,7 @@ type Busy = 'resolve' | 'save' | 'complete' | 'abort' | null
 /** 解决冲突页：冲突状态、逐个文件选择版本/手动编辑、完成或放弃合并。onDone 在完成或放弃后调用 */
 export function useConflictResolver(courseId: string, onDone: () => void) {
   const feedback = useFeedback()
+  const { message } = App.useApp()
   const [state, setState] = useState<ConflictState | null>(null)
   const [loading, setLoading] = useState(true)
   const [courseName, setCourseName] = useState('')
@@ -31,6 +33,11 @@ export function useConflictResolver(courseId: string, onDone: () => void) {
   const edit = useRef<{ path: string; draft: string; base: string } | null>(null)
   edit.current = editing && selected ? { path: selected, draft, base: editBase } : null
   const draftDirty = (): boolean => !!edit.current && edit.current.draft !== edit.current.base
+  /** 丢弃手动编辑的草稿：之后关闭窗口、离开页面都不会再把它写回文件 */
+  const endEdit = (): void => {
+    edit.current = null
+    setEditing(false)
+  }
 
   const loadVersions = useCallback(
     async (path: string) => {
@@ -119,10 +126,7 @@ export function useConflictResolver(courseId: string, onDone: () => void) {
       okText: '放弃编辑',
       danger: true
     })
-    if (ok) {
-      edit.current = null
-      setEditing(false)
-    }
+    if (ok) endEdit()
     return ok
   }
 
@@ -141,12 +145,18 @@ export function useConflictResolver(courseId: string, onDone: () => void) {
     }
   }
 
-  // 关闭窗口/退出前由主进程询问并保存草稿；重载页面时拦截
-  useUnsavedGuard(editing && draft !== editBase, draftDirty, persistDraft)
-  // 通过侧边栏等离开本页时无法拦截（HashRouter），把草稿写回文件，不丢失
+  // 通过侧边栏等离开本页时无法拦截（HashRouter），把草稿写回文件，不丢失（写完之前关闭窗口会先等它写完）。
+  // 在 useUnsavedGuard 之前声明：卸载时先登记写回，主进程不会在中间收到"没有未保存的修改"
   const persistRef = useRef(persistDraft)
   persistRef.current = persistDraft
-  useEffect(() => () => void persistRef.current(), [])
+  useEffect(
+    () => () => {
+      if (draftDirty()) trackAutosave(persistRef.current())
+    },
+    []
+  )
+  // 关闭窗口/退出前由主进程询问并保存草稿；重载页面时拦截
+  useUnsavedGuard(editing && draft !== editBase, draftDirty, persistDraft)
 
   /** 保存手动编辑的内容，并标记为已解决（仍有冲突标记时主进程会拒绝） */
   const saveEdit = (): Promise<void> =>
@@ -160,12 +170,11 @@ export function useConflictResolver(courseId: string, onDone: () => void) {
     })
 
   const finish = async (r: SyncResult, okText: string): Promise<void> => {
+    // 如：老师新增的文件和你未提交的文件同名，你的文件已改名 / 另存
+    if (r.notice) void message.info({ content: r.notice, duration: 10 })
     if (r.ok) {
       if (r.error) feedback.warning(`${okText}，但推送失败：${r.error}`)
       else feedback.success(okText)
-      // 合并已完成或已放弃，草稿不能再写回
-      edit.current = null
-      setEditing(false)
       onDone()
     } else if (r.conflict) {
       apply(r.conflict, true)
@@ -178,6 +187,8 @@ export function useConflictResolver(courseId: string, onDone: () => void) {
   const complete = (): Promise<void> =>
     run('complete', async () => {
       const okText = state?.kind === 'stash' ? '已恢复你的修改' : '合并完成'
+      // 不论结果如何，合并状态都可能已经改变，草稿不能再写回
+      endEdit()
       await finish(await api.conflicts.complete(courseId), okText)
     })
 
@@ -189,7 +200,11 @@ export function useConflictResolver(courseId: string, onDone: () => void) {
       danger: true
     })
     if (!ok) return
-    await run('abort', async () => finish(await api.conflicts.abort(courseId), '已放弃这次合并'))
+    await run('abort', async () => {
+      // 不论结果如何（如恢复暂存失败），merge --abort 都可能已经执行，草稿不能再写回
+      endEdit()
+      await finish(await api.conflicts.abort(courseId), '已放弃这次合并')
+    })
   }
 
   return {

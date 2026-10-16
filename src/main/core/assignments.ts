@@ -2,7 +2,7 @@
 import { topDirOf } from '@shared/fileUrl'
 import type { AssignmentInfo, AssignmentOverride, Course, SubmissionStatus } from '@shared/types'
 import { getDeepseekKey, type AppContext } from './context'
-import { extractByRules, looksLikeAssignmentDir } from './deadlineRules'
+import { deadlineLine, extractByRules, looksLikeAssignmentDir } from './deadlineRules'
 import { GitError, UserError } from './errors'
 import { cachedExtraction, extractAssignment, type ExtractInput, type Extracted } from './extractor'
 import { hasMergeHead, isRepo, revParse, statusEntries } from './repo'
@@ -11,8 +11,9 @@ const README_NAME = /^readme(\.(md|markdown|txt))?$/i
 const README_MAX_CHARS = 12000
 const FILES_MAX = 60
 const LOG_HEADER = /^[0-9a-f]{40,64}\t(\S+)\t(.*)$/
-const BATCH_HEADER = /^[0-9a-f]{40,64} (\w+) (\d+)$/
+const BATCH_HEADER = /^([0-9a-f]{40,64}) (\w+) (\d+)$/
 const EXTRACT_CONCURRENCY = 3
+const GIT_LOG_CONCURRENCY = 4
 const EMIT_INTERVAL_MS = 500
 
 export interface ScannedAssignment {
@@ -93,14 +94,19 @@ async function studentEmail(ctx: AppContext, cwd: string): Promise<string | null
   return r.exitCode === 0 ? r.stdout.trim() || null : null
 }
 
+interface Blob {
+  sha: string
+  text: string
+}
+
 /** `git cat-file --batch` 一次读出多个 `<ref>:<path>` 的内容；读不到的为 null */
-async function readBlobs(ctx: AppContext, cwd: string, specs: (string | null)[]): Promise<(string | null)[]> {
+async function readBlobs(ctx: AppContext, cwd: string, specs: (string | null)[]): Promise<(Blob | null)[]> {
   const wanted = specs.filter((s): s is string => !!s && !s.includes('\n'))
   if (!wanted.length) return specs.map(() => null)
   const args = ['cat-file', '--batch']
   const r = await ctx.git.runBuffer(args, { cwd, stdin: wanted.join('\n') + '\n' })
   if (r.exitCode !== 0) throw new GitError(args, r.exitCode, r.stderr)
-  const contents = new Map<string, string>()
+  const contents = new Map<string, Blob>()
   const buf = r.stdout
   let pos = 0
   for (const spec of wanted) {
@@ -109,11 +115,34 @@ async function readBlobs(ctx: AppContext, cwd: string, specs: (string | null)[])
     const header = BATCH_HEADER.exec(buf.toString('utf8', pos, nl))
     pos = nl + 1
     if (!header) continue // missing / ambiguous
-    const size = Number(header[2])
-    if (header[1] === 'blob') contents.set(spec, buf.toString('utf8', pos, pos + size))
+    const size = Number(header[3])
+    if (header[2] === 'blob') contents.set(spec, { sha: header[1], text: buf.toString('utf8', pos, pos + size) })
     pos += size + 1
   }
-  return specs.map((s) => (s && contents.get(s)) ?? null)
+  return specs.map((s) => (s ? contents.get(s) : undefined) ?? null)
+}
+
+const writtenAtCache = new WeakMap<AppContext, Map<string, string | null>>()
+
+/**
+ * README 里写截止时间的那一行（deadlineLine）以现在的文字首次出现在课程库的提交时间：`git log -S<这一行>` 里最早的提交。
+ * 老师之后改 README 别处不影响它，改了这一行本身才会变。按（README blob、这一行）缓存在内存里，刷新列表不重复跑 git log。
+ * README 里没有这样的行、或查询失败为 null。
+ */
+async function deadlineWrittenAt(ctx: AppContext, cwd: string, ref: string, path: string, blobSha: string, readme: string): Promise<string | null> {
+  const line = deadlineLine(readme)
+  if (!line) return null
+  let cache = writtenAtCache.get(ctx)
+  if (!cache) writtenAtCache.set(ctx, (cache = new Map()))
+  const key = [cwd, path, blobSha, line].join('\0')
+  const cached = cache.get(key)
+  if (cached !== undefined) return cached
+  const r = await ctx.git.run(['log', '--format=%cI', `-S${line}`, ref, '--', path], { cwd })
+  if (r.exitCode !== 0) return null
+  let oldest: string | null = null
+  for (const t of r.stdout.split('\n')) if (t && (oldest === null || Date.parse(t) < Date.parse(oldest))) oldest = t
+  cache.set(key, oldest)
+  return oldest
 }
 
 /** 作业目录顶层的 README，没有则取第一个 .md */
@@ -188,6 +217,19 @@ export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: stri
     changed.set(topDirOf(e.path), (changed.get(topDirOf(e.path)) ?? 0) + 1)
   }
 
+  const readmeTexts = readmes.map((b) => b?.text.replace(/^\uFEFF/, '').slice(0, README_MAX_CHARS) ?? null)
+  const writtenAt: (string | null)[] = dirs.map(() => null)
+  await runLimited(
+    dirs.map((_, i) => i),
+    GIT_LOG_CONCURRENCY,
+    async (i) => {
+      const path = readmePaths[i]
+      const sha = readmes[i]?.sha
+      const text = readmeTexts[i]
+      if (path && sha && text) writtenAt[i] = await deadlineWrittenAt(ctx, cwd, ref, path, sha, text)
+    }
+  )
+
   const now = ctx.now()
   const hasKey = !!getDeepseekKey(ctx)
   const overrides = ctx.config.get().overrides
@@ -200,10 +242,11 @@ export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: stri
     const input: ExtractInput = {
       courseName: course.name,
       dir,
-      readme: readmes[i]?.replace(/^﻿/, '').slice(0, README_MAX_CHARS) ?? null,
+      readme: readmeTexts[i],
       files: (filesByDir.get(dir) ?? []).slice(0, FILES_MAX),
       publishedAt: pub?.first ?? null,
-      readmeUpdatedAt: (readmePath && published.files.get(readmePath)) ?? null,
+      // 找不到截止时间那一行时退回 README 最后修改时间
+      deadlineWrittenAt: writtenAt[i] ?? (readmePath && published.files.get(readmePath)) ?? null,
       now: now.toISOString()
     }
 

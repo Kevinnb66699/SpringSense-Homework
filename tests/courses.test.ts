@@ -11,7 +11,10 @@ import {
   removeCourse,
   updateCourse
 } from '../src/main/core/courses'
+import { setBusy } from '../src/main/core/context'
 import { UserError } from '../src/main/core/errors'
+import { isRepo } from '../src/main/core/repo'
+import { syncCourse } from '../src/main/core/sync'
 import { cloneFixtureCourse, createCourseFixture, git, makeTempDir, removeDir, testContext, TEST_IDENTITY, writeLocal, type CourseFixture } from './helpers/fixtures'
 
 /** 假的 GitHub REST：key = owner/repo，值为 GET /repos/{owner}/{repo} 的响应体；不存在 → 404 */
@@ -160,6 +163,31 @@ describe('cloneCourse + getCourseStatus', () => {
     expect(status).toMatchObject({ state: { kind: 'ok' }, unpushedCommits: 0, behindUpstream: 0, dirtyFiles: 0, stashPending: false, lastSyncAt: null })
   })
 
+  it('a clone that dies half way leaves no repo at the course path, so the next clone starts over', async () => {
+    const fx = await createCourseFixture(root)
+    const ctx = testContext(root)
+    const course = fixtureCourse(ctx, fx)
+    const run = ctx.git.run
+    ctx.git.run = async (args, opts) => {
+      if (args[0] !== 'clone') return run(args, opts)
+      // 被杀掉的 clone：.git 已经建好、origin 已配置，还没有任何提交，git 没来得及清理
+      const target = args[args.length - 1]
+      await git(opts.cwd, ['init', '-q', target])
+      await git(target, ['remote', 'add', 'origin', args[args.length - 2]])
+      return { stdout: '', stderr: 'fatal: timed out: no network activity', exitCode: 128 }
+    }
+    await expect(cloneCourse(ctx, course)).rejects.toThrow()
+    expect(isRepo(course.localPath)).toBe(false)
+    expect(existsSync(course.localPath)).toBe(false)
+    expect(existsSync(join(ctx.paths.repos, '.cloning', course.id))).toBe(false)
+    expect(ctx.runtime.busy.has(course.id)).toBe(false)
+
+    ctx.git.run = run
+    await cloneCourse(ctx, course)
+    expect(await gitOut(course.localPath, ['rev-parse', 'HEAD'])).toBe(await gitOut(fx.originBare, ['rev-parse', 'main']))
+    expect(existsSync(join(course.localPath, 'assignment-01', 'README.md'))).toBe(true)
+  })
+
   it('reports counts, busy, error and the configured order', async () => {
     const fx = await createCourseFixture(root)
     const ctx = testContext(root)
@@ -177,9 +205,18 @@ describe('cloneCourse + getCourseStatus', () => {
     let status = await getCourseStatus(ctx, course.id)
     expect(status).toMatchObject({ state: { kind: 'ok' }, unpushedCommits: 1, behindUpstream: 2, dirtyFiles: 2 })
 
-    ctx.runtime.busy.set(course.id, { phase: 'fetch', message: '正在获取更新' })
+    // 同时进行的几个操作：显示最近开始的那个，各自结束时只清除自己
+    const fetching = setBusy(ctx, course.id, { phase: 'fetch', message: '正在获取更新' })
     expect((await getCourseStatus(ctx, course.id)).state).toEqual({ kind: 'busy', phase: 'fetch', message: '正在获取更新' })
-    ctx.runtime.busy.delete(course.id)
+    const pushing = setBusy(ctx, course.id, { phase: 'push', message: '正在推送到作业库' })
+    expect((await getCourseStatus(ctx, course.id)).state).toMatchObject({ kind: 'busy', phase: 'push' })
+    fetching.release()
+    expect((await getCourseStatus(ctx, course.id)).state).toMatchObject({ kind: 'busy', phase: 'push' })
+    pushing.update({ phase: 'merge', message: '正在合并远端作业库的提交' })
+    expect((await getCourseStatus(ctx, course.id)).state).toMatchObject({ kind: 'busy', phase: 'merge' })
+    pushing.release()
+    fetching.release()
+    expect(ctx.runtime.busy.has(course.id)).toBe(false)
 
     ctx.config.update((c) => {
       c.courseState[course.id] = { lastError: { message: '网络连接失败', detail: 'x' }, lastSyncAt: '2026-10-01T00:00:00.000Z' }
@@ -260,6 +297,32 @@ describe('addCourse / updateCourse / removeCourse', () => {
     })
   })
 
+  it('a sync while the course is still downloading is skipped without recording an error', async () => {
+    const ctx = testContext(root, { fetch: githubFetch(FORK) })
+    const run = ctx.git.run
+    let started!: () => void
+    const cloneStarted = new Promise<void>((r) => (started = r))
+    let finish!: () => void
+    const cloneDone = new Promise<void>((r) => (finish = r))
+    ctx.git.run = async (args, opts) => {
+      if (args[0] !== 'clone') return run(args, opts)
+      const r = await run(args, opts) // .git 已经有了，clone 还没返回
+      started()
+      await cloneDone
+      return r
+    }
+    const adding = addCourse(ctx, { originUrl: 'https://github.com/student/origin', upstreamUrl: null })
+    await cloneStarted
+    const r = await syncCourse(ctx, 'student__origin')
+    expect(r).toMatchObject({ courseId: 'student__origin', ok: true, newCommits: 0, notice: '这门课还在下载中，下载完成后会自动获取课程更新' })
+    expect((await getCourseStatus(ctx, 'student__origin')).state).toMatchObject({ kind: 'busy', phase: 'clone' })
+    finish()
+    const course = await adding
+    expect(ctx.config.get().courseState[course.id]?.lastError).toBeUndefined()
+    expect((await getCourseStatus(ctx, course.id)).state).toEqual({ kind: 'ok' })
+    expect(ctx.runtime.busy.size).toBe(0)
+  })
+
   it('uses a manual course repo and probes its default branch', async () => {
     const ctx = testContext(root, { fetch: githubFetch({}) })
     const course = await addCourse(ctx, { originUrl: 'https://github.com/student/origin.git', upstreamUrl: 'https://github.com/teacher/upstream' })
@@ -278,6 +341,7 @@ describe('addCourse / updateCourse / removeCourse', () => {
     await expect(addCourse(ctx, { originUrl: 'https://github.com/student/missing', upstreamUrl: null })).rejects.toThrow()
     expect(ctx.config.get().courses).toEqual([])
     expect(existsSync(join(ctx.paths.repos, 'student__missing'))).toBe(false)
+    expect(existsSync(join(ctx.paths.repos, '.cloning', 'student__missing'))).toBe(false)
     expect(ctx.runtime.busy.size).toBe(0)
   })
 

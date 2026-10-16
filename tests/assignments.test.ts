@@ -8,6 +8,7 @@ import {
   getAssignment,
   listAssignments,
   reextractAssignment,
+  scanCourse,
   scanCourseAssignments,
   scheduleExtraction,
   setAssignmentOverride
@@ -213,7 +214,7 @@ describe('scanCourseAssignments', () => {
     expect((await status('assignment-02'))?.status).toBe('not_submitted')
   })
 
-  it('相对截止时间以课程库最后一次修改 README 的时间为基准', async () => {
+  it('相对截止时间以截止时间那一行写入课程库的时间为基准（不是文件夹发布时间）', async () => {
     root = makeTempDir()
     const fx = await createCourseFixture(root)
     const ctx = testContext(root, { now: fixedNow('2026-10-14T12:00:00+08:00') })
@@ -228,6 +229,54 @@ describe('scanCourseAssignments', () => {
       deadline: '2026-10-18T21:00:00+08:00',
       category: 'ongoing'
     })
+  })
+
+  it('老师之后改 README 别处不挪动截止时间；改了截止时间那一行才以修改时间为基准', async () => {
+    root = makeTempDir()
+    const fx = await createCourseFixture(root, {
+      ...DEFAULT_COURSE_FILES,
+      'assignment-04/README.md': '# 作业 4\n\n截止时间：10月16日 21:00\n',
+      'assignment-05/README.md': '# 作业 5\n\n周五前做完\n'
+    })
+    const ctx = testContext(root, { now: fixedNow('2026-11-25T12:00:00+08:00') })
+    const course = await cloneFixtureCourse(ctx, fx, ID)
+    const logS: string[][] = []
+    const run = ctx.git.run.bind(ctx.git)
+    ctx.git.run = (args, opts) => {
+      if (args.some((a) => a.startsWith('-S'))) logS.push(args)
+      return run(args, opts)
+    }
+    const scan = async (dir: string) => (await scanCourse(ctx, course, dir))[0]
+
+    // 周一发布"本周日 21:00"（= 10-11），下周二老师修了个错别字
+    await fx.teacherCommit({ 'assignment-03/README.md': '# 作业 3\n\n- 截止时间：本周日 21:00\n- 提交 answer.md\n' }, 'Publish 03', '2026-10-05T09:00:00+08:00')
+    await fx.teacherCommit({ 'assignment-03/README.md': '# 作业 3：万有引力\n\n- 截止时间：本周日 21:00\n- 提交 answer.md\n' }, 'Fix typo', '2026-10-13T09:00:00+08:00')
+    // 期末老师给已结束的作业加上参考答案链接：没写年份的截止时间不能跳到明年
+    await fx.teacherCommit({ 'assignment-04/README.md': '# 作业 4\n\n截止时间：10月16日 21:00\n\n参考答案见 solution.md\n' }, 'Solutions', '2026-11-20T10:00:00+08:00')
+    await git(course.localPath, ['fetch', 'upstream'])
+
+    let a3 = await scan('assignment-03')
+    expect(a3.input.deadlineWrittenAt).toBe('2026-10-05T09:00:00+08:00')
+    expect(a3.info).toMatchObject({ deadline: '2026-10-11T21:00:00+08:00', updatedAt: '2026-10-13T09:00:00+08:00', category: 'history' })
+    const a4 = await scan('assignment-04')
+    expect(a4.input.deadlineWrittenAt).toBe('2026-09-20T10:00:00+08:00')
+    expect(a4.info).toMatchObject({ deadline: '2026-10-16T21:00:00+08:00', category: 'history' })
+    // 没有写截止时间的行：退回 README 最后修改时间
+    expect((await scan('assignment-05')).input.deadlineWrittenAt).toBe('2026-09-20T10:00:00+08:00')
+
+    // 同一个 README 版本只查一次 git log
+    const calls = logS.length
+    expect(calls).toBeGreaterThan(0)
+    await scan('assignment-03')
+    await listAssignments(ctx)
+    expect(logS.length).toBe(calls + 2) // listAssignments 里只有 assignment-01、02 是第一次查
+
+    // 改的是截止时间那一行本身：以这次修改为基准（10-20 周二所在周的周日）
+    await fx.teacherCommit({ 'assignment-03/README.md': '# 作业 3：万有引力\n\n- 截止时间：本周日 21:00（延期一周）\n- 提交 answer.md\n' }, 'Extend', '2026-10-20T09:00:00+08:00')
+    await git(course.localPath, ['fetch', 'upstream'])
+    a3 = await scan('assignment-03')
+    expect(a3.input.deadlineWrittenAt).toBe('2026-10-20T09:00:00+08:00')
+    expect(a3.info.deadline).toBe('2026-10-25T21:00:00+08:00')
   })
 
   it('合并进行中：合并带进来的已暂存改动不算学生的改动', async () => {

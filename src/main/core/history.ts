@@ -1,11 +1,11 @@
 // 提交历史、撤回自己的提交、文件级版本查看/恢复、丢弃未提交改动。
-import { existsSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, statSync } from 'node:fs'
 import * as fsp from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { CommitInfo, Course, FileContent, FileGitStatus, SubmitResult } from '@shared/types'
-import type { AppContext } from './context'
+import { withWorktreeLock, type AppContext } from './context'
 import { GitError, UserError } from './errors'
-import { isBinary, normalizeRepoPath, notifyRepoChanged, requireRepoCourse, resolveInRepo } from './files'
+import { existsNoFollow, isBinary, normalizeRepoPath, notifyRepoChanged, requireRepoCourse, resolveEntryInRepo, resolveInRepo } from './files'
 import { identityArgs, isAncestor, revParse, statusEntries, unmergedPaths } from './repo'
 import { commitWithIdentity, hasConflict, pushWithRetry } from './submit'
 
@@ -14,6 +14,15 @@ const MAX_DATA_SIZE = 10 * 1024 * 1024
 function isFile(abs: string): boolean {
   try {
     return statSync(abs).isFile()
+  } catch {
+    return false
+  }
+}
+
+/** 普通文件（符号链接不算，不跟进去） */
+function isRegularFile(abs: string): boolean {
+  try {
+    return lstatSync(abs).isFile()
   } catch {
     return false
   }
@@ -131,42 +140,45 @@ export async function revertCommit(ctx: AppContext, courseId: string, sha: strin
     const course = requireRepoCourse(ctx, courseId)
     const cwd = course.localPath
     try {
-      if (await hasConflict(ctx, course)) throw new UserError('请先解决冲突再撤回提交')
-      const full = await resolveCommit(ctx, cwd, sha)
-      const [parents, subject] = (await ctx.git.runOk(['log', '-1', '--format=%P%x1f%s', full], { cwd })).trim().split('\x1f')
-      const up = await upstreamRef(ctx, course)
-      const mine = (await isAncestor(ctx, cwd, full, 'HEAD')) && !(up && (await isAncestor(ctx, cwd, full, up)))
-      if (!mine || parents.split(' ').filter(Boolean).length > 1) throw new UserError('只能撤回你自己的提交')
+      const commit = await withWorktreeLock(ctx, courseId, async () => {
+        if (await hasConflict(ctx, course)) throw new UserError('请先解决冲突再撤回提交')
+        const full = await resolveCommit(ctx, cwd, sha)
+        const [parents, subject] = (await ctx.git.runOk(['log', '-1', '--format=%P%x1f%s', full], { cwd })).trim().split('\x1f')
+        const up = await upstreamRef(ctx, course)
+        const mine = (await isAncestor(ctx, cwd, full, 'HEAD')) && !(up && (await isAncestor(ctx, cwd, full, up)))
+        if (!mine || parents.split(' ').filter(Boolean).length > 1) throw new UserError('只能撤回你自己的提交')
 
-      // revert --no-commit 会把索引里已暂存的内容一起带进提交，先要求索引干净
-      const staged = (await ctx.git.runOk(['diff', '--cached', '--name-only', '-z'], { cwd })).split('\0').filter(Boolean)
-      if (staged.length) throw new UserError(`撤回前请先提交或丢弃这些文件里的改动：${staged.join('、')}`)
+        // revert --no-commit 会把索引里已暂存的内容一起带进提交，先要求索引干净
+        const staged = (await ctx.git.runOk(['diff', '--cached', '--name-only', '-z'], { cwd })).split('\0').filter(Boolean)
+        if (staged.length) throw new UserError(`撤回前请先提交或丢弃这些文件里的改动：${staged.join('、')}`)
 
-      const r = await ctx.git.run([...identityArgs(ctx), 'revert', '--no-commit', full], { cwd })
-      if (r.exitCode !== 0) {
-        const out = `${r.stderr}${r.stdout}`
-        if (existsSync(join(cwd, '.git', 'REVERT_HEAD')) || (await unmergedPaths(ctx, cwd)).length) {
+        const r = await ctx.git.run([...identityArgs(ctx), 'revert', '--no-commit', full], { cwd })
+        if (r.exitCode !== 0) {
+          const out = `${r.stderr}${r.stdout}`
+          if (existsSync(join(cwd, '.git', 'REVERT_HEAD')) || (await unmergedPaths(ctx, cwd)).length) {
+            await ctx.git.run(['revert', '--abort'], { cwd })
+            throw new UserError('这次提交之后相关文件又被改过，无法自动撤回。可以在文件的「版本历史」里手动恢复。', out)
+          }
+          if (/would be overwritten/i.test(out)) {
+            const files = overwrittenFiles(out)
+            const list = files.length ? files : (await statusEntries(ctx, cwd)).map((e) => e.path)
+            throw new UserError(`撤回前请先提交或丢弃这些文件里的改动：${list.join('、')}`, out)
+          }
+          throw new GitError(['revert', '--no-commit', full], r.exitCode, out)
+        }
+        if ((await ctx.git.run(['diff', '--cached', '--quiet'], { cwd })).exitCode === 0) {
           await ctx.git.run(['revert', '--abort'], { cwd })
-          throw new UserError('这次提交之后相关文件又被改过，无法自动撤回。可以在文件的「版本历史」里手动恢复。', out)
+          throw new UserError('这次提交的改动已经被撤回过了，无需再撤回')
         }
-        if (/would be overwritten/i.test(out)) {
-          const files = overwrittenFiles(out)
-          const list = files.length ? files : (await statusEntries(ctx, cwd)).map((e) => e.path)
-          throw new UserError(`撤回前请先提交或丢弃这些文件里的改动：${list.join('、')}`, out)
+        try {
+          await commitWithIdentity(ctx, cwd, ['-m', `撤回提交：${subject}`, '-m', `This reverts commit ${full}.`])
+        } catch (err) {
+          await ctx.git.run(['revert', '--abort'], { cwd })
+          throw err
         }
-        throw new GitError(['revert', '--no-commit', full], r.exitCode, out)
-      }
-      if ((await ctx.git.run(['diff', '--cached', '--quiet'], { cwd })).exitCode === 0) {
-        await ctx.git.run(['revert', '--abort'], { cwd })
-        throw new UserError('这次提交的改动已经被撤回过了，无需再撤回')
-      }
-      try {
-        await commitWithIdentity(ctx, cwd, ['-m', `撤回提交：${subject}`, '-m', `This reverts commit ${full}.`])
-      } catch (err) {
-        await ctx.git.run(['revert', '--abort'], { cwd })
-        throw err
-      }
-      const commit = (await ctx.git.runOk(['rev-parse', 'HEAD'], { cwd })).trim()
+        return (await ctx.git.runOk(['rev-parse', 'HEAD'], { cwd })).trim()
+      })
+      // 推送不在工作区锁内：推送期间照常保存文件
       return { ...(await pushWithRetry(ctx, course)), committed: true, commit }
     } finally {
       await notifyRepoChanged(ctx, course.id)
@@ -195,52 +207,57 @@ export async function fileAt(ctx: AppContext, courseId: string, sha: string, pat
  * targetPath 有未提交的改动时先备份到 backups/。
  */
 export async function restoreFile(ctx: AppContext, courseId: string, sha: string, path: string, targetPath = path): Promise<void> {
-  return ctx.withCourseLock(courseId, async () => {
-    const course = requireRepoCourse(ctx, courseId)
-    const buf = await showBlob(ctx, course, sha, path)
-    const target = normalizeRepoPath(targetPath)
-    const abs = resolveInRepo(course, target)
-    if (isFile(abs) && (await statusEntries(ctx, course.localPath, [target])).some((e) => e.path === target)) await backupFiles(ctx, course, [target])
-    await fsp.mkdir(dirname(abs), { recursive: true })
-    await fsp.writeFile(abs, buf)
-    await notifyRepoChanged(ctx, course.id)
-  })
+  return ctx.withCourseLock(courseId, () =>
+    withWorktreeLock(ctx, courseId, async () => {
+      const course = requireRepoCourse(ctx, courseId)
+      const buf = await showBlob(ctx, course, sha, path)
+      const target = normalizeRepoPath(targetPath)
+      const abs = resolveInRepo(course, target)
+      if (isFile(abs) && (await statusEntries(ctx, course.localPath, [target])).some((e) => e.path === target)) await backupFiles(ctx, course, [target])
+      await fsp.mkdir(dirname(abs), { recursive: true })
+      await fsp.writeFile(abs, buf)
+      await notifyRepoChanged(ctx, course.id)
+    })
+  )
 }
 
 /** 丢弃未提交改动：已跟踪文件恢复到 HEAD，HEAD 中没有的文件移到废纸篓 */
 export async function discard(ctx: AppContext, courseId: string, paths: string[]): Promise<void> {
-  return ctx.withCourseLock(courseId, async () => {
-    const course = requireRepoCourse(ctx, courseId)
-    const cwd = course.localPath
-    try {
-      if (await hasConflict(ctx, course)) throw new UserError('请先解决冲突')
-      const rels = [...new Set(paths.map((p) => normalizeRepoPath(p)))]
-      if (!rels.length) return
-      const trashIfExists = async (rel: string): Promise<void> => {
-        const abs = resolveInRepo(course, rel)
-        if (existsSync(abs)) await ctx.shell.trash(abs)
+  return ctx.withCourseLock(courseId, () =>
+    withWorktreeLock(ctx, courseId, async () => {
+      const course = requireRepoCourse(ctx, courseId)
+      const cwd = course.localPath
+      try {
+        if (await hasConflict(ctx, course)) throw new UserError('请先解决冲突')
+        const rels = [...new Set(paths.map((p) => normalizeRepoPath(p)))]
+        if (!rels.length) return
+        // 移走的是条目本身：指到仓库外或悬空的符号链接也可以丢弃
+        const trashIfExists = async (rel: string): Promise<void> => {
+          const abs = resolveEntryInRepo(course, rel)
+          if (existsNoFollow(abs)) await ctx.shell.trash(abs)
+        }
+        // 取全仓库状态再筛选：带路径过滤时 git 无法把重命名的两端配对
+        const hit = (p: string): boolean => rels.some((r) => p === r || p.startsWith(r + '/'))
+        const entries = (await statusEntries(ctx, cwd)).filter((e) => hit(e.path) || (e.oldPath !== undefined && hit(e.oldPath)))
+        const restore: string[] = []
+        for (const e of entries) {
+          if (e.x === '?') await trashIfExists(e.path)
+          else if (e.x === 'A' || e.x === 'C') {
+            // 暂存的新文件（不在 HEAD）：先移出索引，再把文件移到废纸篓
+            await ctx.git.runOk(['rm', '--cached', '-f', '-q', '--', e.path], { cwd })
+            await trashIfExists(e.path)
+          } else if (e.x === 'R' && e.oldPath) {
+            await ctx.git.runOk(['rm', '--cached', '-f', '-q', '--', e.path], { cwd })
+            await trashIfExists(e.path)
+            restore.push(e.oldPath)
+          } else restore.push(e.path)
+        }
+        // 恢复成 HEAD 的文件先备份（移到废纸篓的文件本身可以找回）；符号链接不跟进去读
+        await backupFiles(ctx, course, restore.filter((p) => isRegularFile(join(cwd, p))))
+        if (restore.length) await ctx.git.runOk(['restore', '--source=HEAD', '--staged', '--worktree', '--', ...restore], { cwd })
+      } finally {
+        await notifyRepoChanged(ctx, course.id)
       }
-      // 取全仓库状态再筛选：带路径过滤时 git 无法把重命名的两端配对
-      const hit = (p: string): boolean => rels.some((r) => p === r || p.startsWith(r + '/'))
-      const entries = (await statusEntries(ctx, cwd)).filter((e) => hit(e.path) || (e.oldPath !== undefined && hit(e.oldPath)))
-      const restore: string[] = []
-      for (const e of entries) {
-        if (e.x === '?') await trashIfExists(e.path)
-        else if (e.x === 'A' || e.x === 'C') {
-          // 暂存的新文件（不在 HEAD）：先移出索引，再把文件移到废纸篓
-          await ctx.git.runOk(['rm', '--cached', '-f', '-q', '--', e.path], { cwd })
-          await trashIfExists(e.path)
-        } else if (e.x === 'R' && e.oldPath) {
-          await ctx.git.runOk(['rm', '--cached', '-f', '-q', '--', e.path], { cwd })
-          await trashIfExists(e.path)
-          restore.push(e.oldPath)
-        } else restore.push(e.path)
-      }
-      // 恢复成 HEAD 的文件先备份（移到废纸篓的文件本身可以找回）
-      await backupFiles(ctx, course, restore.filter((p) => isFile(join(cwd, p))))
-      if (restore.length) await ctx.git.runOk(['restore', '--source=HEAD', '--staged', '--worktree', '--', ...restore], { cwd })
-    } finally {
-      await notifyRepoChanged(ctx, course.id)
-    }
-  })
+    })
+  )
 }

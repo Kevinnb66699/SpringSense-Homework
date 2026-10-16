@@ -57,7 +57,8 @@ describe.runIf(enabled)('DeepSeek live extraction on real course READMEs', () =>
           readme: c.readme,
           files: c.files,
           publishedAt: c.publishedAt,
-          readmeUpdatedAt: c.readmeUpdatedAt,
+          // 课程数据由本地脚本抓取时取的是 README 最后修改时间
+          deadlineWrittenAt: c.readmeUpdatedAt,
           now: '2026-10-16T10:00:00+08:00'
         }
         return { c, r: await extractAssignment(ctx, input, { force: true }) }

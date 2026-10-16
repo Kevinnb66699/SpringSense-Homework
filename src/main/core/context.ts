@@ -23,6 +23,12 @@ export interface BusyInfo {
   percent?: number
 }
 
+/** 进行中的一次操作（setBusy 的返回值）：update 更新它的进度，release 结束它（只清除自己，可重复调用） */
+export interface BusyHandle {
+  update(info: BusyInfo): void
+  release(): void
+}
+
 export interface AppPaths {
   userData: string
   repos: string // 课程仓库根目录
@@ -42,10 +48,11 @@ export interface AppContext {
   fetch: typeof fetch
   now(): Date
   runtime: {
-    busy: Map<string, BusyInfo> // courseId → 正在进行的操作
+    /** courseId → 正在进行的操作（按开始顺序；同一课程可以同时有几个，如同步在获取更新时开始推送） */
+    busy: Map<string, { info: BusyInfo }[]>
     refresh: RefreshState
   }
-  /** 同一课程仓库上的写操作串行执行，避免 index.lock 冲突 */
+  /** 同一 key 上的操作串行执行。key 为课程 id 时是课程锁（同步、提交、冲突处理等整个操作）；另有 fetch 锁与工作区锁（withWorktreeLock） */
   withCourseLock<T>(courseId: string, fn: () => Promise<T>): Promise<T>
 }
 
@@ -129,7 +136,32 @@ export function requireCourse(ctx: AppContext, courseId: string): Course {
   return c
 }
 
-export function setBusy(ctx: AppContext, courseId: string, info: BusyInfo | null): void {
-  if (info) ctx.runtime.busy.set(courseId, info)
-  else ctx.runtime.busy.delete(courseId)
+/**
+ * 工作区锁：只保护本地工作区与索引的修改（stash / merge / pop / checkout / reset / add / commit / revert / rm / restore，
+ * 以及保存、新建、改名、删除文件），网络操作（clone / fetch / push / ls-remote）绝不在它里面进行，所以保存文件不会被网络卡住。
+ * 锁的顺序：课程锁 → fetch 锁 → 工作区锁。工作区锁在最内层：持有它时不能再获取别的锁，也不能嵌套获取它。
+ */
+export function withWorktreeLock<T>(ctx: AppContext, courseId: string, fn: () => Promise<T>): Promise<T> {
+  return ctx.withCourseLock(`${courseId}:worktree`, fn)
+}
+
+/** 开始一次操作并显示在课程状态里；各操作只结束自己的那一项，不会清掉或复活别的操作 */
+export function setBusy(ctx: AppContext, courseId: string, info: BusyInfo): BusyHandle {
+  const token = { info }
+  ctx.runtime.busy.set(courseId, [...(ctx.runtime.busy.get(courseId) ?? []), token])
+  return {
+    update(next) {
+      token.info = next
+    },
+    release() {
+      const rest = (ctx.runtime.busy.get(courseId) ?? []).filter((t) => t !== token)
+      if (rest.length) ctx.runtime.busy.set(courseId, rest)
+      else ctx.runtime.busy.delete(courseId)
+    }
+  }
+}
+
+/** 课程状态里显示的操作：进行中的操作里最近开始的那个 */
+export function getBusy(ctx: AppContext, courseId: string): BusyInfo | undefined {
+  return ctx.runtime.busy.get(courseId)?.at(-1)?.info
 }

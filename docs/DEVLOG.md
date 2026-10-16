@@ -82,13 +82,32 @@
 - **坑**：`git rev-parse --verify stash@{0}^3^{commit}` 在 git 2.53 上会错误地解析成 stash 提交本身——判断 stash 是否含未跟踪部分要用 `rev-parse --verify --quiet <ref>^3`。
 - 添加课程后立即合并课程库（之前只 fetch 不 merge，新作业文件夹是空的）。
 - "已提交"的定义改为：作业库与课程库（以合并基点为准的三点 diff）在该文件夹有差异。安全撤回后会回到"未开始/编辑中"。
-- AI 提取改为后台自动进行（列表里有 pending 就启动单一任务，并发 3），不再需要手动刷新；相对日期以 README 最后修改的提交时间为基准，`PROMPT_VERSION=2`。
-- 名字明确是作业的文件夹（`assignment-*`、`Project-*`、`*exam*`、`作业*`…）永远算作业，AI 只用来排除含糊的目录（如 `CODE/`）。实测发现 AI 把只讲 API Key 配置的 AIL `assignment-1` 判为"非作业"，会被默认隐藏。
+- AI 提取改为后台自动进行（列表里有 pending 就启动单一任务，并发 3），不再需要手动刷新；相对日期的基准见下一条（第三轮修订）。
+- 名字明确是作业的文件夹（`assignment-*`、`Project-*`、整词的 exam/quiz 如 `intro_exam`、`作业*`…）永远算作业，AI 只用来排除含糊的目录（如 `CODE/`）。实测发现 AI 把只讲 API Key 配置的 AIL `assignment-1` 判为"非作业"，会被默认隐藏。
 - 编辑器：关闭窗口/退出/重新加载时若有未保存修改，弹原生对话框"保存并关闭 / 不保存 / 取消"；"提交并推送"先自动保存所有未保存的标签页；"恢复到此版本"前把当前内容备份到 `<userData>/backups/`。
 - 安全：Vditor 关闭代码块预览（echarts/mermaid 会执行课程库里的代码）；加 CSP（无 `unsafe-eval`；Vditor 工具栏图标脚本用 sha256 放行，**升级 vditor 时要重算**，命令在 index.html 注释里）；hwfile:// 与文件 API 做 realpath 防符号链接越界；权限请求一律拒绝（除主窗口全屏）；单实例锁。
-- SSH：`UserKnownHostsFile` 的值里给路径加双引号（ssh 会按空白切分，"Application Support" 有空格），shell 层统一用单引号；内置 GitHub 官方主机公钥；`useKey` 只接受列出的密钥。网络命令有低速超时 + 15 分钟硬上限。
+- SSH：`UserKnownHostsFile` 的值里给路径加双引号（ssh 会按空白切分，"Application Support" 有空格），shell 层统一用单引号；内置 GitHub 官方主机公钥；`useKey` 只接受列出的密钥。网络命令有低速超时（见第三轮修订：改为 5 分钟无输出才中止）。
 - 打包：`mac.identity: '-'` ad-hoc 签名（`codesign --verify --strict` 通过），下载后的 dmg 提示"无法验证开发者"而不是"已损坏"。
 
 **DeepSeek 实测**（`tests/live/deepseek.live.test.ts`，默认跳过）：5 门课 18 个文件夹，已知截止时间全部正确（Math1 A1 9/29 21:00、PHY1 A3"本周日"→10/11 21:00、AIM 10/16 23:59），无截止时间的不编造，`CODE/` 判为非作业，标题/摘要/提交要求质量好。
 
 **E2E**：18 个用例在开发版与打包后的 .app 上全部通过；SSH 公钥真实上传（201）并用新密钥连接成功——测试在用户 GitHub 账号上留下一把公钥 "SpringSense Homework (Kevins-MacBook-Pro.local)"，用户自行删除。
+
+---
+
+## 2026-10-16 · 第二轮回归评审 + 第三轮修复
+
+只针对第一轮修复的 diff 做回归评审（3 视角 + 对抗验证）：16 条发现、15 条确认（1 high），全部修复，单元测试 275 → 326，E2E 21 个在开发版和打包版上全过，DeepSeek 实测结果不变。
+
+**关键修订**：
+- **（high）tracked-only stash 的新数据丢失路径**：学生删掉被跟踪的文件 `data` 又建了同名文件夹 `data/`（或反过来），`git stash` 内部的 `reset --hard` 会把未跟踪的新东西删掉。现在 stash 前先把这类"占位"的未跟踪项挪到 `data（我的）`，合并/恢复后原位置空出来就改回原名；仍被占用才提示。
+- **大小写不敏感文件系统**（macOS APFS）：老师把 `Lab1` 改名为 `lab1` 时不再误判为"同名未提交文件"（按 `core.ignorecase` 做不区分大小写的比较）。
+- **三层锁**：课程锁（整个操作）→ fetch 锁（网络）→ **工作区锁**（只包住本地 stash/merge/pop/commit/checkout 等和文件写入，最内层、不嵌套，网络操作绝不在里面）。保存文件只拿工作区锁，推送卡住时保存也只需几毫秒。
+- busy 状态改为每个操作一个 token（`setBusy` 返回 `{update, release}`），不会再出现永远"正在获取更新"。
+- clone 先下载到 `<repos>/.cloning/<id>`，成功后再改名，失败/被杀不会留下半个仓库；下载中的课程跳过同步。
+- 推送前合并产生的提示通过 `SubmitResult.notice` 显示；放弃合并时把为合并挪开的文件改回原名（`courseState.movedAside`）。
+- **网络超时**：去掉 15 分钟硬上限，改为网络命令自动加 `--progress`，**5 分钟没有任何输出**才中止（SIGTERM → 5 秒后 SIGKILL，等进程真正退出再返回）；低速限制与 ssh keepalive 保留。
+- **相对日期基准**：改为"截止时间那一行"最早出现的提交时间（`git log -S<那一行> -- README`，取最老的），找不到才退到 README 最后修改时间、文件夹发布时间；字段名 `deadlineWrittenAt`，`PROMPT_VERSION=3`。老师之后改 README 别处的错别字不会再让"本周日"往后挪一周。
+- 规则兜底：`12:00 am`、`凌晨 12 点` → 当天 00:00；`looksLikeAssignmentDir` 的 exam/quiz 只按整词匹配（`examples` 不算）。
+- 指向仓库外或失效的符号链接本身可以删除/改名（读写穿过它仍被拒绝）。
+- CSP 的 `img-src` 加 `https:`（README 里常有 GitHub 附件图片）；保存超时/失败时关闭对话框会明确提示并保留窗口。

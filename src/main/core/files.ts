@@ -4,7 +4,7 @@ import * as fsp from 'node:fs/promises'
 import { dirname, join, posix, sep, win32 } from 'node:path'
 import type { Course, FileContent, FileGitStatus, FileNode } from '@shared/types'
 import { topDirOf } from '@shared/fileUrl'
-import { requireCourse, type AppContext } from './context'
+import { requireCourse, withWorktreeLock, type AppContext } from './context'
 import { emitCourseStatus } from './courses'
 import { UserError } from './errors'
 import { isRepo, statusEntries } from './repo'
@@ -37,7 +37,17 @@ export function resolveInRepo(course: Course, rel: string, allowRoot = false): s
   return abs
 }
 
-function existsNoFollow(p: string): boolean {
+/**
+ * 同 resolveInRepo，但不跟随最后一级的符号链接：用于移动、删除条目本身（改名、移到废纸篓、丢弃）。
+ * 链接文件本身在仓库内即可，指到仓库外或悬空也可以删除、改名；读写仍须经 resolveInRepo。
+ */
+export function resolveEntryInRepo(course: Course, rel: string): string {
+  const abs = join(course.localPath, normalizeRepoPath(rel))
+  assertRealInside(course.localPath, dirname(abs))
+  return abs
+}
+
+export function existsNoFollow(p: string): boolean {
   try {
     lstatSync(p)
     return true
@@ -89,14 +99,14 @@ export async function notifyRepoChanged(ctx: AppContext, courseId: string): Prom
 
 const notifyTimers = new Map<string, ReturnType<typeof setTimeout>>()
 
-/** 编辑器频繁保存时防抖 1s 再通知；在课程锁内计算状态，避免 git status 占用 index.lock 与提交/合并撞车 */
+/** 编辑器频繁保存时防抖 1s 再通知；在工作区锁内计算状态，避免 git status 占用 index.lock 与提交/合并撞车 */
 function scheduleNotify(ctx: AppContext, courseId: string): void {
   clearTimeout(notifyTimers.get(courseId))
   notifyTimers.set(
     courseId,
     setTimeout(() => {
       notifyTimers.delete(courseId)
-      void ctx.withCourseLock(courseId, () => notifyRepoChanged(ctx, courseId))
+      void withWorktreeLock(ctx, courseId, () => notifyRepoChanged(ctx, courseId))
     }, 1000)
   )
 }
@@ -182,10 +192,10 @@ export async function read(ctx: AppContext, courseId: string, path: string): Pro
   return isBinary(buf) ? { kind: 'binary', size: buf.length } : { kind: 'text', content: buf.toString('utf8') }
 }
 
-// 写操作都在课程锁内执行，不会插进同步的 stash → merge → pop 中间（读操作不加锁）
+// 写操作都在工作区锁内执行，不会插进同步的 stash → merge → pop 中间，也不用等推送等网络操作（读操作不加锁）
 
 export async function write(ctx: AppContext, courseId: string, path: string, content: string): Promise<void> {
-  await ctx.withCourseLock(courseId, async () => {
+  await withWorktreeLock(ctx, courseId, async () => {
     const abs = resolveInRepo(requireRepoCourse(ctx, courseId), path)
     await fsp.mkdir(dirname(abs), { recursive: true })
     await fsp.writeFile(abs, content, 'utf8')
@@ -194,7 +204,7 @@ export async function write(ctx: AppContext, courseId: string, path: string, con
 }
 
 export async function create(ctx: AppContext, courseId: string, path: string, type: 'file' | 'dir'): Promise<void> {
-  await ctx.withCourseLock(courseId, async () => {
+  await withWorktreeLock(ctx, courseId, async () => {
     const abs = resolveInRepo(requireRepoCourse(ctx, courseId), path)
     if (await exists(abs)) throw new UserError('已存在同名文件或文件夹')
     if (type === 'dir') await fsp.mkdir(abs, { recursive: true })
@@ -207,10 +217,10 @@ export async function create(ctx: AppContext, courseId: string, path: string, ty
 }
 
 export async function rename(ctx: AppContext, courseId: string, from: string, to: string): Promise<void> {
-  await ctx.withCourseLock(courseId, async () => {
+  await withWorktreeLock(ctx, courseId, async () => {
     const course = requireRepoCourse(ctx, courseId)
-    const fromAbs = resolveInRepo(course, from)
-    const toAbs = resolveInRepo(course, to)
+    const fromAbs = resolveEntryInRepo(course, from)
+    const toAbs = resolveEntryInRepo(course, to)
     const src = await fsp.lstat(fromAbs).catch(() => null)
     if (!src) throw new UserError('文件不存在或已被删除')
     const dst = await fsp.lstat(toAbs).catch(() => null)
@@ -223,8 +233,8 @@ export async function rename(ctx: AppContext, courseId: string, from: string, to
 }
 
 export async function trash(ctx: AppContext, courseId: string, path: string): Promise<void> {
-  await ctx.withCourseLock(courseId, async () => {
-    const abs = resolveInRepo(requireRepoCourse(ctx, courseId), path)
+  await withWorktreeLock(ctx, courseId, async () => {
+    const abs = resolveEntryInRepo(requireRepoCourse(ctx, courseId), path)
     if (!(await exists(abs))) throw new UserError('文件不存在或已被删除')
     await ctx.shell.trash(abs)
   })
@@ -256,7 +266,7 @@ export async function saveImage(
   const md = normalizeRepoPath(mdPath)
   const assetsDir = md.includes('/') ? `${topDirOf(md)}/assets` : 'assets'
   const { base, ext } = cleanImageName(fileName, ctx.now())
-  const path = await ctx.withCourseLock(courseId, async () => {
+  const path = await withWorktreeLock(ctx, courseId, async () => {
     const course = requireRepoCourse(ctx, courseId)
     await fsp.mkdir(resolveInRepo(course, assetsDir), { recursive: true })
     let name = base + ext

@@ -2,7 +2,7 @@
 import { existsSync, lstatSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ChangedFile, Course, SubmitResult } from '@shared/types'
-import { setBusy, type AppContext } from './context'
+import { setBusy, withWorktreeLock, type AppContext } from './context'
 import { emitCourseStatus } from './courses'
 import { explainGitError, GitError, UserError } from './errors'
 import type { GitResult } from './gitRunner'
@@ -61,25 +61,28 @@ export async function submit(ctx: AppContext, courseId: string, input: { paths: 
     const course = requireRepoCourse(ctx, courseId)
     const cwd = course.localPath
     try {
-      if (await hasConflict(ctx, course)) throw new UserError('请先解决冲突再提交')
-      const message = input.message.trim()
-      if (!input.paths.length) throw new UserError('请选择要提交的文件')
-      if (!message) throw new UserError('请填写提交说明')
-      const paths = [...new Set(input.paths.map((p) => normalizeRepoPath(p)))]
-      for (const p of paths) checkSubmittable(cwd, p)
+      const commit = await withWorktreeLock(ctx, courseId, async () => {
+        if (await hasConflict(ctx, course)) throw new UserError('请先解决冲突再提交')
+        const message = input.message.trim()
+        if (!input.paths.length) throw new UserError('请选择要提交的文件')
+        if (!message) throw new UserError('请填写提交说明')
+        const paths = [...new Set(input.paths.map((p) => normalizeRepoPath(p)))]
+        for (const p of paths) checkSubmittable(cwd, p)
 
-      // 已从索引和工作区消失的路径（如已暂存的重命名的原路径）不能 git add，交给 commit 按 HEAD 处理
-      const indexed = new Set((await ctx.git.runOk(['ls-files', '-z', '--', ...paths], { cwd })).split('\0'))
-      const addable = paths.filter((p) => indexed.has(p) || existsSync(join(cwd, p)))
-      if (addable.length) await ctx.git.runOk(['add', '-A', '--', ...addable], { cwd })
+        // 已从索引和工作区消失的路径（如已暂存的重命名的原路径）不能 git add，交给 commit 按 HEAD 处理
+        const indexed = new Set((await ctx.git.runOk(['ls-files', '-z', '--', ...paths], { cwd })).split('\0'))
+        const addable = paths.filter((p) => indexed.has(p) || existsSync(join(cwd, p)))
+        if (addable.length) await ctx.git.runOk(['add', '-A', '--', ...addable], { cwd })
 
-      const changed = (await ctx.git.runOk(['diff', '--cached', '--name-only', '--no-renames', '-z', '--', ...paths], { cwd }))
-        .split('\0')
-        .filter(Boolean)
-      if (!changed.length) throw new UserError('所选文件没有改动')
-      // 带路径的 commit（--only 语义）：只提交所选路径，其它已暂存的改动不受影响
-      await commitWithIdentity(ctx, cwd, ['-m', message, '--', ...changed])
-      const commit = (await ctx.git.runOk(['rev-parse', 'HEAD'], { cwd })).trim()
+        const changed = (await ctx.git.runOk(['diff', '--cached', '--name-only', '--no-renames', '-z', '--', ...paths], { cwd }))
+          .split('\0')
+          .filter(Boolean)
+        if (!changed.length) throw new UserError('所选文件没有改动')
+        // 带路径的 commit（--only 语义）：只提交所选路径，其它已暂存的改动不受影响
+        await commitWithIdentity(ctx, cwd, ['-m', message, '--', ...changed])
+        return (await ctx.git.runOk(['rev-parse', 'HEAD'], { cwd })).trim()
+      })
+      // 推送不在工作区锁内：推送期间照常保存文件
       return { ...(await pushWithRetry(ctx, course)), committed: true, commit }
     } finally {
       await notifyRepoChanged(ctx, course.id)
@@ -96,7 +99,7 @@ function pushErrorMessage(output: string): string {
   if (large || output.includes('GH001'))
     return `推送被 GitHub 拒绝：提交里有超过 100MB 的文件${large ? `（${large[1]}，${large[2]}）` : ''}，GitHub 不接收这么大的文件`
   if (output.includes('[remote rejected]')) {
-    const remote = lines.filter((l) => l.startsWith('remote:')).map((l) => l.slice(7).trim()).filter(Boolean)
+    const remote = lines.filter((l) => l.startsWith('remote:')).map((l) => l.slice(7).trim()).filter((l) => l && !/\d+% \(\d+\/\d+\)/.test(l))
     return `推送被远端拒绝：${remote.join(' ') || lines[lines.length - 1]}`
   }
   return explainGitError(output) ?? `推送失败：${lines[lines.length - 1] ?? '未知错误'}`
@@ -104,34 +107,37 @@ function pushErrorMessage(output: string): string {
 
 /**
  * push 当前分支到 origin；被拒绝（远端有本地没有的提交）时 fetch + mergeIncoming('origin') 后再推一次。
- * 调用方须持有 course lock。不抛错，失败写在 pushError；committed 恒为 false，由调用方按需覆盖。
+ * 调用方须持有 course lock，不能持有工作区锁（推送是网络操作）。不抛错，失败写在 pushError；committed 恒为 false，由调用方按需覆盖。
+ * 合并时改名挪开的文件写在 notice。
  */
 export async function pushWithRetry(ctx: AppContext, course: Course): Promise<SubmitResult> {
   const cwd = course.localPath
-  const prevBusy = ctx.runtime.busy.get(course.id) ?? null
   // 网络操作在 fetch 锁内，避免与同步时锁外的 fetch 同时改 refs/remotes
   const pushOnce = (): Promise<GitResult> =>
     withFetchLock(ctx, course.id, () => ctx.git.run(['push', 'origin', `HEAD:refs/heads/${course.branch}`], { cwd, network: true }))
-  setBusy(ctx, course.id, { phase: 'push', message: '正在推送到作业库' })
-  // 必须等它结束：git status 会短暂占用 index.lock，与后面的 stash/merge 并发会失败
-  await emitCourseStatus(ctx, course.id).catch(() => {})
+  const busy = setBusy(ctx, course.id, { phase: 'push', message: '正在推送到作业库' })
+  let notice: string | undefined
+  const withNotice = (r: SubmitResult): SubmitResult => (notice ? { ...r, notice } : r)
   try {
+    // 必须等它结束：git status 会短暂占用 index.lock，与后面的 stash/merge 并发会失败
+    await emitCourseStatus(ctx, course.id).catch(() => {})
     let r = await pushOnce()
     if (r.exitCode !== 0 && /\[rejected\]|non-fast-forward|fetch first/i.test(r.stderr)) {
       await withFetchLock(ctx, course.id, () => ctx.git.runOk(['fetch', 'origin'], { cwd, network: true }))
-      setBusy(ctx, course.id, { phase: 'merge', message: '正在合并远端作业库的提交' })
+      busy.update({ phase: 'merge', message: '正在合并远端作业库的提交' })
       const merged = await mergeIncoming(ctx, course, 'origin')
-      if (merged.conflict) return { committed: false, pushed: false, conflict: merged.conflict }
-      if (!merged.ok) return { committed: false, pushed: false, pushError: merged.error ?? '合并远端作业库的提交失败' }
-      setBusy(ctx, course.id, { phase: 'push', message: '正在推送到作业库' })
+      notice = merged.notice
+      if (merged.conflict) return withNotice({ committed: false, pushed: false, conflict: merged.conflict })
+      if (!merged.ok) return withNotice({ committed: false, pushed: false, pushError: merged.error ?? '合并远端作业库的提交失败' })
+      busy.update({ phase: 'push', message: '正在推送到作业库' })
       r = await pushOnce()
     }
-    if (r.exitCode === 0) return { committed: false, pushed: true }
-    return { committed: false, pushed: false, pushError: pushErrorMessage(r.stderr || r.stdout) }
+    if (r.exitCode === 0) return withNotice({ committed: false, pushed: true })
+    return withNotice({ committed: false, pushed: false, pushError: pushErrorMessage(r.stderr || r.stdout) })
   } catch (err) {
-    return { committed: false, pushed: false, pushError: err instanceof Error ? err.message : String(err) }
+    return withNotice({ committed: false, pushed: false, pushError: err instanceof Error ? err.message : String(err) })
   } finally {
-    setBusy(ctx, course.id, prevBusy)
+    busy.release()
   }
 }
 

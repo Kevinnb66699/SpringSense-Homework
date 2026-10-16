@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { App } from 'antd'
 import type { ChangedFile, SubmitResult } from '@shared/types'
 import { api } from '../lib/api'
 import { useFeedback } from '../lib/feedback'
@@ -43,6 +44,8 @@ interface Options {
 /** 提交面板：改动列表、勾选、提交说明、提交并推送、重试推送、丢弃改动 */
 export function useSubmitPanel(courseId: string, dir: string, opts: Options = {}) {
   const feedback = useFeedback()
+  // message 已用作提交说明
+  const { message: toast } = App.useApp()
   const optsRef = useRef(opts)
   optsRef.current = opts
   const [changes, setChanges] = useState<ChangedFile[]>([])
@@ -78,6 +81,8 @@ export function useSubmitPanel(courseId: string, dir: string, opts: Options = {}
 
   const handleResult = (r: SubmitResult): void => {
     setResult(r)
+    // 推送前合并远端时的补充说明，如未提交的同名文件已改名
+    if (r.notice) void toast.info({ content: r.notice, duration: 10 })
     optsRef.current.onCommitted?.()
     if (r.conflict) optsRef.current.onConflict?.()
   }
