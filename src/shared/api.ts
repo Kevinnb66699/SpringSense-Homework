@@ -94,8 +94,12 @@ export interface Api {
     /** git revert 一个"我的"非合并提交，然后 push */
     revertCommit(courseId: string, sha: string): Promise<SubmitResult>
     fileAt(courseId: string, sha: string, path: string): Promise<FileContent>
-    /** 把文件恢复成某个版本的内容，作为未提交改动留在工作区 */
-    restoreFile(courseId: string, sha: string, path: string): Promise<void>
+    /**
+     * 把文件恢复成某个版本的内容，作为未提交改动留在工作区。
+     * path = 该版本中的路径（文件后来改过名时是旧路径，取自 CommitInfo.files）；targetPath = 写回的位置，默认同 path。
+     * 目标文件有未提交改动时，先备份到应用数据目录 backups/ 下。
+     */
+    restoreFile(courseId: string, sha: string, path: string, targetPath?: string): Promise<void>
     /** 丢弃未提交改动（已跟踪文件恢复到 HEAD，未跟踪文件移到废纸篓） */
     discard(courseId: string, paths: string[]): Promise<void>
   }
