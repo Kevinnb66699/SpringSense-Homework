@@ -50,6 +50,8 @@ export interface SyncResult {
   conflict?: ConflictState
   error?: string
   detail?: string // git 原始输出，供"查看详情"
+  /** 成功时给用户的补充说明，如"老师新增的文件和你未提交的文件同名，你的文件已改名为 …" */
+  notice?: string
 }
 
 /** merge: 合并远端（课程库或自己的作业库）时冲突；stash: 恢复被自动暂存的未提交修改时冲突 */
@@ -60,6 +62,8 @@ export interface ConflictFile {
   binary: boolean
   mineExists: boolean // "我的版本"中该文件存在（否则是我删除了它）
   incomingExists: boolean // "传入版本"中该文件存在
+  /** 共同祖先（stage 1）中该文件存在；为 false 且只有一方存在时，说明是"一方新增/移动"而不是"另一方删除" */
+  baseExists: boolean
   resolved: boolean
 }
 
@@ -102,6 +106,8 @@ export interface AssignmentInfo {
   category: 'ongoing' | 'history'
   extraction: 'pending' | 'done' | 'failed' | 'skipped' // skipped = 未配置 DeepSeek，使用正则
   extractionError?: string
+  /** 当前的手动设置（setOverride 是整体替换，渲染进程基于它修改后再传回） */
+  override: AssignmentOverride
 }
 
 export interface AssignmentOverride {
@@ -187,6 +193,8 @@ export interface SettingsView {
 
 export interface RefreshState {
   running: boolean
+  /** 运行中：已同步 / 总课程数 */
+  progress?: { done: number; total: number }
   lastAt: string | null
   lastError?: string
 }

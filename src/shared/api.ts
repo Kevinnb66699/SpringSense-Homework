@@ -27,6 +27,8 @@ export interface Api {
     getRefreshState(): Promise<RefreshState>
     /** 只允许 https:// 链接 */
     openExternal(url: string): Promise<void>
+    /** 在 Finder 中打开课程仓库根目录 */
+    revealReposRoot(): Promise<void>
   }
   settings: {
     get(): Promise<SettingsView>
@@ -58,6 +60,8 @@ export interface Api {
     update(id: string, patch: { name?: string; upstreamUrl?: string | null }): Promise<CourseStatus>
     remove(id: string, opts: { deleteLocal: boolean }): Promise<void>
     sync(id: string): Promise<SyncResult>
+    /** 手动重试恢复应用自动暂存（stashPending）的未提交修改 */
+    restoreStash(id: string): Promise<SyncResult>
     reveal(id: string): Promise<void>
   }
   assignments: {
@@ -116,4 +120,8 @@ export interface Bridge {
   onEvent(listener: (event: AppEvent) => void): () => void
   /** 渲染进程中拖入的 File 对象的本地路径 */
   pathForFile(file: File): string
+  /** 告诉主进程当前是否有未保存的编辑（关闭窗口/退出时据此询问） */
+  setUnsaved(unsaved: boolean): void
+  /** 主进程在关闭前请求"全部保存"；handler 返回是否全部保存成功 */
+  onSaveAllRequest(handler: () => Promise<boolean>): () => void
 }
