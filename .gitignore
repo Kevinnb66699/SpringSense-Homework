@@ -1,0 +1,11 @@
+node_modules/
+out/
+dist/
+release/
+.env.local
+.env*.local
+*.log
+.DS_Store
+test-results/
+playwright-report/
+.tmp/
