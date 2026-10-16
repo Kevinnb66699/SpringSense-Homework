@@ -7,8 +7,8 @@ const saveAllHandlers = new Set<() => Promise<boolean>>()
 ipcRenderer.on('save-all-request', async (_e, id: number) => {
   let ok = false
   try {
-    // 没有注册保存函数却被要求保存，说明状态不一致，按失败处理
-    ok = saveAllHandlers.size > 0 && (await Promise.all([...saveAllHandlers].map((h) => h()))).every((r) => r === true)
+    // 没有注册保存函数 = 没有未保存的内容（例如离开页面时的自动保存在对话框弹出期间已经完成）
+    ok = (await Promise.all([...saveAllHandlers].map((h) => h()))).every((r) => r === true)
   } catch {
     ok = false
   }

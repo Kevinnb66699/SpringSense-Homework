@@ -42,8 +42,8 @@ describe('preload bridge', () => {
       return ipcRenderer.send.mock.calls
     }
 
-    // 没有注册保存函数：无法保存
-    expect(await request(1)).toEqual([['save-all-result', { id: 1, ok: false }]])
+    // 没有注册保存函数 = 没有未保存的内容
+    expect(await request(1)).toEqual([['save-all-result', { id: 1, ok: true }]])
 
     const off = bridge.onSaveAllRequest(async () => true)
     expect(await request(2)).toEqual([['save-all-result', { id: 2, ok: true }]])
@@ -60,6 +60,6 @@ describe('preload bridge', () => {
 
     expect(await request(5)).toEqual([['save-all-result', { id: 5, ok: true }]])
     off()
-    expect(await request(6)).toEqual([['save-all-result', { id: 6, ok: false }]])
+    expect(await request(6)).toEqual([['save-all-result', { id: 6, ok: true }]])
   })
 })

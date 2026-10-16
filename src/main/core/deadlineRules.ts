@@ -51,19 +51,21 @@ const MONTH_DAY = /(?<!\d)(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]/
 const SLASH_DATE = /(?<![\d/])(\d{1,2})\/(\d{1,2})(?![\d/])/
 const WEEKDAY_DATE = /(本|这|下)?\s*(?:周|星期|礼拜)\s*([一二三四五六日天])/
 const CLOCK = /(?<!\d)([01]?\d|2[0-3])\s*[:：]\s*([0-5]\d)(?!\d)/
-const CN_CLOCK = /(凌晨|早上|上午|中午|下午|傍晚|晚上)\s*(\d{1,2})\s*[点时]\s*(半)?/
+const CN_CLOCK = /(凌晨|早上|上午|中午|下午|傍晚|晚上|晚|早)\s*(\d{1,2})\s*[点时]\s*(半)?/
 const EN_CLOCK = /(?<![\d:：])(\d{1,2})\s*([ap]\.?m\.?)(?![a-z])/i
 /** 紧挨在时刻前面的时段（"晚上 9:00"） */
-const PERIOD_BEFORE = /(凌晨|早上|上午|中午|下午|傍晚|晚上)\s*$/
+const PERIOD_BEFORE = /(凌晨|早上|上午|中午|下午|傍晚|晚上|晚|早)\s*$/
 /** 紧跟在时刻后面的 am / pm（"9:00 pm"） */
 const AMPM_AFTER = /^\s*([ap]\.?m\.?)(?![a-z])/i
 
 const STRONG_LINE = /截止|deadline|\bdue\b/i
+const CLAUSE_SEP = ['，', ',', '；', ';', '。', '|']
 const WEAK_LINE = /提交/
 
 /** 按时段换算成 24 小时制：下午/傍晚/晚上/pm 的 1–11 点加 12；中午 1–5 点加 12；凌晨/am 12 点 = 当天 0 点；晚上 12 点 = 当天 23:59 */
 function withPeriod(hour: number, minute: number, period: string | undefined): { hour: number; minute: number } | null {
-  const p = period?.toLowerCase().replace(/\./g, '')
+  const raw = period?.toLowerCase().replace(/\./g, '')
+  const p = raw === '晚' ? '晚上' : raw === '早' ? '早上' : raw
   if (p === '晚上' && hour === 12) return { hour: 23, minute: 59 }
   if ((p === '凌晨' || p === 'am') && hour === 12) hour = 0
   else if ((p === '下午' || p === '傍晚' || p === '晚上' || p === 'pm') && hour < 12) hour += 12
@@ -146,7 +148,11 @@ function findDeadline(readme: string, base: Date): { deadline: string; text: str
     for (const line of lines) {
       const k = re.exec(line)
       if (!k) continue
-      const d = dateInLine(line.slice(k.index), base) ?? dateInLine(line, base)
+      // 先看关键字所在的分句（"发布：10月9日，截止：10月16日"、"10月11日 21:00 截止"），再看关键字之后，最后整行
+      const start = Math.max(...CLAUSE_SEP.map((s) => line.lastIndexOf(s, k.index))) + 1
+      const ends = CLAUSE_SEP.map((s) => line.indexOf(s, k.index)).filter((i) => i >= 0)
+      const clause = line.slice(start, ends.length ? Math.min(...ends) : undefined)
+      const d = dateInLine(clause, base) ?? dateInLine(line.slice(k.index), base) ?? dateInLine(line, base)
       if (d) return { deadline: toBeijingIso(d), text: cleanLine(line), line }
     }
   }
@@ -165,8 +171,9 @@ export function deadlineLine(readme: string): string | null {
 const NON_ASSIGNMENT_DIR = /^(code|src|data|assets|resources|docs|slides|lib|utils)$/i
 const ASSIGNMENT_DIR = /assign|homework|hw|project|lab|exam|quiz|test|作业|实验|练习|考试/i
 const ASSIGNMENT_README = /作业|截止|提交|deadline/i
-/** 名字明确是作业的文件夹（assignment-1、Project-2、hw3、intro_exam、final-exam、quiz、作业 4…）；exam / quiz 须是独立的词（examples 不算） */
-const CLEARLY_ASSIGNMENT_DIR = /^(?:assignment|assign|homework|hw|project|lab|quiz|exam)[-_ ]?\d+$|(?:^|[-_ ])(?:exam|quiz)(?=$|[-_ \d])|作业|实验|练习|考试/i
+/** 名字明确是作业的文件夹（assignment-1、Project-2、hw3、intro_exam、final-exam、quiz、作业 4、第三次作业…）；exam/quiz 只在整个名字或结尾（examples、Exam-Review-Slides 不算）；中文须是整个名字（实验数据 不算） */
+const CLEARLY_ASSIGNMENT_DIR =
+  /^(?:assignment|assign|homework|hw|project|lab|quiz|exam)[-_ ]?\d+$|^(?:exam|quiz)$|[-_ ](?:exam|quiz)(?:[-_ ]?\d+)?$|^(?:第\s*[\d一二三四五六七八九十]+\s*次\s*)?(?:作业|实验|练习|考试)\s*[-_ ]?\s*[\d一二三四五六七八九十]*$/i
 
 /** 文件夹名明确是作业时，不让 AI 的判断把它藏起来（如只讲环境配置的 assignment-1） */
 export function looksLikeAssignmentDir(dir: string): boolean {

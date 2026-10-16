@@ -174,11 +174,25 @@ async function moveAsideUntracked(ctx: AppContext, cwd: string, incoming: string
   const key = (p: string): string => (ignoreCase ? p.toLowerCase() : p)
   const tracked = new Set(head.map(key))
   const moved: Moved[] = []
-  for (const rel of incoming) {
-    if (tracked.has(key(rel)) || !pathExists(join(cwd, rel))) continue
+  const move = async (rel: string): Promise<void> => {
     const to = asideName(rel, taken)
     await fsp.rename(join(cwd, rel), join(cwd, to))
     moved.push([rel, to])
+  }
+  for (const rel of incoming) {
+    if (tracked.has(key(rel))) continue
+    // 传入的文件要放进的文件夹位置上是一个未跟踪的文件（"assignment-03" 文件 vs 传入的 assignment-03/README.md）
+    const segs = rel.split('/')
+    let blocked = false
+    for (let i = 1; i < segs.length && !blocked; i++) {
+      const parent = segs.slice(0, i).join('/')
+      const st = lstatOrUndefined(join(cwd, parent))
+      if (st && !st.isDirectory()) {
+        await move(parent)
+        blocked = true
+      }
+    }
+    if (!blocked && pathExists(join(cwd, rel))) await move(rel)
   }
   return moved
 }
@@ -232,9 +246,10 @@ export async function mergeIncoming(ctx: AppContext, course: Course, source: 'up
     if (!(await revParse(ctx, cwd, ref)) || (await isAncestor(ctx, cwd, ref, 'HEAD'))) return { courseId, ok: true, newCommits: 0 }
     const newCommits = await countCommits(ctx, cwd, `HEAD..${ref}`)
 
-    const incoming = await treeFiles(ctx, cwd, ref)
     const head = await treeFiles(ctx, cwd, 'HEAD')
-    const known = new Set([...incoming, ...head])
+    const known = new Set([...(await treeFiles(ctx, cwd, ref)), ...head])
+    // 合并只会写入传入一侧自合并基点以来新增或修改的路径；其它路径（如学生早已删掉、老师之后没再动过的模板）不会被写入
+    const incoming = (await ctx.git.runOk(['diff', '--name-only', '--no-renames', '-z', '--diff-filter=d', `HEAD...${ref}`], { cwd })).split('\0').filter(Boolean)
     const taken = (p: string): boolean => known.has(p) || pathExists(join(cwd, p))
     let replaced: Moved[] = []
     let stashed = (await statusEntries(ctx, cwd)).some((e) => e.status !== 'untracked')
@@ -252,11 +267,16 @@ export async function mergeIncoming(ctx: AppContext, course: Course, source: 'up
     }
     const collided = await moveAsideUntracked(ctx, cwd, incoming, head, taken)
     const from = source === 'upstream' ? '课程库新增的' : '远端作业库里的'
-    const withNotice = (r: SyncResult, rest: Moved[]): SyncResult => {
-      const notice = [
-        ...collided.map(([a, b]) => `${from} ${a} 与你未提交的文件同名，你的文件已改名为 ${b}`),
-        ...rest.map(([a, b]) => `你在已删除的 ${a} 原处新建的同名文件或文件夹已改名为 ${b}，以免合并时被覆盖`)
-      ].join('；')
+    const collidedFrom = new Set(collided.map(([a]) => a))
+    /** stillAside：结束时仍是新名字的文件，逐个说明 */
+    const withNotice = (r: SyncResult, stillAside: Moved[]): SyncResult => {
+      const notice = [...stillAside.filter(([a]) => collidedFrom.has(a)), ...stillAside.filter(([a]) => !collidedFrom.has(a))]
+        .map(([a, b]) =>
+          collidedFrom.has(a)
+            ? `${from} ${a} 与你未提交的文件同名，你的文件已改名为 ${b}`
+            : `你在已删除的 ${a} 原处新建的同名文件或文件夹已改名为 ${b}，以免合并时被覆盖`
+        )
+        .join('；')
       return notice ? { ...r, notice } : r
     }
 
@@ -265,8 +285,8 @@ export async function mergeIncoming(ctx: AppContext, course: Course, source: 'up
     const r = await ctx.git.run(args, { cwd })
     if (r.exitCode === 0) {
       const restored = stashed ? await restoreStash(ctx, course, source) : { courseId, ok: true, newCommits: 0 }
-      // 恢复暂存后被删除的位置又空出来了
-      return withNotice(restored.ok ? { ...restored, newCommits } : restored, await moveBack(cwd, replaced))
+      // 原位置空着的改回原名（恢复暂存后被删除的位置又空出来了；合并没有写入的路径也是空的）
+      return withNotice(restored.ok ? { ...restored, newCommits } : restored, await moveBack(cwd, [...replaced, ...collided]))
     }
 
     const files = await unmergedPaths(ctx, cwd)
@@ -276,7 +296,7 @@ export async function mergeIncoming(ctx: AppContext, course: Course, source: 'up
         s.conflict = { kind: 'merge', source, files }
         if (replaced.length || collided.length) s.movedAside = [...replaced, ...collided]
       })
-      return withNotice({ courseId, ok: false, newCommits, conflict: (await getConflictState(ctx, course)) ?? undefined }, replaced)
+      return withNotice({ courseId, ok: false, newCommits, conflict: (await getConflictState(ctx, course)) ?? undefined }, [...replaced, ...collided])
     }
     // 没有合并：恢复暂存，改回原名
     if (stashed) await restoreStash(ctx, course, source)

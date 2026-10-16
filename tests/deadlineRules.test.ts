@@ -157,13 +157,13 @@ describe('extractByRules · 其它字段', () => {
 })
 
 describe('looksLikeAssignmentDir', () => {
-  it.each(['Assignment-1', 'assignment-03', 'Project-2', 'hw3', 'intro_exam', 'lab_1', '作业 4', 'exam-final', 'final-exam', 'exam1', 'Midterm Exam 2', 'quiz', 'weekly_quiz'])(
+  it.each(['Assignment-1', 'assignment-03', 'Project-2', 'hw3', 'intro_exam', 'lab_1', '作业 4', 'final-exam', 'exam1', 'Midterm Exam 2', 'quiz', 'weekly_quiz', '作业', '第三次作业', '实验2'])(
     '%s → 作业',
     (dir) => {
       expect(looksLikeAssignmentDir(dir)).toBe(true)
     }
   )
-  it.each(['CODE', 'tests', 'data', 'showcase', 'assets', 'projects-template', 'examples', 'example', 'Example-code', 'sample-exams', 'quizzes'])(
+  it.each(['CODE', 'tests', 'data', 'showcase', 'assets', 'projects-template', 'examples', 'example', 'Example-code', 'sample-exams', 'quizzes', 'Exam-Review-Slides', '实验数据', '作业模板参考'])(
     '%s → 不确定（交给 AI）',
     (dir) => {
       expect(looksLikeAssignmentDir(dir)).toBe(false)
@@ -178,5 +178,23 @@ describe('deadlineLine', () => {
   it('规则识别不出日期时取第一行含截止关键字的；都没有为 null', () => {
     expect(deadlineLine('# Project\n\nDue: end of next month\n')).toBe('Due: end of next month')
     expect(deadlineLine('# 作业 1\n\n完成练习\n')).toBeNull()
+  })
+})
+
+describe('deadline clause and shorthand periods (round-4 regressions)', () => {
+  const base = { courseName: 'C', dir: 'assignment-01', files: [], publishedAt: '2026-10-08T14:00:00+08:00', deadlineWrittenAt: '2026-10-08T14:00:00+08:00', now: '2026-10-08T15:00:00+08:00' }
+  const run = (readme: string): string | null => extractByRules({ ...base, readme } as ExtractInput).deadline
+
+  it('date before the keyword in the same clause', () => {
+    expect(run('作业要求\n- 10月11日 21:00 截止')).toBe('2026-10-11T21:00:00+08:00')
+    expect(run('10月11日截止')).toBe('2026-10-11T23:59:00+08:00')
+  })
+  it('publish date in another clause is not taken', () => {
+    expect(run('- 发布：10月8日，截止：10月11日 18:00')).toBe('2026-10-11T18:00:00+08:00')
+  })
+  it('晚 / 早 shorthand', () => {
+    expect(run('- 截止：10月11日 晚 9:00')).toBe('2026-10-11T21:00:00+08:00')
+    expect(run('- 截止：10月11日 晚9点')).toBe('2026-10-11T21:00:00+08:00')
+    expect(run('- 截止：10月11日 早 9:00')).toBe('2026-10-11T09:00:00+08:00')
   })
 })

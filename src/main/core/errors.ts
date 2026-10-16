@@ -9,13 +9,22 @@ export class UserError extends Error {
   }
 }
 
+/** 跳过前置的 -c key=value 等选项，取 git 子命令名 */
+function subcommandOf(args: string[]): string {
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '-c' || args[i] === '-C') i++
+    else if (!args[i].startsWith('-')) return args[i]
+  }
+  return ''
+}
+
 export class GitError extends Error {
   constructor(
     public readonly args: string[],
     public readonly exitCode: number,
     public readonly output: string
   ) {
-    super(explainGitError(output) ?? `git ${args[0] ?? ''} 执行失败（退出码 ${exitCode}）`)
+    super(explainGitError(output) ?? `git ${subcommandOf(args)} 执行失败（退出码 ${exitCode}）`)
     this.name = 'GitError'
   }
   get detail(): string {
@@ -40,6 +49,7 @@ export function explainGitError(output: string): string | null {
     return '网络连接失败，请检查网络后重试'
   if (o.includes('non-fast-forward') || o.includes('fetch first') || o.includes('[rejected]')) return '远端作业库有你本地没有的提交，需要先合并'
   if (o.includes('refusing to merge unrelated histories')) return '作业库和课程库没有共同的历史，无法合并：请确认填写的课程库就是作业库 fork 的来源'
+  if (o.includes('untracked working tree files would be overwritten')) return '有未提交的新文件挡住了要合并进来的文件，请把它们改名或移走后重试'
   if (o.includes('index.lock')) return '仓库正被其他操作占用，请稍后重试'
   return null
 }

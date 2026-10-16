@@ -11,6 +11,20 @@ import { getRepo } from './githubApi'
 import { countCommits, currentBranch, isRepo, statusEntries } from './repo'
 import { mergeIncoming, withFetchLock } from './sync'
 
+/** Windows 上杀毒软件/索引服务会短暂占用刚写完的文件夹，改名偶尔 EPERM/EBUSY：重试几次 */
+function renameWithRetry(from: string, to: string): void {
+  for (let i = 0; ; i++) {
+    try {
+      renameSync(from, to)
+      return
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code
+      if (i >= 4 || (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES')) throw err
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200 * (i + 1))
+    }
+  }
+}
+
 const BAD_ORIGIN_URL = '无法识别的仓库链接，请粘贴 GitHub 上作业库的 https 或 ssh 链接'
 const BAD_UPSTREAM_URL = '无法识别的课程库链接，请粘贴 GitHub 上课程库的 https 或 ssh 链接'
 
@@ -230,7 +244,7 @@ export async function cloneCourse(ctx: AppContext, course: Course): Promise<void
           }
         })
         if (st) rmdirSync(cwd)
-        renameSync(tmp, cwd)
+        renameWithRetry(tmp, cwd)
       } catch (err) {
         try {
           rmSync(tmp, { recursive: true, force: true })

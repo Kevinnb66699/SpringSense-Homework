@@ -177,6 +177,31 @@ describe('syncCourse', () => {
     expect(read('assignment-04/README.md')).toBe('# 作业 4')
   })
 
+  it('does not rename an untracked file whose path the merge never writes (student deleted the template earlier)', async () => {
+    await fx.teacherCommit({ 'assignment-02/assignment-02.md': '# template' }, 'Ship template')
+    expect(await syncCourse(ctx, course.id)).toMatchObject({ ok: true })
+    // 学生删掉模板并提交，之后自己重新写同名的答案（未提交）
+    rmSync(join(course.localPath, 'assignment-02/assignment-02.md'))
+    await git(course.localPath, ['add', '-A'])
+    await git(course.localPath, ['commit', '-m', 'remove template'])
+    writeLocal(course, { 'assignment-02/assignment-02.md': 'MY ANSWER' })
+    await fx.teacherCommit({ 'assignment-03/README.md': '# 作业 3' }, 'Publish 03')
+    const r = await syncCourse(ctx, course.id)
+    expect(r).toEqual({ courseId: course.id, ok: true, newCommits: 1 })
+    expect(read('assignment-02/assignment-02.md')).toBe('MY ANSWER')
+    expect(existsSync(join(course.localPath, 'assignment-02/assignment-02（我的）.md'))).toBe(false)
+  })
+
+  it('moves aside an untracked file that sits where an incoming folder goes', async () => {
+    writeLocal(course, { 'assignment-03': 'my notes, no extension' })
+    await fx.teacherCommit({ 'assignment-03/README.md': '# 作业 3' }, 'Publish 03')
+    const r = await syncCourse(ctx, course.id)
+    expect(r).toMatchObject({ ok: true, newCommits: 1 })
+    expect(r.notice).toContain('assignment-03（我的）')
+    expect(read('assignment-03/README.md')).toBe('# 作业 3')
+    expect(read('assignment-03（我的）')).toBe('my notes, no extension')
+  })
+
   // 自动暂存内部的 reset --hard 会把删除的已跟踪文件放回原处，并删掉占着这个位置的未跟踪文件夹/文件（它们不在暂存里）
   it('keeps an untracked folder made where a tracked file was deleted', async () => {
     await studentCommit({ 'assignment-01/data': 'placeholder\n', '.gitignore': '*.log\n' }, 'data file')
