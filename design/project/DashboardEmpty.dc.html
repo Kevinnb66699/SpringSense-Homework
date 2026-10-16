@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>作业看板 · 首次使用</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#F7F5F0}
+a{color:#3355C8}a:hover{color:#26429F}
+@media (max-width: 720px){
+.app{flex-direction:column !important;height:auto !important;min-height:100vh !important}
+.rail{flex:0 0 auto !important;flex-direction:row !important;padding:8px 12px !important;border-right:0 !important;border-bottom:1px solid #E3DDD1 !important}
+.rail .logo{margin:0 6px 0 0 !important}
+.topbar{padding:0 16px !important}
+.refresh-time{display:none !important}
+.content{padding:24px 16px !important;overflow:visible !important}
+.step{flex-wrap:wrap !important}
+}
+</style>
+</helmet>
+<div class="app" style="display: flex; height: 100vh; min-height: 640px; background: #F7F5F0; color: #1D2129; font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif; font-size: 14px; line-height: 22px; -webkit-font-smoothing: antialiased">
+
+  <nav class="rail" aria-label="主导航" style="flex: 0 0 72px; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 16px 0 14px; background: #EFEBE3; border-right: 1px solid #E3DDD1">
+    <div class="logo" style="width: 36px; height: 36px; flex: 0 0 auto; margin-bottom: 14px; border-radius: 10px; background: #3355C8; display: flex; align-items: center; justify-content: center; box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.14)">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="SpringSense Homework"><path d="M7 20h10"></path><path d="M10 20c5.5-2.5.8-6.4 3-10"></path><path d="M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3-1.2-.6-2.3-1.9-3-4.2 2.8-.5 4.4 0 5.5.8z"></path><path d="M14.1 6a7 7 0 0 0-1.1 4c1.9-.1 3.3-.6 4.3-1.4 1-1 1.6-2.3 1.7-4.6-2.7.1-4 1-4.9 2z"></path></svg>
+    </div>
+    <a href="Dashboard.dc.html" aria-current="page" style="width: 64px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 0 6px; text-decoration: none; color: #3355C8">
+      <span style="width: 44px; height: 32px; border-radius: 10px; display: flex; align-items: center; justify-content: center; background: #DEE4F6">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"></rect><path d="M8 7v7"></path><path d="M12 7v4"></path><path d="M16 7v9"></path></svg>
+      </span>
+      <span style="font-size: 11px; line-height: 14px; font-weight: 600">作业看板</span>
+    </a>
+    <a href="#" style="width: 64px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 0 6px; text-decoration: none; color: #4B515B">
+      <span style="width: 44px; height: 32px; border-radius: 10px; display: flex; align-items: center; justify-content: center">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 6 4 14"></path><path d="M12 6v14"></path><path d="M8 8v12"></path><path d="M4 4v16"></path></svg>
+      </span>
+      <span style="font-size: 11px; line-height: 14px; font-weight: 500">课程管理</span>
+    </a>
+    <a href="#" style="width: 64px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 0 6px; text-decoration: none; color: #4B515B">
+      <span style="width: 44px; height: 32px; border-radius: 10px; display: flex; align-items: center; justify-content: center">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+      </span>
+      <span style="font-size: 11px; line-height: 14px; font-weight: 500">设置</span>
+    </a>
+    <div style="flex: 1 1 auto"></div>
+    <a href="#" title="Kevinnb66699" style="width: 64px; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 4px 0; text-decoration: none; color: #4B515B">
+      <span aria-hidden="true" style="width: 32px; height: 32px; border-radius: 50%; background: #D9CDB9; color: #4E3F2A; display: flex; align-items: center; justify-content: center; font-size: 13px; line-height: 16px; font-weight: 600; box-shadow: 0 0 0 2px #EFEBE3, 0 0 0 3px #D3C9B8">K</span>
+      <span style="max-width: 60px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 14px">Kevinnb66699</span>
+    </a>
+  </nav>
+
+  <div style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column">
+    <header class="topbar" style="position: relative; flex: 0 0 56px; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 20px 0 28px; border-bottom: 1px solid #E6E1D7">
+      <h1 style="margin: 0; font-size: 18px; line-height: 26px; font-weight: 600; letter-spacing: 0.01em">作业看板</h1>
+      <div style="display: flex; align-items: center; gap: 12px">
+        <span class="refresh-time" style="font-size: 12px; line-height: 16px; color: #6B7079; font-variant-numeric: tabular-nums">上次刷新 10:32</span>
+        <button type="button" style="height: 32px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; padding: 0 12px 0 10px; border-radius: 8px; border: 1px solid #DCD4C6; background: #FFFFFF; color: #1D2129; font-family: inherit; font-size: 13px; line-height: 20px; cursor: pointer; box-shadow: 0 1px 1px rgba(60, 44, 20, 0.05)">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4B515B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"></path><path d="M21 3v5h-5"></path><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"></path><path d="M8 16H3v5"></path></svg>
+          刷新
+        </button>
+      </div>
+    </header>
+
+    <main class="content" style="flex: 1 1 auto; min-height: 0; overflow: auto; box-sizing: border-box; padding: 32px 28px 48px; display: flex; flex-direction: column; align-items: center; justify-content: center">
+      <div style="width: 100%; max-width: 620px; display: flex; flex-direction: column; align-items: center">
+
+        <svg width="112" height="84" viewBox="0 0 112 84" fill="none" aria-hidden="true">
+          <ellipse cx="56" cy="78" rx="40" ry="4" fill="#E9E4DA"></ellipse>
+          <path d="M12 22c10-4 26-4 44 4v48c-18-8-34-8-44-4z" fill="#FFFFFF" stroke="#3355C8" stroke-width="2" stroke-linejoin="round"></path>
+          <path d="M100 22c-10-4-26-4-44 4v48c18-8 34-8 44-4z" fill="#FFFFFF" stroke="#3355C8" stroke-width="2" stroke-linejoin="round"></path>
+          <path d="M21 36c8-2 16-1.5 25 2" stroke="#CFC6B6" stroke-width="2" stroke-linecap="round"></path>
+          <path d="M21 45c8-2 16-1.5 25 2" stroke="#CFC6B6" stroke-width="2" stroke-linecap="round"></path>
+          <path d="M21 54c6-1.5 12-1.2 18 .6" stroke="#CFC6B6" stroke-width="2" stroke-linecap="round"></path>
+          <path d="M70 46l6 6 12-14" stroke="#2F8A55" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"></path>
+          <path d="M56 26V11" stroke="#2F8A55" stroke-width="2" stroke-linecap="round"></path>
+          <path d="M56 16c-2-5.5-7-8-12-7 1 5.5 6.5 8 12 7z" fill="#E3F0E7" stroke="#2F8A55" stroke-width="1.8" stroke-linejoin="round"></path>
+          <path d="M56 13c2-5.5 7-8 12-7-1 5.5-6.5 8-12 7z" fill="#E3F0E7" stroke="#2F8A55" stroke-width="1.8" stroke-linejoin="round"></path>
+        </svg>
+
+        <h2 style="margin: 20px 0 0; font-size: 22px; line-height: 30px; font-weight: 600; text-align: center">开始使用 SpringSense Homework</h2>
+        <p style="margin: 8px 0 0; font-size: 14px; line-height: 22px; color: #4B515B; text-align: center">添加课程后，老师发布的新作业会自动出现在这里，截止时间一目了然。</p>
+
+        <ol aria-label="开始使用的三个步骤" style="width: 100%; box-sizing: border-box; margin: 28px 0 0; padding: 8px; list-style: none; background: #FFFFFF; border: 1px solid #E6E1D7; border-radius: 14px; box-shadow: 0 1px 2px rgba(60, 44, 20, 0.05); display: flex; flex-direction: column">
+
+          <li class="step" style="position: relative; display: flex; align-items: flex-start; gap: 14px; padding: 14px 14px 18px">
+            <span aria-hidden="true" style="position: absolute; left: 27px; top: 46px; bottom: -4px; border-left: 1.5px dashed #D6CEBF"></span>
+            <span style="position: relative; flex: 0 0 auto; width: 28px; height: 28px; border-radius: 50%; background: #2F8A55; display: flex; align-items: center; justify-content: center">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="已完成"><path d="M20 6 9 17l-5-5"></path></svg>
+            </span>
+            <div style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+              <span style="font-size: 15px; line-height: 22px; font-weight: 600">连接 GitHub</span>
+              <span style="font-size: 13px; line-height: 20px; color: #276B43">已连接 @Kevinnb66699</span>
+            </div>
+            <a href="#" style="flex: 0 0 auto; height: 32px; box-sizing: border-box; display: inline-flex; align-items: center; padding: 0 12px; border-radius: 8px; color: #3355C8; font-size: 14px; line-height: 22px; text-decoration: none">管理</a>
+          </li>
+
+          <li class="step" aria-current="step" style="position: relative; display: flex; align-items: flex-start; gap: 14px; padding: 16px 14px 18px; border-radius: 10px; background: #F3F5FC">
+            <span aria-hidden="true" style="position: absolute; left: 27px; top: 50px; bottom: -4px; border-left: 1.5px dashed #D6CEBF"></span>
+            <span style="position: relative; flex: 0 0 auto; width: 28px; height: 28px; border-radius: 50%; background: #3355C8; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-size: 14px; line-height: 20px; font-weight: 600; box-shadow: 0 0 0 4px #DEE4F6">2</span>
+            <div style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+              <span style="font-size: 15px; line-height: 22px; font-weight: 600">添加课程</span>
+              <span style="font-size: 13px; line-height: 20px; color: #4B515B">粘贴你 fork 后的作业库链接，一次可以添加多门课。</span>
+            </div>
+            <button type="button" style="flex: 0 0 auto; height: 32px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; padding: 0 16px 0 12px; border-radius: 8px; border: 1px solid #3355C8; background: #3355C8; color: #FFFFFF; font-family: inherit; font-size: 14px; line-height: 22px; font-weight: 500; box-shadow: 0 1px 2px rgba(35, 52, 120, 0.2); cursor: pointer">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg>添加课程
+            </button>
+          </li>
+
+          <li class="step" style="position: relative; display: flex; align-items: flex-start; gap: 14px; padding: 18px 14px 14px">
+            <span style="position: relative; flex: 0 0 auto; width: 28px; height: 28px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid #CFC6B6; background: #FFFFFF; color: #5C626C; display: flex; align-items: center; justify-content: center; font-size: 14px; line-height: 20px; font-weight: 600">3</span>
+            <div style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+              <span style="display: flex; align-items: center; gap: 8px; font-size: 15px; line-height: 22px; font-weight: 600">配置 DeepSeek<span style="height: 20px; padding: 0 7px; border-radius: 999px; background: #ECE8E0; color: #5C626C; font-size: 11px; line-height: 20px; font-weight: 600">可选</span></span>
+              <span style="font-size: 13px; line-height: 20px; color: #4B515B">用来识别 README 里的截止时间。不配置也能用，会按规则识别，准确度低一些。</span>
+            </div>
+            <button type="button" style="flex: 0 0 auto; height: 32px; box-sizing: border-box; padding: 0 15px; border-radius: 8px; border: 1px solid #D8D0C2; background: #FFFFFF; color: #1D2129; font-family: inherit; font-size: 14px; line-height: 22px; box-shadow: 0 1px 1px rgba(60, 44, 20, 0.05); cursor: pointer">去配置</button>
+          </li>
+        </ol>
+      </div>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":792}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

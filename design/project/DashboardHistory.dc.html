@@ -1,0 +1,539 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>作业看板 · 历史作业</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#F7F5F0}
+a{color:#3355C8}a:hover{color:#26429F}
+sc-for,sc-if{display:contents}
+.spin{animation:spin 0.9s linear infinite;transform-origin:50% 50%}
+@keyframes spin{to{transform:rotate(360deg)}}
+.sk{background:linear-gradient(90deg,#EEEAE2 25%,#F8F6F1 50%,#EEEAE2 75%);background-size:200% 100%;animation:sk 1.4s ease-in-out infinite}
+@keyframes sk{0%{background-position:100% 0}100%{background-position:-100% 0}}
+@media (prefers-reduced-motion: reduce){.spin,.sk{animation:none}}
+.card{transition:box-shadow .15s ease,border-color .15s ease}
+.card:hover{box-shadow:0 0 0 1px #DDD5C7,0 8px 20px rgba(60,44,20,.08) !important}
+.card-link{color:inherit;text-decoration:none}
+.card-link:hover{color:inherit}
+.card-link::after{content:"";position:absolute;inset:0;border-radius:12px;z-index:1}
+.card-link:focus-visible{outline:none}
+.card-link:focus-visible::after{box-shadow:0 0 0 2px #3355C8}
+.clamp2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.tip{display:none}
+.src-wrap:hover,.src-wrap:focus-within{z-index:5 !important}
+.src-wrap:hover .tip,.src-wrap:focus-within .tip,.tip.open{display:block}
+.tip::after{content:"";position:absolute;top:100%;left:50%;margin-left:-5px;border:5px solid transparent;border-top-color:#1D2129}
+.mi:hover{background:#F4F1EA !important}
+.chip:hover{border-color:#B9AF9E !important}
+.icon-btn:hover{background:#F1EEE7 !important;color:#1D2129 !important}
+@media (max-width: 720px){
+.app{flex-direction:column !important;height:auto !important;min-height:100vh !important}
+.rail{flex:0 0 auto !important;flex-direction:row !important;padding:8px 12px !important;border-right:0 !important;border-bottom:1px solid #E3DDD1 !important}
+.rail .logo{margin:0 6px 0 0 !important}
+.topbar{padding:0 16px !important}
+.refresh-time{display:none !important}
+.content{padding:16px !important;overflow:visible !important}
+}
+</style>
+</helmet>
+<div class="app" style="display: flex; height: 100vh; min-height: 640px; background: #F7F5F0; color: #1D2129; font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif; font-size: 14px; line-height: 22px; -webkit-font-smoothing: antialiased">
+
+  <nav class="rail" aria-label="主导航" style="flex: 0 0 72px; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 16px 0 14px; background: #EFEBE3; border-right: 1px solid #E3DDD1">
+    <div class="logo" style="width: 36px; height: 36px; flex: 0 0 auto; margin-bottom: 14px; border-radius: 10px; background: #3355C8; display: flex; align-items: center; justify-content: center; box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.14)">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="SpringSense Homework"><path d="M7 20h10"></path><path d="M10 20c5.5-2.5.8-6.4 3-10"></path><path d="M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3-1.2-.6-2.3-1.9-3-4.2 2.8-.5 4.4 0 5.5.8z"></path><path d="M14.1 6a7 7 0 0 0-1.1 4c1.9-.1 3.3-.6 4.3-1.4 1-1 1.6-2.3 1.7-4.6-2.7.1-4 1-4.9 2z"></path></svg>
+    </div>
+    <a href="Dashboard.dc.html" aria-current="page" style="width: 64px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 0 6px; text-decoration: none; color: #3355C8">
+      <span style="width: 44px; height: 32px; border-radius: 10px; display: flex; align-items: center; justify-content: center; background: #DEE4F6">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"></rect><path d="M8 7v7"></path><path d="M12 7v4"></path><path d="M16 7v9"></path></svg>
+      </span>
+      <span style="font-size: 11px; line-height: 14px; font-weight: 600">作业看板</span>
+    </a>
+    <a href="#" style="width: 64px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 0 6px; text-decoration: none; color: #4B515B">
+      <span style="width: 44px; height: 32px; border-radius: 10px; display: flex; align-items: center; justify-content: center">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 6 4 14"></path><path d="M12 6v14"></path><path d="M8 8v12"></path><path d="M4 4v16"></path></svg>
+      </span>
+      <span style="font-size: 11px; line-height: 14px; font-weight: 500">课程管理</span>
+    </a>
+    <a href="#" style="width: 64px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 0 6px; text-decoration: none; color: #4B515B">
+      <span style="width: 44px; height: 32px; border-radius: 10px; display: flex; align-items: center; justify-content: center">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+      </span>
+      <span style="font-size: 11px; line-height: 14px; font-weight: 500">设置</span>
+    </a>
+    <div style="flex: 1 1 auto"></div>
+    <a href="#" title="Kevinnb66699" style="width: 64px; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 4px 0; text-decoration: none; color: #4B515B">
+      <span aria-hidden="true" style="width: 32px; height: 32px; border-radius: 50%; background: #D9CDB9; color: #4E3F2A; display: flex; align-items: center; justify-content: center; font-size: 13px; line-height: 16px; font-weight: 600; box-shadow: 0 0 0 2px #EFEBE3, 0 0 0 3px #D3C9B8">K</span>
+      <span style="max-width: 60px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 14px">Kevinnb66699</span>
+    </a>
+  </nav>
+
+  <div style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column">
+    <header class="topbar" style="position: relative; flex: 0 0 56px; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 20px 0 28px; border-bottom: 1px solid #E6E1D7">
+      <h1 style="margin: 0; font-size: 18px; line-height: 26px; font-weight: 600; letter-spacing: 0.01em">作业看板</h1>
+      <div style="display: flex; align-items: center; gap: 12px">
+        <span class="refresh-time" style="font-size: 12px; line-height: 16px; color: #6B7079; font-variant-numeric: tabular-nums">上次刷新 10:32</span>
+        <button type="button" style="height: 32px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; padding: 0 12px 0 10px; border-radius: 8px; border: 1px solid #DCD4C6; background: #FFFFFF; color: #1D2129; font-family: inherit; font-size: 13px; line-height: 20px; cursor: pointer; box-shadow: 0 1px 1px rgba(60, 44, 20, 0.05)">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4B515B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"></path><path d="M21 3v5h-5"></path><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"></path><path d="M8 16H3v5"></path></svg>
+          刷新
+        </button>
+      </div>
+    </header>
+
+    <main class="content" style="flex: 1 1 auto; min-height: 0; overflow: auto; box-sizing: border-box; padding: 20px 28px 32px; display: flex; flex-direction: column; gap: 16px">
+
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px 16px; flex-wrap: wrap">
+        <nav aria-label="作业分类" style="display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; background: #ECE7DE">
+          <a href="Dashboard.dc.html" style="display: inline-flex; align-items: center; gap: 8px; height: 32px; box-sizing: border-box; padding: 0 12px 0 14px; border-radius: 8px; color: #4B515B; font-size: 14px; line-height: 20px; font-weight: 500; text-decoration: none">进行中<span style="min-width: 22px; height: 20px; box-sizing: border-box; padding: 0 6px; border-radius: 999px; background: #E1DBCF; color: #4B515B; font-size: 12px; line-height: 20px; font-weight: 600; text-align: center; font-variant-numeric: tabular-nums">{{ongoingCount}}</span></a>
+          <a href="DashboardHistory.dc.html" aria-current="page" style="display: inline-flex; align-items: center; gap: 8px; height: 32px; box-sizing: border-box; padding: 0 12px 0 14px; border-radius: 8px; background: #FFFFFF; box-shadow: 0 1px 2px rgba(60, 44, 20, 0.14); color: #1D2129; font-size: 14px; line-height: 20px; font-weight: 600; text-decoration: none">历史作业<span style="min-width: 22px; height: 20px; box-sizing: border-box; padding: 0 6px; border-radius: 999px; background: #DEE4F6; color: #3355C8; font-size: 12px; line-height: 20px; font-weight: 600; text-align: center; font-variant-numeric: tabular-nums">{{historyCount}}</span></a>
+        </nav>
+
+        <div style="display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap">
+          <div role="group" aria-label="按课程筛选" style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap">
+            <button type="button" class="chip" aria-pressed="{{allPressed}}" onClick="{{selectAll}}" style="height: 28px; box-sizing: border-box; display: inline-flex; align-items: center; padding: 0 12px; border-radius: 8px; border: 1px solid {{allBorder}}; background: {{allBg}}; color: {{allColor}}; font-family: inherit; font-size: 12px; line-height: 16px; font-weight: 600; cursor: pointer">全部</button>
+            <sc-for list="{{chips}}" as="f" hint-placeholder-count="5">
+              <button type="button" class="chip" aria-pressed="{{f.pressed}}" onClick="{{f.toggle}}" style="height: 28px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 8px; border: 1px solid {{f.border}}; background: {{f.bg}}; color: {{f.color}}; font-family: inherit; font-size: 12px; line-height: 16px; font-weight: 600; letter-spacing: 0.02em; cursor: pointer"><span style="width: 8px; height: 8px; border-radius: 2px; background: {{f.solid}}"></span>{{f.code}}</button>
+            </sc-for>
+          </div>
+          <span aria-hidden="true" style="width: 1px; height: 20px; background: #DDD5C7"></span>
+          <label style="display: inline-flex; align-items: center; gap: 8px; font-size: 13px; line-height: 20px; color: #4B515B; cursor: pointer">
+            <button type="button" role="switch" aria-checked="{{showHiddenStr}}" onClick="{{toggleHidden}}" style="position: relative; flex: 0 0 auto; width: 32px; height: 18px; padding: 0; border: 0; border-radius: 999px; background: {{switchBg}}; cursor: pointer"><span style="position: absolute; top: 2px; left: {{knobLeft}}px; width: 14px; height: 14px; border-radius: 50%; background: #FFFFFF; box-shadow: 0 1px 2px rgba(20, 30, 60, 0.25); transition: left 0.15s ease"></span></button>
+            显示已隐藏的项目
+            <span style="min-width: 18px; height: 18px; box-sizing: border-box; padding: 0 5px; border-radius: 999px; background: #E1DBCF; color: #4B515B; font-size: 11px; line-height: 18px; font-weight: 600; text-align: center">{{hiddenCount}}</span>
+          </label>
+        </div>
+      </div>
+
+      <sc-if value="{{showBanners}}" hint-placeholder-val="{{ false }}">
+        <div style="display: flex; flex-direction: column; gap: 8px">
+          <div style="display: flex; align-items: center; gap: 10px; min-height: 44px; box-sizing: border-box; padding: 6px 8px 6px 14px; border-radius: 10px; background: #FBEEDF; border: 1px solid #F0D2B2; color: #6E3507; font-size: 13px; line-height: 20px">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D9690F" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></svg>
+            <span style="flex: 0 0 auto; height: 20px; padding: 0 6px; border-radius: 5px; background: #137C8B; color: #FFFFFF; font-size: 11px; line-height: 20px; font-weight: 600; letter-spacing: 0.03em">PHY1</span>
+            <span style="flex: 1 1 auto; min-width: 0">拉取课程更新时有 <strong style="font-weight: 600">2 个文件冲突</strong></span>
+            <a href="#" style="flex: 0 0 auto; height: 28px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 4px; padding: 0 10px 0 12px; border-radius: 8px; background: #FFFFFF; border: 1px solid #EBC8A4; color: #8F3F08; font-size: 13px; line-height: 20px; font-weight: 600; text-decoration: none">去解决<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>
+          </div>
+          <div style="display: flex; align-items: center; gap: 10px; min-height: 44px; box-sizing: border-box; padding: 6px 8px 6px 14px; border-radius: 10px; background: #FAE6E3; border: 1px solid #EFC3BD; color: #7E1F1A; font-size: 13px; line-height: 20px">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D23B32" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto"><circle cx="12" cy="12" r="10"></circle><path d="M12 8v4"></path><path d="M12 16h.01"></path></svg>
+            <span style="flex: 0 0 auto; height: 20px; padding: 0 6px; border-radius: 5px; background: #80583A; color: #FFFFFF; font-size: 11px; line-height: 20px; font-weight: 600; letter-spacing: 0.03em">AIM</span>
+            <span style="flex: 1 1 auto; min-width: 0">同步失败：网络错误</span>
+            <button type="button" style="flex: 0 0 auto; height: 28px; box-sizing: border-box; padding: 0 12px; border-radius: 8px; background: #FFFFFF; border: 1px solid #E9BDB7; color: #9A2620; font-family: inherit; font-size: 13px; line-height: 20px; font-weight: 600; cursor: pointer">重试</button>
+            <button type="button" style="flex: 0 0 auto; height: 28px; box-sizing: border-box; padding: 0 8px; border-radius: 8px; background: transparent; border: 0; color: #9A2620; font-family: inherit; font-size: 13px; line-height: 20px; font-weight: 500; cursor: pointer">查看详情</button>
+          </div>
+        </div>
+      </sc-if>
+
+      <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; align-items: stretch">
+        <sc-for list="{{cards}}" as="c" hint-placeholder-count="6">
+          <article class="card" style="position: relative; box-sizing: border-box; display: flex; flex-direction: column; padding: 16px; background: {{c.cardBg}}; border: 1px {{c.borderStyle}} {{c.cardBorder}}; border-radius: 12px; box-shadow: 0 1px 2px rgba(60, 44, 20, 0.05)">
+
+            <div style="display: flex; align-items: center; gap: 8px; height: 28px">
+              <span style="flex: 0 0 auto; height: 22px; padding: 0 8px; border-radius: 6px; background: {{c.solid}}; color: #FFFFFF; font-size: 12px; line-height: 22px; font-weight: 600; letter-spacing: 0.03em">{{c.code}}</span>
+              <span style="flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 16px; color: #6B7079; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace">{{c.dir}}</span>
+              <sc-if value="{{c.isArchived}}" hint-placeholder-val="{{ false }}">
+                <span style="flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px; border-radius: 4px; background: #ECE8E0; color: #5C626C; font-size: 11px; line-height: 16px; font-weight: 600">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="5" rx="1"></rect><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"></path><path d="M10 12h4"></path></svg>已归档
+                </span>
+              </sc-if>
+              <sc-if value="{{c.isHidden}}" hint-placeholder-val="{{ false }}">
+                <span style="flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px; border-radius: 4px; background: #ECE8E0; color: #5C626C; font-size: 11px; line-height: 16px; font-weight: 600">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"></path><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"></path><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"></path><path d="m2 2 20 20"></path></svg>已隐藏
+                </span>
+              </sc-if>
+              <div style="position: relative; z-index: 3; flex: 0 0 auto; margin-right: -6px">
+                <button type="button" class="icon-btn" aria-label="更多操作" aria-haspopup="menu" aria-expanded="{{c.menuOpenStr}}" onClick="{{c.toggleMenu}}" style="width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 8px; background: {{c.menuBtnBg}}; color: #6B7079; cursor: pointer">
+                  <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.75" fill="currentColor"></circle><circle cx="12" cy="12" r="1.75" fill="currentColor"></circle><circle cx="19" cy="12" r="1.75" fill="currentColor"></circle></svg>
+                </button>
+                <sc-if value="{{c.menuOpen}}" hint-placeholder-val="{{ false }}">
+                  <button type="button" aria-label="关闭菜单" onClick="{{closeMenus}}" style="position: fixed; inset: 0; z-index: 25; padding: 0; border: 0; background: transparent; cursor: default"></button>
+                  <div role="menu" aria-label="作业操作" style="position: absolute; top: 34px; right: 0; z-index: 30; width: 204px; box-sizing: border-box; padding: 6px; display: flex; flex-direction: column; gap: 2px; background: #FFFFFF; border-radius: 10px; box-shadow: 0 0 0 1px rgba(60, 44, 20, 0.08), 0 12px 32px rgba(60, 44, 20, 0.16)">
+                    <button type="button" role="menuitem" class="mi" onClick="{{closeMenus}}" style="display: flex; align-items: center; gap: 10px; width: 100%; height: 34px; box-sizing: border-box; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: #1D2129; font-family: inherit; font-size: 13px; line-height: 20px; text-align: left; cursor: pointer">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4B515B" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5"></path><path d="M16 2v4"></path><path d="M8 2v4"></path><path d="M3 10h5"></path><path d="M17.5 17.5 16 16.3V14"></path><circle cx="16" cy="16" r="6"></circle></svg>修改截止时间
+                    </button>
+                    <button type="button" role="menuitem" class="mi" onClick="{{c.reextract}}" style="display: flex; align-items: center; gap: 10px; width: 100%; height: 34px; box-sizing: border-box; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: #1D2129; font-family: inherit; font-size: 13px; line-height: 20px; text-align: left; cursor: pointer">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4B515B" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"></path><path d="M20 3v4"></path><path d="M22 5h-4"></path></svg>重新 AI 提取
+                    </button>
+                    <sc-if value="{{c.isArchived}}" hint-placeholder-val="{{ false }}">
+                      <button type="button" role="menuitem" class="mi" onClick="{{c.unarchive}}" style="display: flex; align-items: center; gap: 10px; width: 100%; height: 34px; box-sizing: border-box; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: #1D2129; font-family: inherit; font-size: 13px; line-height: 20px; text-align: left; cursor: pointer">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4B515B" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="5" rx="1"></rect><path d="M4 8v11a2 2 0 0 0 2 2h2"></path><path d="M20 8v11a2 2 0 0 1-2 2h-2"></path><path d="m9 15 3-3 3 3"></path><path d="M12 12v9"></path></svg>取消归档
+                      </button>
+                    </sc-if>
+                    <div aria-hidden="true" style="height: 1px; margin: 4px 6px; background: #EFEBE3"></div>
+                    <sc-if value="{{c.notHidden}}" hint-placeholder-val="{{ true }}">
+                      <button type="button" role="menuitem" class="mi" onClick="{{c.hide}}" style="display: flex; align-items: center; gap: 10px; width: 100%; height: 34px; box-sizing: border-box; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: #1D2129; font-family: inherit; font-size: 13px; line-height: 20px; text-align: left; cursor: pointer">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4B515B" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"></path><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"></path><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"></path><path d="m2 2 20 20"></path></svg>隐藏（这不是作业）
+                      </button>
+                    </sc-if>
+                    <sc-if value="{{c.isHidden}}" hint-placeholder-val="{{ false }}">
+                      <button type="button" role="menuitem" class="mi" onClick="{{c.unhide}}" style="display: flex; align-items: center; gap: 10px; width: 100%; height: 34px; box-sizing: border-box; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: #1D2129; font-family: inherit; font-size: 13px; line-height: 20px; text-align: left; cursor: pointer">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4B515B" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"></path><circle cx="12" cy="12" r="3"></circle></svg>取消隐藏
+                      </button>
+                    </sc-if>
+                  </div>
+                </sc-if>
+              </div>
+            </div>
+
+            <sc-if value="{{c.isDone}}" hint-placeholder-val="{{ true }}">
+              <div style="display: flex; flex-direction: column; margin-top: 10px">
+                <a class="card-link" href="#" style="font-size: 16px; line-height: 24px; font-weight: 600; color: #1D2129">{{c.title}}</a>
+                <sc-if value="{{c.hasSummary}}" hint-placeholder-val="{{ true }}">
+                  <p class="{{c.summaryClass}}" style="margin: 6px 0 0; font-size: 13px; line-height: 20px; color: #4B515B">{{c.summary}}</p>
+                </sc-if>
+                <sc-if value="{{c.hasReq}}" hint-placeholder-val="{{ true }}">
+                  <button type="button" onClick="{{c.toggle}}" aria-expanded="{{c.expandedStr}}" style="position: relative; z-index: 2; align-self: flex-start; display: inline-flex; align-items: center; gap: 2px; margin-top: 6px; padding: 0; border: 0; background: none; color: #3355C8; font-family: inherit; font-size: 12px; line-height: 18px; font-weight: 500; cursor: pointer">{{c.reqLabel}}<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="transform: rotate({{c.chevronDeg}}deg); transition: transform 0.15s ease"><path d="m6 9 6 6 6-6"></path></svg></button>
+                </sc-if>
+                <sc-if value="{{c.expanded}}" hint-placeholder-val="{{ false }}">
+                  <ul style="margin: 8px 0 0; padding: 10px 12px; list-style: none; border-radius: 8px; background: #F7F5F0; display: flex; flex-direction: column; gap: 6px">
+                    <sc-for list="{{c.requirements}}" as="r" hint-placeholder-count="2">
+                      <li style="display: flex; align-items: flex-start; gap: 8px; font-size: 12px; line-height: 18px; color: #4B515B"><span aria-hidden="true" style="flex: 0 0 auto; width: 5px; height: 5px; margin-top: 7px; border-radius: 1.5px; background: #B3AA9A"></span><span>{{r}}</span></li>
+                    </sc-for>
+                  </ul>
+                </sc-if>
+              </div>
+            </sc-if>
+
+            <sc-if value="{{c.isFailed}}" hint-placeholder-val="{{ false }}">
+              <div style="display: flex; flex-direction: column; margin-top: 10px">
+                <a class="card-link" href="#" style="font-size: 16px; line-height: 24px; font-weight: 600; color: #1D2129">{{c.title}}</a>
+                <div style="position: relative; z-index: 2; display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; line-height: 18px; color: #A84B0B">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#D9690F" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></svg>
+                  <span>没能读出作业标题和摘要</span>
+                  <button type="button" onClick="{{c.reextract}}" style="padding: 0 2px; border: 0; background: none; color: #3355C8; font-family: inherit; font-size: 12px; line-height: 18px; font-weight: 600; cursor: pointer">重试</button>
+                </div>
+              </div>
+            </sc-if>
+
+            <sc-if value="{{c.isExtracting}}" hint-placeholder-val="{{ false }}">
+              <div style="display: flex; flex-direction: column; margin-top: 12px">
+                <a class="card-link" href="#" aria-label="打开 {{c.dir}}（AI 正在提取作业信息）" style="display: block">
+                  <span class="sk" style="display: block; width: 62%; height: 18px; border-radius: 6px"></span>
+                </a>
+                <span class="sk" style="display: block; width: 100%; height: 12px; margin-top: 14px; border-radius: 4px"></span>
+                <span class="sk" style="display: block; width: 78%; height: 12px; margin-top: 8px; border-radius: 4px"></span>
+              </div>
+            </sc-if>
+
+            <sc-if value="{{c.isHidden}}" hint-placeholder-val="{{ false }}">
+              <div style="display: flex; flex-direction: column; margin-top: 10px">
+                <a class="card-link" href="#" style="font-size: 16px; line-height: 24px; font-weight: 600; color: #4B515B">{{c.title}}</a>
+                <p style="margin: 6px 0 0; font-size: 12px; line-height: 18px; color: #6B7079">已标记为“这不是作业”，平时不会显示在看板里。</p>
+              </div>
+            </sc-if>
+
+            <div style="flex: 1 1 auto; min-height: 14px"></div>
+
+            <sc-if value="{{c.showDue}}" hint-placeholder-val="{{ true }}">
+              <div style="box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; padding: 9px 12px; border-radius: 8px; background: {{c.due.bg}}; border: 1px solid {{c.due.border}}">
+                <div style="display: flex; align-items: center; gap: 6px; font-size: {{c.due.size}}px; line-height: 22px; font-weight: {{c.due.weight}}; color: {{c.due.color}}; font-variant-numeric: tabular-nums">
+                  <sc-if value="{{c.due.isUrgent}}" hint-placeholder-val="{{ false }}">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{c.due.icon}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto"><circle cx="12" cy="13" r="8"></circle><path d="M12 9v4l2 2"></path><path d="M5 3 2 6"></path><path d="m22 6-3-3"></path><path d="M6.38 18.7 4 21"></path><path d="M17.64 18.67 20 21"></path></svg>
+                  </sc-if>
+                  <sc-if value="{{c.due.isClock}}" hint-placeholder-val="{{ true }}">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{c.due.icon}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg>
+                  </sc-if>
+                  <sc-if value="{{c.due.isNone}}" hint-placeholder-val="{{ false }}">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{c.due.icon}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto"><rect x="3" y="4" width="18" height="18" rx="2"></rect><path d="M16 2v4"></path><path d="M8 2v4"></path><path d="M3 10h18"></path></svg>
+                  </sc-if>
+                  <span>{{c.due.countdown}}</span>
+                </div>
+                <div style="display: flex; align-items: center; gap: 8px; min-height: 20px; font-size: 12px; line-height: 18px; color: #5C5850; font-variant-numeric: tabular-nums">
+                  <span>{{c.due.abs}}</span>
+                  <sc-if value="{{c.due.hasSource}}" hint-placeholder-val="{{ true }}">
+                    <span class="src-wrap" style="position: relative; z-index: 2; display: inline-flex">
+                      <button type="button" class="src" aria-describedby="{{c.tipId}}" style="height: 18px; box-sizing: border-box; padding: 0 6px; border-radius: 4px; border: 1px solid rgba(60, 44, 20, 0.16); background: rgba(255, 255, 255, 0.8); color: #5C5850; font-family: inherit; font-size: 11px; line-height: 16px; cursor: help">{{c.due.sourceLabel}}</button>
+                      <span role="tooltip" id="{{c.tipId}}" class="tip" style="position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%); width: max-content; max-width: 240px; padding: 8px 10px; border-radius: 8px; background: #1D2129; color: #FFFFFF; box-shadow: 0 8px 24px rgba(20, 16, 10, 0.22); z-index: 40; text-align: left; white-space: normal">
+                        <span style="display: block; font-size: 11px; line-height: 16px; color: #B5BAC3">{{c.due.tipTitle}}</span>
+                        <span style="display: block; margin-top: 2px; font-size: 13px; line-height: 20px">“{{c.due.tipText}}”</span>
+                      </span>
+                    </span>
+                  </sc-if>
+                  <sc-if value="{{c.due.isNone}}" hint-placeholder-val="{{ false }}">
+                    <button type="button" style="position: relative; z-index: 2; margin-left: auto; padding: 0; border: 0; background: none; color: #3355C8; font-family: inherit; font-size: 12px; line-height: 18px; font-weight: 500; cursor: pointer">手动设置</button>
+                  </sc-if>
+                </div>
+              </div>
+            </sc-if>
+
+            <sc-if value="{{c.isExtracting}}" hint-placeholder-val="{{ false }}">
+              <div style="box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 8px; background: #F7F5F0">
+                <span class="sk" style="display: block; width: 46%; height: 14px; border-radius: 4px"></span>
+                <span class="sk" style="display: block; width: 64%; height: 10px; border-radius: 4px"></span>
+              </div>
+            </sc-if>
+
+            <sc-if value="{{c.showStatus}}" hint-placeholder-val="{{ true }}">
+              <div style="display: flex; align-items: center; gap: 8px; margin-top: 12px">
+                <span style="display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 999px; background: {{c.st.bg}}; color: {{c.st.color}}; font-size: 12px; line-height: 16px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap"><span style="width: 6px; height: 6px; border-radius: 50%; background: {{c.st.dot}}"></span>{{c.st.label}}</span>
+              </div>
+            </sc-if>
+
+            <sc-if value="{{c.isHidden}}" hint-placeholder-val="{{ false }}">
+              <div style="margin-top: 12px">
+                <button type="button" onClick="{{c.unhide}}" style="position: relative; z-index: 2; height: 28px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 8px; border: 1px solid #D8D0C2; background: #FFFFFF; color: #1D2129; font-family: inherit; font-size: 12px; line-height: 16px; cursor: pointer">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#4B515B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"></path><circle cx="12" cy="12" r="3"></circle></svg>取消隐藏
+                </button>
+              </div>
+            </sc-if>
+          </article>
+        </sc-for>
+      </div>
+
+      <sc-if value="{{noCards}}" hint-placeholder-val="{{ false }}">
+        <div style="padding: 56px 0; text-align: center; font-size: 13px; line-height: 20px; color: #6B7079">筛选的课程里还没有历史作业</div>
+      </sc-if>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"banners":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":1040}}'>
+class Component extends DCLogic {
+  courses() {
+    return {
+      Math1: { code: 'Math1', solid: '#6C4AB6', tint: '#EEE9F8', text: '#6C4AB6' },
+      PHY1: { code: 'PHY1', solid: '#137C8B', tint: '#E3F1F3', text: '#0F6874' },
+      CSF: { code: 'CSF', solid: '#6B7A1E', tint: '#EFF2DF', text: '#56631A' },
+      AIL: { code: 'AIL', solid: '#B23A6B', tint: '#F8E8EE', text: '#B23A6B' },
+      AIM: { code: 'AIM', solid: '#80583A', tint: '#F3ECE4', text: '#80583A' }
+    };
+  }
+
+  codes() {
+    return ['Math1', 'PHY1', 'CSF', 'AIL', 'AIM'];
+  }
+
+  statusStyles() {
+    return {
+      not_submitted: { bg: '#ECE8E0', color: '#5C626C', dot: '#8A8F98' },
+      editing: { bg: '#DEE4F6', color: '#3355C8', dot: '#3355C8' },
+      submitted: { bg: '#E3F0E7', color: '#276B43', dot: '#2F8A55' },
+      modified_after_submit: { bg: '#FBEEDF', color: '#A84B0B', dot: '#D9690F' },
+      unpushed: { bg: '#FAE6E3', color: '#B42D27', dot: '#D23B32' }
+    };
+  }
+
+  dueStyles() {
+    return {
+      normal: { bg: '#F4F1EA', border: '#F4F1EA', color: '#1D2129', icon: '#4B515B', weight: 600, size: 14 },
+      soon: { bg: '#FBF0E4', border: '#FBF0E4', color: '#A84B0B', icon: '#D9690F', weight: 600, size: 14 },
+      urgent: { bg: '#FAE3DF', border: '#EFC0B8', color: '#B42D27', icon: '#D23B32', weight: 700, size: 15 },
+      overdue: { bg: '#F1EEE8', border: '#F1EEE8', color: '#5C626C', icon: '#8A8F98', weight: 600, size: 14 },
+      none: { bg: '#F4F1EA', border: '#F4F1EA', color: '#5C626C', icon: '#8A8F98', weight: 500, size: 14 }
+    };
+  }
+
+  // 历史：已截止或手动归档，按截止时间从近到远倒序，没有截止时间的排最后
+  items() {
+    return [
+      {
+        key: 'math1-3', course: 'Math1', dir: 'Assignment-3', state: 'done',
+        title: '换元积分与分部积分',
+        summary: '练习换元积分法和分部积分法，共 8 题，每题写出关键步骤。',
+        requirements: ['提交 Markdown 文件，命名 Assignment-3.md'],
+        due: { kind: 'overdue', countdown: '已截止 2 天', abs: '10月13日 周二 21:00 截止', source: 'ai', tipText: '截止：10月13日（周二）21:00' },
+        status: 'submitted', statusLabel: '已提交 · 10月13日 20:16'
+      },
+      {
+        key: 'phy1-2', course: 'PHY1', dir: 'assignment-02', state: 'done',
+        title: '刚体转动与角动量',
+        summary: '分析刚体定轴转动，计算转动惯量并验证角动量守恒，附实验数据处理。',
+        requirements: ['提交 Markdown 报告', '实验数据用 CSV 放在 assets/'],
+        due: { kind: 'overdue', countdown: '已截止 4 天', abs: '10月11日 周日 21:00 截止', source: 'ai', tipText: '截止时间：本周日 21:00' },
+        status: 'submitted', statusLabel: '已提交 · 10月11日 18:47'
+      },
+      {
+        key: 'csf-1', course: 'CSF', dir: 'assignment-1', state: 'done',
+        title: 'Python 数据处理入门',
+        summary: '用 pandas 读取、筛选和汇总表格数据，回答 5 个分析问题。',
+        requirements: ['提交 Notebook（.ipynb）'],
+        due: { kind: 'overdue', countdown: '已截止 5 天', abs: '10月10日 周六 23:59 截止', source: 'regex', tipText: 'Deadline: 2026-10-10 23:59' },
+        status: 'modified_after_submit', statusLabel: '提交后有修改'
+      },
+      {
+        key: 'ail-1', course: 'AIL', dir: 'assignment-1', state: 'done',
+        title: '提示词基础与对比实验',
+        summary: '设计三组不同风格的提示词，对比模型的输出，并写下你的观察。',
+        requirements: ['提交 Markdown 文件，附上对话截图'],
+        due: { kind: 'overdue', countdown: '已截止 6 天', abs: '10月9日 周五 23:59 截止', source: 'ai', tipText: '本周五 23:59 前提交' },
+        status: 'not_submitted', statusLabel: '未开始'
+      },
+      {
+        key: 'math1-2', course: 'Math1', dir: 'Assignment-2', state: 'done',
+        title: '导数与微分',
+        summary: '求导法则与微分的基本练习，共 10 题。',
+        requirements: ['提交 Markdown 文件，命名 Assignment-2.md'],
+        due: { kind: 'overdue', countdown: '已截止 9 天', abs: '10月6日 周二 21:00 截止', source: 'manual', tipTitle: '10月1日 手动设置 · README 原文', tipText: '国庆后第一次课前提交' },
+        status: 'submitted', statusLabel: '已提交 · 10月6日 19:30'
+      },
+      {
+        key: 'math1-1', course: 'Math1', dir: 'Assignment-1', state: 'done',
+        title: '微积分溯源',
+        summary: '阅读微积分发展史材料，写一篇不少于 800 字的读书报告。',
+        requirements: ['提交 Markdown 文件'],
+        due: { kind: 'overdue', countdown: '已截止 16 天', abs: '9月29日 周二 21:00 截止', source: 'ai', tipText: '截止时间：9月29日 21:00' },
+        status: 'submitted', statusLabel: '已提交 · 9月29日 20:05'
+      },
+      {
+        key: 'aim-0', course: 'AIM', dir: 'assignment-0', state: 'done', archived: true,
+        title: '开发环境配置',
+        summary: '在树莓派上安装系统和 Python 环境，跑通示例程序。',
+        requirements: ['提交运行截图'],
+        due: { kind: 'none' },
+        status: 'submitted', statusLabel: '已提交 · 9月26日 21:40'
+      }
+    ];
+  }
+
+  // 进行中各课程数量（进行中页的数据）
+  ongoingCounts() {
+    return { Math1: 2, PHY1: 2, CSF: 1, AIL: 1, AIM: 1 };
+  }
+
+  st() {
+    return Object.assign({
+      filter: [],
+      showHidden: false,
+      hidden: {},
+      unarchived: {},
+      expanded: {},
+      extracting: {},
+      menuFor: null
+    }, this.state || {});
+  }
+
+  toggleFilter(code) {
+    const cur = this.st().filter;
+    const next = cur.indexOf(code) !== -1 ? cur.filter((c) => c !== code) : cur.concat([code]);
+    this.setState({ filter: next.length === this.codes().length ? [] : next, menuFor: null });
+  }
+
+  reextract(key) {
+    const s = this.st();
+    this.setState({ menuFor: null, extracting: Object.assign({}, s.extracting, { [key]: true }) });
+    setTimeout(() => {
+      const cur = this.st();
+      this.setState({ extracting: Object.assign({}, cur.extracting, { [key]: false }) });
+    }, 2400);
+  }
+
+  card(it, s) {
+    const C = this.courses()[it.course];
+    const key = it.key;
+    const hidden = !!s.hidden[key];
+    const extracting = !hidden && (it.state === 'extracting' || !!s.extracting[key]);
+    const failed = !hidden && !extracting && it.state === 'failed';
+    const done = !hidden && !extracting && !failed;
+    const expanded = done && !!s.expanded[key];
+    const menuOpen = s.menuFor === key;
+    const due = it.due || { kind: 'none' };
+    const dk = due.kind || 'none';
+    const d = this.dueStyles()[dk];
+    const S = this.statusStyles()[it.status];
+    const req = it.requirements || [];
+    const srcLabels = { ai: 'AI 提取', regex: '规则识别', manual: '手动设置' };
+    const urgent = dk === 'urgent';
+    return {
+      key: key,
+      code: C.code,
+      solid: C.solid,
+      dir: it.dir,
+      title: done ? (it.title || it.dir) : it.dir,
+      summary: it.summary || '',
+      hasSummary: done && !!it.summary,
+      summaryClass: expanded ? '' : 'clamp2',
+      requirements: req,
+      hasReq: done && req.length > 0,
+      expanded: expanded,
+      expandedStr: expanded ? 'true' : 'false',
+      reqLabel: expanded ? '收起提交要求' : '提交要求 · ' + req.length + ' 条',
+      chevronDeg: expanded ? 180 : 0,
+      isDone: done,
+      isFailed: failed,
+      isExtracting: extracting,
+      isHidden: hidden,
+      notHidden: !hidden,
+      isArchived: !!it.archived && !hidden,
+      showDue: !hidden && !extracting,
+      showStatus: !hidden,
+      cardBg: hidden ? '#FBFAF7' : '#FFFFFF',
+      cardBorder: hidden ? '#D6CEBF' : (urgent ? '#EFC9C2' : '#E6E1D7'),
+      borderStyle: hidden ? 'dashed' : 'solid',
+      due: {
+        bg: d.bg, border: d.border, color: d.color, icon: d.icon, weight: d.weight, size: d.size,
+        isUrgent: urgent,
+        isClock: dk === 'normal' || dk === 'soon' || dk === 'overdue',
+        isNone: dk === 'none',
+        countdown: due.countdown || '未注明截止时间',
+        abs: due.abs || 'README 里没有找到截止时间',
+        hasSource: !!due.source,
+        sourceLabel: srcLabels[due.source] || '',
+        tipTitle: due.tipTitle || 'README 原文',
+        tipText: due.tipText || ''
+      },
+      tipId: 'tip-' + key,
+      st: { label: it.statusLabel, bg: S.bg, color: S.color, dot: S.dot },
+      menuOpen: menuOpen,
+      menuOpenStr: menuOpen ? 'true' : 'false',
+      menuBtnBg: menuOpen ? '#F1EEE7' : 'transparent',
+      toggle: () => this.setState({ expanded: Object.assign({}, s.expanded, { [key]: !s.expanded[key] }) }),
+      toggleMenu: () => this.setState({ menuFor: menuOpen ? null : key }),
+      hide: () => this.setState({ menuFor: null, hidden: Object.assign({}, s.hidden, { [key]: true }) }),
+      unhide: () => this.setState({ menuFor: null, hidden: Object.assign({}, s.hidden, { [key]: false }) }),
+      unarchive: () => this.setState({ menuFor: null, unarchived: Object.assign({}, s.unarchived, { [key]: true }) }),
+      reextract: () => this.reextract(key)
+    };
+  }
+
+  renderVals() {
+    const s = this.st();
+    const codes = this.codes();
+    const C = this.courses();
+    const inFilter = (it) => s.filter.length === 0 || s.filter.indexOf(it.course) !== -1;
+    const all = this.items().filter((it) => !s.unarchived[it.key] && inFilter(it));
+    const shown = all.filter((it) => !s.hidden[it.key]);
+    const hiddenOnes = all.filter((it) => !!s.hidden[it.key]);
+    const list = s.showHidden ? shown.concat(hiddenOnes) : shown;
+    const oc = this.ongoingCounts();
+    const unarchivedCount = this.items().filter((it) => !!s.unarchived[it.key] && inFilter(it)).length;
+    const ongoingCount = (s.filter.length ? s.filter : codes).reduce((n, code) => n + (oc[code] || 0), 0) + unarchivedCount;
+    const allOn = s.filter.length === 0;
+    const cards = list.map((it) => this.card(it, s));
+    return {
+      showBanners: this.props.banners ?? false,
+      cards: cards,
+      noCards: cards.length === 0,
+      ongoingCount: ongoingCount,
+      historyCount: shown.length,
+      hiddenCount: hiddenOnes.length,
+      allPressed: allOn ? 'true' : 'false',
+      allBg: allOn ? '#DEE4F6' : '#FFFFFF',
+      allBorder: allOn ? '#3355C8' : '#E3DDD1',
+      allColor: allOn ? '#3355C8' : '#4B515B',
+      selectAll: () => this.setState({ filter: [], menuFor: null }),
+      chips: codes.map((code) => {
+        const on = s.filter.indexOf(code) !== -1;
+        return {
+          code: code,
+          solid: C[code].solid,
+          pressed: on ? 'true' : 'false',
+          bg: on ? C[code].tint : '#FFFFFF',
+          border: on ? C[code].solid : '#E3DDD1',
+          color: on ? C[code].text : '#4B515B',
+          toggle: () => this.toggleFilter(code)
+        };
+      }),
+      showHiddenStr: s.showHidden ? 'true' : 'false',
+      switchBg: s.showHidden ? '#3355C8' : '#CFC6B6',
+      knobLeft: s.showHidden ? 16 : 2,
+      toggleHidden: () => this.setState({ showHidden: !s.showHidden, menuFor: null }),
+      closeMenus: () => this.setState({ menuFor: null })
+    };
+  }
+}
+</script>
+</body>
+</html>

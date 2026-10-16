@@ -13,7 +13,7 @@
     "Dashboard.dc.html": { "x": 0, "y": 0, "w": 1280, "h": 1280, "title": "作业看板 · 进行中（可点击）", "expand": "fill", "is_interactive": true, "page": "dashboard" },
     "DashboardHistory.dc.html": { "x": 1360, "y": 0, "w": 1280, "h": 1040, "title": "作业看板 · 历史作业（可点击）", "expand": "fill", "is_interactive": true, "page": "dashboard" },
     "DashboardEmpty.dc.html": { "x": 2720, "y": 0, "w": 1280, "h": 792, "title": "作业看板 · 首次使用", "expand": "fill", "page": "dashboard" },
-    "CardStates.dc.html": { "x": 0, "y": 1400, "w": 1280, "h": 2160, "title": "作业卡片 · 状态与细节", "page": "dashboard" }
+    "CardStates.dc.html": { "x": 0, "y": 1400, "w": 1280, "h": 2400, "title": "作业卡片 · 状态与细节", "page": "dashboard" }
   },
   "order": ["Main.dc.html", "Foundations.dc.html", "Dashboard.dc.html", "DashboardHistory.dc.html", "DashboardEmpty.dc.html", "CardStates.dc.html"],
   "notes": {

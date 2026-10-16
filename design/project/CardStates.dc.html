@@ -1,0 +1,561 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>作业卡片 · 状态与细节</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#F7F5F0}
+a{color:#3355C8}a:hover{color:#26429F}
+sc-for,sc-if{display:contents}
+.spin{animation:spin 0.9s linear infinite;transform-origin:50% 50%}
+@keyframes spin{to{transform:rotate(360deg)}}
+.sk{background:linear-gradient(90deg,#EEEAE2 25%,#F8F6F1 50%,#EEEAE2 75%);background-size:200% 100%;animation:sk 1.4s ease-in-out infinite}
+@keyframes sk{0%{background-position:100% 0}100%{background-position:-100% 0}}
+@media (prefers-reduced-motion: reduce){.spin,.sk{animation:none}}
+.card-link{color:inherit;text-decoration:none}
+.card-link:hover{color:inherit}
+.card-link::after{content:"";position:absolute;inset:0;border-radius:12px;z-index:1}
+.clamp2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.tip{display:none}
+.src-wrap:hover,.src-wrap:focus-within{z-index:5 !important}
+.src-wrap:hover .tip,.src-wrap:focus-within .tip,.tip.open{display:block}
+.tip::after{content:"";position:absolute;top:100%;left:50%;margin-left:-5px;border:5px solid transparent;border-top-color:#1D2129}
+</style>
+</helmet>
+<div style="width: 1280px; min-height: 2400px; box-sizing: border-box; padding: 56px 64px 64px; display: flex; flex-direction: column; gap: 44px; background: #F7F5F0; color: #1D2129; font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif; font-size: 14px; line-height: 22px; -webkit-font-smoothing: antialiased">
+
+  <header style="display: flex; flex-direction: column; gap: 10px; padding-bottom: 24px; border-bottom: 1px solid #E3DDD1">
+    <span style="font-size: 12px; line-height: 16px; letter-spacing: 0.12em; color: #6B7079">A · 作业看板 · 组件状态</span>
+    <h1 style="margin: 0; font-size: 32px; line-height: 40px; font-weight: 600; letter-spacing: 0.02em">作业卡片</h1>
+    <span style="font-size: 12px; line-height: 18px; color: #4B515B; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace">AssignmentCard · DeadlineCountdown · SubmissionStatusTag · CourseTag</span>
+  </header>
+
+  <section style="display: flex; flex-direction: column; gap: 18px">
+    <h2 style="margin: 0; font-size: 13px; line-height: 18px; font-weight: 600; letter-spacing: 0.08em; color: #4B515B">01　截止时间（按剩余时间变色）</h2>
+    <div style="box-sizing: border-box; padding: 20px; background: #FFFFFF; border: 1px solid #E6E1D7; border-radius: 12px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px 24px">
+
+      <div style="display: flex; flex-direction: column; gap: 8px">
+        <div style="box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; padding: 9px 12px; border-radius: 8px; background: #F4F1EA; border: 1px solid #F4F1EA">
+          <div style="display: flex; align-items: center; gap: 6px; font-size: 14px; line-height: 22px; font-weight: 600; color: #1D2129; font-variant-numeric: tabular-nums">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4B515B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg><span>还剩 4 天 10 小时</span>
+          </div>
+          <div style="display: flex; align-items: center; min-height: 20px; font-size: 12px; line-height: 18px; color: #5C5850; font-variant-numeric: tabular-nums"><span>10月20日 周二 21:00 截止</span></div>
+        </div>
+        <div style="display: flex; flex-direction: column">
+          <span style="font-size: 13px; line-height: 18px; font-weight: 600">超过 3 天</span>
+          <span style="font-size: 12px; line-height: 16px; color: #6B7079">正常颜色</span>
+        </div>
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 8px">
+        <div style="box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; padding: 9px 12px; border-radius: 8px; background: #FBF0E4; border: 1px solid #FBF0E4">
+          <div style="display: flex; align-items: center; gap: 6px; font-size: 14px; line-height: 22px; font-weight: 600; color: #A84B0B; font-variant-numeric: tabular-nums">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D9690F" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg><span>还剩 2 天 10 小时</span>
+          </div>
+          <div style="display: flex; align-items: center; min-height: 20px; font-size: 12px; line-height: 18px; color: #5C5850; font-variant-numeric: tabular-nums"><span>10月18日 周日 21:00 截止</span></div>
+        </div>
+        <div style="display: flex; flex-direction: column">
+          <span style="font-size: 13px; line-height: 18px; font-weight: 600">1–3 天</span>
+          <span style="font-size: 12px; line-height: 16px; color: #6B7079">橙色</span>
+        </div>
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 8px">
+        <div style="box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; padding: 9px 12px; border-radius: 8px; background: #FAE3DF; border: 1px solid #EFC0B8">
+          <div style="display: flex; align-items: center; gap: 6px; font-size: 15px; line-height: 22px; font-weight: 700; color: #B42D27; font-variant-numeric: tabular-nums">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D23B32" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto"><circle cx="12" cy="13" r="8"></circle><path d="M12 9v4l2 2"></path><path d="M5 3 2 6"></path><path d="m22 6-3-3"></path><path d="M6.38 18.7 4 21"></path><path d="M17.64 18.67 20 21"></path></svg><span>还剩 13 小时 24 分</span>
+          </div>
+          <div style="display: flex; align-items: center; min-height: 20px; font-size: 12px; line-height: 18px; color: #5C5850; font-variant-numeric: tabular-nums"><span>今天 23:59 截止</span></div>
+        </div>
+        <div style="display: flex; flex-direction: column">
+          <span style="font-size: 13px; line-height: 18px; font-weight: 600">24 小时内</span>
+          <span style="font-size: 12px; line-height: 16px; color: #6B7079">红色、加粗、闹钟图标，卡片描边也变红</span>
+        </div>
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 8px">
+        <div style="box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; padding: 9px 12px; border-radius: 8px; background: #F1EEE8; border: 1px solid #F1EEE8">
+          <div style="display: flex; align-items: center; gap: 6px; font-size: 14px; line-height: 22px; font-weight: 600; color: #5C626C; font-variant-numeric: tabular-nums">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8A8F98" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg><span>已截止 3 天</span>
+          </div>
+          <div style="display: flex; align-items: center; min-height: 20px; font-size: 12px; line-height: 18px; color: #5C5850; font-variant-numeric: tabular-nums"><span>10月13日 周二 21:00 截止</span></div>
+        </div>
+        <div style="display: flex; flex-direction: column">
+          <span style="font-size: 13px; line-height: 18px; font-weight: 600">已截止</span>
+          <span style="font-size: 12px; line-height: 16px; color: #6B7079">灰色</span>
+        </div>
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 8px">
+        <div style="box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; padding: 9px 12px; border-radius: 8px; background: #F4F1EA; border: 1px solid #F4F1EA">
+          <div style="display: flex; align-items: center; gap: 6px; font-size: 14px; line-height: 22px; font-weight: 500; color: #5C626C">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8A8F98" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto"><rect x="3" y="4" width="18" height="18" rx="2"></rect><path d="M16 2v4"></path><path d="M8 2v4"></path><path d="M3 10h18"></path></svg><span>未注明截止时间</span>
+          </div>
+          <div style="display: flex; align-items: center; gap: 8px; min-height: 20px; font-size: 12px; line-height: 18px; color: #5C5850"><span>README 里没有找到截止时间</span><button type="button" style="margin-left: auto; padding: 0; border: 0; background: none; color: #3355C8; font-family: inherit; font-size: 12px; line-height: 18px; font-weight: 500; cursor: pointer">手动设置</button></div>
+        </div>
+        <div style="display: flex; flex-direction: column">
+          <span style="font-size: 13px; line-height: 18px; font-weight: 600">没有截止时间</span>
+          <span style="font-size: 12px; line-height: 16px; color: #6B7079">灰色，排在列表最后，可直接手动设置</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section style="display: flex; flex-direction: column; gap: 18px">
+    <h2 style="margin: 0; font-size: 13px; line-height: 18px; font-weight: 600; letter-spacing: 0.08em; color: #4B515B">02　截止时间来源（悬停显示 README 原文）</h2>
+    <div style="box-sizing: border-box; padding: 20px; background: #FFFFFF; border: 1px solid #E6E1D7; border-radius: 12px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px 24px">
+
+      <div style="display: flex; flex-direction: column; gap: 8px; padding-top: 72px">
+        <div style="box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; padding: 9px 12px; border-radius: 8px; background: #FBF0E4; border: 1px solid #FBF0E4">
+          <div style="display: flex; align-items: center; gap: 6px; font-size: 14px; line-height: 22px; font-weight: 600; color: #A84B0B; font-variant-numeric: tabular-nums">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D9690F" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg><span>还剩 2 天 10 小时</span>
+          </div>
+          <div style="display: flex; align-items: center; gap: 8px; min-height: 20px; font-size: 12px; line-height: 18px; color: #5C5850; font-variant-numeric: tabular-nums">
+            <span>10月18日 周日 21:00 截止</span>
+            <span class="src-wrap" style="position: relative; z-index: 2; display: inline-flex">
+              <button type="button" aria-describedby="tip-ai" style="height: 18px; box-sizing: border-box; padding: 0 6px; border-radius: 4px; border: 1px solid rgba(60, 44, 20, 0.16); background: rgba(255, 255, 255, 0.8); color: #5C5850; font-family: inherit; font-size: 11px; line-height: 16px; cursor: help">AI 提取</button>
+              <span role="tooltip" id="tip-ai" class="tip open" style="position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%); width: max-content; max-width: 240px; padding: 8px 10px; border-radius: 8px; background: #1D2129; color: #FFFFFF; box-shadow: 0 8px 24px rgba(20, 16, 10, 0.22); z-index: 40; text-align: left; white-space: normal">
+                <span style="display: block; font-size: 11px; line-height: 16px; color: #B5BAC3">README 原文</span>
+                <span style="display: block; margin-top: 2px; font-size: 13px; line-height: 20px">“截止时间：本周日 21:00”</span>
+              </span>
+            </span>
+          </div>
+        </div>
+        <div style="display: flex; flex-direction: column">
+          <span style="font-size: 13px; line-height: 18px; font-weight: 600">AI 提取</span>
+          <span style="font-size: 12px; line-height: 16px; color: #6B7079">DeepSeek 从 README 里读出</span>
+        </div>
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 8px; padding-top: 72px">
+        <div style="box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; padding: 9px 12px; border-radius: 8px; background: #FAE3DF; border: 1px solid #EFC0B8">
+          <div style="display: flex; align-items: center; gap: 6px; font-size: 15px; line-height: 22px; font-weight: 700; color: #B42D27; font-variant-numeric: tabular-nums">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D23B32" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto"><circle cx="12" cy="13" r="8"></circle><path d="M12 9v4l2 2"></path><path d="M5 3 2 6"></path><path d="m22 6-3-3"></path><path d="M6.38 18.7 4 21"></path><path d="M17.64 18.67 20 21"></path></svg><span>还剩 13 小时 24 分</span>
+          </div>
+          <div style="display: flex; align-items: center; gap: 8px; min-height: 20px; font-size: 12px; line-height: 18px; color: #5C5850; font-variant-numeric: tabular-nums">
+            <span>今天 23:59 截止</span>
+            <span class="src-wrap" style="position: relative; z-index: 2; display: inline-flex">
+              <button type="button" aria-describedby="tip-regex" style="height: 18px; box-sizing: border-box; padding: 0 6px; border-radius: 4px; border: 1px solid rgba(60, 44, 20, 0.16); background: rgba(255, 255, 255, 0.8); color: #5C5850; font-family: inherit; font-size: 11px; line-height: 16px; cursor: help">规则识别</button>
+              <span role="tooltip" id="tip-regex" class="tip open" style="position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%); width: max-content; max-width: 240px; padding: 8px 10px; border-radius: 8px; background: #1D2129; color: #FFFFFF; box-shadow: 0 8px 24px rgba(20, 16, 10, 0.22); z-index: 40; text-align: left; white-space: normal">
+                <span style="display: block; font-size: 11px; line-height: 16px; color: #B5BAC3">README 原文</span>
+                <span style="display: block; margin-top: 2px; font-size: 13px; line-height: 20px">“截止日期：2026-10-16 23:59”</span>
+              </span>
+            </span>
+          </div>
+        </div>
+        <div style="display: flex; flex-direction: column">
+          <span style="font-size: 13px; line-height: 18px; font-weight: 600">规则识别</span>
+          <span style="font-size: 12px; line-height: 16px; color: #6B7079">没配置 AI 或 AI 失败时，按常见写法匹配</span>
+        </div>
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 8px; padding-top: 72px">
+        <div style="box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; padding: 9px 12px; border-radius: 8px; background: #F4F1EA; border: 1px solid #F4F1EA">
+          <div style="display: flex; align-items: center; gap: 6px; font-size: 14px; line-height: 22px; font-weight: 600; color: #1D2129; font-variant-numeric: tabular-nums">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4B515B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg><span>还剩 4 天 10 小时</span>
+          </div>
+          <div style="display: flex; align-items: center; gap: 8px; min-height: 20px; font-size: 12px; line-height: 18px; color: #5C5850; font-variant-numeric: tabular-nums">
+            <span>10月20日 周二 21:00 截止</span>
+            <span class="src-wrap" style="position: relative; z-index: 2; display: inline-flex">
+              <button type="button" aria-describedby="tip-manual" style="height: 18px; box-sizing: border-box; padding: 0 6px; border-radius: 4px; border: 1px solid rgba(60, 44, 20, 0.16); background: rgba(255, 255, 255, 0.8); color: #5C5850; font-family: inherit; font-size: 11px; line-height: 16px; cursor: help">手动设置</button>
+              <span role="tooltip" id="tip-manual" class="tip open" style="position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%); width: max-content; max-width: 240px; padding: 8px 10px; border-radius: 8px; background: #1D2129; color: #FFFFFF; box-shadow: 0 8px 24px rgba(20, 16, 10, 0.22); z-index: 40; text-align: left; white-space: normal">
+                <span style="display: block; font-size: 11px; line-height: 16px; color: #B5BAC3">10月14日 手动设置 · README 原文</span>
+                <span style="display: block; margin-top: 2px; font-size: 13px; line-height: 20px">“下周二课前提交”</span>
+              </span>
+            </span>
+          </div>
+        </div>
+        <div style="display: flex; flex-direction: column">
+          <span style="font-size: 13px; line-height: 18px; font-weight: 600">手动设置</span>
+          <span style="font-size: 12px; line-height: 16px; color: #6B7079">在「…」菜单里改过截止时间，原文仍可查看</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section style="display: flex; flex-direction: column; gap: 18px">
+    <h2 style="margin: 0; font-size: 13px; line-height: 18px; font-weight: 600; letter-spacing: 0.08em; color: #4B515B">03　提交状态</h2>
+    <div style="box-sizing: border-box; padding: 20px; background: #FFFFFF; border: 1px solid #E6E1D7; border-radius: 12px; display: flex; flex-wrap: wrap; gap: 20px 36px">
+      <div style="display: flex; flex-direction: column; align-items: flex-start; gap: 8px">
+        <span style="display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 999px; background: #ECE8E0; color: #5C626C; font-size: 12px; line-height: 16px; font-weight: 600; white-space: nowrap"><span style="width: 6px; height: 6px; border-radius: 50%; background: #8A8F98"></span>未开始</span>
+        <span style="font-size: 12px; line-height: 16px; color: #6B7079">还没有任何改动</span>
+      </div>
+      <div style="display: flex; flex-direction: column; align-items: flex-start; gap: 8px">
+        <span style="display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 999px; background: #DEE4F6; color: #3355C8; font-size: 12px; line-height: 16px; font-weight: 600; white-space: nowrap"><span style="width: 6px; height: 6px; border-radius: 50%; background: #3355C8"></span>编辑中 · 3 个文件未提交</span>
+        <span style="font-size: 12px; line-height: 16px; color: #6B7079">有改动，还没提交过</span>
+      </div>
+      <div style="display: flex; flex-direction: column; align-items: flex-start; gap: 8px">
+        <span style="display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 999px; background: #E3F0E7; color: #276B43; font-size: 12px; line-height: 16px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums"><span style="width: 6px; height: 6px; border-radius: 50%; background: #2F8A55"></span>已提交 · 10月12日 20:41</span>
+        <span style="font-size: 12px; line-height: 16px; color: #6B7079">最新改动已推送到作业库</span>
+      </div>
+      <div style="display: flex; flex-direction: column; align-items: flex-start; gap: 8px">
+        <span style="display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 999px; background: #FBEEDF; color: #A84B0B; font-size: 12px; line-height: 16px; font-weight: 600; white-space: nowrap"><span style="width: 6px; height: 6px; border-radius: 50%; background: #D9690F"></span>提交后有修改</span>
+        <span style="font-size: 12px; line-height: 16px; color: #6B7079">提交过，之后又改了文件</span>
+      </div>
+      <div style="display: flex; flex-direction: column; align-items: flex-start; gap: 8px">
+        <span style="display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 999px; background: #FAE6E3; color: #B42D27; font-size: 12px; line-height: 16px; font-weight: 600; white-space: nowrap"><span style="width: 6px; height: 6px; border-radius: 50%; background: #D23B32"></span>待推送 · 上次推送失败</span>
+        <span style="font-size: 12px; line-height: 16px; color: #6B7079">本地已提交，推送没成功</span>
+      </div>
+    </div>
+  </section>
+
+  <section style="display: flex; flex-direction: column; gap: 18px">
+    <h2 style="margin: 0; font-size: 13px; line-height: 18px; font-weight: 600; letter-spacing: 0.08em; color: #4B515B">04　卡片状态</h2>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px 16px; align-items: stretch">
+      <sc-for list="{{cards}}" as="c" hint-placeholder-count="9">
+        <div style="display: flex; flex-direction: column; gap: 8px">
+          <span style="font-size: 12px; line-height: 16px; color: #4B515B">{{c.caption}}</span>
+          <article style="flex: 1 1 auto; position: relative; box-sizing: border-box; display: flex; flex-direction: column; padding: 16px; background: {{c.cardBg}}; border: 1px {{c.borderStyle}} {{c.cardBorder}}; border-radius: 12px; box-shadow: {{c.shadow}}">
+
+            <div style="display: flex; align-items: center; gap: 8px; height: 28px">
+              <span style="flex: 0 0 auto; height: 22px; padding: 0 8px; border-radius: 6px; background: {{c.solid}}; color: #FFFFFF; font-size: 12px; line-height: 22px; font-weight: 600; letter-spacing: 0.03em">{{c.code}}</span>
+              <span style="flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 16px; color: #6B7079; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace">{{c.dir}}</span>
+              <sc-if value="{{c.isExtracting}}" hint-placeholder-val="{{ false }}">
+                <span style="flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; line-height: 16px; color: #3355C8">
+                  <svg class="spin" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#3355C8" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"></path></svg>AI 提取中
+                </span>
+              </sc-if>
+              <sc-if value="{{c.isArchived}}" hint-placeholder-val="{{ false }}">
+                <span style="flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px; border-radius: 4px; background: #ECE8E0; color: #5C626C; font-size: 11px; line-height: 16px; font-weight: 600">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="5" rx="1"></rect><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"></path><path d="M10 12h4"></path></svg>已归档
+                </span>
+              </sc-if>
+              <sc-if value="{{c.isHidden}}" hint-placeholder-val="{{ false }}">
+                <span style="flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px; border-radius: 4px; background: #ECE8E0; color: #5C626C; font-size: 11px; line-height: 16px; font-weight: 600">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"></path><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"></path><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"></path><path d="m2 2 20 20"></path></svg>已隐藏
+                </span>
+              </sc-if>
+              <div style="position: relative; z-index: 3; flex: 0 0 auto; margin-right: -6px">
+                <button type="button" aria-label="更多操作" aria-haspopup="menu" aria-expanded="{{c.menuOpenStr}}" style="width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 8px; background: {{c.menuBtnBg}}; color: #6B7079; cursor: pointer">
+                  <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.75" fill="currentColor"></circle><circle cx="12" cy="12" r="1.75" fill="currentColor"></circle><circle cx="19" cy="12" r="1.75" fill="currentColor"></circle></svg>
+                </button>
+                <sc-if value="{{c.menuOpen}}" hint-placeholder-val="{{ false }}">
+                  <div role="menu" aria-label="作业操作" style="position: absolute; top: 34px; right: 0; z-index: 30; width: 204px; box-sizing: border-box; padding: 6px; display: flex; flex-direction: column; gap: 2px; background: #FFFFFF; border-radius: 10px; box-shadow: 0 0 0 1px rgba(60, 44, 20, 0.08), 0 12px 32px rgba(60, 44, 20, 0.16)">
+                    <button type="button" role="menuitem" style="display: flex; align-items: center; gap: 10px; width: 100%; height: 34px; box-sizing: border-box; padding: 0 10px; border: 0; border-radius: 6px; background: #F4F1EA; color: #1D2129; font-family: inherit; font-size: 13px; line-height: 20px; text-align: left; cursor: pointer">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4B515B" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5"></path><path d="M16 2v4"></path><path d="M8 2v4"></path><path d="M3 10h5"></path><path d="M17.5 17.5 16 16.3V14"></path><circle cx="16" cy="16" r="6"></circle></svg>修改截止时间
+                    </button>
+                    <button type="button" role="menuitem" style="display: flex; align-items: center; gap: 10px; width: 100%; height: 34px; box-sizing: border-box; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: #1D2129; font-family: inherit; font-size: 13px; line-height: 20px; text-align: left; cursor: pointer">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4B515B" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"></path><path d="M20 3v4"></path><path d="M22 5h-4"></path></svg>重新 AI 提取
+                    </button>
+                    <button type="button" role="menuitem" style="display: flex; align-items: center; gap: 10px; width: 100%; height: 34px; box-sizing: border-box; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: #1D2129; font-family: inherit; font-size: 13px; line-height: 20px; text-align: left; cursor: pointer">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4B515B" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="5" rx="1"></rect><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"></path><path d="M10 12h4"></path></svg>归档
+                    </button>
+                    <div aria-hidden="true" style="height: 1px; margin: 4px 6px; background: #EFEBE3"></div>
+                    <button type="button" role="menuitem" style="display: flex; align-items: center; gap: 10px; width: 100%; height: 34px; box-sizing: border-box; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: #1D2129; font-family: inherit; font-size: 13px; line-height: 20px; text-align: left; cursor: pointer">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4B515B" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"></path><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"></path><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"></path><path d="m2 2 20 20"></path></svg>隐藏（这不是作业）
+                    </button>
+                  </div>
+                </sc-if>
+              </div>
+            </div>
+
+            <sc-if value="{{c.isDone}}" hint-placeholder-val="{{ true }}">
+              <div style="display: flex; flex-direction: column; margin-top: 10px">
+                <a class="card-link" href="#" style="font-size: 16px; line-height: 24px; font-weight: 600; color: #1D2129">{{c.title}}</a>
+                <sc-if value="{{c.hasSummary}}" hint-placeholder-val="{{ true }}">
+                  <p class="{{c.summaryClass}}" style="margin: 6px 0 0; font-size: 13px; line-height: 20px; color: #4B515B">{{c.summary}}</p>
+                </sc-if>
+                <sc-if value="{{c.hasReq}}" hint-placeholder-val="{{ true }}">
+                  <button type="button" aria-expanded="{{c.expandedStr}}" style="position: relative; z-index: 2; align-self: flex-start; display: inline-flex; align-items: center; gap: 2px; margin-top: 6px; padding: 0; border: 0; background: none; color: #3355C8; font-family: inherit; font-size: 12px; line-height: 18px; font-weight: 500; cursor: pointer">{{c.reqLabel}}<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="transform: rotate({{c.chevronDeg}}deg)"><path d="m6 9 6 6 6-6"></path></svg></button>
+                </sc-if>
+                <sc-if value="{{c.expanded}}" hint-placeholder-val="{{ false }}">
+                  <ul style="margin: 8px 0 0; padding: 10px 12px; list-style: none; border-radius: 8px; background: #F7F5F0; display: flex; flex-direction: column; gap: 6px">
+                    <sc-for list="{{c.requirements}}" as="r" hint-placeholder-count="2">
+                      <li style="display: flex; align-items: flex-start; gap: 8px; font-size: 12px; line-height: 18px; color: #4B515B"><span aria-hidden="true" style="flex: 0 0 auto; width: 5px; height: 5px; margin-top: 7px; border-radius: 1.5px; background: #B3AA9A"></span><span>{{r}}</span></li>
+                    </sc-for>
+                  </ul>
+                </sc-if>
+              </div>
+            </sc-if>
+
+            <sc-if value="{{c.isFailed}}" hint-placeholder-val="{{ false }}">
+              <div style="display: flex; flex-direction: column; margin-top: 10px">
+                <a class="card-link" href="#" style="font-size: 16px; line-height: 24px; font-weight: 600; color: #1D2129">{{c.title}}</a>
+                <div style="position: relative; z-index: 2; display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; line-height: 18px; color: #A84B0B">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#D9690F" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></svg>
+                  <span>没能读出作业标题和摘要</span>
+                  <button type="button" style="padding: 0 2px; border: 0; background: none; color: #3355C8; font-family: inherit; font-size: 12px; line-height: 18px; font-weight: 600; cursor: pointer">重试</button>
+                </div>
+              </div>
+            </sc-if>
+
+            <sc-if value="{{c.isPending}}" hint-placeholder-val="{{ false }}">
+              <div style="display: flex; flex-direction: column; margin-top: 10px">
+                <a class="card-link" href="#" style="font-size: 16px; line-height: 24px; font-weight: 600; color: #1D2129">{{c.title}}</a>
+                <div style="position: relative; z-index: 2; display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; line-height: 18px; color: #6B7079">
+                  <span>配置 DeepSeek 后会自动提取标题和摘要</span>
+                  <a href="#" style="color: #3355C8; font-weight: 600; text-decoration: none">去配置</a>
+                </div>
+              </div>
+            </sc-if>
+
+            <sc-if value="{{c.isExtracting}}" hint-placeholder-val="{{ false }}">
+              <div style="display: flex; flex-direction: column; margin-top: 12px">
+                <a class="card-link" href="#" aria-label="打开 {{c.dir}}（AI 正在提取作业信息）" style="display: block">
+                  <span class="sk" style="display: block; width: 62%; height: 18px; border-radius: 6px"></span>
+                </a>
+                <span class="sk" style="display: block; width: 100%; height: 12px; margin-top: 14px; border-radius: 4px"></span>
+                <span class="sk" style="display: block; width: 78%; height: 12px; margin-top: 8px; border-radius: 4px"></span>
+              </div>
+            </sc-if>
+
+            <sc-if value="{{c.isHidden}}" hint-placeholder-val="{{ false }}">
+              <div style="display: flex; flex-direction: column; margin-top: 10px">
+                <a class="card-link" href="#" style="font-size: 16px; line-height: 24px; font-weight: 600; color: #4B515B">{{c.title}}</a>
+                <p style="margin: 6px 0 0; font-size: 12px; line-height: 18px; color: #6B7079">已标记为“这不是作业”，平时不会显示在看板里。</p>
+              </div>
+            </sc-if>
+
+            <div style="flex: 1 1 auto; min-height: 14px"></div>
+
+            <sc-if value="{{c.showDue}}" hint-placeholder-val="{{ true }}">
+              <div style="box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; padding: 9px 12px; border-radius: 8px; background: {{c.due.bg}}; border: 1px solid {{c.due.border}}">
+                <div style="display: flex; align-items: center; gap: 6px; font-size: {{c.due.size}}px; line-height: 22px; font-weight: {{c.due.weight}}; color: {{c.due.color}}; font-variant-numeric: tabular-nums">
+                  <sc-if value="{{c.due.isUrgent}}" hint-placeholder-val="{{ false }}">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{c.due.icon}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto"><circle cx="12" cy="13" r="8"></circle><path d="M12 9v4l2 2"></path><path d="M5 3 2 6"></path><path d="m22 6-3-3"></path><path d="M6.38 18.7 4 21"></path><path d="M17.64 18.67 20 21"></path></svg>
+                  </sc-if>
+                  <sc-if value="{{c.due.isClock}}" hint-placeholder-val="{{ true }}">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{c.due.icon}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg>
+                  </sc-if>
+                  <sc-if value="{{c.due.isNone}}" hint-placeholder-val="{{ false }}">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{c.due.icon}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto"><rect x="3" y="4" width="18" height="18" rx="2"></rect><path d="M16 2v4"></path><path d="M8 2v4"></path><path d="M3 10h18"></path></svg>
+                  </sc-if>
+                  <span>{{c.due.countdown}}</span>
+                </div>
+                <div style="display: flex; align-items: center; gap: 8px; min-height: 20px; font-size: 12px; line-height: 18px; color: #5C5850; font-variant-numeric: tabular-nums">
+                  <span>{{c.due.abs}}</span>
+                  <sc-if value="{{c.due.hasSource}}" hint-placeholder-val="{{ true }}">
+                    <span class="src-wrap" style="position: relative; z-index: 2; display: inline-flex">
+                      <button type="button" aria-describedby="{{c.tipId}}" style="height: 18px; box-sizing: border-box; padding: 0 6px; border-radius: 4px; border: 1px solid rgba(60, 44, 20, 0.16); background: rgba(255, 255, 255, 0.8); color: #5C5850; font-family: inherit; font-size: 11px; line-height: 16px; cursor: help">{{c.due.sourceLabel}}</button>
+                      <span role="tooltip" id="{{c.tipId}}" class="tip" style="position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%); width: max-content; max-width: 240px; padding: 8px 10px; border-radius: 8px; background: #1D2129; color: #FFFFFF; box-shadow: 0 8px 24px rgba(20, 16, 10, 0.22); z-index: 40; text-align: left; white-space: normal">
+                        <span style="display: block; font-size: 11px; line-height: 16px; color: #B5BAC3">{{c.due.tipTitle}}</span>
+                        <span style="display: block; margin-top: 2px; font-size: 13px; line-height: 20px">“{{c.due.tipText}}”</span>
+                      </span>
+                    </span>
+                  </sc-if>
+                  <sc-if value="{{c.due.isNone}}" hint-placeholder-val="{{ false }}">
+                    <button type="button" style="position: relative; z-index: 2; margin-left: auto; padding: 0; border: 0; background: none; color: #3355C8; font-family: inherit; font-size: 12px; line-height: 18px; font-weight: 500; cursor: pointer">手动设置</button>
+                  </sc-if>
+                </div>
+              </div>
+            </sc-if>
+
+            <sc-if value="{{c.isExtracting}}" hint-placeholder-val="{{ false }}">
+              <div style="box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 8px; background: #F7F5F0">
+                <span class="sk" style="display: block; width: 46%; height: 14px; border-radius: 4px"></span>
+                <span class="sk" style="display: block; width: 64%; height: 10px; border-radius: 4px"></span>
+              </div>
+            </sc-if>
+
+            <sc-if value="{{c.showStatus}}" hint-placeholder-val="{{ true }}">
+              <div style="display: flex; align-items: center; gap: 8px; margin-top: 12px">
+                <span style="display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 999px; background: {{c.st.bg}}; color: {{c.st.color}}; font-size: 12px; line-height: 16px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap"><span style="width: 6px; height: 6px; border-radius: 50%; background: {{c.st.dot}}"></span>{{c.st.label}}</span>
+              </div>
+            </sc-if>
+
+            <sc-if value="{{c.isHidden}}" hint-placeholder-val="{{ false }}">
+              <div style="margin-top: 12px">
+                <button type="button" style="position: relative; z-index: 2; height: 28px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 8px; border: 1px solid #D8D0C2; background: #FFFFFF; color: #1D2129; font-family: inherit; font-size: 12px; line-height: 16px; cursor: pointer">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#4B515B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"></path><circle cx="12" cy="12" r="3"></circle></svg>取消隐藏
+                </button>
+              </div>
+            </sc-if>
+          </article>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <section style="display: flex; flex-direction: column; gap: 18px">
+    <h2 style="margin: 0; font-size: 13px; line-height: 18px; font-weight: 600; letter-spacing: 0.08em; color: #4B515B">05　页面顶部横幅</h2>
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <div style="display: flex; align-items: center; gap: 10px; min-height: 44px; box-sizing: border-box; padding: 6px 8px 6px 14px; border-radius: 10px; background: #FBEEDF; border: 1px solid #F0D2B2; color: #6E3507; font-size: 13px; line-height: 20px">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D9690F" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></svg>
+        <span style="flex: 0 0 auto; height: 20px; padding: 0 6px; border-radius: 5px; background: #137C8B; color: #FFFFFF; font-size: 11px; line-height: 20px; font-weight: 600; letter-spacing: 0.03em">PHY1</span>
+        <span style="flex: 1 1 auto; min-width: 0">拉取课程更新时有 <strong style="font-weight: 600">2 个文件冲突</strong></span>
+        <a href="#" style="flex: 0 0 auto; height: 28px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 4px; padding: 0 10px 0 12px; border-radius: 8px; background: #FFFFFF; border: 1px solid #EBC8A4; color: #8F3F08; font-size: 13px; line-height: 20px; font-weight: 600; text-decoration: none">去解决<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>
+      </div>
+      <div style="display: flex; align-items: center; gap: 10px; min-height: 44px; box-sizing: border-box; padding: 6px 8px 6px 14px; border-radius: 10px; background: #FAE6E3; border: 1px solid #EFC3BD; color: #7E1F1A; font-size: 13px; line-height: 20px">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D23B32" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto"><circle cx="12" cy="12" r="10"></circle><path d="M12 8v4"></path><path d="M12 16h.01"></path></svg>
+        <span style="flex: 0 0 auto; height: 20px; padding: 0 6px; border-radius: 5px; background: #80583A; color: #FFFFFF; font-size: 11px; line-height: 20px; font-weight: 600; letter-spacing: 0.03em">AIM</span>
+        <span style="flex: 1 1 auto; min-width: 0">同步失败：网络错误</span>
+        <button type="button" style="flex: 0 0 auto; height: 28px; box-sizing: border-box; padding: 0 12px; border-radius: 8px; background: #FFFFFF; border: 1px solid #E9BDB7; color: #9A2620; font-family: inherit; font-size: 13px; line-height: 20px; font-weight: 600; cursor: pointer">重试</button>
+        <button type="button" style="flex: 0 0 auto; height: 28px; box-sizing: border-box; padding: 0 8px; border-radius: 8px; background: transparent; border: 0; color: #9A2620; font-family: inherit; font-size: 13px; line-height: 20px; font-weight: 500; cursor: pointer">查看详情</button>
+      </div>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":2400}}'>
+class Component extends DCLogic {
+  courses() {
+    return {
+      Math1: { code: 'Math1', solid: '#6C4AB6' },
+      PHY1: { code: 'PHY1', solid: '#137C8B' },
+      CSF: { code: 'CSF', solid: '#6B7A1E' },
+      AIL: { code: 'AIL', solid: '#B23A6B' },
+      AIM: { code: 'AIM', solid: '#80583A' }
+    };
+  }
+
+  statusStyles() {
+    return {
+      not_submitted: { bg: '#ECE8E0', color: '#5C626C', dot: '#8A8F98' },
+      editing: { bg: '#DEE4F6', color: '#3355C8', dot: '#3355C8' },
+      submitted: { bg: '#E3F0E7', color: '#276B43', dot: '#2F8A55' },
+      modified_after_submit: { bg: '#FBEEDF', color: '#A84B0B', dot: '#D9690F' },
+      unpushed: { bg: '#FAE6E3', color: '#B42D27', dot: '#D23B32' }
+    };
+  }
+
+  dueStyles() {
+    return {
+      normal: { bg: '#F4F1EA', border: '#F4F1EA', color: '#1D2129', icon: '#4B515B', weight: 600, size: 14 },
+      soon: { bg: '#FBF0E4', border: '#FBF0E4', color: '#A84B0B', icon: '#D9690F', weight: 600, size: 14 },
+      urgent: { bg: '#FAE3DF', border: '#EFC0B8', color: '#B42D27', icon: '#D23B32', weight: 700, size: 15 },
+      overdue: { bg: '#F1EEE8', border: '#F1EEE8', color: '#5C626C', icon: '#8A8F98', weight: 600, size: 14 },
+      none: { bg: '#F4F1EA', border: '#F4F1EA', color: '#5C626C', icon: '#8A8F98', weight: 500, size: 14 }
+    };
+  }
+
+  items() {
+    return [
+      {
+        caption: '默认', key: 's1', course: 'PHY1', dir: 'assignment-04', state: 'done',
+        title: '万有引力作业',
+        summary: '用万有引力定律计算卫星的轨道和周期，共 4 道计算题，需要写出推导过程。',
+        requirements: ['提交单个 Markdown 文件，命名 assignment-04.md', '公式用 LaTeX 书写', '图片放在 assets/ 文件夹'],
+        due: { kind: 'soon', countdown: '还剩 2 天 10 小时', abs: '10月18日 周日 21:00 截止', source: 'ai', tipText: '截止时间：本周日 21:00' },
+        status: 'not_submitted', statusLabel: '未开始'
+      },
+      {
+        caption: '展开「提交要求」', key: 's2', course: 'Math1', dir: 'Assignment-4', state: 'done', expanded: true,
+        title: '定积分的应用',
+        summary: '用定积分求平面图形面积、旋转体体积和曲线弧长，共 6 题，写出完整步骤。',
+        requirements: ['手写推导可以拍照放进 assets/', '截止前可多次提交，以最后一次为准'],
+        due: { kind: 'normal', countdown: '还剩 4 天 10 小时', abs: '10月20日 周二 21:00 截止', source: 'manual', tipTitle: '10月14日 手动设置 · README 原文', tipText: '下周二课前提交' },
+        status: 'editing', statusLabel: '编辑中 · 2 个文件未提交'
+      },
+      {
+        caption: '「…」菜单展开', key: 's3', course: 'AIM', dir: 'assignment-1', state: 'done', menuOpen: true,
+        title: '树莓派状态遥测与 OLED 显示',
+        summary: '在树莓派上读取 CPU 温度、内存占用等状态，实时显示到 OLED 屏幕，并提交代码和运行照片。',
+        requirements: ['代码放在仓库根目录的 CODE/ 文件夹', '报告里附上 OLED 显示效果的照片'],
+        due: { kind: 'urgent', countdown: '还剩 13 小时 24 分', abs: '今天 23:59 截止', source: 'regex', tipText: '截止日期：2026-10-16 23:59' },
+        status: 'submitted', statusLabel: '已提交 · 10月15日 22:10'
+      },
+      {
+        caption: 'AI 提取中（骨架屏 + 微光）', key: 's4', course: 'AIL', dir: 'assignment-2', state: 'extracting',
+        due: { kind: 'none' },
+        status: 'not_submitted', statusLabel: '未开始'
+      },
+      {
+        caption: '提取失败（显示文件夹名 + 重试）', key: 's5', course: 'Math1', dir: 'Project-1', state: 'failed',
+        due: { kind: 'normal', countdown: '还剩 16 天', abs: '11月1日 周日 23:59 截止', source: 'regex', tipText: 'Due: 2026-11-01 23:59' },
+        status: 'not_submitted', statusLabel: '未开始'
+      },
+      {
+        caption: '未提取（没配置 AI，显示文件夹名）', key: 's6', course: 'CSF', dir: 'assignment-3', state: 'pending',
+        due: { kind: 'normal', countdown: '还剩 14 天', abs: '10月30日 周五 23:59 截止', source: 'regex', tipText: 'Deadline: 2026-10-30 23:59' },
+        status: 'not_submitted', statusLabel: '未开始'
+      },
+      {
+        caption: '已隐藏（打开“显示已隐藏的项目”时）', key: 's7', course: 'AIM', dir: 'CODE', state: 'done', hidden: true,
+        title: 'CODE',
+        due: { kind: 'none' },
+        status: 'not_submitted', statusLabel: '未开始'
+      },
+      {
+        caption: '已归档（在「历史作业」里）', key: 's8', course: 'AIM', dir: 'assignment-0', state: 'done', archived: true,
+        title: '开发环境配置',
+        summary: '在树莓派上安装系统和 Python 环境，跑通示例程序。',
+        requirements: ['提交运行截图'],
+        due: { kind: 'none' },
+        status: 'submitted', statusLabel: '已提交 · 9月26日 21:40'
+      },
+      {
+        caption: '悬停（整张卡片可点，进入作业工作区）', key: 's9', course: 'PHY1', dir: 'assignment-03', state: 'done', hover: true,
+        title: '数值动力学与陀螺仪原理',
+        summary: '用数值方法模拟刚体转动，处理实验原始数据，并解释陀螺仪进动的原理。',
+        requirements: ['提交 Markdown 报告和处理后的数据', '图片放在 assets/ 文件夹'],
+        due: { kind: 'soon', countdown: '还剩 1 天 10 小时', abs: '10月17日 周六 21:00 截止', source: 'ai', tipText: '请在本周六晚 9 点前提交' },
+        status: 'unpushed', statusLabel: '待推送 · 上次推送失败'
+      }
+    ];
+  }
+
+  card(it) {
+    const C = this.courses()[it.course];
+    const hidden = !!it.hidden;
+    const extracting = !hidden && it.state === 'extracting';
+    const failed = !hidden && it.state === 'failed';
+    const pending = !hidden && it.state === 'pending';
+    const done = !hidden && !extracting && !failed && !pending;
+    const expanded = done && !!it.expanded;
+    const menuOpen = !!it.menuOpen;
+    const due = it.due || { kind: 'none' };
+    const dk = due.kind || 'none';
+    const d = this.dueStyles()[dk];
+    const S = this.statusStyles()[it.status];
+    const req = it.requirements || [];
+    const srcLabels = { ai: 'AI 提取', regex: '规则识别', manual: '手动设置' };
+    const urgent = dk === 'urgent';
+    return {
+      caption: it.caption,
+      code: C.code,
+      solid: C.solid,
+      dir: it.dir,
+      title: done ? (it.title || it.dir) : it.dir,
+      summary: it.summary || '',
+      hasSummary: done && !!it.summary,
+      summaryClass: expanded ? '' : 'clamp2',
+      requirements: req,
+      hasReq: done && req.length > 0,
+      expanded: expanded,
+      expandedStr: expanded ? 'true' : 'false',
+      reqLabel: expanded ? '收起提交要求' : '提交要求 · ' + req.length + ' 条',
+      chevronDeg: expanded ? 180 : 0,
+      isDone: done,
+      isFailed: failed,
+      isPending: pending,
+      isExtracting: extracting,
+      isHidden: hidden,
+      isArchived: !!it.archived && !hidden,
+      showDue: !hidden && !extracting,
+      showStatus: !hidden,
+      cardBg: hidden ? '#FBFAF7' : '#FFFFFF',
+      cardBorder: hidden ? '#D6CEBF' : (urgent ? '#EFC9C2' : (it.hover ? '#DDD5C7' : '#E6E1D7')),
+      borderStyle: hidden ? 'dashed' : 'solid',
+      shadow: it.hover ? '0 0 0 1px #DDD5C7, 0 8px 20px rgba(60, 44, 20, 0.08)' : '0 1px 2px rgba(60, 44, 20, 0.05)',
+      due: {
+        bg: d.bg, border: d.border, color: d.color, icon: d.icon, weight: d.weight, size: d.size,
+        isUrgent: urgent,
+        isClock: dk === 'normal' || dk === 'soon' || dk === 'overdue',
+        isNone: dk === 'none',
+        countdown: due.countdown || '未注明截止时间',
+        abs: due.abs || 'README 里没有找到截止时间',
+        hasSource: !!due.source,
+        sourceLabel: srcLabels[due.source] || '',
+        tipTitle: due.tipTitle || 'README 原文',
+        tipText: due.tipText || ''
+      },
+      tipId: 'tip-' + it.key,
+      st: { label: it.statusLabel, bg: S.bg, color: S.color, dot: S.dot },
+      menuOpen: menuOpen,
+      menuOpenStr: menuOpen ? 'true' : 'false',
+      menuBtnBg: menuOpen ? '#F1EEE7' : 'transparent'
+    };
+  }
+
+  renderVals() {
+    return { cards: this.items().map((it) => this.card(it)) };
+  }
+}
+</script>
+</body>
+</html>

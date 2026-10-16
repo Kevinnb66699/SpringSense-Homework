@@ -158,6 +158,8 @@ export interface SubmitResult {
   pushed: boolean
   pushError?: string
   conflict?: ConflictState // 推送前需要合并远端、且发生冲突
+  /** 推送前合并远端时的补充说明（如同名未提交文件被改名） */
+  notice?: string
 }
 
 export interface SshKeyInfo {
