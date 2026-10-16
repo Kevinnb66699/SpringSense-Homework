@@ -50,3 +50,21 @@
 - 渲染层：antd `<App>` 包裹 div 需要 `height: 100%`，否则全高页面被压扁。
 
 **测试仓库**：已创建私有仓库 `Kevinnb66699/homework-app-test`（内容取自 PHY1 课程库历史，不是 fork → 用来测"手动填写课程库"路径）。
+
+---
+
+## 2026-10-16 · 端到端测试（真实 GitHub + 离线冲突 + 安装包）
+
+**E2E 测试（Playwright 驱动 Electron，`e2e/`）**：
+- `github-flow.spec.ts`（`E2E_GITHUB=1`）：从 gh CLI 导入 Token → 用 HTTPS 添加测试仓库（非 fork → 手动填课程库 PHY1）→ 看板 → 新建 md、Vditor 输入、粘贴图片（存到 `assignment-04/assets/`）→ 提交推送 v1 → 修改提交 v2 → 版本历史恢复 v1 → 丢弃 → 撤回 v2（GitHub 上出现"撤回提交"）。每一步都用 `gh api` 在 GitHub 上核对。
+- `ssh-flow.spec.ts`：选择 `~/.ssh/id_ed25519` → 测试连接 → 无 `admin:public_key` 权限时上传公钥给出手动兜底 → 用 SSH 链接添加课程 → SSH 推送新增与删除。
+- `conflict-flow.spec.ts`（离线，用 `GIT_CONFIG_GLOBAL` + `url.insteadOf` 让本地裸仓库冒充 GitHub）：merge 冲突"保留我的"；重启后自动刷新 → 先 merge 冲突（已提交的答案）→ 再 stash 冲突（未提交的修改）→ 解决后未跟踪笔记保留、stash 清理干净。
+- `preview.spec.ts`（离线）：README 相对路径图片、PDF 内置阅读器、视频拖动进度（hwfile:// 支持 Range）。
+- 以上全部在 **打包后的 .app** 上也跑过（`E2E_EXECUTABLE=...`）：内置 git 从 `app.asar.unpacked` 正常运行，Vditor 资源在 file:// 下正常加载。
+
+**修正**：
+- antd 两个汉字的按钮会自动插空格（"完 成"），全局关闭 `autoInsertSpace`。
+- 截止时间显示：本机不在北京时间时，额外显示"（北京时间 10月18日 21:00）"——用户 Mac 在美国太平洋时区，课程截止时间按北京时间写。
+- PDF 预览不需要 `webPreferences.plugins`。
+
+**打包**：`npm run dist:mac` 产出未签名 arm64 dmg（约 170MB，主要是 Electron + 内置 git + Vditor 资源）。
