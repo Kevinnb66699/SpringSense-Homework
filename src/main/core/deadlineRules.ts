@@ -155,6 +155,13 @@ function findDeadline(readme: string, base: Date): { deadline: string; text: str
 const NON_ASSIGNMENT_DIR = /^(code|src|data|assets|resources|docs|slides|lib|utils)$/i
 const ASSIGNMENT_DIR = /assign|homework|hw|project|lab|exam|quiz|test|作业|实验|练习|考试/i
 const ASSIGNMENT_README = /作业|截止|提交|deadline/i
+/** 名字明确是作业的文件夹（assignment-1、Project-2、hw3、intro_exam、作业 4…） */
+const CLEARLY_ASSIGNMENT_DIR = /^(?:assignment|assign|homework|hw|project|lab|quiz|exam)[-_ ]?\d+$|exam|作业|实验|练习|考试/i
+
+/** 文件夹名明确是作业时，不让 AI 的判断把它藏起来（如只讲环境配置的 assignment-1） */
+export function looksLikeAssignmentDir(dir: string): boolean {
+  return CLEARLY_ASSIGNMENT_DIR.test(dir)
+}
 const TITLE_PREFIX = /^(?:assignment|homework|hw|project|lab|exam|quiz|作业|实验|练习|第\s*\d+\s*次作业)\s*[-_ ]?\s*\d*\s*[:：\-—–]\s*/i
 const LIST_ITEM = /^\s*(?:[-*+]\s+|\d+[.)、]\s*)(.+)$/
 

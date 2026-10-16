@@ -2,7 +2,7 @@
 import { topDirOf } from '@shared/fileUrl'
 import type { AssignmentInfo, AssignmentOverride, Course, SubmissionStatus } from '@shared/types'
 import { getDeepseekKey, type AppContext } from './context'
-import { extractByRules } from './deadlineRules'
+import { extractByRules, looksLikeAssignmentDir } from './deadlineRules'
 import { GitError, UserError } from './errors'
 import { cachedExtraction, extractAssignment, type ExtractInput, type Extracted } from './extractor'
 import { hasMergeHead, isRepo, revParse, statusEntries } from './repo'
@@ -238,8 +238,8 @@ export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: stri
       deadline,
       deadlineText: ex.deadlineText,
       deadlineSource: manual ? 'manual' : deadline ? ex.source : null,
-      isAssignment: ex.isAssignment,
-      hidden: ov.hidden ?? !ex.isAssignment,
+      isAssignment: ex.isAssignment || looksLikeAssignmentDir(dir),
+      hidden: ov.hidden ?? !(ex.isAssignment || looksLikeAssignmentDir(dir)),
       archived,
       publishedAt: pub?.first ?? null,
       updatedAt: pub?.last ?? null,

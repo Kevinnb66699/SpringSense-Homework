@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { extractByRules } from '../src/main/core/deadlineRules'
+import { extractByRules, looksLikeAssignmentDir } from '../src/main/core/deadlineRules'
 import type { ExtractInput } from '../src/main/core/extractor'
 
 function input(readme: string | null, publishedAt: string | null = '2026-10-08T14:56:16+08:00', dir = 'assignment-02'): ExtractInput {
@@ -142,5 +142,14 @@ describe('extractByRules · 其它字段', () => {
     const r = extractByRules(input(readme))
     expect(r.requirements).toEqual(['提交单个 Markdown 文件，命名 assignment-02.md', '图片格式为 png'])
     expect(r.summary).toBeNull()
+  })
+})
+
+describe('looksLikeAssignmentDir', () => {
+  it.each(['Assignment-1', 'assignment-03', 'Project-2', 'hw3', 'intro_exam', 'lab_1', '作业 4', 'exam-final'])('%s → 作业', (dir) => {
+    expect(looksLikeAssignmentDir(dir)).toBe(true)
+  })
+  it.each(['CODE', 'tests', 'data', 'showcase', 'assets', 'projects-template'])('%s → 不确定（交给 AI）', (dir) => {
+    expect(looksLikeAssignmentDir(dir)).toBe(false)
   })
 })
