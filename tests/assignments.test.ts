@@ -1,0 +1,357 @@
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import type { AssignmentInfo, Course, SyncResult } from '@shared/types'
+import { createAppApi } from '../src/main/api/app'
+import {
+  extractionFailures,
+  getAssignment,
+  listAssignments,
+  reextractAssignment,
+  scanCourseAssignments,
+  setAssignmentOverride
+} from '../src/main/core/assignments'
+import type { AppContext } from '../src/main/core/context'
+import { refreshAll } from '../src/main/core/refresh'
+import {
+  cloneFixtureCourse,
+  createCourseFixture,
+  DEFAULT_COURSE_FILES,
+  git,
+  makeTempDir,
+  removeDir,
+  testContext,
+  writeLocal,
+  type TestContext
+} from './helpers/fixtures'
+
+const ID = 'student__2026-TEST'
+const fixedNow = (iso: string) => (): Date => new Date(iso)
+
+function byDir(list: AssignmentInfo[]): Record<string, AssignmentInfo> {
+  return Object.fromEntries(list.map((a) => [a.dir, a]))
+}
+
+function setKey(ctx: AppContext, key: string | null = 'sk-test'): void {
+  ctx.config.update((c) => {
+    c.deepseek.apiKeyEnc = key ? ctx.secrets.encrypt(key) : null
+  })
+}
+
+/** 假 DeepSeek：从 user 消息里读出文件夹名，按 handler 返回；记录并发数 */
+function fakeDeepseek(handler: (dir: string) => Promise<unknown> | unknown) {
+  const state = { calls: [] as string[], inflight: 0, maxInflight: 0 }
+  const fetchImpl = async (_url: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const body = JSON.parse(String(init?.body)) as { messages: { content: string }[] }
+    const dir = /文件夹：(.+)/.exec(body.messages[1].content)?.[1] ?? ''
+    state.calls.push(dir)
+    state.inflight++
+    state.maxInflight = Math.max(state.maxInflight, state.inflight)
+    try {
+      const r = await handler(dir)
+      if (r instanceof Response) return r
+      return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(r) } }] }), { status: 200 })
+    } finally {
+      state.inflight--
+    }
+  }
+  return { fetch: fetchImpl as typeof fetch, state }
+}
+
+const commitLocal = async (course: Course, message: string, date: string): Promise<void> => {
+  await git(course.localPath, ['add', '-A'])
+  await git(course.localPath, ['commit', '-m', message], { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date })
+}
+
+describe('scanCourseAssignments', () => {
+  let root = ''
+  afterEach(() => removeDir(root))
+
+  it('课程库顶层文件夹 = 作业；无 Key 时用规则结果', async () => {
+    root = makeTempDir()
+    const fx = await createCourseFixture(root, { ...DEFAULT_COURSE_FILES, '.github/ci.yml': 'x' })
+    const ctx = testContext(root, { now: fixedNow('2026-09-25T12:00:00+08:00') })
+    await cloneFixtureCourse(ctx, fx, ID)
+
+    const list = await listAssignments(ctx)
+    // 进行中按截止时间升序（无截止时间排最后），然后是历史
+    expect(list.map((a) => a.dir)).toEqual(['assignment-01', 'CODE', 'assignment-02'])
+    const a = byDir(list)
+    expect(a['assignment-01']).toMatchObject({
+      key: `${ID}/assignment-01`,
+      courseId: ID,
+      courseName: '2026-TEST',
+      title: '作业 1',
+      deadline: '2026-09-29T21:00:00+08:00',
+      deadlineSource: 'regex',
+      isAssignment: true,
+      hidden: false,
+      archived: false,
+      publishedAt: '2026-09-20T10:00:00+08:00',
+      updatedAt: '2026-09-20T10:00:00+08:00',
+      status: 'not_submitted',
+      lastSubmittedAt: null,
+      changedFiles: 0,
+      category: 'ongoing',
+      extraction: 'skipped'
+    })
+    // 发布于 9 月 20 日（周日），"本周日 21:00" 就是当天，已过
+    expect(a['assignment-02']).toMatchObject({
+      deadline: '2026-09-20T21:00:00+08:00',
+      deadlineText: '截止时间：本周日 21:00',
+      requirements: ['提交单个 Markdown 文件，命名 assignment-02.md'],
+      category: 'history'
+    })
+    expect(a.CODE).toMatchObject({ isAssignment: false, hidden: true, deadline: null, deadlineSource: null, category: 'ongoing' })
+  })
+
+  it('发布/更新时间、README 取课程库版本、学生自建目录不算作业', async () => {
+    root = makeTempDir()
+    const fx = await createCourseFixture(root)
+    const ctx = testContext(root, { now: fixedNow('2026-09-25T12:00:00+08:00') })
+    const course = await cloneFixtureCourse(ctx, fx, ID)
+    await fx.teacherCommit({ 'assignment-01/data.csv': '1,2\n' }, 'Update 01', '2026-09-22T09:00:00+08:00')
+    await fx.teacherCommit({ 'assignment-03/讲义 说明.md': '# Assignment 3：牛顿定律\n\n- 截止：10月1日\n' }, 'Publish 03', '2026-09-24T08:00:00+08:00')
+    await git(course.localPath, ['fetch', 'upstream'])
+    writeLocal(course, { 'my-notes/a.md': 'mine', 'assignment-01/README.md': '# 我改掉了截止时间\n' })
+
+    const a = byDir(await scanCourseAssignments(ctx, course))
+    expect(Object.keys(a).sort()).toEqual(['CODE', 'assignment-01', 'assignment-02', 'assignment-03'])
+    expect(a['assignment-01']).toMatchObject({
+      publishedAt: '2026-09-20T10:00:00+08:00',
+      updatedAt: '2026-09-22T09:00:00+08:00',
+      deadline: '2026-09-29T21:00:00+08:00',
+      status: 'editing',
+      changedFiles: 1
+    })
+    // 没有 README 时取第一个 .md；尚未合并进本地也能看到
+    expect(a['assignment-03']).toMatchObject({
+      title: '牛顿定律',
+      deadline: '2026-10-01T23:59:00+08:00',
+      publishedAt: '2026-09-24T08:00:00+08:00'
+    })
+  })
+
+  it('提交状态：未开始 → 编辑中 → 待推送 → 已提交 → 提交后有修改；合并课程更新不算未推送', async () => {
+    root = makeTempDir()
+    const fx = await createCourseFixture(root)
+    const ctx = testContext(root, { now: fixedNow('2026-09-25T12:00:00+08:00') })
+    const course = await cloneFixtureCourse(ctx, fx, ID)
+    const status = async (dir: string): Promise<AssignmentInfo | null> => getAssignment(ctx, `${ID}/${dir}`)
+
+    expect((await status('assignment-01'))?.status).toBe('not_submitted')
+    writeLocal(course, { 'assignment-01/答案 1.md': '# 答案' })
+    expect(await status('assignment-01')).toMatchObject({ status: 'editing', changedFiles: 1 })
+    await commitLocal(course, '提交 assignment-01', '2026-09-23T20:41:00+08:00')
+    expect(await status('assignment-01')).toMatchObject({ status: 'unpushed', changedFiles: 0 })
+    await git(course.localPath, ['push', 'origin', 'HEAD:main'])
+    expect(await status('assignment-01')).toMatchObject({ status: 'submitted', lastSubmittedAt: '2026-09-23T20:41:00+08:00' })
+    writeLocal(course, { 'assignment-01/答案 1.md': '# 答案（修改）' })
+    expect(await status('assignment-01')).toMatchObject({ status: 'modified_after_submit', changedFiles: 1 })
+    expect((await status('assignment-02'))?.status).toBe('not_submitted')
+
+    // 老师发布新作业，本地合并后尚未推送：新作业不应显示为"待推送"
+    await fx.teacherCommit({ 'assignment-03/README.md': '# 作业 3\n' }, 'Publish 03', '2026-09-24T08:00:00+08:00')
+    await git(course.localPath, ['fetch', 'upstream'])
+    await git(course.localPath, ['merge', '--no-edit', 'upstream/main'])
+    expect((await status('assignment-03'))?.status).toBe('not_submitted')
+    expect((await status('assignment-01'))?.status).toBe('modified_after_submit')
+  })
+
+  it('getAssignment 的 key 校验；未 clone 的课程为空', async () => {
+    root = makeTempDir()
+    const fx = await createCourseFixture(root)
+    const ctx = testContext(root)
+    const course = await cloneFixtureCourse(ctx, fx, ID)
+    writeLocal(course, { 'my-notes/a.md': 'mine' })
+    expect((await getAssignment(ctx, `${ID}/assignment-02`))?.title).toBe('作业 2')
+    expect(await getAssignment(ctx, `${ID}/my-notes`)).toBeNull()
+    expect(await getAssignment(ctx, `${ID}/assignment-02/README.md`)).toBeNull()
+    expect(await getAssignment(ctx, 'nobody__x/assignment-02')).toBeNull()
+    expect(await getAssignment(ctx, 'assignment-02')).toBeNull()
+    expect(await scanCourseAssignments(ctx, { ...course, localPath: join(root, 'missing') })).toEqual([])
+  })
+})
+
+describe('setAssignmentOverride', () => {
+  let root = ''
+  afterEach(() => removeDir(root))
+
+  it('整体替换手动设置，{} 删除', async () => {
+    root = makeTempDir()
+    const fx = await createCourseFixture(root)
+    const ctx = testContext(root, { now: fixedNow('2026-09-25T12:00:00+08:00') })
+    await cloneFixtureCourse(ctx, fx, ID)
+    const key = `${ID}/assignment-01`
+
+    let a = await setAssignmentOverride(ctx, key, { deadline: '2026-10-30T21:00:00+08:00' })
+    expect(a).toMatchObject({ deadline: '2026-10-30T21:00:00+08:00', deadlineSource: 'manual', category: 'ongoing' })
+    expect(ctx.events).toContainEqual({ type: 'assignments-changed' })
+
+    a = await setAssignmentOverride(ctx, key, { deadline: null })
+    expect(a).toMatchObject({ deadline: null, deadlineSource: 'manual', category: 'ongoing' })
+
+    a = await setAssignmentOverride(ctx, key, { archived: true, title: '我的标题' })
+    expect(a).toMatchObject({ deadline: '2026-09-29T21:00:00+08:00', deadlineSource: 'regex', archived: true, category: 'history', title: '我的标题' })
+
+    a = await setAssignmentOverride(ctx, `${ID}/CODE`, { hidden: false })
+    expect(a).toMatchObject({ hidden: false, isAssignment: false })
+
+    await setAssignmentOverride(ctx, key, {})
+    expect(ctx.config.get().overrides[key]).toBeUndefined()
+    expect((await getAssignment(ctx, key))?.archived).toBe(false)
+
+    await expect(setAssignmentOverride(ctx, `${ID}/nope`, { hidden: true })).rejects.toThrow('找不到该作业')
+    await expect(setAssignmentOverride(ctx, key, { deadline: '下周' })).rejects.toThrow('截止时间格式不正确')
+  })
+})
+
+describe('AI 提取状态', () => {
+  let root = ''
+  afterEach(() => removeDir(root))
+
+  it('pending / failed / done / skipped', async () => {
+    root = makeTempDir()
+    const fx = await createCourseFixture(root)
+    const ds = fakeDeepseek((dir) => ({ is_assignment: dir !== 'CODE', title: `AI-${dir}`, summary: '摘要', requirements: [], deadline: '2026-10-11T21:00:00+08:00', deadline_text: '原文' }))
+    const ctx = testContext(root, { fetch: ds.fetch, now: fixedNow('2026-09-25T12:00:00+08:00') })
+    await cloneFixtureCourse(ctx, fx, ID)
+    setKey(ctx)
+
+    let a = byDir(await listAssignments(ctx))
+    expect(a['assignment-01']).toMatchObject({ extraction: 'pending', deadline: '2026-09-29T21:00:00+08:00', deadlineSource: 'regex' })
+
+    extractionFailures(ctx).set(`${ID}/assignment-02`, 'DeepSeek 请求过于频繁')
+    a = byDir(await listAssignments(ctx))
+    expect(a['assignment-02']).toMatchObject({ extraction: 'failed', extractionError: 'DeepSeek 请求过于频繁' })
+
+    const info = await reextractAssignment(ctx, `${ID}/assignment-01`)
+    expect(info).toMatchObject({ extraction: 'done', title: 'AI-assignment-01', summary: '摘要', deadline: '2026-10-11T21:00:00+08:00', deadlineSource: 'ai', deadlineText: '原文' })
+    expect(ds.state.calls).toEqual(['assignment-01'])
+
+    // 去掉 Key：已缓存的仍是 done，其余退回规则
+    setKey(ctx, null)
+    a = byDir(await listAssignments(ctx))
+    expect(a['assignment-01'].extraction).toBe('done')
+    expect(a['assignment-02'].extraction).toBe('skipped')
+    expect(a['assignment-02']).not.toHaveProperty('extractionError')
+  })
+})
+
+describe('refreshAll', () => {
+  let root = ''
+  afterEach(() => removeDir(root))
+
+  const okSync = (calls: string[] = []) => async (_ctx: AppContext, courseId: string): Promise<SyncResult> => {
+    calls.push(courseId)
+    return { courseId, ok: true, newCommits: 0 }
+  }
+
+  it('没有课程时也会更新刷新状态', async () => {
+    root = makeTempDir()
+    const ctx = testContext(root, { now: fixedNow('2026-10-16T10:00:00+08:00') })
+    expect(await refreshAll(ctx, okSync())).toEqual([])
+    expect(ctx.runtime.refresh).toEqual({ running: false, lastAt: '2026-10-16T02:00:00.000Z' })
+    expect(ctx.config.get().lastRefreshAt).toBe('2026-10-16T02:00:00.000Z')
+    const states = ctx.events.filter((e) => e.type === 'refresh-state')
+    expect(states.map((e) => e.type === 'refresh-state' && e.state.running)).toEqual([true, false])
+  })
+
+  it('串行同步每门课、合并重复调用、统计失败（冲突不算失败）', async () => {
+    root = makeTempDir()
+    const ctx: TestContext = testContext(root, { now: fixedNow('2026-10-16T10:00:00+08:00') })
+    const course = (id: string): Course => ({
+      id,
+      name: id,
+      originUrl: '',
+      protocol: 'https',
+      owner: 'o',
+      repo: id,
+      upstreamUrl: null,
+      upstreamSource: null,
+      branch: 'main',
+      upstreamBranch: 'main',
+      localPath: join(root, id),
+      addedAt: ''
+    })
+    ctx.config.update((c) => {
+      c.courses = [course('a'), course('b'), course('c')]
+    })
+    const calls: string[] = []
+    const sync = async (_ctx: AppContext, courseId: string): Promise<SyncResult> => {
+      calls.push(courseId)
+      if (courseId === 'b') throw new Error('网络连接失败，请检查网络后重试')
+      if (courseId === 'c') return { courseId, ok: false, newCommits: 0, conflict: { courseId, kind: 'merge', source: 'upstream', files: [] } }
+      return { courseId, ok: true, newCommits: 2 }
+    }
+    const p1 = refreshAll(ctx, sync)
+    const p2 = refreshAll(ctx, sync)
+    expect(p2).toBe(p1)
+    expect(ctx.runtime.refresh.running).toBe(true)
+    const results = await p1
+    expect(calls).toEqual(['a', 'b', 'c'])
+    expect(results.map((r) => [r.courseId, r.ok, r.error])).toEqual([
+      ['a', true, undefined],
+      ['b', false, '网络连接失败，请检查网络后重试'],
+      ['c', false, undefined]
+    ])
+    expect(ctx.runtime.refresh).toEqual({ running: false, lastAt: '2026-10-16T02:00:00.000Z', lastError: '1 门课同步失败' })
+    expect(ctx.events.filter((e) => e.type === 'assignments-changed').length).toBeGreaterThanOrEqual(3)
+    // 结束后可以再次刷新
+    const p3 = refreshAll(ctx, sync)
+    expect(p3).not.toBe(p1)
+    await p3
+  })
+
+  it('有 Key 时以并发 3 提取所有 pending（含隐藏的），失败下次重试', async () => {
+    root = makeTempDir()
+    const files = { ...DEFAULT_COURSE_FILES }
+    for (const n of [3, 4, 5, 6]) files[`assignment-0${n}/README.md`] = `# 作业 ${n}\n`
+    const fx = await createCourseFixture(root, files)
+    let failDir = 'assignment-04'
+    const ds = fakeDeepseek(async (dir) => {
+      await new Promise((r) => setTimeout(r, 30))
+      if (dir === failDir) return new Response('busy', { status: 429 })
+      return { is_assignment: dir !== 'CODE', title: `AI-${dir}`, summary: null, requirements: [], deadline: null, deadline_text: null }
+    })
+    const ctx = testContext(root, { fetch: ds.fetch, now: fixedNow('2026-09-25T12:00:00+08:00') })
+    await cloneFixtureCourse(ctx, fx, ID)
+    setKey(ctx)
+
+    const syncCalls: string[] = []
+    await refreshAll(ctx, okSync(syncCalls))
+    expect(syncCalls).toEqual([ID])
+    expect(ds.state.calls.sort()).toEqual(['CODE', 'assignment-01', 'assignment-02', 'assignment-03', 'assignment-04', 'assignment-05', 'assignment-06'])
+    expect(ds.state.maxInflight).toBe(3)
+    let a = byDir(await listAssignments(ctx))
+    expect(a['assignment-01']).toMatchObject({ extraction: 'done', title: 'AI-assignment-01', deadline: null, deadlineSource: null })
+    expect(a.CODE).toMatchObject({ extraction: 'done', hidden: true })
+    expect(a['assignment-04']).toMatchObject({ extraction: 'failed', extractionError: 'DeepSeek 请求过于频繁' })
+
+    failDir = ''
+    ds.state.calls = []
+    await refreshAll(ctx, okSync())
+    expect(ds.state.calls).toEqual(['assignment-04'])
+    a = byDir(await listAssignments(ctx))
+    expect(a['assignment-04']).toMatchObject({ extraction: 'done', title: 'AI-assignment-04' })
+  })
+})
+
+describe('app api', () => {
+  let root = ''
+  afterEach(() => removeDir(root))
+
+  it('openExternal 只允许 https；getRefreshState', async () => {
+    root = makeTempDir()
+    const opened: string[] = []
+    const ctx = testContext(root)
+    ctx.shell.openExternal = async (url) => {
+      opened.push(url)
+    }
+    const api = createAppApi(ctx)
+    await expect(api.openExternal('http://example.com')).rejects.toThrow('只能打开 https 链接')
+    await expect(api.openExternal('file:///etc/passwd')).rejects.toThrow('只能打开 https 链接')
+    await api.openExternal('https://github.com/settings/tokens')
+    expect(opened).toEqual(['https://github.com/settings/tokens'])
+    expect(await api.getRefreshState()).toEqual({ running: false, lastAt: null })
+  })
+})

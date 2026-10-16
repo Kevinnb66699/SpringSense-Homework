@@ -1,0 +1,193 @@
+// 设置：外部命令查找、git 来源、GitHub Token、提交身份、DeepSeek，以及给渲染进程的设置视图。
+// 密钥只以 ctx.secrets 加密后的形式写入配置。
+import { execFile } from 'node:child_process'
+import { accessSync, constants, statSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { delimiter, isAbsolute, join } from 'node:path'
+import { promisify } from 'node:util'
+import type { GitSource, SettingsView } from '@shared/types'
+import { getDeepseekKey, getGithubToken, type AppContext } from './context'
+import { UserError } from './errors'
+import { getAuthenticatedUser } from './githubApi'
+import { createGitRunner } from './gitRunner'
+
+const execFileAsync = promisify(execFile)
+
+/** 从 GUI 启动的 macOS 应用 PATH 只有 /usr/bin:/bin:/usr/sbin:/sbin，Homebrew 等位置要额外找 */
+const EXTRA_DIRS = ['/usr/bin', '/opt/homebrew/bin', '/usr/local/bin']
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+function isExecutableFile(p: string): boolean {
+  try {
+    if (!statSync(p).isFile()) return false
+    accessSync(p, constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** 查找外部命令（git / gh / ssh / ssh-keygen）的绝对路径；找不到返回 null */
+export async function findExecutable(name: string): Promise<string | null> {
+  if (process.platform === 'win32') {
+    try {
+      const { stdout } = await execFileAsync('where', [name], { windowsHide: true })
+      return (
+        stdout
+          .split(/\r?\n/)
+          .map((s) => s.trim())
+          .find(Boolean) ?? null
+      )
+    } catch {
+      return null
+    }
+  }
+  const dirs = [...(process.env.PATH ?? '').split(delimiter), ...EXTRA_DIRS].filter((d) => isAbsolute(d))
+  for (const dir of new Set(dirs)) {
+    const p = join(dir, name)
+    if (isExecutableFile(p)) return p
+  }
+  return null
+}
+
+export interface SystemGitInfo {
+  path: string | null
+  version: string | null
+}
+
+let systemGitCache: Promise<SystemGitInfo> | null = null
+let bundledVersionCache: Promise<string | null> | null = null
+
+async function probeSystemGit(): Promise<SystemGitInfo> {
+  const none = { path: null, version: null }
+  const path = await findExecutable('git')
+  if (!path) return none
+  // macOS 没装命令行工具时 /usr/bin/git 只是个壳，直接运行会弹出安装对话框
+  if (process.platform === 'darwin' && path === '/usr/bin/git') {
+    try {
+      await execFileAsync('/usr/bin/xcode-select', ['-p'], { timeout: 10000 })
+    } catch {
+      return none
+    }
+  }
+  try {
+    const { stdout } = await execFileAsync(path, ['--version'], { timeout: 10000 })
+    return { path, version: stdout.trim().replace(/^git version\s*/, '') }
+  } catch {
+    return none
+  }
+}
+
+/** 系统 git 的路径与版本（缓存）；refresh = true 时重新探测（例如用户刚安装了 git） */
+export function detectSystemGit(refresh = false): Promise<SystemGitInfo> {
+  if (!systemGitCache || refresh) systemGitCache = probeSystemGit()
+  return systemGitCache
+}
+
+function bundledGitVersion(): Promise<string | null> {
+  bundledVersionCache ??= createGitRunner({
+    getSource: () => ({ source: 'bundled', systemPath: null }),
+    getAuth: () => ({ token: null, sshKeyPath: null, knownHostsPath: '' })
+  }).version()
+  return bundledVersionCache
+}
+
+/** 当前 SSH 模式下所用密钥的公钥内容；default 模式或读不到 .pub 时为 null */
+export async function currentPublicKey(ctx: AppContext): Promise<string | null> {
+  const { mode, keyPath } = ctx.config.get().ssh
+  if (mode === 'default' || !keyPath) return null
+  try {
+    return (await readFile(`${keyPath}.pub`, 'utf8')).trim() || null
+  } catch {
+    return null
+  }
+}
+
+export async function settingsView(ctx: AppContext): Promise<SettingsView> {
+  const [bundledVersion, systemGit, publicKey] = await Promise.all([bundledGitVersion(), detectSystemGit(), currentPublicKey(ctx)])
+  const c = ctx.config.get()
+  return {
+    git: { source: c.git.source, bundledVersion, systemPath: systemGit.path, systemVersion: systemGit.version },
+    github: { hasToken: getGithubToken(ctx) !== null, login: c.github.login, scopes: [...c.github.scopes], tokenSource: c.github.tokenSource },
+    ssh: { mode: c.ssh.mode, keyPath: c.ssh.keyPath, publicKey },
+    deepseek: { hasKey: getDeepseekKey(ctx) !== null, model: c.deepseek.model, baseUrl: c.deepseek.baseUrl },
+    identity: { name: c.identity.name, email: c.identity.email },
+    reposRoot: ctx.paths.repos
+  }
+}
+
+export async function updateGitSource(ctx: AppContext, source: GitSource): Promise<void> {
+  if (source === 'bundled') {
+    ctx.config.update((c) => {
+      c.git.source = 'bundled'
+    })
+    return
+  }
+  const { path } = await detectSystemGit(true)
+  if (!path) throw new UserError('没有检测到系统 git，请先安装')
+  ctx.config.update((c) => {
+    c.git = { source: 'system', systemPath: path }
+  })
+}
+
+export function updateIdentity(ctx: AppContext, identity: { name: string; email: string }): void {
+  const name = identity.name.trim()
+  const email = identity.email.trim()
+  if (!name) throw new UserError('请填写姓名')
+  if (!EMAIL_RE.test(email)) throw new UserError('邮箱格式不正确')
+  ctx.config.update((c) => {
+    c.identity = { name, email }
+  })
+}
+
+/** apiKey: undefined 或空串 = 不变，null = 清除；model 传了就不能为空 */
+export function updateDeepseek(ctx: AppContext, opts: { apiKey?: string | null; model?: string }): void {
+  const model = opts.model?.trim()
+  if (opts.model !== undefined && !model) throw new UserError('模型名称不能为空')
+  const key = opts.apiKey?.trim()
+  const apiKeyEnc = opts.apiKey === null ? null : key ? ctx.secrets.encrypt(key) : undefined
+  ctx.config.update((c) => {
+    if (apiKeyEnc !== undefined) c.deepseek.apiKeyEnc = apiKeyEnc
+    if (model) c.deepseek.model = model
+  })
+  // 有无 Key 决定作业的提取状态（skipped / pending）
+  if (apiKeyEnc !== undefined) ctx.emit({ type: 'assignments-changed' })
+}
+
+/** 用 GET /user 校验 Token 后加密保存；提交身份为空时用 GitHub 资料补上 */
+export async function saveGithubToken(ctx: AppContext, token: string, source: 'manual' | 'gh'): Promise<void> {
+  const t = token.trim()
+  if (!t) throw new UserError('请填写 GitHub Token')
+  const user = await getAuthenticatedUser(ctx, t)
+  const tokenEnc = ctx.secrets.encrypt(t)
+  ctx.config.update((c) => {
+    c.github = { tokenEnc, tokenSource: source, login: user.login, scopes: user.scopes }
+    if (!c.identity.name) c.identity.name = user.name || user.login
+    if (!c.identity.email) c.identity.email = user.email || `${user.id}+${user.login}@users.noreply.github.com`
+  })
+}
+
+/** 读取 GitHub CLI 已登录账号的 Token（`gh auth token`）并保存 */
+export async function importGhToken(ctx: AppContext): Promise<void> {
+  const notFound = '没有找到已登录的 GitHub CLI（gh）'
+  const gh = await findExecutable('gh')
+  if (!gh) throw new UserError(notFound)
+  let token: string
+  try {
+    const { stdout } = await execFileAsync(gh, ['auth', 'token', '--hostname', 'github.com'], { timeout: 15000, windowsHide: true })
+    token = stdout.trim()
+  } catch (err) {
+    // 只带 stderr，不带 stdout（可能含 Token）
+    const stderr = (err as { stderr?: unknown }).stderr
+    throw new UserError(notFound, typeof stderr === 'string' && stderr.trim() ? stderr.trim() : undefined)
+  }
+  if (!token) throw new UserError(notFound)
+  await saveGithubToken(ctx, token, 'gh')
+}
+
+export function clearGithubToken(ctx: AppContext): void {
+  ctx.config.update((c) => {
+    c.github = { tokenEnc: null, tokenSource: null, login: null, scopes: [] }
+  })
+}

@@ -30,10 +30,14 @@ export function explainGitError(output: string): string | null {
     return 'GitHub 认证失败：请在设置中配置有效的 GitHub Token'
   if (o.includes('permission denied (publickey)')) return 'SSH 认证失败：GitHub 不认这把密钥，请在设置中检查 SSH 密钥是否已添加到 GitHub'
   if (o.includes('host key verification failed')) return 'SSH 主机校验失败'
-  if (o.includes('repository not found') || o.includes('not found')) return '仓库不存在，或当前账号没有访问权限'
+  if (o.includes('repository not found') || o.includes('does not appear to be a git repository')) return '仓库不存在，或当前账号没有访问权限'
+  // HTTPS 403 的输出里也有 "unable to access"，要排在网络错误之前
+  if (o.includes('the requested url returned error: 403')) return '没有权限访问这个仓库：请确认 GitHub Token 有该仓库的读写权限'
+  if (o.includes('please tell me who you are')) return '请先在设置里填写提交身份（姓名和邮箱）'
   if (o.includes('could not resolve host') || o.includes('unable to access') || o.includes('timed out') || o.includes('connection refused'))
     return '网络连接失败，请检查网络后重试'
   if (o.includes('non-fast-forward') || o.includes('fetch first') || o.includes('[rejected]')) return '远端作业库有你本地没有的提交，需要先合并'
+  if (o.includes('refusing to merge unrelated histories')) return '作业库和课程库没有共同的历史，无法合并：请确认填写的课程库就是作业库 fork 的来源'
   if (o.includes('index.lock')) return '仓库正被其他操作占用，请稍后重试'
   return null
 }

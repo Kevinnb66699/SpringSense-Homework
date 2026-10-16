@@ -1,0 +1,113 @@
+import { describe, expect, it } from 'vitest'
+import { extractByRules } from '../src/main/core/deadlineRules'
+import type { ExtractInput } from '../src/main/core/extractor'
+
+function input(readme: string | null, publishedAt: string | null = '2026-10-08T14:56:16+08:00', dir = 'assignment-02'): ExtractInput {
+  return { courseName: '2026-PHY1', dir, readme, files: [], publishedAt, now: '2026-10-16T10:00:00+08:00' }
+}
+
+const deadlineOf = (readme: string, publishedAt?: string): string | null => extractByRules(input(readme, publishedAt)).deadline
+
+describe('extractByRules · 真实课程库写法', () => {
+  it('绝对日期（带星期与时刻）', () => {
+    const r = extractByRules(input('# Assignment 1：微积分溯源\n\n**提交截止时间：2026 年 9 月 29 日（星期二）21:00 前，北京时间（UTC+8）。**\n', '2026-09-20T10:00:00+08:00'))
+    expect(r.deadline).toBe('2026-09-29T21:00:00+08:00')
+    expect(r.deadlineText).toBe('提交截止时间：2026 年 9 月 29 日（星期二）21:00 前，北京时间（UTC+8）。')
+    expect(r.source).toBe('regex')
+  })
+
+  it('本周日 21:00 以发布时间（周四）为基准', () => {
+    const r = extractByRules(input('# 作业 2\n\n## 规则\n- 截止时间：本周日 21:00\n', '2026-10-08T14:56:16+08:00'))
+    expect(r.deadline).toBe('2026-10-11T21:00:00+08:00')
+    expect(r.deadlineText).toBe('截止时间：本周日 21:00')
+  })
+
+  it('只有月日、没有时刻 → 当年 23:59', () => {
+    expect(deadlineOf('# 题目\n\n1. 阅读材料\n2. 完成练习\n3. 截止日期10月16日。\n', '2026-10-13T09:00:00+08:00')).toBe('2026-10-16T23:59:00+08:00')
+  })
+
+  it('没有截止时间 → null', () => {
+    const r = extractByRules(input('# Project 1：数据分析\n\n完成 notebook 中的练习，结果写在 answer.md。\n'))
+    expect(r.deadline).toBeNull()
+    expect(r.deadlineText).toBeNull()
+  })
+
+  it('CODE 目录不是作业', () => {
+    expect(extractByRules(input('代码统一放在这里\n', null, 'CODE')).isAssignment).toBe(false)
+  })
+})
+
+describe('extractByRules · 日期格式', () => {
+  const pub = '2026-10-08T14:56:16+08:00' // 周四
+  it.each([
+    ['截止：2026-10-16', '2026-10-16T23:59:00+08:00'],
+    ['Deadline: 2026/10/16 18:00', '2026-10-16T18:00:00+08:00'],
+    ['due 10/16', '2026-10-16T23:59:00+08:00'],
+    ['截止时间：下周三', '2026-10-14T23:59:00+08:00'],
+    ['截止：周五 23:59', '2026-10-09T23:59:00+08:00'],
+    ['截止：周四 10:00', '2026-10-15T10:00:00+08:00'], // 发布当天 10:00 已过 → 下一个周四
+    ['截止：这周六', '2026-10-10T23:59:00+08:00'],
+    ['截止时间：10月20日 晚上 9 点', '2026-10-20T21:00:00+08:00'],
+    ['截止：10 月 18 号（周日）21：00', '2026-10-18T21:00:00+08:00'],
+    ['请于 10月18日 前提交', '2026-10-18T23:59:00+08:00']
+  ])('%s', (line, expected) => {
+    expect(deadlineOf(`# 作业\n\n${line}\n`, pub)).toBe(expected)
+  })
+
+  it('缺年份：比发布时间早 30 天以上算明年', () => {
+    expect(deadlineOf('截止：1月5日', '2026-12-20T10:00:00+08:00')).toBe('2027-01-05T23:59:00+08:00')
+    expect(deadlineOf('截止：12月1日', '2026-12-20T10:00:00+08:00')).toBe('2026-12-01T23:59:00+08:00')
+  })
+
+  it('不在无关键字的行里找日期', () => {
+    expect(deadlineOf('# 作业\n\n本次作业使用 2026-10-01 的数据，下周三课上讲评。\n', pub)).toBeNull()
+  })
+
+  it('明确写"截止"的行优先于只写"提交"的行', () => {
+    expect(deadlineOf('- 提交到 2026-10-01 新建的仓库\n- 截止：2026-10-20 21:00\n', pub)).toBe('2026-10-20T21:00:00+08:00')
+  })
+
+  it('不存在的日期忽略', () => {
+    expect(deadlineOf('截止：2026-02-30', pub)).toBeNull()
+  })
+
+  it('没有发布时间时以当前时间为基准', () => {
+    expect(extractByRules(input('截止：本周日 21:00', null)).deadline).toBe('2026-10-18T21:00:00+08:00')
+  })
+})
+
+describe('extractByRules · 其它字段', () => {
+  it.each([
+    ['# Assignment 1：微积分溯源', '微积分溯源'],
+    ['# 作业 3：牛顿定律', '牛顿定律'],
+    ['# Project-2 - Airbnb 数据分析', 'Airbnb 数据分析'],
+    ['# **Assignment-4: 定积分的应用**', '定积分的应用'],
+    ['# 作业 1', '作业 1']
+  ])('标题 %s → %s', (heading, title) => {
+    expect(extractByRules(input(`${heading}\n\n正文\n`)).title).toBe(title)
+  })
+
+  it('没有标题时用目录名', () => {
+    expect(extractByRules(input('正文', null, 'assignment-07')).title).toBe('assignment-07')
+    expect(extractByRules(input(null, null, 'assignment-07')).title).toBe('assignment-07')
+  })
+
+  it.each([
+    ['CODE', null, false],
+    ['data', '# 作业数据', false],
+    ['Project-1', null, true],
+    ['intro_exam', null, true],
+    ['Assignment-3', null, true],
+    ['notes', '课堂笔记', false],
+    ['notes', '# 第 3 周\n本周作业见下', true]
+  ])('isAssignment(%s, %s) = %s', (dir, readme, expected) => {
+    expect(extractByRules(input(readme, null, dir)).isAssignment).toBe(expected)
+  })
+
+  it('提交要求取含"提交/命名/格式"的列表项，不含截止时间', () => {
+    const readme = '# 作业 2\n\n## 规则\n- 截止时间：本周日 21:00\n- 提交单个 Markdown 文件，命名 assignment-02.md\n1. 图片**格式**为 png\n- 认真完成\n'
+    const r = extractByRules(input(readme))
+    expect(r.requirements).toEqual(['提交单个 Markdown 文件，命名 assignment-02.md', '图片格式为 png'])
+    expect(r.summary).toBeNull()
+  })
+})

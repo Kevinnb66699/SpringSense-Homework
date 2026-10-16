@@ -1,0 +1,165 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { ConflictChoice, ConflictState, FileContent, SyncResult } from '@shared/types'
+import { api, ApiError } from '../lib/api'
+import { useFeedback } from '../lib/feedback'
+
+export interface ConflictVersions {
+  mine: FileContent | null
+  incoming: FileContent | null
+  working: FileContent | null
+}
+
+type Busy = 'resolve' | 'save' | 'complete' | 'abort' | null
+
+/** 解决冲突页：冲突状态、逐个文件选择版本/手动编辑、完成或放弃合并。onDone 在完成或放弃后调用 */
+export function useConflictResolver(courseId: string, onDone: () => void) {
+  const feedback = useFeedback()
+  const [state, setState] = useState<ConflictState | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [courseName, setCourseName] = useState('')
+  const [selected, setSelected] = useState<string | null>(null)
+  const [versions, setVersions] = useState<ConflictVersions | null>(null)
+  const [versionsLoading, setVersionsLoading] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState('')
+  const [busy, setBusy] = useState<Busy>(null)
+  const request = useRef(0)
+
+  const loadVersions = useCallback(
+    async (path: string) => {
+      const id = ++request.current
+      setVersionsLoading(true)
+      try {
+        const v = await api.conflicts.versions(courseId, path)
+        if (id === request.current) setVersions(v)
+      } catch (err) {
+        if (id === request.current) {
+          setVersions(null)
+          feedback.error(err, '读取文件内容失败')
+        }
+      } finally {
+        if (id === request.current) setVersionsLoading(false)
+      }
+    },
+    // feedback 每次渲染都会变化，不作为依赖
+    [courseId]
+  )
+
+  /** 更新冲突状态；当前文件已处理完时自动跳到下一个待处理的文件 */
+  const apply = (next: ConflictState | null, advance: boolean): void => {
+    setState(next)
+    const files = next?.files ?? []
+    const cur = files.find((f) => f.path === selected)
+    const pending = files.find((f) => !f.resolved)
+    const target = !cur || (advance && cur.resolved && pending) ? (pending ?? files[0]) : cur
+    if (target?.path !== selected) setSelected(target?.path ?? null)
+    else if (target) void loadVersions(target.path)
+  }
+
+  useEffect(() => {
+    let cancelled = false
+    Promise.all([api.conflicts.get(courseId), api.courses.list()])
+      .then(([s, courses]) => {
+        if (cancelled) return
+        setState(s)
+        setSelected((s?.files.find((f) => !f.resolved) ?? s?.files[0])?.path ?? null)
+        setCourseName(courses.find((c) => c.course.id === courseId)?.course.name ?? courseId)
+      })
+      .catch((err) => !cancelled && feedback.error(err, '读取冲突信息失败'))
+      .finally(() => !cancelled && setLoading(false))
+    return () => {
+      cancelled = true
+    }
+    // 只在课程变化时加载（feedback 每次渲染都会变化）
+  }, [courseId])
+
+  useEffect(() => {
+    setEditing(false)
+    if (selected) void loadVersions(selected)
+    else setVersions(null)
+  }, [selected, loadVersions])
+
+  const run = async (kind: Busy, fn: () => Promise<void>): Promise<void> => {
+    setBusy(kind)
+    try {
+      await fn()
+    } catch (err) {
+      feedback.error(err)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const resolve = (choice: ConflictChoice): Promise<void> =>
+    run('resolve', async () => {
+      if (!selected) return
+      apply(await api.conflicts.resolve(courseId, selected, choice), true)
+    })
+
+  const startEdit = (): void => {
+    setDraft(versions?.working?.kind === 'text' ? versions.working.content : '')
+    setEditing(true)
+  }
+
+  /** 保存手动编辑的内容，并标记为已解决（仍有冲突标记时主进程会拒绝） */
+  const saveEdit = (): Promise<void> =>
+    run('save', async () => {
+      if (!selected) return
+      await api.files.write(courseId, selected, draft)
+      const next = await api.conflicts.markResolved(courseId, selected)
+      setEditing(false)
+      apply(next, true)
+    })
+
+  const finish = async (r: SyncResult, okText: string): Promise<void> => {
+    if (r.ok) {
+      if (r.error) feedback.warning(`${okText}，但推送失败：${r.error}`)
+      else feedback.success(okText)
+      onDone()
+    } else if (r.conflict) {
+      apply(r.conflict, true)
+      feedback.warning(`${okText}，但恢复你之前未提交的修改时出现冲突，请继续处理`)
+    } else {
+      throw new ApiError(r.error ?? '操作失败', r.detail)
+    }
+  }
+
+  const complete = (): Promise<void> =>
+    run('complete', async () => {
+      const okText = state?.kind === 'stash' ? '已恢复你的修改' : '合并完成'
+      await finish(await api.conflicts.complete(courseId), okText)
+    })
+
+  const abort = async (): Promise<void> => {
+    const ok = await feedback.confirm({
+      title: '放弃这次合并？',
+      content: '文件会回到合并之前的样子，你的修改都会保留。下次同步时会再次尝试合并。',
+      okText: '放弃合并',
+      danger: true
+    })
+    if (!ok) return
+    await run('abort', async () => finish(await api.conflicts.abort(courseId), '已放弃这次合并'))
+  }
+
+  return {
+    state,
+    loading,
+    courseName,
+    selected,
+    select: setSelected,
+    selectedFile: state?.files.find((f) => f.path === selected) ?? null,
+    versions,
+    versionsLoading,
+    editing,
+    draft,
+    setDraft,
+    startEdit,
+    cancelEdit: () => setEditing(false),
+    saveEdit,
+    resolve,
+    complete,
+    abort,
+    busy,
+    allResolved: !!state && state.files.every((f) => f.resolved)
+  }
+}

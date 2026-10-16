@@ -1,7 +1,16 @@
 import type { Api } from '@shared/api'
-import type { AppContext } from '../core/context'
-import { notImplemented } from './_stub'
+import { requireCourse, type AppContext } from '../core/context'
+import { addCourse, getCourseStatus, inspectCourseUrl, listCourseStatuses, removeCourse, updateCourse } from '../core/courses'
+import { syncCourse } from '../core/sync'
 
-export function createCoursesApi(_ctx: AppContext): Api['courses'] {
-  return notImplemented<Api['courses']>('courses')
+export function createCoursesApi(ctx: AppContext): Api['courses'] {
+  return {
+    list: () => listCourseStatuses(ctx),
+    inspect: (originUrl) => inspectCourseUrl(ctx, originUrl),
+    add: async (input) => getCourseStatus(ctx, (await addCourse(ctx, input)).id),
+    update: async (id, patch) => getCourseStatus(ctx, (await updateCourse(ctx, id, patch)).id),
+    remove: (id, opts) => removeCourse(ctx, id, opts),
+    sync: (id) => syncCourse(ctx, id),
+    reveal: async (id) => ctx.shell.reveal(requireCourse(ctx, id).localPath)
+  }
 }

@@ -1,0 +1,247 @@
+// 冲突解决：合并远端时的冲突（merge）与恢复自动暂存时的冲突（stash）
+import { readFileSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import type { ConflictChoice, ConflictFile, ConflictKind, ConflictState, Course, FileContent, SyncResult } from '@shared/types'
+import { courseState, emitCourseStatus, updateCourseState } from './courses'
+import { requireCourse, type AppContext } from './context'
+import { UserError } from './errors'
+import { hasMergeHead, identityArgs, isRepo, revParse } from './repo'
+import { pushWithRetry } from './submit'
+import { commitError, findAutostash, restoreStash } from './sync'
+
+const TEXT_LIMIT = 5 * 1024 * 1024
+const DATA_LIMIT = 10 * 1024 * 1024
+
+type Stage = 1 | 2 | 3
+/** 冲突文件在索引中各阶段的 blob：1 = 共同祖先，2 = ours，3 = theirs */
+type Stages = Partial<Record<Stage, string>>
+
+/**
+ * "我的"与"传入的"各对应哪个阶段。
+ * merge：ours = 我的当前分支，theirs = 远端；stash：ours = 合并后的新版本，theirs = 被暂存的我的修改。
+ */
+function sides(kind: ConflictKind): { mine: 2 | 3; incoming: 2 | 3 } {
+  return kind === 'merge' ? { mine: 2, incoming: 3 } : { mine: 3, incoming: 2 }
+}
+
+/** `git ls-files -u -z`（`<mode> <sha> <stage>\t<path>`）→ path → 各阶段 blob */
+async function unmergedStages(ctx: AppContext, cwd: string, paths: string[] = []): Promise<Map<string, Stages>> {
+  const args = ['ls-files', '-u', '-z']
+  if (paths.length) args.push('--', ...paths)
+  const out = await ctx.git.runOk(args, { cwd })
+  const map = new Map<string, Stages>()
+  for (const rec of out.split('\0')) {
+    const m = /^\d+ ([0-9a-f]+) ([123])\t([\s\S]+)$/.exec(rec)
+    if (!m) continue
+    const stages = map.get(m[3]) ?? {}
+    stages[Number(m[2]) as Stage] = m[1]
+    map.set(m[3], stages)
+  }
+  return map
+}
+
+function isBinaryBuffer(buf: Buffer, size = buf.length): boolean {
+  return size > TEXT_LIMIT || buf.subarray(0, 8000).includes(0)
+}
+
+function isFile(abs: string): boolean {
+  return !!statSync(abs, { throwIfNoEntry: false })?.isFile()
+}
+
+function isBinaryFile(abs: string): boolean {
+  const st = statSync(abs, { throwIfNoEntry: false })
+  if (!st?.isFile()) return false
+  return st.size > TEXT_LIMIT || isBinaryBuffer(readFileSync(abs))
+}
+
+async function isBinaryBlob(ctx: AppContext, cwd: string, sha: string): Promise<boolean> {
+  const size = Number((await ctx.git.runOk(['cat-file', '-s', sha], { cwd })).trim())
+  if (size > TEXT_LIMIT) return true
+  return isBinaryBuffer((await ctx.git.runBuffer(['cat-file', 'blob', sha], { cwd })).stdout)
+}
+
+function toContent(buf: Buffer): FileContent {
+  if (!isBinaryBuffer(buf)) return { kind: 'text', content: buf.toString('utf8') }
+  return buf.length <= DATA_LIMIT ? { kind: 'binary', size: buf.length, data: new Uint8Array(buf) } : { kind: 'binary', size: buf.length }
+}
+
+/** 没有保存的冲突记录时，根据 MERGE_HEAD 判断传入的改动来自哪里 */
+async function guessSource(ctx: AppContext, course: Course): Promise<'upstream' | 'origin'> {
+  const mergeHead = await revParse(ctx, course.localPath, 'MERGE_HEAD')
+  if (!mergeHead) return 'upstream'
+  return mergeHead === (await revParse(ctx, course.localPath, `upstream/${course.upstreamBranch}`)) ? 'upstream' : 'origin'
+}
+
+export async function getConflictState(ctx: AppContext, course: Course): Promise<ConflictState | null> {
+  const cwd = course.localPath
+  if (!isRepo(cwd)) return null
+  const stages = await unmergedStages(ctx, cwd)
+  const unmerged = [...stages.keys()]
+  const saved = courseState(ctx, course.id).conflict
+  let kind: ConflictKind
+  if (hasMergeHead(cwd)) kind = 'merge'
+  else if (saved?.kind === 'stash' || unmerged.length) kind = 'stash'
+  else {
+    if (saved)
+      updateCourseState(ctx, course.id, (s) => {
+        delete s.conflict
+      })
+    return null
+  }
+
+  const side = sides(kind)
+  const files: ConflictFile[] = []
+  for (const path of new Set([...(saved?.files ?? []), ...unmerged])) {
+    const abs = join(cwd, path)
+    const st = stages.get(path)
+    if (!st) {
+      files.push({ path, binary: isBinaryFile(abs), mineExists: true, incomingExists: true, resolved: true })
+      continue
+    }
+    let binary = isBinaryFile(abs)
+    for (const sha of Object.values(st)) if (!binary) binary = await isBinaryBlob(ctx, cwd, sha)
+    files.push({ path, binary, mineExists: !!st[side.mine], incomingExists: !!st[side.incoming], resolved: false })
+  }
+  return { courseId: course.id, kind, source: saved?.source ?? (await guessSource(ctx, course)), files }
+}
+
+async function requireConflict(ctx: AppContext, course: Course): Promise<ConflictState> {
+  const state = await getConflictState(ctx, course)
+  if (!state) throw new UserError('当前没有需要解决的冲突')
+  return state
+}
+
+/** 只接受冲突列表里的路径（这些路径来自 git，不会越界） */
+function requireFile(state: ConflictState, path: string): ConflictFile {
+  const file = state.files.find((f) => f.path === path)
+  if (!file) throw new UserError('这个文件不在冲突列表中')
+  return file
+}
+
+export async function conflictVersions(
+  ctx: AppContext,
+  course: Course,
+  path: string
+): Promise<{ mine: FileContent | null; incoming: FileContent | null; working: FileContent | null }> {
+  const cwd = course.localPath
+  const state = await requireConflict(ctx, course)
+  const file = requireFile(state, path)
+  const abs = join(cwd, path)
+  const working = isFile(abs) ? toContent(readFileSync(abs)) : null
+  if (file.resolved) return { mine: null, incoming: null, working }
+
+  const side = sides(state.kind)
+  const show = async (stage: 2 | 3, exists: boolean): Promise<FileContent | null> => {
+    if (!exists) return null
+    const r = await ctx.git.runBuffer(['show', `:${stage}:${path}`], { cwd })
+    return r.exitCode === 0 ? toContent(r.stdout) : null
+  }
+  return { mine: await show(side.mine, file.mineExists), incoming: await show(side.incoming, file.incomingExists), working }
+}
+
+/** 选择保留"我的"或"传入的"版本；已解决的文件可以重新选择 */
+export async function resolveConflict(ctx: AppContext, course: Course, path: string, choice: ConflictChoice): Promise<ConflictState> {
+  return ctx.withCourseLock(course.id, async () => {
+    const c = requireCourse(ctx, course.id)
+    const cwd = c.localPath
+    try {
+      const state = await requireConflict(ctx, c)
+      const file = requireFile(state, path)
+      // 已解决（git add/rm 过）的文件：从 resolve-undo 记录恢复冲突阶段后再选
+      if (file.resolved) await ctx.git.runOk(['update-index', '--unresolve', '--', path], { cwd })
+      const stages = (await unmergedStages(ctx, cwd, [path])).get(path)
+      if (!stages) throw new UserError('无法重新选择这个文件的版本')
+      const side = sides(state.kind)
+      const stage = choice === 'mine' ? side.mine : side.incoming
+      if (stages[stage]) {
+        await ctx.git.runOk(['checkout', stage === 2 ? '--ours' : '--theirs', '--', path], { cwd })
+        await ctx.git.runOk(['add', '--', path], { cwd })
+      } else await ctx.git.runOk(['rm', '-q', '--', path], { cwd })
+      return await requireConflict(ctx, c)
+    } finally {
+      await emitCourseStatus(ctx, c.id)
+    }
+  })
+}
+
+/** 用户手动编辑（去掉冲突标记）后标记为已解决 */
+export async function markConflictResolved(ctx: AppContext, course: Course, path: string): Promise<ConflictState> {
+  return ctx.withCourseLock(course.id, async () => {
+    const c = requireCourse(ctx, course.id)
+    const cwd = c.localPath
+    try {
+      requireFile(await requireConflict(ctx, c), path)
+      const abs = join(cwd, path)
+      if (isFile(abs)) {
+        if (!isBinaryFile(abs) && /^(<<<<<<<|>>>>>>>) /m.test(readFileSync(abs, 'utf8')))
+          throw new UserError('文件里还有冲突标记（<<<<<<< / >>>>>>>），请先编辑掉')
+        await ctx.git.runOk(['add', '--', path], { cwd })
+      } else await ctx.git.runOk(['rm', '-q', '--ignore-unmatch', '--', path], { cwd })
+      return await requireConflict(ctx, c)
+    } finally {
+      await emitCourseStatus(ctx, c.id)
+    }
+  })
+}
+
+/** 全部解决后完成：merge → 提交合并并恢复暂存（来自远端作业库时再推送）；stash → 改动留作未提交修改并删除暂存 */
+export async function completeConflict(ctx: AppContext, course: Course): Promise<SyncResult> {
+  return ctx.withCourseLock(course.id, async () => {
+    const c = requireCourse(ctx, course.id)
+    const cwd = c.localPath
+    const ok: SyncResult = { courseId: c.id, ok: true, newCommits: 0 }
+    try {
+      const state = await requireConflict(ctx, c)
+      const pending = state.files.filter((f) => !f.resolved).length
+      if (pending) throw new UserError(`还有 ${pending} 个文件没有处理`)
+
+      if (state.kind === 'stash') {
+        await ctx.git.runOk(['reset', '-q'], { cwd })
+        const ref = await findAutostash(ctx, cwd)
+        if (ref) await ctx.git.runOk(['stash', 'drop', '-q', ref], { cwd })
+        updateCourseState(ctx, c.id, (s) => {
+          delete s.stashPending
+          delete s.conflict
+        })
+        return ok
+      }
+
+      const args = [...identityArgs(ctx), 'commit', '--no-edit']
+      const r = await ctx.git.run(args, { cwd })
+      if (r.exitCode !== 0) throw commitError(args, r)
+      updateCourseState(ctx, c.id, (s) => {
+        delete s.conflict
+      })
+      const restored = await restoreStash(ctx, c, state.source)
+      if (!restored.ok) return restored
+      if (state.source === 'origin') {
+        const pushed = await pushWithRetry(ctx, c)
+        if (pushed.conflict) return { courseId: c.id, ok: false, newCommits: 0, conflict: pushed.conflict }
+        if (!pushed.pushed) return { ...ok, error: pushed.pushError ?? '推送失败' }
+      }
+      return ok
+    } finally {
+      await emitCourseStatus(ctx, c.id)
+      ctx.emit({ type: 'assignments-changed' })
+    }
+  })
+}
+
+/** 放弃这次合并（仅 merge），并恢复自动暂存的修改 */
+export async function abortConflict(ctx: AppContext, course: Course): Promise<SyncResult> {
+  return ctx.withCourseLock(course.id, async () => {
+    const c = requireCourse(ctx, course.id)
+    try {
+      const state = await requireConflict(ctx, c)
+      if (state.kind !== 'merge') throw new UserError('这类冲突不能放弃，请为每个文件选择要保留的版本')
+      await ctx.git.runOk(['merge', '--abort'], { cwd: c.localPath })
+      updateCourseState(ctx, c.id, (s) => {
+        delete s.conflict
+      })
+      return await restoreStash(ctx, c, state.source)
+    } finally {
+      await emitCourseStatus(ctx, c.id)
+      ctx.emit({ type: 'assignments-changed' })
+    }
+  })
+}

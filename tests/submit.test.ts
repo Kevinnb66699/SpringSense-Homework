@@ -1,0 +1,200 @@
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { ConflictState, Course } from '@shared/types'
+import { statusEntries } from '../src/main/core/repo'
+import { listChanges, push, submit } from '../src/main/core/submit'
+import { mergeIncoming } from '../src/main/core/sync'
+import {
+  cloneFixtureCourse,
+  createCourseFixture,
+  git,
+  makeTempDir,
+  removeDir,
+  testContext,
+  TEST_IDENTITY,
+  writeLocal,
+  type CourseFixture,
+  type TestContext
+} from './helpers/fixtures'
+
+// 默认走真实的 mergeIncoming（sync.ts）；个别用例用 mockImplementationOnce 隔离 submit 自身的重试逻辑
+vi.mock('../src/main/core/sync', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/main/core/sync')>()
+  return { ...real, mergeIncoming: vi.fn(real.mergeIncoming) }
+})
+
+describe('submit / push', () => {
+  let root = ''
+  let fx: CourseFixture
+  let ctx: TestContext
+  let course: Course
+
+  afterEach(() => {
+    vi.mocked(mergeIncoming).mockClear()
+    removeDir(root)
+  })
+
+  async function setup(): Promise<void> {
+    root = makeTempDir('submit-test-')
+    fx = await createCourseFixture(root)
+    ctx = testContext(root)
+    course = await cloneFixtureCourse(ctx, fx)
+  }
+
+  const head = async (cwd: string, ref = 'HEAD'): Promise<string> => (await git(cwd, ['rev-parse', ref])).trim()
+  const nameStatus = async (ref = 'HEAD'): Promise<string> => (await git(course.localPath, ['show', '-M', '--name-status', '--format=', ref])).trim()
+  const statusOf = async (): Promise<string[]> => (await statusEntries(ctx, course.localPath)).map((e) => `${e.x}${e.y} ${e.path}`).sort()
+
+  it('listChanges marks files inside the assignment folder', async () => {
+    await setup()
+    writeLocal(course, { 'assignment-01/答案.md': 'a', 'assignment-01x/b.md': 'b', 'README.md': 'changed' })
+    expect((await listChanges(ctx, course, 'assignment-01')).sort((a, b) => (a.path < b.path ? -1 : 1))).toEqual([
+      { path: 'README.md', status: 'modified', inAssignment: false },
+      { path: 'assignment-01/答案.md', status: 'untracked', inAssignment: true },
+      { path: 'assignment-01x/b.md', status: 'untracked', inAssignment: false }
+    ])
+    expect((await listChanges(ctx, course)).every((c) => !c.inAssignment)).toBe(true)
+  })
+
+  it('commits only the selected paths, keeps other changes, and pushes to origin', async () => {
+    await setup()
+    writeLocal(course, {
+      'assignment-01/README.md': '# 作业 1\n\n我的修改\n',
+      'assignment-01/答案 1.md': '答案',
+      'assignment-01/notes.md': '草稿',
+      'assignment-02/README.md': '别的作业\n'
+    })
+    await git(course.localPath, ['add', 'assignment-02/README.md'])
+
+    const r = await submit(ctx, course.id, { paths: ['assignment-01/README.md', 'assignment-01/答案 1.md'], message: '  提交 assignment-01  ' })
+    expect(r).toEqual({ committed: true, pushed: true, commit: await head(course.localPath) })
+    expect(await nameStatus()).toBe('M\tassignment-01/README.md\nA\tassignment-01/答案 1.md')
+    expect((await git(course.localPath, ['log', '-1', '--format=%s|%an|%ae'])).trim()).toBe(`提交 assignment-01|${TEST_IDENTITY.name}|${TEST_IDENTITY.email}`)
+    expect(await head(fx.originBare, 'main')).toBe(r.commit)
+    expect(await head(course.localPath, 'origin/main')).toBe(r.commit)
+    // 未选中的改动原样保留（已暂存的仍是暂存状态）
+    expect(await statusOf()).toEqual(['?? assignment-01/notes.md', 'M  assignment-02/README.md'])
+    expect(ctx.events).toContainEqual({ type: 'assignments-changed' })
+    expect(ctx.runtime.busy.has(course.id)).toBe(false)
+  })
+
+  it('commits deleted files and staged renames', async () => {
+    await setup()
+    writeLocal(course, { 'assignment-01/README.md': null })
+    const r1 = await submit(ctx, course.id, { paths: ['assignment-01/README.md'], message: '删除' })
+    expect(r1.pushed).toBe(true)
+    expect(await nameStatus()).toBe('D\tassignment-01/README.md')
+
+    // 已暂存的重命名：原路径已不在索引和工作区里
+    await git(course.localPath, ['mv', 'assignment-02/README.md', 'assignment-02/题目.md'])
+    expect(await statusOf()).toEqual(['R  assignment-02/题目.md'])
+    const r2 = await submit(ctx, course.id, { paths: ['assignment-02/题目.md', 'assignment-02/README.md'], message: '重命名' })
+    expect(r2.pushed).toBe(true)
+    expect(await nameStatus()).toBe('R100\tassignment-02/README.md\tassignment-02/题目.md')
+    expect(await statusOf()).toEqual([])
+    expect(await head(fx.originBare, 'main')).toBe(r2.commit)
+  })
+
+  it('validates input', async () => {
+    await setup()
+    writeLocal(course, { 'assignment-01/a.md': 'a' })
+    await expect(submit(ctx, course.id, { paths: [], message: 'x' })).rejects.toThrow('请选择要提交的文件')
+    await expect(submit(ctx, course.id, { paths: ['assignment-01/a.md'], message: '  ' })).rejects.toThrow('请填写提交说明')
+    await expect(submit(ctx, course.id, { paths: ['../outside.md'], message: 'x' })).rejects.toThrow('非法路径')
+    await expect(submit(ctx, course.id, { paths: ['assignment-02/README.md'], message: 'x' })).rejects.toThrow('所选文件没有改动')
+    await expect(submit(ctx, 'nope', { paths: ['a'], message: 'x' })).rejects.toThrow('找不到该课程')
+    expect(await statusOf()).toEqual(['?? assignment-01/a.md'])
+  })
+
+  it('refuses to submit while a merge conflict is unresolved', async () => {
+    await setup()
+    writeLocal(course, { 'assignment-01/README.md': '学生改的\n' })
+    await git(course.localPath, ['commit', '-am', 'student'])
+    await fx.teacherCommit({ 'assignment-01/README.md': '老师改的\n' }, 'teacher')
+    await git(course.localPath, ['fetch', 'upstream'])
+    await expect(git(course.localPath, ['merge', 'upstream/main'])).rejects.toThrow()
+    writeLocal(course, { 'assignment-02/a.md': 'a' })
+    await expect(submit(ctx, course.id, { paths: ['assignment-02/a.md'], message: 'x' })).rejects.toThrow('请先解决冲突再提交')
+    await expect(push(ctx, course.id)).rejects.toThrow('请先解决冲突再推送')
+  })
+
+  it('push: nothing to push, then pushes local commits', async () => {
+    await setup()
+    expect(await push(ctx, course.id)).toEqual({ committed: false, pushed: true })
+    writeLocal(course, { 'assignment-01/a.md': 'a' })
+    await git(course.localPath, ['add', '-A'])
+    await git(course.localPath, ['commit', '-m', 'local'])
+    expect(await push(ctx, course.id)).toEqual({ committed: false, pushed: true })
+    expect(await head(fx.originBare, 'main')).toBe(await head(course.localPath))
+  })
+
+  it('reports push failures without throwing; the commit stays local', async () => {
+    await setup()
+    await git(course.localPath, ['remote', 'set-url', 'origin', join(root, 'missing.git')])
+    writeLocal(course, { 'assignment-01/a.md': 'a' })
+    const r = await submit(ctx, course.id, { paths: ['assignment-01/a.md'], message: 'x' })
+    expect(r).toMatchObject({ committed: true, pushed: false, commit: await head(course.localPath) })
+    expect(r.pushError).toBeTruthy()
+    expect(ctx.runtime.busy.has(course.id)).toBe(false)
+    expect(await statusOf()).toEqual([])
+  })
+
+  it('remote ahead: fetches, merges origin via mergeIncoming and pushes again', async () => {
+    await setup()
+    const remote = await fx.remoteStudentCommit({ 'assignment-02/网页上传.md': 'web' }, 'upload from web')
+    vi.mocked(mergeIncoming).mockImplementationOnce(async (_ctx, c, source) => {
+      // 最小替身：真实实现见 sync.ts（含暂存与冲突处理）
+      await git(c.localPath, ['merge', '--no-edit', `origin/${c.branch}`])
+      return { courseId: c.id, ok: true, newCommits: 1, ...(source === 'origin' ? {} : { error: 'wrong source' }) }
+    })
+    writeLocal(course, { 'assignment-01/a.md': 'a' })
+    const r = await submit(ctx, course.id, { paths: ['assignment-01/a.md'], message: 'mine' })
+    expect(r).toMatchObject({ committed: true, pushed: true })
+    expect(vi.mocked(mergeIncoming)).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(mergeIncoming).mock.calls[0][2]).toBe('origin')
+    const originMain = await head(fx.originBare, 'main')
+    expect(originMain).toBe(await head(course.localPath))
+    await git(fx.originBare, ['merge-base', '--is-ancestor', remote, originMain])
+    await git(fx.originBare, ['merge-base', '--is-ancestor', r.commit!, originMain])
+  })
+
+  it('remote ahead: returns the conflict reported by mergeIncoming', async () => {
+    await setup()
+    await fx.remoteStudentCommit({ 'assignment-01/README.md': 'web\n' }, 'upload from web')
+    const conflict: ConflictState = {
+      courseId: course.id,
+      kind: 'merge',
+      source: 'origin',
+      files: [{ path: 'assignment-01/README.md', binary: false, mineExists: true, incomingExists: true, resolved: false }]
+    }
+    vi.mocked(mergeIncoming).mockResolvedValueOnce({ courseId: course.id, ok: false, newCommits: 1, conflict })
+    writeLocal(course, { 'assignment-01/README.md': 'local\n' })
+    const r = await submit(ctx, course.id, { paths: ['assignment-01/README.md'], message: 'mine' })
+    expect(r).toEqual({ committed: true, pushed: false, conflict, commit: await head(course.localPath) })
+    // 已 fetch 过远端
+    expect(existsSync(join(course.localPath, '.git', 'FETCH_HEAD'))).toBe(true)
+  })
+
+  // 以下两个用例走真实的 mergeIncoming（sync.ts）
+  it('integration: remote has new commits → auto merge → push succeeds', async () => {
+    await setup()
+    const remote = await fx.remoteStudentCommit({ 'assignment-02/网页上传.md': 'web' }, 'upload from web')
+    writeLocal(course, { 'assignment-01/a.md': 'a', 'assignment-01/未选.md': 'keep me' })
+    const r = await submit(ctx, course.id, { paths: ['assignment-01/a.md'], message: 'mine' })
+    expect(r).toMatchObject({ committed: true, pushed: true })
+    expect(await head(fx.originBare, 'main')).toBe(await head(course.localPath))
+    await git(fx.originBare, ['merge-base', '--is-ancestor', remote, 'main'])
+    expect(await statusOf()).toEqual(['?? assignment-01/未选.md'])
+  })
+
+  it('integration: conflicting remote commit → returns conflict', async () => {
+    await setup()
+    await fx.remoteStudentCommit({ 'assignment-01/README.md': 'web\n' }, 'upload from web')
+    writeLocal(course, { 'assignment-01/README.md': 'local\n' })
+    const r = await submit(ctx, course.id, { paths: ['assignment-01/README.md'], message: 'mine' })
+    expect(r).toMatchObject({ committed: true, pushed: false })
+    expect(r.conflict).toMatchObject({ kind: 'merge', source: 'origin' })
+    expect(r.conflict!.files.map((f) => f.path)).toEqual(['assignment-01/README.md'])
+  })
+})

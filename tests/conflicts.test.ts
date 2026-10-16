@@ -1,0 +1,303 @@
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { Course, FileContent } from '@shared/types'
+import { abortConflict, completeConflict, conflictVersions, getConflictState, markConflictResolved, resolveConflict } from '../src/main/core/conflicts'
+import { getCourseStatus } from '../src/main/core/courses'
+import { UserError } from '../src/main/core/errors'
+import { mergeIncoming, syncCourse } from '../src/main/core/sync'
+import { cloneFixtureCourse, createCourseFixture, git, makeTempDir, removeDir, testContext, writeLocal, type CourseFixture, type TestContext } from './helpers/fixtures'
+
+const FILE = 'assignment-02/README.md'
+
+let root = ''
+let fx: CourseFixture
+let ctx: TestContext
+let course: Course
+
+beforeEach(async () => {
+  root = makeTempDir('conflicts-')
+  fx = await createCourseFixture(root)
+  ctx = testContext(root)
+  course = await cloneFixtureCourse(ctx, fx)
+})
+afterEach(() => removeDir(root))
+
+const cwd = (): string => course.localPath
+const read = (p: string): string => readFileSync(join(cwd(), p), 'utf8')
+const text = (c: FileContent | null): string | null => (c?.kind === 'text' ? c.content : null)
+const stashSubjects = async (): Promise<string[]> => (await git(cwd(), ['stash', 'list', '--format=%s'])).split('\n').filter(Boolean)
+const statusLines = async (): Promise<string[]> => (await git(cwd(), ['status', '--porcelain', '--untracked-files=all'])).split('\n').filter(Boolean).sort()
+const headHas = async (p: string): Promise<boolean> => (await git(cwd(), ['ls-tree', '--name-only', 'HEAD', '--', p])).trim() === p
+
+async function studentCommit(files: Record<string, string>, message: string): Promise<void> {
+  writeLocal(course, files)
+  await git(cwd(), ['add', '-A'])
+  await git(cwd(), ['commit', '-m', message])
+}
+
+/** 学生已提交的改动与老师的改动冲突 → sync 进入 merge 冲突 */
+async function committedConflict(): Promise<void> {
+  await studentCommit({ [FILE]: 'student version\n' }, 'my edit')
+  await fx.teacherCommit({ [FILE]: 'teacher version\n', 'assignment-03/README.md': '# 作业 3' }, 'Teacher edit')
+  const r = await syncCourse(ctx, course.id)
+  expect(r.ok).toBe(false)
+  expect(r.conflict?.kind).toBe('merge')
+}
+
+describe('merge conflicts (committed changes)', () => {
+  it('reports the conflict, then resolve(mine) + complete restores the autostash', async () => {
+    await studentCommit({ [FILE]: 'student version\n' }, 'my edit')
+    writeLocal(course, { 'assignment-01/notes.md': 'uncommitted notes' })
+    await fx.teacherCommit({ [FILE]: 'teacher version\n', 'assignment-03/README.md': '# 作业 3' }, 'Teacher edit')
+
+    const r = await syncCourse(ctx, course.id)
+    expect(r).toMatchObject({ ok: false, newCommits: 1 })
+    expect(r.conflict).toEqual({
+      courseId: course.id,
+      kind: 'merge',
+      source: 'upstream',
+      files: [{ path: FILE, binary: false, mineExists: true, incomingExists: true, resolved: false }]
+    })
+    expect(existsSync(join(cwd(), 'assignment-01/notes.md'))).toBe(false) // 已自动暂存
+    const status = await getCourseStatus(ctx, course.id)
+    expect(status).toMatchObject({ state: { kind: 'conflict' }, stashPending: true })
+    expect(ctx.config.get().courseState[course.id].lastError).toBeUndefined()
+
+    const v = await conflictVersions(ctx, course, FILE)
+    expect(text(v.mine)).toBe('student version\n')
+    expect(text(v.incoming)).toBe('teacher version\n')
+    expect(text(v.working)).toContain('<<<<<<< ')
+
+    const state = await resolveConflict(ctx, course, FILE, 'mine')
+    expect(state.files).toEqual([{ path: FILE, binary: false, mineExists: true, incomingExists: true, resolved: true }])
+    expect(read(FILE)).toBe('student version\n')
+    const after = await conflictVersions(ctx, course, FILE)
+    expect(after).toMatchObject({ mine: null, incoming: null, working: { kind: 'text', content: 'student version\n' } })
+
+    expect(await completeConflict(ctx, course)).toEqual({ courseId: course.id, ok: true, newCommits: 0 })
+    expect((await git(cwd(), ['rev-list', '--parents', '-n', '1', 'HEAD'])).trim().split(' ')).toHaveLength(3)
+    expect((await git(cwd(), ['log', '-1', '--format=%s'])).trim()).toContain('upstream/main')
+    expect(read(FILE)).toBe('student version\n')
+    expect(read('assignment-01/notes.md')).toBe('uncommitted notes')
+    expect(await stashSubjects()).toEqual([])
+    expect(await getConflictState(ctx, course)).toBeNull()
+    expect(await getCourseStatus(ctx, course.id)).toMatchObject({ state: { kind: 'ok' }, stashPending: false, behindUpstream: 0, dirtyFiles: 1 })
+    expect(ctx.config.get().courseState[course.id].conflict).toBeUndefined()
+    expect(await syncCourse(ctx, course.id)).toMatchObject({ ok: true, newCommits: 0 })
+  })
+
+  it('resolve(incoming) can be changed back to mine', async () => {
+    await committedConflict()
+    await resolveConflict(ctx, course, FILE, 'incoming')
+    expect(read(FILE)).toBe('teacher version\n')
+    const state = await resolveConflict(ctx, course, FILE, 'mine')
+    expect(state.files[0].resolved).toBe(true)
+    expect(read(FILE)).toBe('student version\n')
+    await resolveConflict(ctx, course, FILE, 'incoming')
+    expect((await completeConflict(ctx, course)).ok).toBe(true)
+    expect(await statusLines()).toEqual([])
+    expect((await git(cwd(), ['show', `HEAD:${FILE}`])).toString()).toBe('teacher version\n')
+  })
+
+  it('manual edit must remove conflict markers before markResolved', async () => {
+    await committedConflict()
+    await expect(markConflictResolved(ctx, course, FILE)).rejects.toThrow('文件里还有冲突标记')
+    writeFileSync(join(cwd(), FILE), 'merged by hand\n')
+    const state = await markConflictResolved(ctx, course, FILE)
+    expect(state.files[0].resolved).toBe(true)
+    await completeConflict(ctx, course)
+    expect((await git(cwd(), ['show', `HEAD:${FILE}`])).toString()).toBe('merged by hand\n')
+    expect(await statusLines()).toEqual([])
+  })
+
+  it('complete refuses while files are unresolved; unknown paths are rejected', async () => {
+    await committedConflict()
+    await expect(completeConflict(ctx, course)).rejects.toThrow('还有 1 个文件没有处理')
+    await expect(conflictVersions(ctx, course, 'assignment-01/README.md')).rejects.toThrow(UserError)
+    await expect(resolveConflict(ctx, course, '../../etc/passwd', 'mine')).rejects.toThrow(UserError)
+    // 有冲突时 sync 不再 fetch
+    await fx.teacherCommit({ 'assignment-04/README.md': '# 作业 4' }, 'Publish 04')
+    const before = (await git(cwd(), ['rev-parse', 'upstream/main'])).trim()
+    const r = await syncCourse(ctx, course.id)
+    expect(r).toMatchObject({ ok: false, newCommits: 0, error: '有尚未解决的冲突', conflict: { kind: 'merge' } })
+    expect((await git(cwd(), ['rev-parse', 'upstream/main'])).trim()).toBe(before)
+  })
+
+  it('abort returns to the pre-merge state and restores uncommitted changes', async () => {
+    await studentCommit({ [FILE]: 'student version\n' }, 'my edit')
+    const mine = (await git(cwd(), ['rev-parse', 'HEAD'])).trim()
+    writeLocal(course, { 'README.md': 'local tweak', 'assignment-01/draft.md': 'draft' })
+    await fx.teacherCommit({ [FILE]: 'teacher version\n' }, 'Teacher edit')
+    expect((await syncCourse(ctx, course.id)).conflict?.kind).toBe('merge')
+
+    expect(await abortConflict(ctx, course)).toEqual({ courseId: course.id, ok: true, newCommits: 0 })
+    expect((await git(cwd(), ['rev-parse', 'HEAD'])).trim()).toBe(mine)
+    expect(read(FILE)).toBe('student version\n')
+    expect(read('README.md')).toBe('local tweak')
+    expect(read('assignment-01/draft.md')).toBe('draft')
+    expect(await stashSubjects()).toEqual([])
+    expect(await getConflictState(ctx, course)).toBeNull()
+    expect(await getCourseStatus(ctx, course.id)).toMatchObject({ state: { kind: 'ok' }, stashPending: false, behindUpstream: 1 })
+  })
+
+  it('teacher deleted a file the student modified', async () => {
+    await studentCommit({ 'assignment-01/README.md': 'my notes in the readme\n' }, 'edit readme')
+    await fx.teacherCommit({ 'assignment-01/README.md': null }, 'Remove assignment 01 readme')
+    const r = await syncCourse(ctx, course.id)
+    expect(r.conflict?.files).toEqual([{ path: 'assignment-01/README.md', binary: false, mineExists: true, incomingExists: false, resolved: false }])
+    const v = await conflictVersions(ctx, course, 'assignment-01/README.md')
+    expect(text(v.mine)).toBe('my notes in the readme\n')
+    expect(v.incoming).toBeNull()
+
+    await resolveConflict(ctx, course, 'assignment-01/README.md', 'incoming')
+    expect(existsSync(join(cwd(), 'assignment-01/README.md'))).toBe(false)
+    // 改变主意：保留我的
+    await resolveConflict(ctx, course, 'assignment-01/README.md', 'mine')
+    expect(read('assignment-01/README.md')).toBe('my notes in the readme\n')
+    await completeConflict(ctx, course)
+    expect(await headHas('assignment-01/README.md')).toBe(true)
+    expect(await statusLines()).toEqual([])
+  })
+
+  it('accepting a deletion removes the file from the merge', async () => {
+    await studentCommit({ 'assignment-01/README.md': 'my notes in the readme\n' }, 'edit readme')
+    await fx.teacherCommit({ 'assignment-01/README.md': null }, 'Remove assignment 01 readme')
+    await syncCourse(ctx, course.id)
+    await resolveConflict(ctx, course, 'assignment-01/README.md', 'incoming')
+    await completeConflict(ctx, course)
+    expect(await headHas('assignment-01/README.md')).toBe(false)
+    expect(await statusLines()).toEqual([])
+  })
+
+  it('detects binary conflicts and returns their data', async () => {
+    await fx.teacherCommit({ 'assignment-01/figure.bin': 'PNG\0base' }, 'Add figure')
+    await syncCourse(ctx, course.id)
+    await studentCommit({ 'assignment-01/figure.bin': 'PNG\0student' }, 'my figure')
+    await fx.teacherCommit({ 'assignment-01/figure.bin': 'PNG\0teacher' }, 'New figure')
+    const r = await syncCourse(ctx, course.id)
+    expect(r.conflict?.files).toEqual([{ path: 'assignment-01/figure.bin', binary: true, mineExists: true, incomingExists: true, resolved: false }])
+    const v = await conflictVersions(ctx, course, 'assignment-01/figure.bin')
+    expect(v.mine?.kind).toBe('binary')
+    expect(Buffer.from((v.mine as { data: Uint8Array }).data).toString()).toBe('PNG\0student')
+    expect(Buffer.from((v.incoming as { data: Uint8Array }).data).toString()).toBe('PNG\0teacher')
+    await resolveConflict(ctx, course, 'assignment-01/figure.bin', 'incoming')
+    expect((await completeConflict(ctx, course)).ok).toBe(true)
+    expect(read('assignment-01/figure.bin')).toBe('PNG\0teacher')
+  })
+})
+
+describe('stash conflicts (uncommitted changes)', () => {
+  it('keeps my version as an uncommitted change and drops only our stash', async () => {
+    writeLocal(course, { 'README.md': 'stashed by me' })
+    await git(cwd(), ['stash', 'push', '-m', 'my own stash'])
+    writeLocal(course, { [FILE]: 'student draft\n', 'assignment-02/answer.md': 'answer' })
+    await fx.teacherCommit({ [FILE]: 'teacher version\n' }, 'Teacher edit')
+
+    const r = await syncCourse(ctx, course.id)
+    expect(r.ok).toBe(false)
+    expect(r.conflict).toEqual({
+      courseId: course.id,
+      kind: 'stash',
+      source: 'upstream',
+      files: [{ path: FILE, binary: false, mineExists: true, incomingExists: true, resolved: false }]
+    })
+    // 课程更新已合并（快进）
+    expect((await git(cwd(), ['rev-parse', 'HEAD'])).trim()).toBe((await git(cwd(), ['rev-parse', 'upstream/main'])).trim())
+    expect(await getCourseStatus(ctx, course.id)).toMatchObject({ state: { kind: 'conflict' }, stashPending: true })
+    const v = await conflictVersions(ctx, course, FILE)
+    expect(text(v.mine)).toBe('student draft\n')
+    expect(text(v.incoming)).toBe('teacher version\n')
+    await expect(abortConflict(ctx, course)).rejects.toThrow('这类冲突不能放弃')
+
+    await resolveConflict(ctx, course, FILE, 'mine')
+    // 已解决的文件仍留在列表里（来自保存的冲突记录）
+    expect((await getConflictState(ctx, course))?.files).toEqual([{ path: FILE, binary: false, mineExists: true, incomingExists: true, resolved: true }])
+    expect(await completeConflict(ctx, course)).toEqual({ courseId: course.id, ok: true, newCommits: 0 })
+
+    expect(read(FILE)).toBe('student draft\n')
+    expect(read('assignment-02/answer.md')).toBe('answer')
+    expect(await statusLines()).toEqual([` M ${FILE}`, '?? assignment-02/answer.md'])
+    expect(await stashSubjects()).toEqual(['On main: my own stash'])
+    expect(await getConflictState(ctx, course)).toBeNull()
+    expect(await getCourseStatus(ctx, course.id)).toMatchObject({ state: { kind: 'ok' }, stashPending: false, dirtyFiles: 2 })
+  })
+
+  it('choosing the course version discards my change to that file', async () => {
+    writeLocal(course, { [FILE]: 'student draft\n' })
+    await fx.teacherCommit({ [FILE]: 'teacher version\n' }, 'Teacher edit')
+    expect((await syncCourse(ctx, course.id)).conflict?.kind).toBe('stash')
+    await resolveConflict(ctx, course, FILE, 'incoming')
+    await completeConflict(ctx, course)
+    expect(read(FILE)).toBe('teacher version\n')
+    expect(await statusLines()).toEqual([])
+    expect(await stashSubjects()).toEqual([])
+  })
+
+  it('uncommitted edit vs teacher deletion', async () => {
+    writeLocal(course, { 'assignment-01/README.md': 'my uncommitted notes\n' })
+    await fx.teacherCommit({ 'assignment-01/README.md': null }, 'Remove assignment 01 readme')
+    const r = await syncCourse(ctx, course.id)
+    expect(r.conflict).toMatchObject({ kind: 'stash', files: [{ path: 'assignment-01/README.md', mineExists: true, incomingExists: false, resolved: false }] })
+    await resolveConflict(ctx, course, 'assignment-01/README.md', 'mine')
+    await completeConflict(ctx, course)
+    // 课程里已删除，我的版本作为未跟踪文件保留
+    expect(read('assignment-01/README.md')).toBe('my uncommitted notes\n')
+    expect(await statusLines()).toEqual(['?? assignment-01/README.md'])
+    expect(await stashSubjects()).toEqual([])
+  })
+
+  it('a merge conflict followed by a stash conflict', async () => {
+    await studentCommit({ [FILE]: 'student version\n' }, 'my edit')
+    writeLocal(course, { 'assignment-01/README.md': 'uncommitted edit\n' })
+    await fx.teacherCommit({ [FILE]: 'teacher version\n', 'assignment-01/README.md': 'teacher readme\n' }, 'Teacher edits')
+    expect((await syncCourse(ctx, course.id)).conflict?.kind).toBe('merge')
+    await resolveConflict(ctx, course, FILE, 'mine')
+    const r = await completeConflict(ctx, course)
+    expect(r.ok).toBe(false)
+    expect(r.conflict).toMatchObject({ kind: 'stash', source: 'upstream', files: [{ path: 'assignment-01/README.md', resolved: false }] })
+    await resolveConflict(ctx, course, 'assignment-01/README.md', 'mine')
+    expect((await completeConflict(ctx, course)).ok).toBe(true)
+    expect(read('assignment-01/README.md')).toBe('uncommitted edit\n')
+    expect(await statusLines()).toEqual([' M assignment-01/README.md'])
+    expect(await stashSubjects()).toEqual([])
+  })
+})
+
+describe('conflicts with my own remote homework repo (origin)', () => {
+  const ANSWER = 'assignment-01/answer.md'
+
+  /** 别的电脑推送的提交与本地提交冲突（submit 推送被拒后 mergeIncoming('origin') 的情形） */
+  async function originConflict(): Promise<void> {
+    await fx.remoteStudentCommit({ [ANSWER]: 'from laptop\n' }, 'answer from laptop')
+    await studentCommit({ [ANSWER]: 'from desktop\n' }, 'answer from desktop')
+    await git(cwd(), ['fetch', 'origin'])
+    const r = await ctx.withCourseLock(course.id, () => mergeIncoming(ctx, course, 'origin'))
+    expect(r.conflict).toMatchObject({ kind: 'merge', source: 'origin' })
+  }
+
+  it('complete commits the merge and pushes it to origin', async () => {
+    await originConflict()
+    await resolveConflict(ctx, course, ANSWER, 'mine')
+    expect(await completeConflict(ctx, course)).toEqual({ courseId: course.id, ok: true, newCommits: 0 })
+    expect((await git(fx.originBare, ['rev-parse', 'main'])).trim()).toBe((await git(cwd(), ['rev-parse', 'HEAD'])).trim())
+    expect(read(ANSWER)).toBe('from desktop\n')
+    expect(await getCourseStatus(ctx, course.id)).toMatchObject({ state: { kind: 'ok' }, unpushedCommits: 0 })
+  })
+
+  it('a failed push is reported, the merge itself is complete', async () => {
+    await originConflict()
+    // 没有保存的冲突记录时，按 MERGE_HEAD 判断来源
+    ctx.config.update((c) => {
+      delete c.courseState[course.id].conflict
+    })
+    expect(await getConflictState(ctx, course)).toMatchObject({ kind: 'merge', source: 'origin', files: [{ path: ANSWER, resolved: false }] })
+    await resolveConflict(ctx, course, ANSWER, 'incoming')
+    await git(cwd(), ['remote', 'set-url', 'origin', join(root, 'nowhere.git')])
+    const r = await completeConflict(ctx, course)
+    expect(r.ok).toBe(true)
+    expect(r.error).toBeTruthy()
+    expect(await getConflictState(ctx, course)).toBeNull()
+    expect(read(ANSWER)).toBe('from laptop\n')
+  })
+})

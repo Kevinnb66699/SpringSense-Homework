@@ -1,5 +1,6 @@
-// OWNER: settings-auth agent. 以下为跨模块依赖的签名桩，实现时保持签名不变。
-import type { AppContext } from './context'
+// GitHub REST 客户端。Token 只放在请求头里，不写日志。
+import { getGithubToken, type AppContext } from './context'
+import { UserError } from './errors'
 
 export interface GithubUser {
   login: string
@@ -19,12 +20,97 @@ export interface GithubRepoInfo {
   parent: { owner: string; repo: string; defaultBranch: string } | null
 }
 
+export interface UploadKeyResult {
+  ok: boolean
+  message: string
+  settingsUrl?: string
+}
+
+const API_BASE = 'https://api.github.com'
+const SSH_SETTINGS_URL = 'https://github.com/settings/ssh/new'
+
+interface RepoJson {
+  name: string
+  owner: { login: string }
+  private: boolean
+  fork: boolean
+  default_branch: string
+  parent?: { name: string; owner: { login: string }; default_branch: string }
+}
+
+async function request(ctx: AppContext, method: string, path: string, token: string | null, body?: unknown): Promise<Response> {
+  const headers: Record<string, string> = {
+    Accept: 'application/vnd.github+json',
+    'X-GitHub-Api-Version': '2022-11-28',
+    'User-Agent': 'SpringSense-Homework'
+  }
+  if (token) headers.Authorization = `Bearer ${token}`
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  try {
+    return await ctx.fetch(`${API_BASE}${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(15000)
+    })
+  } catch (err) {
+    throw new UserError('无法连接 GitHub，请检查网络后重试', err instanceof Error ? err.message : String(err))
+  }
+}
+
+async function failure(res: Response): Promise<UserError> {
+  const text = await res.text().catch(() => '')
+  if ((res.status === 403 || res.status === 429) && res.headers.get('x-ratelimit-remaining') === '0')
+    return new UserError('GitHub 接口请求次数已达上限，请稍后再试', text)
+  return new UserError(`GitHub 请求失败（${res.status}）`, text)
+}
+
 /** GET /user（用传入的 token）；无效 Token 抛 UserError */
-export async function getAuthenticatedUser(_ctx: AppContext, _token: string): Promise<GithubUser> {
-  throw new Error('未实现')
+export async function getAuthenticatedUser(ctx: AppContext, token: string): Promise<GithubUser> {
+  const res = await request(ctx, 'GET', '/user', token)
+  if (res.status === 401) throw new UserError('Token 无效或已过期')
+  if (!res.ok) throw await failure(res)
+  const json = (await res.json()) as { login: string; id: number; name?: string | null; email?: string | null }
+  const scopes = (res.headers.get('x-oauth-scopes') ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+  return { login: json.login, id: json.id, name: json.name || null, email: json.email || null, scopes }
 }
 
 /** GET /repos/{owner}/{repo}（用已保存的 Token，如有）；404 返回 null；其它失败抛 UserError */
-export async function getRepo(_ctx: AppContext, _owner: string, _repo: string): Promise<GithubRepoInfo | null> {
-  throw new Error('未实现')
+export async function getRepo(ctx: AppContext, owner: string, repo: string): Promise<GithubRepoInfo | null> {
+  const res = await request(ctx, 'GET', `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`, getGithubToken(ctx))
+  if (res.status === 404) return null
+  if (res.status === 401) throw new UserError('GitHub Token 无效或已过期，请在设置中重新设置')
+  if (!res.ok) throw await failure(res)
+  const json = (await res.json()) as RepoJson
+  return {
+    owner: json.owner.login,
+    repo: json.name,
+    private: json.private,
+    fork: json.fork,
+    defaultBranch: json.default_branch,
+    parent: json.parent ? { owner: json.parent.owner.login, repo: json.parent.name, defaultBranch: json.parent.default_branch } : null
+  }
+}
+
+/** POST /user/keys。权限不足或没有 Token 时不抛错，返回手动添加的提示 */
+export async function uploadSshKey(ctx: AppContext, title: string, publicKey: string): Promise<UploadKeyResult> {
+  const token = getGithubToken(ctx)
+  if (!token)
+    return { ok: false, message: '还没有设置 GitHub Token，无法自动上传。可以复制公钥后在 GitHub 网页上手动添加。', settingsUrl: SSH_SETTINGS_URL }
+  const res = await request(ctx, 'POST', '/user/keys', token, { title, key: publicKey })
+  if (res.status === 201) return { ok: true, message: '公钥已添加到 GitHub' }
+  const text = await res.text().catch(() => '')
+  if (res.status === 422 && /already in use/i.test(text)) return { ok: true, message: '这把公钥已经添加到 GitHub 了' }
+  if (res.status === 403 || res.status === 404)
+    return {
+      ok: false,
+      message: '当前 Token 没有上传公钥的权限（需要 admin:public_key）。可以复制公钥后在 GitHub 网页上手动添加。',
+      settingsUrl: SSH_SETTINGS_URL
+    }
+  if (res.status === 401)
+    return { ok: false, message: 'GitHub Token 无效或已过期。可以复制公钥后在 GitHub 网页上手动添加。', settingsUrl: SSH_SETTINGS_URL }
+  return { ok: false, message: `上传公钥失败（${res.status}）。可以复制公钥后在 GitHub 网页上手动添加。`, settingsUrl: SSH_SETTINGS_URL }
 }

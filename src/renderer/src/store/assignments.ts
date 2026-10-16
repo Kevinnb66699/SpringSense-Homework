@@ -1,0 +1,58 @@
+import { create } from 'zustand'
+import type { AssignmentInfo } from '@shared/types'
+import { api } from '../lib/api'
+
+export interface DashboardFilter {
+  tab: 'ongoing' | 'history'
+  courseIds: string[] // 空 = 全部课程
+  showHidden: boolean
+}
+
+interface AssignmentsStore {
+  items: AssignmentInfo[]
+  loading: boolean
+  loaded: boolean
+  error: string | null
+  /** 看板的筛选条件放在 store 里，从工作区返回时保持不变 */
+  filter: DashboardFilter
+  load(): Promise<void>
+  /** 300ms 防抖的 load，用于 assignments-changed 事件 */
+  scheduleLoad(): void
+  /** 用接口返回的最新信息就地替换一项 */
+  upsert(item: AssignmentInfo): void
+  setFilter(patch: Partial<DashboardFilter>): void
+}
+
+let seq = 0
+let timer: ReturnType<typeof setTimeout> | undefined
+
+export const useAssignments = create<AssignmentsStore>()((set, get) => ({
+  items: [],
+  loading: false,
+  loaded: false,
+  error: null,
+  filter: { tab: 'ongoing', courseIds: [], showHidden: false },
+  async load() {
+    const my = ++seq
+    set({ loading: true })
+    try {
+      const items = await api.assignments.list()
+      if (my === seq) set({ items, loading: false, loaded: true, error: null })
+    } catch (err) {
+      if (my === seq) set({ loading: false, loaded: true, error: err instanceof Error ? err.message : String(err) })
+    }
+  },
+  scheduleLoad() {
+    clearTimeout(timer)
+    timer = setTimeout(() => void get().load(), 300)
+  },
+  upsert(item) {
+    const items = get().items
+    const i = items.findIndex((a) => a.key === item.key)
+    if (i < 0) return
+    set({ items: items.map((a, j) => (j === i ? item : a)) })
+  },
+  setFilter(patch) {
+    set({ filter: { ...get().filter, ...patch } })
+  }
+}))

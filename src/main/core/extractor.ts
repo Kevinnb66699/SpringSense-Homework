@@ -1,7 +1,246 @@
-// OWNER: assignments agent. 以下为跨模块依赖的签名桩，实现时保持签名不变。
-import type { AppContext } from './context'
+// 用 DeepSeek 从作业 README 中提取标题、摘要、提交要求和截止时间；结果按内容哈希缓存
+import { createHash } from 'node:crypto'
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { getDeepseekKey, type AppContext } from './context'
+import { beijingDate, beijingParts, toBeijingIso } from './deadlineRules'
+import { UserError } from './errors'
+
+export interface ExtractInput {
+  courseName: string
+  dir: string
+  readme: string | null
+  files: string[]
+  publishedAt: string | null
+  now: string
+}
+
+export interface Extracted {
+  isAssignment: boolean
+  title: string
+  summary: string | null
+  requirements: string[]
+  deadline: string | null // 带 +08:00 的 ISO
+  deadlineText: string | null
+  source: 'ai' | 'regex'
+}
+
+/** 提示词或结果处理方式变化时递增，使旧缓存失效 */
+export const PROMPT_VERSION = '1'
+
+const TIMEOUT_MS = 60000
+const DAY = 24 * 3600e3
+const WEEKDAY_NAMES = ['', '一', '二', '三', '四', '五', '六', '日']
+
+const SYSTEM_PROMPT = `你是课程作业信息提取助手。用户会给出课程仓库里一个顶层文件夹的信息：课程名、文件夹名、发布时间、当前时间、日历、文件列表和 README 全文。请提取结构化信息，只输出一个 JSON 对象，不要输出任何其它文字。
+
+JSON 格式（字段必须齐全）：
+{
+  "is_assignment": true,
+  "title": "万有引力",
+  "summary": "用万有引力定律推导开普勒第三定律，并完成 3 道计算题。",
+  "requirements": ["提交单个 Markdown 文件，命名为 assignment-04.md", "图片放在作业文件夹的 assets 目录"],
+  "deadline": "2026-10-18T21:00:00+08:00",
+  "deadline_text": "截止时间：本周日 21:00"
+}
+
+字段说明：
+1. is_assignment：这个文件夹是否是需要学生完成并提交的作业、项目、实验、练习、测验或考试。共享代码、资料、数据、课件、讲义目录（如 CODE、data、slides、resources、docs）填 false。
+2. title：中文主题，不超过 20 字。去掉"Assignment 1："、"作业 3："、"Project-2 -"这类编号前缀，只保留主题，例如"Assignment 1：微积分溯源"→"微积分溯源"。README 没有写主题时，用很短的一句话概括内容。英文标题译成中文。
+3. summary：一句话说明这次要做什么，不超过 60 字。
+4. requirements：提交格式、文件命名、存放位置等提交要求，最多 5 条，每条不超过 40 字；没有就输出 []。不要把截止时间或题目内容放进来。
+5. deadline：提交截止时间，ISO 8601 格式并固定带 +08:00，例如 "2026-10-18T21:00:00+08:00"；找不到为 null。
+6. deadline_text：README 中写截止时间的原文片段（照抄，不超过 60 字）；没有截止时间为 null。
+
+截止时间规则（必须严格遵守）：
+- 时区一律按北京时间（UTC+8）理解和输出。
+- 相对日期（"本周日""这周五""下周三""明天""周五"）一律以【发布时间】为基准推算，不要以当前时间为基准（只有发布时间未知时才用当前时间）。一周从周一开始、到周日结束：
+  · "本周X"/"这周X" = 发布时间所在那一周的星期X；
+  · "下周X" = 发布时间所在周的下一周的星期X；
+  · 只写"周X"/"星期X"（没有"本""这""下"）= 发布时间之后最近的那个星期X；
+  · "明天"/"后天" = 发布日期加 1 天 / 2 天。
+  用户消息附有发布时间所在周和下一周的日历，请直接查日历确定日期，不要自己推算星期几。
+- 只有日期没有具体时刻 → 当天 23:59。"晚上 9 点" = 21:00，"中午 12 点" = 12:00。
+- 日期没写年份 → 取发布时间当天或之后最近的那个日期（例如发布于 2026-12-20，"1 月 5 日"是 2027-01-05）。
+- 有多个截止时间（如分阶段提交）时取最终提交的截止时间；补交、迟交的期限不算。
+- 发布日期、上课 / 讲评 / 答疑时间、参考资料里的日期都不是截止时间。
+- README 里没有写截止时间 → deadline 和 deadline_text 都为 null。绝对不要编造，也不要按常识推测（例如不要默认"一周后截止"）。`
+
+export function extractionCacheKey(input: ExtractInput): string {
+  const parts = [PROMPT_VERSION, input.courseName, input.dir, input.readme ?? '', input.files.join('\n'), input.publishedAt ?? '']
+  return createHash('sha256').update(parts.join('\0')).digest('hex')
+}
+
+const caches = new WeakMap<AppContext, Record<string, Extracted>>()
+
+function cacheFile(ctx: AppContext): string {
+  return join(ctx.paths.cache, 'extractions.json')
+}
+
+function loadCache(ctx: AppContext): Record<string, Extracted> {
+  let cache = caches.get(ctx)
+  if (!cache) {
+    try {
+      const raw: unknown = JSON.parse(readFileSync(cacheFile(ctx), 'utf8'))
+      cache = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, Extracted>) : {}
+    } catch {
+      cache = {}
+    }
+    caches.set(ctx, cache)
+  }
+  return cache
+}
+
+function saveCache(ctx: AppContext, cache: Record<string, Extracted>): void {
+  mkdirSync(ctx.paths.cache, { recursive: true })
+  const file = cacheFile(ctx)
+  writeFileSync(`${file}.tmp`, JSON.stringify(cache), 'utf8')
+  renameSync(`${file}.tmp`, file)
+}
+
+/** 只查缓存，不发请求 */
+export function cachedExtraction(ctx: AppContext, input: ExtractInput): Extracted | null {
+  return loadCache(ctx)[extractionCacheKey(input)] ?? null
+}
+
+function httpErrorMessage(status: number): string {
+  if (status === 401) return 'DeepSeek API Key 无效'
+  if (status === 402) return 'DeepSeek 账户余额不足'
+  if (status === 429) return 'DeepSeek 请求过于频繁'
+  return `DeepSeek 请求失败（${status}）`
+}
+
+async function chat(ctx: AppContext, apiKey: string, body: Record<string, unknown>): Promise<unknown> {
+  const baseUrl = ctx.config.get().deepseek.baseUrl.replace(/\/+$/, '')
+  let res: Response
+  try {
+    res = await ctx.fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(TIMEOUT_MS)
+    })
+  } catch (err) {
+    const timeout = err instanceof Error && err.name === 'TimeoutError'
+    throw new UserError(timeout ? 'DeepSeek 请求超时' : '无法连接 DeepSeek，请检查网络后重试', err instanceof Error ? err.message : String(err))
+  }
+  if (!res.ok) {
+    const detail = await res.text().catch(() => '')
+    throw new UserError(httpErrorMessage(res.status), detail || undefined)
+  }
+  return res.json().catch(() => null)
+}
+
+const pad = (n: number): string => String(n).padStart(2, '0')
+
+/** 2026-10-08 14:56（星期四，北京时间） */
+function describeTime(date: Date): string {
+  const p = beijingParts(date)
+  return `${p.year}-${pad(p.month)}-${pad(p.day)} ${pad(p.hour)}:${pad(p.minute)}（星期${WEEKDAY_NAMES[p.weekday]}，北京时间）`
+}
+
+/** 基准时间所在周与下一周的日期表，避免模型自己推算星期几出错 */
+function calendar(base: Date): string[] {
+  const p = beijingParts(base)
+  const monday = (beijingDate(p.year, p.month, p.day, 12, 0) as Date).getTime() - (p.weekday - 1) * DAY
+  const week = (start: number): string =>
+    Array.from({ length: 7 }, (_, i) => {
+      const q = beijingParts(new Date(start + i * DAY))
+      return `${q.year}-${pad(q.month)}-${pad(q.day)} 周${WEEKDAY_NAMES[q.weekday]}`
+    }).join('，')
+  return [`  本周：${week(monday)}`, `  下周：${week(monday + 7 * DAY)}`]
+}
+
+function validDate(iso: string | null): Date | null {
+  const d = iso ? new Date(iso) : null
+  return d && !Number.isNaN(d.getTime()) ? d : null
+}
+
+function buildUserMessage(input: ExtractInput): string {
+  const now = validDate(input.now) ?? new Date()
+  const published = validDate(input.publishedAt)
+  return [
+    `课程：${input.courseName}`,
+    `文件夹：${input.dir}`,
+    `发布时间：${published ? describeTime(published) : '未知（相对日期请以当前时间为基准）'}`,
+    `当前时间：${describeTime(now)}`,
+    `日历（以${published ? '发布时间' : '当前时间'}所在周为"本周"）：`,
+    ...calendar(published ?? now),
+    '文件列表：',
+    ...(input.files.length ? input.files.map((f) => `  ${f}`) : ['  （无）']),
+    input.readme ? `README 全文：\n<<<\n${input.readme}\n>>>` : 'README：（没有 README）'
+  ].join('\n')
+}
+
+/** 模型给的截止时间 → 带 +08:00 的 ISO；没带时区的按北京时间理解；无法解析返回 null */
+function normalizeDeadline(value: string | null): string | null {
+  if (!value) return null
+  const m = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/.exec(value)
+  const date = m
+    ? beijingDate(Number(m[1]), Number(m[2]), Number(m[3]), m[4] ? Number(m[4]) : 23, m[5] ? Number(m[5]) : 59, m[6] ? Number(m[6]) : 0)
+    : validDate(value)
+  return date ? toBeijingIso(date) : null
+}
+
+function parseContent(content: unknown): Record<string, unknown> {
+  if (typeof content !== 'string' || !content.trim()) throw new UserError('DeepSeek 没有返回内容')
+  const tryParse = (s: string): unknown => {
+    try {
+      return JSON.parse(s)
+    } catch {
+      return null
+    }
+  }
+  // json_object 模式下应当是纯 JSON；以防万一去掉 ```json 包裹
+  const raw = tryParse(content) ?? tryParse(content.slice(content.indexOf('{'), content.lastIndexOf('}') + 1))
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new UserError('DeepSeek 返回的内容无法解析', content.slice(0, 2000))
+  return raw as Record<string, unknown>
+}
+
+function normalize(o: Record<string, unknown>, input: ExtractInput): Extracted {
+  const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null)
+  return {
+    isAssignment: o.is_assignment !== false && o.is_assignment !== 'false',
+    title: str(o.title) ?? input.dir,
+    summary: str(o.summary),
+    requirements: Array.isArray(o.requirements) ? o.requirements.map(str).filter((s): s is string => s !== null).slice(0, 5) : [],
+    deadline: normalizeDeadline(str(o.deadline)),
+    deadlineText: str(o.deadline_text),
+    source: 'ai'
+  }
+}
+
+/** 命中缓存直接返回（force 时跳过缓存）；否则调用 DeepSeek，成功结果写入缓存。失败抛 UserError。 */
+export async function extractAssignment(ctx: AppContext, input: ExtractInput, opts: { force?: boolean } = {}): Promise<Extracted> {
+  const cache = loadCache(ctx)
+  const cacheKey = extractionCacheKey(input)
+  if (!opts.force && cache[cacheKey]) return cache[cacheKey]
+  const apiKey = getDeepseekKey(ctx)
+  if (!apiKey) throw new UserError('请先在设置里填写 DeepSeek API Key')
+  const data = (await chat(ctx, apiKey, {
+    model: ctx.config.get().deepseek.model,
+    temperature: 0,
+    response_format: { type: 'json_object' },
+    messages: [
+      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'user', content: buildUserMessage(input) }
+    ]
+  })) as { choices?: { message?: { content?: unknown } }[] } | null
+  const result = normalize(parseContent(data?.choices?.[0]?.message?.content), input)
+  cache[cacheKey] = result
+  saveCache(ctx, cache)
+  return result
+}
 
 /** 用当前配置的 DeepSeek Key 发一个极小的请求，验证 Key 与模型可用 */
-export async function testDeepseek(_ctx: AppContext): Promise<{ ok: boolean; message: string }> {
-  throw new Error('未实现')
+export async function testDeepseek(ctx: AppContext): Promise<{ ok: boolean; message: string }> {
+  const apiKey = getDeepseekKey(ctx)
+  if (!apiKey) return { ok: false, message: '尚未填写 API Key' }
+  const { model } = ctx.config.get().deepseek
+  try {
+    await chat(ctx, apiKey, { model, max_tokens: 5, messages: [{ role: 'user', content: 'ping' }] })
+    return { ok: true, message: `连接成功（${model}）` }
+  } catch (err) {
+    return { ok: false, message: err instanceof Error ? err.message : String(err) }
+  }
 }

@@ -45,6 +45,8 @@ const BASE_ARGS = ['--literal-pathspecs', '-c', 'core.quotepath=false', '-c', 'c
 
 const BASE_ENV: Record<string, string> = {
   GIT_TERMINAL_PROMPT: '0',
+  // 只读命令（git status）不去抢 index.lock，避免和锁内的写操作冲突
+  GIT_OPTIONAL_LOCKS: '0',
   GCM_INTERACTIVE: 'never',
   GIT_ASKPASS: '',
   SSH_ASKPASS: '',

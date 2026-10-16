@@ -1,0 +1,177 @@
+// 没有 DeepSeek Key 时的兜底：用规则从 README 里识别截止时间、标题、提交要求。时间一律按北京时间（UTC+8）。
+import type { ExtractInput, Extracted } from './extractor'
+
+const BJ_OFFSET = 8 * 3600e3
+const DAY = 24 * 3600e3
+
+export interface BeijingParts {
+  year: number
+  month: number
+  day: number
+  hour: number
+  minute: number
+  second: number
+  weekday: number // 1 = 周一 … 7 = 周日
+}
+
+export function beijingParts(date: Date): BeijingParts {
+  const s = new Date(date.getTime() + BJ_OFFSET)
+  return {
+    year: s.getUTCFullYear(),
+    month: s.getUTCMonth() + 1,
+    day: s.getUTCDate(),
+    hour: s.getUTCHours(),
+    minute: s.getUTCMinutes(),
+    second: s.getUTCSeconds(),
+    weekday: s.getUTCDay() || 7
+  }
+}
+
+/** 北京时间的年月日时分 → Date；不存在的日期（如 2 月 30 日）返回 null */
+export function beijingDate(year: number, month: number, day: number, hour = 23, minute = 59, second = 0): Date | null {
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) return null
+  const date = new Date(Date.UTC(year, month - 1, day, hour, minute, second) - BJ_OFFSET)
+  const p = beijingParts(date)
+  return p.month === month && p.day === day ? date : null
+}
+
+const pad = (n: number): string => String(n).padStart(2, '0')
+
+/** 2026-10-11T21:00:00+08:00 */
+export function toBeijingIso(date: Date): string {
+  const p = beijingParts(date)
+  return `${p.year}-${pad(p.month)}-${pad(p.day)}T${pad(p.hour)}:${pad(p.minute)}:${pad(p.second)}+08:00`
+}
+
+const WEEKDAY: Record<string, number> = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 7, 天: 7 }
+
+const FULL_DATE = /(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]/
+const NUMERIC_DATE = /(?<!\d)(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?!\d)/
+const MONTH_DAY = /(?<!\d)(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]/
+const SLASH_DATE = /(?<![\d/])(\d{1,2})\/(\d{1,2})(?![\d/])/
+const WEEKDAY_DATE = /(本|这|下)?\s*(?:周|星期|礼拜)\s*([一二三四五六日天])/
+const CLOCK = /(?<!\d)([01]?\d|2[0-3])\s*[:：]\s*([0-5]\d)(?!\d)/
+const CN_CLOCK = /(上午|中午|下午|晚上)\s*(\d{1,2})\s*[点时]\s*(半)?/
+
+const STRONG_LINE = /截止|deadline|\bdue\b/i
+const WEAK_LINE = /提交/
+
+/** 日期后面紧跟的时刻（"（星期二）21:00"、"晚上 9 点"）；没有返回 null */
+function timeAfter(text: string): { hour: number; minute: number } | null {
+  const near = text.slice(0, 20)
+  const m = CLOCK.exec(near)
+  if (m) return { hour: Number(m[1]), minute: Number(m[2]) }
+  const c = CN_CLOCK.exec(near)
+  if (c) {
+    let hour = Number(c[2])
+    if ((c[1] === '下午' || c[1] === '晚上') && hour < 12) hour += 12
+    return hour <= 23 ? { hour, minute: c[3] ? 30 : 0 } : null
+  }
+  return null
+}
+
+/** 缺年份：取 base 当年，若比 base 早 30 天以上则算明年 */
+function withInferredYear(base: Date, month: number, day: number, hour: number, minute: number): Date | null {
+  const year = beijingParts(base).year
+  const date = beijingDate(year, month, day, hour, minute)
+  if (date && date.getTime() < base.getTime() - 30 * DAY) return beijingDate(year + 1, month, day, hour, minute)
+  return date
+}
+
+/** 相对星期：本周 / 下周 / 无前缀（base 之后最近的一个）；一周从周一开始 */
+function weekdayDate(base: Date, prefix: string | undefined, weekday: number, hour: number, minute: number): Date | null {
+  const p = beijingParts(base)
+  const sameDay = beijingDate(p.year, p.month, p.day, hour, minute)
+  if (!sameDay) return null
+  let t = sameDay.getTime() + (weekday - p.weekday) * DAY
+  if (prefix === '下') t += 7 * DAY
+  else if (!prefix && t <= base.getTime()) t += 7 * DAY
+  return new Date(t)
+}
+
+/** 在一行里按"越具体越优先"的顺序找日期 */
+function dateInLine(line: string, base: Date): Date | null {
+  const at = (m: RegExpExecArray): { hour: number; minute: number } => timeAfter(line.slice(m.index + m[0].length)) ?? { hour: 23, minute: 59 }
+  let m = FULL_DATE.exec(line) ?? NUMERIC_DATE.exec(line)
+  if (m) {
+    const t = at(m)
+    const d = beijingDate(Number(m[1]), Number(m[2]), Number(m[3]), t.hour, t.minute)
+    if (d) return d
+  }
+  m = MONTH_DAY.exec(line) ?? SLASH_DATE.exec(line)
+  if (m) {
+    const t = at(m)
+    const d = withInferredYear(base, Number(m[1]), Number(m[2]), t.hour, t.minute)
+    if (d) return d
+  }
+  m = WEEKDAY_DATE.exec(line)
+  if (m) {
+    const t = at(m)
+    return weekdayDate(base, m[1] === '这' ? '本' : m[1], WEEKDAY[m[2]], t.hour, t.minute)
+  }
+  return null
+}
+
+function cleanLine(line: string): string {
+  return line
+    .replace(/\*\*/g, '')
+    .replace(/^\s*(?:[-*+]|\d+[.)、]|#+)\s*/, '')
+    .trim()
+    .slice(0, 100)
+}
+
+/** 只在含"截止 / deadline / due / 提交"的行里找日期（先找明确写截止的行），不在全文乱抓 */
+function findDeadline(readme: string, base: Date): { deadline: string; text: string } | null {
+  const lines = readme.split(/\r?\n/)
+  for (const re of [STRONG_LINE, WEAK_LINE]) {
+    for (const line of lines) {
+      if (!re.test(line)) continue
+      const d = dateInLine(line, base)
+      if (d) return { deadline: toBeijingIso(d), text: cleanLine(line) }
+    }
+  }
+  return null
+}
+
+const NON_ASSIGNMENT_DIR = /^(code|src|data|assets|resources|docs|slides|lib|utils)$/i
+const ASSIGNMENT_DIR = /assign|homework|hw|project|lab|exam|quiz|test|作业|实验|练习|考试/i
+const ASSIGNMENT_README = /作业|截止|提交|deadline/i
+const TITLE_PREFIX = /^(?:assignment|homework|hw|project|lab|exam|quiz|作业|实验|练习|第\s*\d+\s*次作业)\s*[-_ ]?\s*\d*\s*[:：\-—–]\s*/i
+const LIST_ITEM = /^\s*(?:[-*+]\s+|\d+[.)、]\s*)(.+)$/
+
+function titleOf(readme: string | null, dir: string): string {
+  const h = readme ? /^#\s+(.+)$/m.exec(readme) : null
+  const heading = h ? h[1].replace(/\*\*|`/g, '').replace(/\s+#+\s*$/, '').trim() : ''
+  return heading.replace(TITLE_PREFIX, '').trim() || heading || dir
+}
+
+function requirementsOf(readme: string | null): string[] {
+  if (!readme) return []
+  const out: string[] = []
+  for (const line of readme.split(/\r?\n/)) {
+    const m = LIST_ITEM.exec(line)
+    if (!m || !/提交|命名|格式/.test(m[1]) || STRONG_LINE.test(m[1])) continue
+    const text = m[1].replace(/\*\*/g, '').trim()
+    if (text) out.push(text)
+    if (out.length >= 5) break
+  }
+  return out
+}
+
+export function extractByRules(input: ExtractInput): Extracted {
+  const published = input.publishedAt ? new Date(input.publishedAt) : null
+  const base = published && !Number.isNaN(published.getTime()) ? published : new Date(input.now)
+  const found = input.readme ? findDeadline(input.readme, base) : null
+  const isAssignment = NON_ASSIGNMENT_DIR.test(input.dir)
+    ? false
+    : ASSIGNMENT_DIR.test(input.dir) || (!!input.readme && ASSIGNMENT_README.test(input.readme))
+  return {
+    isAssignment,
+    title: titleOf(input.readme, input.dir),
+    summary: null,
+    requirements: requirementsOf(input.readme),
+    deadline: found?.deadline ?? null,
+    deadlineText: found?.text ?? null,
+    source: 'regex'
+  }
+}

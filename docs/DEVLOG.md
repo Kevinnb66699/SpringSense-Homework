@@ -31,3 +31,22 @@
 **项目规则**：见 `CLAUDE.md`（记忆日志、GitHub 备份、不提交密钥、UI 由用户在 Claude Design 完成）。
 
 **版本选择**：Electron 44、electron-vite 6、Vite 8、React 19、antd 6、vditor 3.11.3（不用刚出的 4.0）、TypeScript 5.9（不用 7.x 原生版）、dugite 3.2.3。
+
+---
+
+## 2026-10-16 · 骨架 + 6 模块并行实现完成
+
+**架构**（详见 `docs/SPEC.md`）：Electron 44 + electron-vite 6 + React 19 + antd 6 + zustand。主进程 `core/` 不依赖 electron（可在 vitest 里直接测），Electron 能力经 `AppContext` 注入；IPC 单通道 `invoke('api', 'ns.method', ...args)`，契约在 `src/shared/api.ts`；渲染进程通过 `hwfile://repo/<courseId>/<path>` 自定义协议预览仓库文件（主进程校验不越界）。
+
+**实现方式**：先由主控写契约（types/api/context/config/gitRunner/repo/errors + 跨模块 stub + SPEC），再用 workflow 让 6 个 agent 按文件所有权并行实现：courses-sync、assignments、settings-auth、files-git、renderer-shell、renderer-workspace。集成后 typecheck 干净、13 个测试文件 189 个测试全过、Electron 冒烟启动正常。
+
+**程序关键点 / 坑**：
+- 认证：Token 通过 `GIT_CONFIG_COUNT` 环境变量注入 `http.https://github.com/.extraheader`（不进命令行参数、不碰用户 credential helper）；SSH 用 `GIT_SSH_COMMAND`（BatchMode、应用自己的 known_hosts、可选 `-i` 密钥）。
+- runner 全局加了 `--literal-pathspecs`（文件名里的 `[]*` 不当通配符）。**坑**：它会让 `git stash push -u` 内部的 `git clean :/` 失效，未跟踪文件被存进 stash 却留在工作区 → sync.ts 在 stash 后补一次 `git clean -d`（仅当 stash 含未跟踪文件）。
+- runner 加了 `GIT_OPTIONAL_LOCKS=0`：锁外的只读 `git status` 不再抢 `index.lock`，否则会和锁内的 stash/merge/commit 撞车（files-git agent 实测复现过）。
+- 拉取课程更新：有未提交修改先 `stash -u`（消息 `springsense-autostash`，只认自己的 stash），merge 后再 pop；merge 冲突与 pop 冲突分别是 `kind: 'merge' | 'stash'`，"我的/传入的"在两种情况下对应的 ours/theirs 相反。冲突文件全集记在 `courseState.conflict`（解决后的文件不再出现在 unmerged 里）。
+- 提交只提交所选路径（`git commit -- <paths>`）；push 被拒时自动 fetch + merge origin 再推。撤回 = `revert --no-commit` + 中文说明提交 + push。
+- DeepSeek 提示词里附带发布时间与日历，用于解析"本周日 21:00"这类相对日期；结果按内容哈希缓存；无 Key 时正则兜底（已用真实课程库的写法做测试）。
+- 渲染层：antd `<App>` 包裹 div 需要 `height: 100%`，否则全高页面被压扁。
+
+**测试仓库**：已创建私有仓库 `Kevinnb66699/homework-app-test`（内容取自 PHY1 课程库历史，不是 fork → 用来测"手动填写课程库"路径）。

@@ -1,0 +1,171 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import type { AssignmentInfo, FileNode } from '@shared/types'
+import { api } from '../lib/api'
+import { useFeedback } from '../lib/feedback'
+import { useAppEvent } from '../lib/useAppEvent'
+import { isMarkdownPath } from './fileKind'
+import { useCommitHistory } from './useCommitHistory'
+import { useDebouncedCallback } from './useDebounced'
+import { useEditorTabs } from './useEditorTabs'
+import { useFileHistory } from './useFileHistory'
+import { useFileTree } from './useFileTree'
+import { useSubmitPanel } from './useSubmitPanel'
+
+const README_RE = /^readme(\.(md|markdown|txt))?$/i
+
+/** 作业工作区的全部状态与操作；WorkspacePage 只负责把它们交给展示组件 */
+export function useWorkspace(courseId: string, dir: string) {
+  const navigate = useNavigate()
+  const feedback = useFeedback()
+  const [info, setInfo] = useState<AssignmentInfo | null>(null)
+  const [infoLoading, setInfoLoading] = useState(true)
+  const [inConflict, setInConflict] = useState(false)
+  const [historyPath, setHistoryPath] = useState<string | null>(null)
+
+  const loadInfo = useCallback(async () => {
+    try {
+      setInfo(await api.assignments.get(`${courseId}/${dir}`))
+    } catch (err) {
+      console.error('[workspace] assignments.get', err)
+    } finally {
+      setInfoLoading(false)
+    }
+  }, [courseId, dir])
+
+  const loadConflict = useCallback(async () => {
+    try {
+      setInConflict(!!(await api.conflicts.get(courseId)))
+    } catch (err) {
+      console.error('[workspace] conflicts.get', err)
+    }
+  }, [courseId])
+
+  const goConflict = (): void => {
+    void navigate(`/conflicts/${encodeURIComponent(courseId)}`)
+  }
+
+  // 各部分互相通知刷新（回调在事件发生时才执行，此时各 hook 都已创建）
+  const tabs = useEditorTabs(courseId, {
+    onFilesChanged: () => {
+      void tree.reload()
+      void submit.reload()
+    }
+  })
+  const tree = useFileTree(courseId, dir, {
+    onCreated: (path, type) => {
+      if (type === 'file') void tabs.open(path)
+      void submit.reload()
+    },
+    onRenamed: (from, to) => {
+      tabs.renamePath(from, to)
+      void submit.reload()
+    },
+    onTrashed: (path) => {
+      tabs.closeUnder(path)
+      void submit.reload()
+    }
+  })
+  const submit = useSubmitPanel(courseId, dir, {
+    onCommitted: () => {
+      void tree.reload()
+      void history.reload()
+      void loadInfo()
+    },
+    onDiscarded: (paths) => {
+      void tree.reload()
+      void tabs.reloadFromDisk(paths, true)
+    },
+    onConflict: goConflict
+  })
+  const history = useCommitHistory(courseId, dir, {
+    onReverted: () => {
+      void tree.reload()
+      void submit.reload()
+      void loadInfo()
+      void tabs.reloadFromDisk(null, false)
+    },
+    onConflict: goConflict
+  })
+  const fileHistory = useFileHistory(courseId, historyPath, {
+    onRestored: (path) => {
+      void tree.reload()
+      void submit.reload()
+      void tabs.reloadFromDisk([path], true)
+    }
+  })
+
+  const refresh = (): void => {
+    void loadInfo()
+    void loadConflict()
+    void tree.reload()
+    void submit.reload()
+    void history.reload()
+    void tabs.reloadFromDisk(null, false)
+  }
+  const refreshRef = useRef(refresh)
+  refreshRef.current = refresh
+
+  useEffect(() => {
+    void loadInfo()
+    void loadConflict()
+  }, [loadInfo, loadConflict])
+
+  // 保存、提交、同步课程等都会触发 assignments-changed
+  useAppEvent(['assignments-changed'], useDebouncedCallback(() => refreshRef.current(), 400))
+  useAppEvent(['course-status'], (e) => {
+    if (e.type !== 'course-status' || e.status.course.id !== courseId || e.status.state.kind === 'busy') return
+    setInConflict(e.status.state.kind === 'conflict')
+  })
+
+  // 窗口重新获得焦点时刷新（文件可能在 Finder 或其它程序里被改过）
+  const onFocus = (): void => {
+    void tree.reload()
+    void submit.reload()
+    void tabs.reloadFromDisk(null, false)
+  }
+  const onFocusRef = useRef(onFocus)
+  onFocusRef.current = onFocus
+  useEffect(() => {
+    const handler = (): void => onFocusRef.current()
+    window.addEventListener('focus', handler)
+    return () => window.removeEventListener('focus', handler)
+  }, [])
+
+  // 首次加载文件树后默认打开作业 README
+  const openedDefault = useRef(false)
+  const root = tree.root
+  const openTab = tabs.open
+  useEffect(() => {
+    if (openedDefault.current || !root) return
+    openedDefault.current = true
+    const files = (root.children ?? []).filter((n) => n.type === 'file')
+    const readme = files.find((n) => README_RE.test(n.name)) ?? files.find((n) => isMarkdownPath(n.path))
+    if (readme) void openTab(readme.path)
+  }, [root, openTab])
+
+  /** 点击文件树中的文件：已删除的文件打开版本历史（可从中恢复），其它在编辑区打开 */
+  const openFile = (node: FileNode): void => {
+    tree.select(node)
+    if (node.type !== 'file') return
+    if (node.gitStatus === 'deleted') setHistoryPath(node.path)
+    else void tabs.open(node.path)
+  }
+
+  return {
+    info,
+    infoLoading,
+    inConflict,
+    goConflict,
+    refresh,
+    reveal: () => {
+      api.files.reveal(courseId, dir).catch((err) => feedback.error(err))
+    },
+    tree,
+    openFile,
+    tabs,
+    submit,
+    history,
+    fileHistory: { ...fileHistory, path: historyPath, open: setHistoryPath, close: () => setHistoryPath(null) }
+  }
+}

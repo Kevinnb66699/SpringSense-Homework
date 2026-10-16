@@ -1,0 +1,159 @@
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { Course, FileNode } from '@shared/types'
+import * as files from '../src/main/core/files'
+import { cloneFixtureCourse, createCourseFixture, DEFAULT_COURSE_FILES, makeTempDir, removeDir, testContext, writeLocal, type TestContext } from './helpers/fixtures'
+
+describe('resolveInRepo', () => {
+  const course = { localPath: '/repo' } as Course
+
+  it.each(['', '.', './', '/etc/passwd', '..', '../x', 'a/../../x', '.git', '.git/config', 'a/.GIT/HEAD', 'a\\..\\..\\x', 'C:/x', 'a\0b'])(
+    'rejects %j',
+    (p) => {
+      expect(() => files.resolveInRepo(course, p)).toThrow('非法路径')
+    }
+  )
+
+  it('accepts paths inside the repo', () => {
+    expect(files.resolveInRepo(course, 'assignment-01/我的 答案.md')).toBe(join('/repo', 'assignment-01', '我的 答案.md'))
+    expect(files.resolveInRepo(course, './a/../b.md')).toBe(join('/repo', 'b.md'))
+    expect(files.resolveInRepo(course, 'assignment-01/')).toBe(join('/repo', 'assignment-01'))
+    expect(files.resolveInRepo(course, '.gitignore')).toBe(join('/repo', '.gitignore'))
+    expect(files.resolveInRepo(course, '', true)).toBe('/repo')
+  })
+})
+
+describe('files on a fixture course', () => {
+  let root = ''
+  let ctx: TestContext
+  let course: Course
+  const NOW = new Date(2026, 9, 16, 9, 30, 5) // 本地时间 2026-10-16 09:30:05
+
+  afterEach(() => {
+    vi.useRealTimers()
+    removeDir(root)
+  })
+
+  async function setup(): Promise<void> {
+    root = makeTempDir('files-test-')
+    const fx = await createCourseFixture(root, {
+      ...DEFAULT_COURSE_FILES,
+      'assignment-01/template.md': '模板\n',
+      'assignment-01/data/input.txt': '1 2 3\n'
+    })
+    ctx = testContext(root, { now: () => NOW })
+    course = await cloneFixtureCourse(ctx, fx)
+  }
+
+  const names = (n: FileNode): string[] => (n.children ?? []).map((c) => c.name)
+  const child = (n: FileNode, name: string): FileNode => n.children!.find((c) => c.name === name)!
+
+  it('tree: sorting, chinese names, git status, deleted tracked files, skips .DS_Store', async () => {
+    await setup()
+    writeLocal(course, {
+      'assignment-01/答案 10.md': 'b',
+      'assignment-01/答案 2.md': 'a',
+      'assignment-01/图片/a.png': 'x',
+      'assignment-01/.DS_Store': 'x',
+      'assignment-01/template.md': '改了\n',
+      'assignment-01/README.md': null
+    })
+    rmSync(join(course.localPath, 'assignment-01/data'), { recursive: true })
+
+    const t = await files.tree(ctx, course.id, 'assignment-01')
+    expect(t).toMatchObject({ name: 'assignment-01', path: 'assignment-01', type: 'dir' })
+    // SPEC 规定的 zh-CN 排序：目录在前；中文排在拉丁字母前；数字按数值比较
+    expect(names(t)).toEqual(['图片', 'data', '答案 2.md', '答案 10.md', 'README.md', 'template.md'])
+    expect(child(t, 'data')).toEqual({
+      name: 'data',
+      path: 'assignment-01/data',
+      type: 'dir',
+      children: [{ name: 'input.txt', path: 'assignment-01/data/input.txt', type: 'file', gitStatus: 'deleted' }]
+    })
+    expect(child(t, '图片').children).toEqual([{ name: 'a.png', path: 'assignment-01/图片/a.png', type: 'file', size: 1, gitStatus: 'untracked' }])
+    expect(child(t, 'README.md')).toMatchObject({ type: 'file', gitStatus: 'deleted' })
+    expect(child(t, 'template.md')).toMatchObject({ gitStatus: 'modified', size: Buffer.byteLength('改了\n') })
+    expect(child(t, '答案 2.md')).toMatchObject({ path: 'assignment-01/答案 2.md', size: 1, gitStatus: 'untracked' })
+
+    const whole = await files.tree(ctx, course.id, '')
+    expect(whole.path).toBe('')
+    expect(names(whole)).toEqual(['assignment-01', 'assignment-02', 'CODE', 'README.md'])
+    expect(child(whole, 'README.md').gitStatus).toBeUndefined()
+    await expect(files.tree(ctx, course.id, '../')).rejects.toThrow('非法路径')
+  })
+
+  it('read: text, binary, large and missing files', async () => {
+    await setup()
+    writeFileSync(join(course.localPath, 'assignment-01/bin.dat'), Buffer.from([1, 2, 0, 3]))
+    writeFileSync(join(course.localPath, 'assignment-01/big.txt'), Buffer.alloc(5 * 1024 * 1024 + 1, 97))
+    expect(await files.read(ctx, course.id, 'assignment-01/README.md')).toEqual({ kind: 'text', content: DEFAULT_COURSE_FILES['assignment-01/README.md'] })
+    expect(await files.read(ctx, course.id, 'assignment-01/bin.dat')).toEqual({ kind: 'binary', size: 4 })
+    expect(await files.read(ctx, course.id, 'assignment-01/big.txt')).toEqual({ kind: 'binary', size: 5 * 1024 * 1024 + 1 })
+    await expect(files.read(ctx, course.id, 'assignment-01/nope.md')).rejects.toThrow('文件不存在')
+    await expect(files.read(ctx, course.id, 'assignment-01')).rejects.toThrow('文件不存在')
+    await expect(files.read(ctx, course.id, '.git/config')).rejects.toThrow('非法路径')
+  })
+
+  it('write: creates parent dirs and notifies after a 1s debounce', async () => {
+    await setup()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    await files.write(ctx, course.id, 'assignment-01/新建/答案.md', '# 你好\n')
+    await files.write(ctx, course.id, 'assignment-01/新建/答案.md', '# 你好！\n')
+    expect(readFileSync(join(course.localPath, 'assignment-01/新建/答案.md'), 'utf8')).toBe('# 你好！\n')
+    vi.advanceTimersByTime(999)
+    expect(ctx.events).toEqual([])
+    vi.advanceTimersByTime(1)
+    vi.useRealTimers()
+    await vi.waitFor(() => expect(ctx.events.filter((e) => e.type === 'assignments-changed')).toHaveLength(1))
+    await vi.waitFor(() => expect(ctx.events.some((e) => e.type === 'course-status')).toBe(true))
+  })
+
+  it('create, rename and trash', async () => {
+    await setup()
+    await files.create(ctx, course.id, 'assignment-01/sub/new.md', 'file')
+    await files.create(ctx, course.id, 'assignment-01/空文件夹', 'dir')
+    expect(readFileSync(join(course.localPath, 'assignment-01/sub/new.md'), 'utf8')).toBe('')
+    expect(existsSync(join(course.localPath, 'assignment-01/空文件夹'))).toBe(true)
+    await expect(files.create(ctx, course.id, 'assignment-01/README.md', 'file')).rejects.toThrow('已存在同名文件或文件夹')
+    await expect(files.create(ctx, course.id, 'assignment-01/sub', 'dir')).rejects.toThrow('已存在同名文件或文件夹')
+
+    await files.rename(ctx, course.id, 'assignment-01/sub/new.md', 'assignment-01/moved/答案.md')
+    expect(existsSync(join(course.localPath, 'assignment-01/moved/答案.md'))).toBe(true)
+    expect(existsSync(join(course.localPath, 'assignment-01/sub/new.md'))).toBe(false)
+    await expect(files.rename(ctx, course.id, 'assignment-01/moved/答案.md', 'assignment-01/README.md')).rejects.toThrow('已存在同名文件或文件夹')
+    await expect(files.rename(ctx, course.id, 'assignment-01/nope.md', 'assignment-01/x.md')).rejects.toThrow('文件不存在')
+    // 只改大小写
+    await files.rename(ctx, course.id, 'assignment-01/template.md', 'assignment-01/Template.md')
+    expect(readdirSync(join(course.localPath, 'assignment-01'))).toContain('Template.md')
+
+    await files.trash(ctx, course.id, 'assignment-01/moved')
+    expect(ctx.trashed).toEqual([join(course.localPath, 'assignment-01/moved')])
+    await expect(files.trash(ctx, course.id, 'assignment-01/moved')).rejects.toThrow('文件不存在')
+    await expect(files.trash(ctx, course.id, '')).rejects.toThrow('非法路径')
+  })
+
+  it('saveImage: naming and paths relative to the markdown file', async () => {
+    await setup()
+    const data = new Uint8Array([137, 80, 78, 71])
+    const p = (n: number): string => String(n).padStart(2, '0')
+    const stamp = `${NOW.getFullYear()}${p(NOW.getMonth() + 1)}${p(NOW.getDate())}-${p(NOW.getHours())}${p(NOW.getMinutes())}${p(NOW.getSeconds())}`
+
+    const a = await files.saveImage(ctx, course.id, 'assignment-01/README.md', 'image.png', data)
+    expect(a).toEqual({ path: `assignment-01/assets/image-${stamp}.png`, relativePath: `assets/image-${stamp}.png` })
+    expect(new Uint8Array(readFileSync(join(course.localPath, a.path)))).toEqual(data)
+
+    const b = await files.saveImage(ctx, course.id, 'assignment-01/README.md', 'image', data)
+    expect(b.path).toBe(`assignment-01/assets/image-${stamp}-1.png`)
+    const c = await files.saveImage(ctx, course.id, 'assignment-01/README.md', '剪贴板', data)
+    expect(c.path).toBe(`assignment-01/assets/image-${stamp}-2.png`)
+
+    const d = await files.saveImage(ctx, course.id, 'assignment-01/sub/deep/answer.md', 'my pic (1).PNG', data)
+    expect(d).toEqual({ path: 'assignment-01/assets/my-pic-1.PNG', relativePath: '../../assets/my-pic-1.PNG' })
+    const e = await files.saveImage(ctx, course.id, 'assignment-01/sub/answer.md', '求导 图（2）', data)
+    expect(e).toEqual({ path: 'assignment-01/assets/求导-图-2.png', relativePath: '../assets/求导-图-2.png' })
+    const f = await files.saveImage(ctx, course.id, 'notes.md', '../../evil.png', data)
+    expect(f).toEqual({ path: 'assets/evil.png', relativePath: 'assets/evil.png' })
+    await expect(files.saveImage(ctx, course.id, '../x.md', 'a.png', data)).rejects.toThrow('非法路径')
+  })
+})

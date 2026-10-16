@@ -1,7 +1,20 @@
 import type { Api } from '@shared/api'
 import type { AppContext } from '../core/context'
-import { notImplemented } from './_stub'
+import { settingsView } from '../core/settings'
+import { generateSshKey, listSshKeys, selectSshKey, testSsh, uploadCurrentSshKey } from '../core/ssh'
 
-export function createSshApi(_ctx: AppContext): Api['ssh'] {
-  return notImplemented<Api['ssh']>('ssh')
+export function createSshApi(ctx: AppContext): Api['ssh'] {
+  return {
+    listKeys: () => listSshKeys(ctx),
+    async useKey(privatePath) {
+      selectSshKey(ctx, privatePath)
+      return settingsView(ctx)
+    },
+    async generateKey() {
+      await generateSshKey(ctx)
+      return settingsView(ctx)
+    },
+    uploadKey: () => uploadCurrentSshKey(ctx),
+    test: () => testSsh(ctx)
+  }
 }

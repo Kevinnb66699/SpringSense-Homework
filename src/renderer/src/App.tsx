@@ -1,4 +1,5 @@
 import { Navigate, Route, Routes } from 'react-router-dom'
+import AppLayout from './components/AppLayout'
 import ConflictPage from './pages/ConflictPage'
 import CoursesPage from './pages/CoursesPage'
 import DashboardPage from './pages/DashboardPage'
@@ -13,13 +14,15 @@ import WorkspacePage from './pages/WorkspacePage'
 //   /conflicts/:courseId             解决冲突
 export default function App(): React.JSX.Element {
   return (
-    <Routes>
-      <Route path="/" element={<DashboardPage />} />
-      <Route path="/assignment/:courseId/:dir" element={<WorkspacePage />} />
-      <Route path="/courses" element={<CoursesPage />} />
-      <Route path="/settings" element={<SettingsPage />} />
-      <Route path="/conflicts/:courseId" element={<ConflictPage />} />
-      <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+    <AppLayout>
+      <Routes>
+        <Route path="/" element={<DashboardPage />} />
+        <Route path="/assignment/:courseId/:dir" element={<WorkspacePage />} />
+        <Route path="/courses" element={<CoursesPage />} />
+        <Route path="/settings" element={<SettingsPage />} />
+        <Route path="/conflicts/:courseId" element={<ConflictPage />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </AppLayout>
   )
 }

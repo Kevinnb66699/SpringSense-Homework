@@ -1,7 +1,18 @@
 import type { Api } from '@shared/api'
 import type { AppContext } from '../core/context'
-import { notImplemented } from './_stub'
+import { requireRepoCourse } from '../core/files'
+import { discard, fileAt, log, restoreFile, revertCommit } from '../core/history'
+import { listChanges, push, submit } from '../core/submit'
 
-export function createGitApi(_ctx: AppContext): Api['git'] {
-  return notImplemented<Api['git']>('git')
+export function createGitApi(ctx: AppContext): Api['git'] {
+  return {
+    changes: async (courseId, dir) => listChanges(ctx, requireRepoCourse(ctx, courseId), dir),
+    submit: (courseId, input) => submit(ctx, courseId, input),
+    push: (courseId) => push(ctx, courseId),
+    log: (courseId, opts) => log(ctx, courseId, opts),
+    revertCommit: (courseId, sha) => revertCommit(ctx, courseId, sha),
+    fileAt: (courseId, sha, path) => fileAt(ctx, courseId, sha, path),
+    restoreFile: (courseId, sha, path) => restoreFile(ctx, courseId, sha, path),
+    discard: (courseId, paths) => discard(ctx, courseId, paths)
+  }
 }

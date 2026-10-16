@@ -4,3 +4,8 @@ body,
   height: 100%;
   margin: 0;
 }
+
+/* antd <App> 的包裹 div 默认没有高度，全高页面（工作区、冲突）需要它撑满窗口 */
+.ant-app {
+  height: 100%;
+}
