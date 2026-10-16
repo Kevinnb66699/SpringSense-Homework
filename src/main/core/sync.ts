@@ -14,3 +14,8 @@ export async function syncCourse(_ctx: AppContext, _courseId: string): Promise<S
 export async function mergeIncoming(_ctx: AppContext, _course: Course, _source: 'upstream' | 'origin'): Promise<SyncResult> {
   throw new Error('未实现')
 }
+
+/** 恢复应用自动暂存的未提交修改（见 SPEC 1.2）。调用方须持有 course lock。 */
+export async function restoreAutostash(_ctx: AppContext, _course: Course): Promise<SyncResult> {
+  throw new Error('未实现')
+}
