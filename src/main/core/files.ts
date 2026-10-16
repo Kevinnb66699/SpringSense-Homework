@@ -1,6 +1,7 @@
 // 课程仓库内的文件操作。来自渲染进程的路径一律经过 resolveInRepo 校验。
+import { lstatSync, realpathSync } from 'node:fs'
 import * as fsp from 'node:fs/promises'
-import { dirname, join, posix, win32 } from 'node:path'
+import { dirname, join, posix, sep, win32 } from 'node:path'
 import type { Course, FileContent, FileGitStatus, FileNode } from '@shared/types'
 import { topDirOf } from '@shared/fileUrl'
 import { requireCourse, type AppContext } from './context'
@@ -27,10 +28,45 @@ export function normalizeRepoPath(rel: string, allowRoot = false): string {
   return norm
 }
 
-/** 仓库内相对路径 → 绝对路径；拒绝空串（除非 allowRoot）、绝对路径、反斜杠、越界、.git */
+/** 仓库内相对路径 → 绝对路径；拒绝空串（除非 allowRoot）、绝对路径、反斜杠、越界、.git，以及经符号链接指到仓库外的路径 */
 export function resolveInRepo(course: Course, rel: string, allowRoot = false): string {
   const norm = normalizeRepoPath(rel, allowRoot)
-  return norm ? join(course.localPath, norm) : course.localPath
+  if (!norm) return course.localPath
+  const abs = join(course.localPath, norm)
+  assertRealInside(course.localPath, abs)
+  return abs
+}
+
+function existsNoFollow(p: string): boolean {
+  try {
+    lstatSync(p)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** 目标（不存在时取最近的已存在祖先）解析符号链接后必须仍在仓库内；悬空或循环的链接一律拒绝 */
+function assertRealInside(root: string, abs: string): void {
+  let realRoot: string
+  try {
+    realRoot = realpathSync(root)
+  } catch {
+    return // 仓库目录还不存在，后续操作自然会失败
+  }
+  for (let p = abs; ; p = dirname(p)) {
+    let real: string
+    try {
+      real = realpathSync(p)
+    } catch {
+      // 不存在就看上一级；存在却解析不了的是悬空/循环链接，写入会跟到别处去
+      if (existsNoFollow(p) || dirname(p) === p) break
+      continue
+    }
+    if (real === realRoot || real.startsWith(realRoot + sep)) return
+    break
+  }
+  throw new UserError('非法路径')
 }
 
 /** 课程存在且本地仓库已 clone */
@@ -146,42 +182,52 @@ export async function read(ctx: AppContext, courseId: string, path: string): Pro
   return isBinary(buf) ? { kind: 'binary', size: buf.length } : { kind: 'text', content: buf.toString('utf8') }
 }
 
+// 写操作都在课程锁内执行，不会插进同步的 stash → merge → pop 中间（读操作不加锁）
+
 export async function write(ctx: AppContext, courseId: string, path: string, content: string): Promise<void> {
-  const abs = resolveInRepo(requireRepoCourse(ctx, courseId), path)
-  await fsp.mkdir(dirname(abs), { recursive: true })
-  await fsp.writeFile(abs, content, 'utf8')
+  await ctx.withCourseLock(courseId, async () => {
+    const abs = resolveInRepo(requireRepoCourse(ctx, courseId), path)
+    await fsp.mkdir(dirname(abs), { recursive: true })
+    await fsp.writeFile(abs, content, 'utf8')
+  })
   scheduleNotify(ctx, courseId)
 }
 
 export async function create(ctx: AppContext, courseId: string, path: string, type: 'file' | 'dir'): Promise<void> {
-  const abs = resolveInRepo(requireRepoCourse(ctx, courseId), path)
-  if (await exists(abs)) throw new UserError('已存在同名文件或文件夹')
-  if (type === 'dir') await fsp.mkdir(abs, { recursive: true })
-  else {
-    await fsp.mkdir(dirname(abs), { recursive: true })
-    await fsp.writeFile(abs, '', { flag: 'wx' })
-  }
+  await ctx.withCourseLock(courseId, async () => {
+    const abs = resolveInRepo(requireRepoCourse(ctx, courseId), path)
+    if (await exists(abs)) throw new UserError('已存在同名文件或文件夹')
+    if (type === 'dir') await fsp.mkdir(abs, { recursive: true })
+    else {
+      await fsp.mkdir(dirname(abs), { recursive: true })
+      await fsp.writeFile(abs, '', { flag: 'wx' })
+    }
+  })
   scheduleNotify(ctx, courseId)
 }
 
 export async function rename(ctx: AppContext, courseId: string, from: string, to: string): Promise<void> {
-  const course = requireRepoCourse(ctx, courseId)
-  const fromAbs = resolveInRepo(course, from)
-  const toAbs = resolveInRepo(course, to)
-  const src = await fsp.lstat(fromAbs).catch(() => null)
-  if (!src) throw new UserError('文件不存在或已被删除')
-  const dst = await fsp.lstat(toAbs).catch(() => null)
-  // 不区分大小写的文件系统上只改大小写时，目标就是源文件本身
-  if (dst && !(dst.ino === src.ino && dst.dev === src.dev)) throw new UserError('已存在同名文件或文件夹')
-  await fsp.mkdir(dirname(toAbs), { recursive: true })
-  await fsp.rename(fromAbs, toAbs)
+  await ctx.withCourseLock(courseId, async () => {
+    const course = requireRepoCourse(ctx, courseId)
+    const fromAbs = resolveInRepo(course, from)
+    const toAbs = resolveInRepo(course, to)
+    const src = await fsp.lstat(fromAbs).catch(() => null)
+    if (!src) throw new UserError('文件不存在或已被删除')
+    const dst = await fsp.lstat(toAbs).catch(() => null)
+    // 不区分大小写的文件系统上只改大小写时，目标就是源文件本身
+    if (dst && !(dst.ino === src.ino && dst.dev === src.dev)) throw new UserError('已存在同名文件或文件夹')
+    await fsp.mkdir(dirname(toAbs), { recursive: true })
+    await fsp.rename(fromAbs, toAbs)
+  })
   scheduleNotify(ctx, courseId)
 }
 
 export async function trash(ctx: AppContext, courseId: string, path: string): Promise<void> {
-  const abs = resolveInRepo(requireRepoCourse(ctx, courseId), path)
-  if (!(await exists(abs))) throw new UserError('文件不存在或已被删除')
-  await ctx.shell.trash(abs)
+  await ctx.withCourseLock(courseId, async () => {
+    const abs = resolveInRepo(requireRepoCourse(ctx, courseId), path)
+    if (!(await exists(abs))) throw new UserError('文件不存在或已被删除')
+    await ctx.shell.trash(abs)
+  })
   scheduleNotify(ctx, courseId)
 }
 
@@ -207,15 +253,18 @@ export async function saveImage(
   fileName: string,
   data: Uint8Array
 ): Promise<{ path: string; relativePath: string }> {
-  const course = requireRepoCourse(ctx, courseId)
   const md = normalizeRepoPath(mdPath)
   const assetsDir = md.includes('/') ? `${topDirOf(md)}/assets` : 'assets'
   const { base, ext } = cleanImageName(fileName, ctx.now())
-  await fsp.mkdir(resolveInRepo(course, assetsDir), { recursive: true })
-  let name = base + ext
-  for (let i = 1; await exists(resolveInRepo(course, `${assetsDir}/${name}`)); i++) name = `${base}-${i}${ext}`
-  const path = `${assetsDir}/${name}`
-  await fsp.writeFile(resolveInRepo(course, path), data, { flag: 'wx' })
+  const path = await ctx.withCourseLock(courseId, async () => {
+    const course = requireRepoCourse(ctx, courseId)
+    await fsp.mkdir(resolveInRepo(course, assetsDir), { recursive: true })
+    let name = base + ext
+    for (let i = 1; await exists(resolveInRepo(course, `${assetsDir}/${name}`)); i++) name = `${base}-${i}${ext}`
+    const rel = `${assetsDir}/${name}`
+    await fsp.writeFile(resolveInRepo(course, rel), data, { flag: 'wx' })
+    return rel
+  })
   scheduleNotify(ctx, courseId)
   return { path, relativePath: posix.relative(posix.dirname(md), path) }
 }

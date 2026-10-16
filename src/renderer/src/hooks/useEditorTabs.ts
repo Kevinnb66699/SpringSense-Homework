@@ -2,27 +2,31 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from '../lib/api'
 import { useFeedback } from '../lib/feedback'
 import { baseName, errorText, isMarkdownPath, isUnder, previewKindOf, type TabKind } from './fileKind'
+import { useUnsavedGuard } from './useUnsavedGuard'
 
 export interface EditorTab {
   path: string
   kind: TabKind | null // null = 正在读取
-  text: string // 编辑器中的内容（文本类）
+  text: string // 编辑器最近一次报告的内容（文本类）
   saved: string // 磁盘上的内容（文本类）
+  /** 编辑器里刚有输入、还没报告内容（Vditor 的 input 回调有约 800ms 延迟），先按未保存显示 */
+  pending?: boolean
   size?: number
   error?: string
   saving?: boolean
   revision: number // 从磁盘重新载入时 +1，编辑器据此重建
 }
 
-/** 编辑器注册的取值函数：返回编辑器里的最新内容；返回 undefined 表示与打开时相同 */
-export type ValueGetter = () => string | undefined
+/** 编辑器注册的取值函数：返回编辑器里的最新内容 */
+export type ValueGetter = () => string
 
 export function isTextTab(tab: EditorTab): boolean {
   return tab.kind === 'markdown' || tab.kind === 'text'
 }
 
+/** 用于显示 ●；关闭、保存、重新载入等决定以编辑器里的最新内容为准 */
 export function isDirty(tab: EditorTab): boolean {
-  return isTextTab(tab) && tab.text !== tab.saved
+  return isTextTab(tab) && (tab.text !== tab.saved || !!tab.pending)
 }
 
 interface Options {
@@ -41,11 +45,19 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
   tabsRef.current = tabs
   const activeRef = useRef(active)
   activeRef.current = active
-  // Vditor 的 input 回调有约 800ms 延迟，保存时直接向编辑器取最新内容
+  // Vditor 的 input 回调有约 800ms 延迟，保存、关闭、重新载入前直接向编辑器取最新内容
   const getters = useRef(new Map<string, ValueGetter>())
+  // 每个文件的编辑计数：保存期间又有输入时，保存完成后不把它标成已保存
+  const edits = useRef(new Map<string, number>())
+  // 同一文件的保存依次进行
+  const saves = useRef(new Map<string, Promise<boolean>>())
 
   const patch = (path: string, p: Partial<EditorTab>): void =>
     setTabs((ts) => ts.map((t) => (t.path === path ? { ...t, ...p } : t)))
+
+  const bump = (path: string): void => {
+    edits.current.set(path, (edits.current.get(path) ?? 0) + 1)
+  }
 
   const latestValue = (tab: EditorTab): string => {
     try {
@@ -54,6 +66,9 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
       return tab.text
     }
   }
+
+  /** 按编辑器里的最新内容判断是否有未保存的修改 */
+  const dirtyNow = (tab: EditorTab): boolean => isTextTab(tab) && latestValue(tab) !== tab.saved
 
   const removeTabs = (pred: (path: string) => boolean): void => {
     const before = tabsRef.current
@@ -92,7 +107,7 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
   const close = async (path: string): Promise<void> => {
     const tab = tabsRef.current.find((t) => t.path === path)
     if (!tab) return
-    if (isDirty(tab)) {
+    if (dirtyNow(tab)) {
       const ok = await feedback.confirm({
         title: `「${baseName(path)}」还没有保存`,
         content: '关闭后这些修改会丢失。',
@@ -104,26 +119,47 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
     removeTabs((p) => p === path)
   }
 
-  const save = async (path = activeRef.current): Promise<void> => {
+  const write = async (path: string): Promise<boolean> => {
     const tab = tabsRef.current.find((t) => t.path === path)
-    if (!tab || !isTextTab(tab) || tab.saving) return
+    if (!tab || !isTextTab(tab)) return true
     const value = latestValue(tab)
+    const seq = edits.current.get(path)
     if (value === tab.saved) {
-      if (tab.text !== value) patch(tab.path, { text: value })
-      return
+      if (tab.text !== value || tab.pending) patch(path, { text: value, pending: false })
+      return true
     }
-    patch(tab.path, { saving: true })
+    patch(path, { saving: true })
     try {
-      await api.files.write(courseId, tab.path, value)
-      // 保存期间又有输入时保留新内容
-      setTabs((ts) =>
-        ts.map((t) => (t.path === tab.path ? { ...t, saved: value, text: t.text === tab.text ? value : t.text, saving: false } : t))
-      )
+      await api.files.write(courseId, path, value)
+      // 保存期间又有输入时保留新内容；同时更新 ref，紧接着的检查（如关闭窗口前）能读到
+      const clean = edits.current.get(path) === seq
+      const done = (t: EditorTab): EditorTab =>
+        t.path === path ? { ...t, saved: value, saving: false, ...(clean ? { text: value, pending: false } : {}) } : t
+      tabsRef.current = tabsRef.current.map(done)
+      setTabs((ts) => ts.map(done))
       optsRef.current.onFilesChanged?.()
+      return true
     } catch (err) {
-      patch(tab.path, { saving: false })
+      patch(path, { saving: false })
       feedback.error(err, '保存失败')
+      return false
     }
+  }
+
+  /** 保存标签（默认当前标签），写入编辑器里的最新内容。返回是否成功（没有要保存的也算成功） */
+  const save = (path = activeRef.current): Promise<boolean> => {
+    if (!path) return Promise.resolve(true)
+    const next = (saves.current.get(path) ?? Promise.resolve(true)).then(() => write(path))
+    saves.current.set(path, next)
+    void next.finally(() => saves.current.get(path) === next && saves.current.delete(path))
+    return next
+  }
+
+  /** 保存所有有未保存修改的标签；ok = 全部成功，saved = 需要写入的文件数 */
+  const saveAll = async (): Promise<{ ok: boolean; saved: number }> => {
+    const dirty = tabsRef.current.filter(dirtyNow)
+    const results = await Promise.all(dirty.map((t) => save(t.path)))
+    return { ok: results.every(Boolean), saved: dirty.length }
   }
 
   /**
@@ -132,7 +168,7 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
    */
   const reloadFromDisk = async (paths: string[] | null, force: boolean): Promise<void> => {
     const targets = tabsRef.current.filter(
-      (t) => isTextTab(t) && (!paths || paths.some((p) => isUnder(t.path, p))) && (force || !isDirty(t))
+      (t) => isTextTab(t) && (!paths || paths.some((p) => isUnder(t.path, p))) && (force || !dirtyNow(t))
     )
     await Promise.all(
       targets.map(async (t) => {
@@ -145,11 +181,14 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
           removeTabs((p) => p === t.path)
           return
         }
-        if (content === t.saved && !isDirty(t)) return
+        // 读取期间可能又有了输入：按最新内容再判断一次
+        const cur = tabsRef.current.find((x) => x.path === t.path)
+        if (!cur || (!force && dirtyNow(cur))) return
+        if (content === cur.saved && !dirtyNow(cur)) return
         setTabs((ts) =>
           ts.map((x) =>
             x.path === t.path && (force || !isDirty(x))
-              ? { ...x, text: content, saved: content, revision: x.revision + 1 }
+              ? { ...x, text: content, saved: content, pending: false, revision: x.revision + 1 }
               : x
           )
         )
@@ -184,17 +223,23 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
     return () => window.removeEventListener('keydown', onKey, true)
   }, [])
 
-  // 离开工作区时自动保存未保存的标签（HashRouter 无法拦截导航）
-  const latestRef = useRef(latestValue)
-  latestRef.current = latestValue
+  // 离开工作区时自动保存未保存的标签（HashRouter 无法拦截导航）。
+  // 父组件的清理先于编辑器卸载执行，此时仍能取到编辑器里的最新内容
   useEffect(
     () => () => {
       for (const t of tabsRef.current) {
-        if (!isDirty(t)) continue
-        api.files.write(courseId, t.path, latestRef.current(t)).catch((err) => console.error('[autosave]', t.path, err))
+        if (!dirtyNow(t)) continue
+        api.files.write(courseId, t.path, latestValue(t)).catch((err) => console.error('[autosave]', t.path, err))
       }
     },
     [courseId]
+  )
+
+  // 关闭窗口/退出前由主进程询问并请求全部保存；重载页面时拦截
+  useUnsavedGuard(
+    tabs.some(isDirty),
+    () => tabsRef.current.some(dirtyNow),
+    async () => (await saveAll()).ok
   )
 
   return {
@@ -203,8 +248,19 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
     setActive,
     open,
     close,
-    change: (path: string, value: string) => patch(path, { text: value }),
+    change: (path: string, value: string) => {
+      bump(path)
+      patch(path, { text: value, pending: false })
+    },
+    /** 编辑器里刚有输入（内容稍后由 change 报告）：立即标记为未保存 */
+    markEdited: (path: string) => {
+      bump(path)
+      setTabs((ts) =>
+        ts.some((t) => t.path === path && !t.pending) ? ts.map((t) => (t.path === path ? { ...t, pending: true } : t)) : ts
+      )
+    },
     save,
+    saveAll,
     registerGetter(path: string, getter: ValueGetter | null) {
       if (getter) getters.current.set(path, getter)
       else getters.current.delete(path)

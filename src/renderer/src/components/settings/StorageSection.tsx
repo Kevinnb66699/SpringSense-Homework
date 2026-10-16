@@ -3,8 +3,7 @@ import { FolderOpenOutlined } from '@ant-design/icons'
 
 interface Props {
   reposRoot: string
-  /** 没有可定位的课程目录时不提供 */
-  onReveal?: () => void
+  onReveal(): void
 }
 
 export default function StorageSection({ reposRoot, onReveal }: Props): React.JSX.Element {
@@ -15,11 +14,9 @@ export default function StorageSection({ reposRoot, onReveal }: Props): React.JS
         <Typography.Text copyable code>
           {reposRoot}
         </Typography.Text>
-        {onReveal && (
-          <Button size="small" icon={<FolderOpenOutlined />} onClick={onReveal}>
-            在 Finder 中打开
-          </Button>
-        )}
+        <Button size="small" icon={<FolderOpenOutlined />} onClick={onReveal}>
+          在 Finder 中打开
+        </Button>
       </Flex>
     </Card>
   )

@@ -12,7 +12,7 @@ export function createGitApi(ctx: AppContext): Api['git'] {
     log: (courseId, opts) => log(ctx, courseId, opts),
     revertCommit: (courseId, sha) => revertCommit(ctx, courseId, sha),
     fileAt: (courseId, sha, path) => fileAt(ctx, courseId, sha, path),
-    restoreFile: (courseId, sha, path) => restoreFile(ctx, courseId, sha, path),
+    restoreFile: (courseId, sha, path, targetPath) => restoreFile(ctx, courseId, sha, path, targetPath),
     discard: (courseId, paths) => discard(ctx, courseId, paths)
   }
 }

@@ -39,7 +39,8 @@ const INPUT: ExtractInput = {
   dir: 'assignment-02',
   readme: '# 作业 2\n\n## 规则\n- 截止时间：本周日 21:00\n- 提交单个 Markdown 文件，命名 assignment-02.md\n',
   files: ['assignment-02/README.md', 'assignment-02/data.csv'],
-  publishedAt: '2026-10-08T14:56:16+08:00',
+  publishedAt: '2026-10-01T09:00:00+08:00',
+  readmeUpdatedAt: '2026-10-08T14:56:16+08:00',
   now: '2026-10-16T02:00:00.000Z'
 }
 
@@ -56,7 +57,7 @@ describe('extractAssignment', () => {
   let root = ''
   afterEach(() => removeDir(root))
 
-  it('按 SPEC 发请求：鉴权、模型、JSON 模式、发布时间带星期与日历', async () => {
+  it('按 SPEC 发请求：鉴权、模型、JSON 模式、发布 / README 更新时间带星期与日历', async () => {
     root = makeTempDir()
     const ds = fakeDeepseek(() => AI_REPLY)
     const ctx = testContext(root, { fetch: ds.fetch })
@@ -84,17 +85,32 @@ describe('extractAssignment', () => {
     const system = body.messages[0].content
     expect(system).toContain('JSON')
     expect(system).toContain('北京时间')
-    expect(system).toContain('发布时间')
+    expect(system).toContain('README 更新时间')
     const user = body.messages[1].content
     expect(user).toContain('课程：2026-PHY1')
     expect(user).toContain('文件夹：assignment-02')
-    expect(user).toContain('发布时间：2026-10-08 14:56（星期四，北京时间）')
+    // 相对日期以 README 更新时间为基准，文件夹发布时间也附上并标明
+    expect(user).toContain('文件夹发布时间：2026-10-01 09:00（星期四，北京时间）')
+    expect(user).toContain('README 更新时间：2026-10-08 14:56（星期四，北京时间）')
+    expect(user).toContain('相对日期的基准：README 更新时间')
     expect(user).toContain('当前时间：2026-10-16 10:00（星期五，北京时间）')
     expect(user).toContain('本周：2026-10-05 周一')
     expect(user).toContain('2026-10-11 周日')
     expect(user).toContain('下周：2026-10-12 周一')
     expect(user).toContain('assignment-02/data.csv')
     expect(user).toContain('- 截止时间：本周日 21:00')
+  })
+
+  it('README 更新时间未知时以文件夹发布时间为基准', async () => {
+    root = makeTempDir()
+    const ds = fakeDeepseek(() => AI_REPLY)
+    const ctx = testContext(root, { fetch: ds.fetch })
+    setKey(ctx)
+    await extractAssignment(ctx, { ...INPUT, readmeUpdatedAt: null })
+    const user = ds.calls[0].body.messages[1].content
+    expect(user).toContain('README 更新时间：未知')
+    expect(user).toContain('相对日期的基准：文件夹发布时间')
+    expect(user).toContain('本周：2026-09-28 周一')
   })
 
   it('校验并规范化模型输出', async () => {
@@ -105,7 +121,15 @@ describe('extractAssignment', () => {
       { ...AI_REPLY, deadline: '2026-10-16' },
       { ...AI_REPLY, deadline: '下周日' },
       {},
-      '```json\n{"is_assignment": false, "title": "共享代码"}\n```'
+      '```json\n{"is_assignment": false, "title": "共享代码"}\n```',
+      // 只接受严格的 ISO 8601 / YYYY-MM-DD[ HH:MM[:SS]]；不带时区的按北京时间
+      { ...AI_REPLY, deadline: '2026-10-18T21:00:00.000' },
+      { ...AI_REPLY, deadline: '2026-10-18T13:00:00.000Z' },
+      { ...AI_REPLY, deadline: '2026-10-18T09:00:00-04:00' },
+      { ...AI_REPLY, deadline: '10-18 21:00' },
+      { ...AI_REPLY, deadline: 'Oct 18 21:00' },
+      { ...AI_REPLY, deadline: '2026/10/18 21:00' },
+      { ...AI_REPLY, deadline: '2026-10-18T25:00:00+08:00' }
     ]
     const ds = fakeDeepseek(() => replies.shift())
     const ctx = testContext(root, { fetch: ds.fetch })
@@ -129,6 +153,13 @@ describe('extractAssignment', () => {
     const r6 = await run(6)
     expect(r6.isAssignment).toBe(false)
     expect(r6.title).toBe('共享代码')
+    expect((await run(7)).deadline).toBe('2026-10-18T21:00:00+08:00')
+    expect((await run(8)).deadline).toBe('2026-10-18T21:00:00+08:00')
+    expect((await run(9)).deadline).toBe('2026-10-18T21:00:00+08:00')
+    expect((await run(10)).deadline).toBeNull()
+    expect((await run(11)).deadline).toBeNull()
+    expect((await run(12)).deadline).toBeNull()
+    expect((await run(13)).deadline).toBeNull()
   })
 
   it('按内容缓存：命中不再请求，内容变化或 force 重新请求，缓存落盘', async () => {
@@ -139,12 +170,15 @@ describe('extractAssignment', () => {
     expect(cachedExtraction(ctx, INPUT)).toBeNull()
     await extractAssignment(ctx, INPUT)
     await extractAssignment(ctx, { ...INPUT, now: '2026-10-20T00:00:00.000Z' }) // 当前时间不影响缓存
+    await extractAssignment(ctx, { ...INPUT, courseName: '物理 I' }) // 课程改名不重新提取
     expect(ds.calls).toHaveLength(1)
     expect(cachedExtraction(ctx, INPUT)?.title).toBe('万有引力')
     await extractAssignment(ctx, { ...INPUT, readme: INPUT.readme + '\n补充说明\n' })
     expect(ds.calls).toHaveLength(2)
-    await extractAssignment(ctx, INPUT, { force: true })
+    await extractAssignment(ctx, { ...INPUT, readmeUpdatedAt: '2026-10-13T09:00:00+08:00' }) // 相对日期的基准变了
     expect(ds.calls).toHaveLength(3)
+    await extractAssignment(ctx, INPUT, { force: true })
+    expect(ds.calls).toHaveLength(4)
     expect(existsSync(join(ctx.paths.cache, 'extractions.json'))).toBe(true)
 
     // 新的上下文（如重启应用）从文件读缓存

@@ -34,7 +34,9 @@ export function explainGitError(output: string): string | null {
   // HTTPS 403 的输出里也有 "unable to access"，要排在网络错误之前
   if (o.includes('the requested url returned error: 403')) return '没有权限访问这个仓库：请确认 GitHub Token 有该仓库的读写权限'
   if (o.includes('please tell me who you are')) return '请先在设置里填写提交身份（姓名和邮箱）'
-  if (o.includes('could not resolve host') || o.includes('unable to access') || o.includes('timed out') || o.includes('connection refused'))
+  // curl 低速中止（operation too slow）、ssh ConnectTimeout / ServerAlive、runner 的硬上限都归为超时
+  if (o.includes('timed out') || o.includes('too slow') || o.includes('not responding')) return '网络超时：连接 GitHub 太慢或中断了，请检查网络后重试'
+  if (o.includes('could not resolve host') || o.includes('unable to access') || o.includes('connection refused'))
     return '网络连接失败，请检查网络后重试'
   if (o.includes('non-fast-forward') || o.includes('fetch first') || o.includes('[rejected]')) return '远端作业库有你本地没有的提交，需要先合并'
   if (o.includes('refusing to merge unrelated histories')) return '作业库和课程库没有共同的历史，无法合并：请确认填写的课程库就是作业库 fork 的来源'

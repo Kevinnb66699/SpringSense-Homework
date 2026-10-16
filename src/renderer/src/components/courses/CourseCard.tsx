@@ -6,7 +6,9 @@ import { formatShortTime } from '../../lib/time'
 interface Props {
   status: CourseStatus
   syncing: boolean
+  restoring: boolean
   onSync(): void
+  onRestoreStash(): void
   onReveal(): void
   onEdit(): void
   onRemove(): void
@@ -58,13 +60,26 @@ function SyncState({ status, onResolveConflict, onShowError }: Pick<Props, 'stat
   }
 }
 
-export default function CourseCard({ status, syncing, onSync, onReveal, onEdit, onRemove, onResolveConflict, onShowError }: Props): React.JSX.Element {
+export default function CourseCard({
+  status,
+  syncing,
+  restoring,
+  onSync,
+  onRestoreStash,
+  onReveal,
+  onEdit,
+  onRemove,
+  onResolveConflict,
+  onShowError
+}: Props): React.JSX.Element {
   const { course } = status
   const busy = syncing || status.state.kind === 'busy'
   const local: string[] = []
   if (status.unpushedCommits > 0) local.push(`${status.unpushedCommits} 个提交未推送`)
   if (status.dirtyFiles > 0) local.push(`${status.dirtyFiles} 个文件未提交`)
   if (status.stashPending) local.push('有被自动暂存、尚未恢复的修改')
+  // 冲突时先去解决冲突；同步中会临时暂存，不提供恢复
+  const canRestore = status.stashPending && !busy && (status.state.kind === 'ok' || status.state.kind === 'error')
 
   return (
     <Card
@@ -135,7 +150,16 @@ export default function CourseCard({ status, syncing, onSync, onReveal, onEdit, 
             children: (
               <Flex vertical>
                 <SyncState status={status} onResolveConflict={onResolveConflict} onShowError={onShowError} />
-                {local.length > 0 && <Typography.Text type="secondary">本地：{local.join('，')}</Typography.Text>}
+                {local.length > 0 && (
+                  <Space size={4} wrap>
+                    <Typography.Text type="secondary">本地：{local.join('，')}</Typography.Text>
+                    {canRestore && (
+                      <Button type="link" size="small" loading={restoring} onClick={onRestoreStash}>
+                        恢复暂存的修改
+                      </Button>
+                    )}
+                  </Space>
+                )}
               </Flex>
             )
           }

@@ -17,6 +17,8 @@ interface Props {
   onSelect(key: VersionKey): void
   /** undefined = 读取中；null = 工作区中没有这个文件 */
   current: FileContent | null | undefined
+  /** 当前文件有未提交的改动（含编辑器里未保存的内容），恢复会替换掉它们 */
+  uncommitted: boolean
   version: VersionState | null
   restoring: boolean
   onRestore(): void
@@ -38,6 +40,12 @@ export default function FileHistoryModal(props: Props): React.JSX.Element {
   const isWorking = selected === 'working'
   const canDiff = !isWorking && !!version?.content && !!current
   const showDiff = mode === 'diff' && canDiff
+  const restoreNote =
+    current === null
+      ? '文件会恢复成这个版本的内容。'
+      : props.uncommitted
+        ? '当前文件有未提交的改动，恢复后会被这个版本替换（版本历史里找不回）。替换前会在应用数据目录的 backups 文件夹里保留一份备份。'
+        : '当前内容会被替换（之后仍可在这里找回）。'
 
   const body = (): React.ReactNode => {
     if (isWorking) {
@@ -86,7 +94,7 @@ export default function FileHistoryModal(props: Props): React.JSX.Element {
         <Popconfirm
           key="restore"
           title="把文件恢复到这个版本？"
-          description="当前内容会被替换（之后仍可在这里找回）。"
+          description={<div style={{ maxWidth: 320 }}>{restoreNote}</div>}
           okText="恢复"
           cancelText="取消"
           onConfirm={props.onRestore}

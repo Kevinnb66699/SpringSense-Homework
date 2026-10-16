@@ -22,7 +22,16 @@ export function buildCommitMessage(dir: string, files: ChangedFile[]): string {
   return parts.length ? `提交 ${dir}：${parts.join('，')}` : `提交 ${dir}`
 }
 
+/** 显示的改动（作业文件夹外的只在 showOutside 时显示）与勾选状态；没手动改过的默认勾选作业文件夹内的改动 */
+function pickItems(changes: ChangedFile[], picked: Record<string, boolean>, showOutside: boolean) {
+  return changes
+    .filter((f) => f.inAssignment || showOutside)
+    .map((file) => ({ file, checked: picked[file.path] ?? file.inAssignment }))
+}
+
 interface Options {
+  /** 提交前保存编辑器里未保存的文件；ok=false 时取消提交，saved>0 时重新读取改动列表 */
+  beforeSubmit?(): Promise<{ ok: boolean; saved: number }>
   /** 产生了新提交或推送之后 */
   onCommitted?(): void
   /** 丢弃改动之后（参数为受影响的路径） */
@@ -63,9 +72,7 @@ export function useSubmitPanel(courseId: string, dir: string, opts: Options = {}
     void reload()
   }, [reload])
 
-  const items = changes
-    .filter((f) => f.inAssignment || showOutside)
-    .map((file) => ({ file, checked: picked[file.path] ?? file.inAssignment }))
+  const items = pickItems(changes, picked, showOutside)
   const selected = items.filter((i) => i.checked).map((i) => i.file)
   const message = draft ?? buildCommitMessage(dir, selected)
 
@@ -76,14 +83,24 @@ export function useSubmitPanel(courseId: string, dir: string, opts: Options = {}
   }
 
   const submit = async (): Promise<void> => {
-    // 重命名的文件同时提交原路径（原路径的删除）
-    const paths = selected.flatMap((f) => (f.oldPath ? [f.path, f.oldPath] : [f.path]))
-    if (!paths.length) return feedback.warning('请先勾选要提交的文件')
-    if (!message.trim()) return feedback.warning('请填写提交说明')
     setSubmitting(true)
     setResult(null)
     try {
-      const r = await api.git.submit(courseId, { paths, message: message.trim() })
+      // 先保存编辑器里未保存的内容，提交的才是学生看到的内容
+      const saved = (await optsRef.current.beforeSubmit?.()) ?? { ok: true, saved: 0 }
+      if (!saved.ok) return feedback.error('有文件没能保存，已取消提交')
+      let files = selected
+      if (saved.saved) {
+        const fresh = await api.git.changes(courseId, dir)
+        setChanges(fresh)
+        files = pickItems(fresh, picked, showOutside).filter((i) => i.checked).map((i) => i.file)
+      }
+      // 重命名的文件同时提交原路径（原路径的删除）
+      const paths = files.flatMap((f) => (f.oldPath ? [f.path, f.oldPath] : [f.path]))
+      const text = (draft ?? buildCommitMessage(dir, files)).trim()
+      if (!paths.length) return feedback.warning('请先勾选要提交的文件')
+      if (!text) return feedback.warning('请填写提交说明')
+      const r = await api.git.submit(courseId, { paths, message: text })
       if (r.committed) {
         setDraft(null)
         setPicked({})

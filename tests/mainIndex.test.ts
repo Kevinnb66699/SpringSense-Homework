@@ -1,0 +1,406 @@
+// 主进程入口 src/main/index.ts：用假的 electron 模块驱动窗口、协议、IPC 事件
+import { EventEmitter } from 'node:events'
+import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { makeTempDir, removeDir } from './helpers/fixtures'
+
+interface FakeEvent {
+  defaultPrevented: boolean
+  preventDefault(): void
+}
+
+function fakeEvent(): FakeEvent {
+  const e = {
+    defaultPrevented: false,
+    preventDefault() {
+      e.defaultPrevented = true
+    }
+  }
+  return e
+}
+
+type ProtocolHandler = (req: { url: string; headers: Headers }) => Promise<Response>
+
+function makeElectron(userData: string, lock: boolean) {
+  let nextId = 1
+  const windows: FakeWindow[] = []
+
+  class FakeWebContents extends EventEmitter {
+    id = nextId++
+    sent: unknown[][] = []
+    reload = vi.fn()
+    send(...args: unknown[]): void {
+      this.sent.push(args)
+    }
+    setWindowOpenHandler(): void {}
+    getURL(): string {
+      return 'file:///app/index.html'
+    }
+  }
+
+  class FakeWindow extends EventEmitter {
+    static getAllWindows = (): FakeWindow[] => windows.filter((w) => !w.destroyed)
+    webContents = new FakeWebContents()
+    destroyed = false
+    /** 模拟渲染进程的 beforeunload 拦下卸载（编辑器自己知道有未保存内容） */
+    blockUnload = false
+    show = vi.fn()
+    focus = vi.fn()
+    restore = vi.fn()
+    loadURL = vi.fn(async () => {})
+    loadFile = vi.fn(async () => {})
+    constructor() {
+      super()
+      windows.push(this)
+    }
+    isDestroyed(): boolean {
+      return this.destroyed
+    }
+    isMinimized(): boolean {
+      return false
+    }
+    /** 与 Electron 一致：先 'close'（可取消），再 beforeunload（被拦下时发 will-prevent-unload，未 preventDefault 则取消） */
+    close(): void {
+      const e = fakeEvent()
+      this.emit('close', e)
+      if (e.defaultPrevented) return
+      if (this.blockUnload) {
+        const u = fakeEvent()
+        this.webContents.emit('will-prevent-unload', u)
+        if (!u.defaultPrevented) return
+      }
+      this.destroyed = true
+      this.emit('closed')
+    }
+  }
+
+  const app = Object.assign(new EventEmitter(), {
+    isPackaged: false,
+    setName: vi.fn(),
+    setPath: vi.fn(),
+    getPath: () => userData,
+    requestSingleInstanceLock: vi.fn(() => lock),
+    whenReady: vi.fn(() => Promise.resolve()),
+    quit: vi.fn()
+  })
+  // 与 Electron 一致：先 before-quit，再逐个关闭窗口，有窗口拒绝关闭就取消退出
+  app.quit.mockImplementation(() => {
+    app.emit('before-quit', fakeEvent())
+    for (const w of FakeWindow.getAllWindows()) {
+      w.close()
+      if (!w.destroyed) return
+    }
+  })
+
+  const ipcMain = Object.assign(new EventEmitter(), { handle: vi.fn() })
+  const dialog = { showMessageBox: vi.fn(async (..._args: unknown[]) => ({ response: 2, checkboxChecked: false })) }
+  const net = { fetch: vi.fn(async (url: string, _init?: unknown) => new Response(url)) }
+  const session = { defaultSession: { setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn() } }
+  const protocolHandlers = new Map<string, ProtocolHandler>()
+  const protocol = {
+    registerSchemesAsPrivileged: vi.fn(),
+    handle: vi.fn((scheme: string, fn: ProtocolHandler) => protocolHandlers.set(scheme, fn))
+  }
+  const module = {
+    app,
+    BrowserWindow: FakeWindow,
+    ipcMain,
+    dialog,
+    net,
+    protocol,
+    session,
+    safeStorage: { isEncryptionAvailable: () => false },
+    shell: { openExternal: vi.fn() }
+  }
+  return {
+    module,
+    app,
+    ipcMain,
+    dialog,
+    net,
+    session,
+    protocolHandlers,
+    windows,
+    alive: () => FakeWindow.getAllWindows()
+  }
+}
+
+type Electron = ReturnType<typeof makeElectron>
+type Win = Electron['windows'][number]
+
+const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0))
+
+let root: string
+let userData: string
+let refreshAll: ReturnType<typeof vi.fn>
+
+async function loadMain(opts: { lock?: boolean } = {}): Promise<Electron> {
+  vi.resetModules()
+  const e = makeElectron(userData, opts.lock ?? true)
+  vi.doMock('electron', () => e.module)
+  vi.doMock('../src/main/api', () => ({ createApi: () => ({ app: { refreshAll } }) }))
+  await import('../src/main/index')
+  await flush()
+  return e
+}
+
+function buttonsOf(e: Electron, call = 0): string[] {
+  return (e.dialog.showMessageBox.mock.calls[call]?.[1] as { buttons: string[] }).buttons
+}
+
+function markUnsaved(e: Electron, win: Win, unsaved = true): void {
+  e.ipcMain.emit('unsaved-state', { sender: win.webContents }, unsaved)
+}
+
+function replySaveAll(e: Electron, win: Win, ok: boolean): void {
+  const req = win.webContents.sent.find(([ch]) => ch === 'save-all-request')
+  expect(req).toBeDefined()
+  e.ipcMain.emit('save-all-result', { sender: win.webContents }, { id: req![1], ok })
+}
+
+beforeEach(() => {
+  root = makeTempDir('main-index-')
+  userData = join(root, 'userData')
+  refreshAll = vi.fn(async () => [])
+  vi.stubEnv('SPRINGSENSE_NO_AUTO_REFRESH', '')
+  vi.stubEnv('SPRINGSENSE_USER_DATA', '')
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllEnvs()
+  vi.doUnmock('electron')
+  vi.doUnmock('../src/main/api')
+  removeDir(root)
+})
+
+describe('hwfile:// 协议', () => {
+  it('按真实路径校验：指向仓库外的符号链接 → 403，不存在的文件 → 404', async () => {
+    const repo = join(root, 'repo')
+    const outside = join(root, 'outside')
+    mkdirSync(join(repo, 'a'), { recursive: true })
+    mkdirSync(outside)
+    writeFileSync(join(repo, 'a/ok.txt'), 'ok')
+    writeFileSync(join(outside, 'secret.txt'), 'secret')
+    symlinkSync(join(outside, 'secret.txt'), join(repo, 'a/link.txt'))
+    symlinkSync(outside, join(repo, 'assets'))
+    symlinkSync(join(repo, 'a/ok.txt'), join(repo, 'inner-link.txt'))
+    mkdirSync(userData, { recursive: true })
+    writeFileSync(join(userData, 'config.json'), JSON.stringify({ version: 1, courses: [{ id: 'me__hw', localPath: repo }] }))
+
+    const e = await loadMain()
+    const handle = e.protocolHandlers.get('hwfile')!
+    const get = (path: string): Promise<Response> => handle({ url: `hwfile://repo/me__hw/${path}`, headers: new Headers() })
+
+    expect((await get('a/link.txt')).status).toBe(403)
+    expect((await get('assets/secret.txt')).status).toBe(403)
+    expect((await get('../outside/secret.txt')).status).toBe(403)
+    expect((await get('a/missing.txt')).status).toBe(404)
+    expect((await get('a/ok.txt')).status).toBe(200)
+    expect(e.net.fetch).toHaveBeenLastCalledWith(pathToFileURL(realpathSync(join(repo, 'a/ok.txt'))).toString(), expect.anything())
+    // 仓库内部的符号链接照常可用
+    expect((await get('inner-link.txt')).status).toBe(200)
+    expect(e.net.fetch).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('权限', () => {
+  it('拒绝网页的所有权限请求，只放行主页面自己的全屏', async () => {
+    const e = await loadMain()
+    const request = e.session.defaultSession.setPermissionRequestHandler.mock.calls[0]?.[0] as
+      | ((wc: unknown, permission: string, cb: (ok: boolean) => void, details: { isMainFrame: boolean }) => void)
+      | undefined
+    const check = e.session.defaultSession.setPermissionCheckHandler.mock.calls[0]?.[0] as
+      | ((wc: unknown, permission: string, origin: string, details: { isMainFrame: boolean }) => boolean)
+      | undefined
+    expect(request).toBeTypeOf('function')
+    expect(check).toBeTypeOf('function')
+    for (const permission of ['media', 'clipboard-read', 'notifications', 'geolocation', 'openExternal']) {
+      const cb = vi.fn()
+      request!(null, permission, cb, { isMainFrame: true })
+      expect(cb).toHaveBeenCalledWith(false)
+      expect(check!(null, permission, 'file://', { isMainFrame: true })).toBe(false)
+    }
+    const sub = vi.fn()
+    request!(null, 'fullscreen', sub, { isMainFrame: false })
+    expect(sub).toHaveBeenCalledWith(false)
+    const main = vi.fn()
+    request!(null, 'fullscreen', main, { isMainFrame: true })
+    expect(main).toHaveBeenCalledWith(true)
+  })
+})
+
+describe('单实例', () => {
+  it('已有实例在运行时直接退出，不建窗口', async () => {
+    const e = await loadMain({ lock: false })
+    expect(e.app.quit).toHaveBeenCalled()
+    expect(e.windows).toHaveLength(0)
+  })
+
+  it('再次启动应用时聚焦已有窗口；没有窗口则新建', async () => {
+    const e = await loadMain()
+    expect(e.windows).toHaveLength(1)
+    e.app.emit('second-instance')
+    expect(e.windows).toHaveLength(1)
+    expect(e.windows[0].focus).toHaveBeenCalled()
+    e.windows[0].close()
+    e.app.emit('second-instance')
+    expect(e.alive()).toHaveLength(1)
+  })
+})
+
+describe('打开即刷新', () => {
+  it('每个新窗口加载完成都自动刷新（包括 macOS 从 Dock 重新打开窗口）', async () => {
+    const e = await loadMain()
+    e.windows[0].webContents.emit('did-finish-load')
+    expect(refreshAll).toHaveBeenCalledTimes(1)
+    e.windows[0].close()
+    e.app.emit('activate')
+    expect(e.alive()).toHaveLength(1)
+    e.alive()[0].webContents.emit('did-finish-load')
+    expect(refreshAll).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('未保存修改', () => {
+  it('没有未保存修改时直接关闭，不询问', async () => {
+    const e = await loadMain()
+    const win = e.windows[0]
+    markUnsaved(e, win)
+    markUnsaved(e, win, false)
+    win.close()
+    expect(win.destroyed).toBe(true)
+    expect(e.dialog.showMessageBox).not.toHaveBeenCalled()
+  })
+
+  it('有未保存修改：取消 → 窗口保留', async () => {
+    const e = await loadMain()
+    const win = e.windows[0]
+    markUnsaved(e, win)
+    e.dialog.showMessageBox.mockResolvedValueOnce({ response: 2, checkboxChecked: false })
+    win.close()
+    await flush()
+    expect(win.destroyed).toBe(false)
+    expect(buttonsOf(e)).toEqual(['保存并关闭', '不保存', '取消'])
+  })
+
+  it('有未保存修改：不保存 → 关闭', async () => {
+    const e = await loadMain()
+    const win = e.windows[0]
+    markUnsaved(e, win)
+    e.dialog.showMessageBox.mockResolvedValueOnce({ response: 1, checkboxChecked: false })
+    win.close()
+    expect(win.destroyed).toBe(false)
+    await flush()
+    expect(win.destroyed).toBe(true)
+    expect(e.dialog.showMessageBox).toHaveBeenCalledTimes(1)
+  })
+
+  it('保存并关闭：渲染进程报告保存成功后才关闭', async () => {
+    const e = await loadMain()
+    const win = e.windows[0]
+    markUnsaved(e, win)
+    e.dialog.showMessageBox.mockResolvedValueOnce({ response: 0, checkboxChecked: false })
+    win.close()
+    await flush()
+    expect(win.destroyed).toBe(false)
+    replySaveAll(e, win, true)
+    await flush()
+    expect(win.destroyed).toBe(true)
+  })
+
+  it('保存失败 → 提示错误，窗口保留，下次关闭仍会询问', async () => {
+    const e = await loadMain()
+    const win = e.windows[0]
+    markUnsaved(e, win)
+    e.dialog.showMessageBox.mockResolvedValueOnce({ response: 0, checkboxChecked: false })
+    win.close()
+    await flush()
+    replySaveAll(e, win, false)
+    await flush()
+    expect(win.destroyed).toBe(false)
+    expect(e.dialog.showMessageBox).toHaveBeenCalledTimes(2)
+    expect(e.dialog.showMessageBox.mock.calls[1][1]).toMatchObject({ type: 'error', message: '保存失败' })
+    win.close()
+    await flush()
+    expect(e.dialog.showMessageBox).toHaveBeenCalledTimes(3)
+    expect(win.destroyed).toBe(false)
+  })
+
+  it('渲染进程 10 秒没有回应保存请求 → 视为失败', async () => {
+    const e = await loadMain()
+    const win = e.windows[0]
+    markUnsaved(e, win)
+    vi.useFakeTimers()
+    e.dialog.showMessageBox.mockResolvedValueOnce({ response: 0, checkboxChecked: false })
+    win.close()
+    await vi.advanceTimersByTimeAsync(9_000)
+    expect(e.dialog.showMessageBox).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(e.dialog.showMessageBox).toHaveBeenCalledTimes(2)
+    expect(win.destroyed).toBe(false)
+  })
+
+  it('⌘Q 退出：询问后继续退出，不会反复询问', async () => {
+    const e = await loadMain()
+    const win = e.windows[0]
+    markUnsaved(e, win)
+    e.dialog.showMessageBox.mockResolvedValueOnce({ response: 1, checkboxChecked: false })
+    e.app.quit()
+    expect(win.destroyed).toBe(false)
+    await flush()
+    expect(buttonsOf(e)[0]).toBe('保存并退出')
+    expect(e.app.quit).toHaveBeenCalledTimes(2)
+    expect(win.destroyed).toBe(true)
+    expect(e.dialog.showMessageBox).toHaveBeenCalledTimes(1)
+  })
+
+  it('⌘Q 后选择取消：不退出；之后普通关闭窗口也不会触发退出', async () => {
+    const e = await loadMain()
+    const win = e.windows[0]
+    markUnsaved(e, win)
+    e.dialog.showMessageBox.mockResolvedValueOnce({ response: 2, checkboxChecked: false })
+    e.app.quit()
+    await flush()
+    expect(win.destroyed).toBe(false)
+    e.dialog.showMessageBox.mockResolvedValueOnce({ response: 1, checkboxChecked: false })
+    win.close()
+    await flush()
+    expect(buttonsOf(e, 1)[0]).toBe('保存并关闭')
+    expect(win.destroyed).toBe(true)
+    expect(e.app.quit).toHaveBeenCalledTimes(1)
+  })
+
+  it('关闭时渲染进程的 beforeunload 拦下（主进程尚未收到未保存状态）→ 同样询问后关闭', async () => {
+    const e = await loadMain()
+    const win = e.windows[0]
+    win.blockUnload = true
+    e.dialog.showMessageBox.mockResolvedValueOnce({ response: 1, checkboxChecked: false })
+    win.close()
+    expect(win.destroyed).toBe(false)
+    await flush()
+    expect(buttonsOf(e)[0]).toBe('保存并关闭')
+    expect(win.destroyed).toBe(true)
+  })
+
+  it('⌘R 重新加载被 beforeunload 拦下：不保存 → 重新加载；新页面恢复保护', async () => {
+    const e = await loadMain()
+    const wc = e.windows[0].webContents
+    e.dialog.showMessageBox.mockResolvedValueOnce({ response: 1, checkboxChecked: false })
+    const first = fakeEvent()
+    wc.emit('will-prevent-unload', first)
+    expect(first.defaultPrevented).toBe(false)
+    await flush()
+    expect(buttonsOf(e)[0]).toBe('保存并重新加载')
+    expect(wc.reload).toHaveBeenCalledTimes(1)
+    const again = fakeEvent()
+    wc.emit('will-prevent-unload', again)
+    expect(again.defaultPrevented).toBe(true)
+    wc.emit('did-navigate')
+    const later = fakeEvent()
+    wc.emit('will-prevent-unload', later)
+    expect(later.defaultPrevented).toBe(false)
+  })
+})

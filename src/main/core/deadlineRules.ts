@@ -51,22 +51,37 @@ const MONTH_DAY = /(?<!\d)(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]/
 const SLASH_DATE = /(?<![\d/])(\d{1,2})\/(\d{1,2})(?![\d/])/
 const WEEKDAY_DATE = /(本|这|下)?\s*(?:周|星期|礼拜)\s*([一二三四五六日天])/
 const CLOCK = /(?<!\d)([01]?\d|2[0-3])\s*[:：]\s*([0-5]\d)(?!\d)/
-const CN_CLOCK = /(上午|中午|下午|晚上)\s*(\d{1,2})\s*[点时]\s*(半)?/
+const CN_CLOCK = /(凌晨|早上|上午|中午|下午|傍晚|晚上)\s*(\d{1,2})\s*[点时]\s*(半)?/
+const EN_CLOCK = /(?<![\d:：])(\d{1,2})\s*([ap]\.?m\.?)(?![a-z])/i
+/** 紧挨在时刻前面的时段（"晚上 9:00"） */
+const PERIOD_BEFORE = /(凌晨|早上|上午|中午|下午|傍晚|晚上)\s*$/
+/** 紧跟在时刻后面的 am / pm（"9:00 pm"） */
+const AMPM_AFTER = /^\s*([ap]\.?m\.?)(?![a-z])/i
 
 const STRONG_LINE = /截止|deadline|\bdue\b/i
 const WEAK_LINE = /提交/
 
-/** 日期后面紧跟的时刻（"（星期二）21:00"、"晚上 9 点"）；没有返回 null */
+/** 按时段换算成 24 小时制：下午/傍晚/晚上/pm 的 1–11 点加 12；中午 1–5 点加 12；晚上 12 点 = 当天 23:59 */
+function withPeriod(hour: number, minute: number, period: string | undefined): { hour: number; minute: number } | null {
+  const p = period?.toLowerCase().replace(/\./g, '')
+  if (p === '晚上' && hour === 12) return { hour: 23, minute: 59 }
+  if ((p === '下午' || p === '傍晚' || p === '晚上' || p === 'pm') && hour < 12) hour += 12
+  else if (p === '中午' && hour < 6) hour += 12
+  return hour <= 23 ? { hour, minute } : null
+}
+
+/** 日期后面紧跟的时刻（"（星期二）21:00"、"晚上 9 点"、"晚上 9:00"、"9pm"）；没有返回 null */
 function timeAfter(text: string): { hour: number; minute: number } | null {
   const near = text.slice(0, 20)
   const m = CLOCK.exec(near)
-  if (m) return { hour: Number(m[1]), minute: Number(m[2]) }
-  const c = CN_CLOCK.exec(near)
-  if (c) {
-    let hour = Number(c[2])
-    if ((c[1] === '下午' || c[1] === '晚上') && hour < 12) hour += 12
-    return hour <= 23 ? { hour, minute: c[3] ? 30 : 0 } : null
+  if (m) {
+    const period = PERIOD_BEFORE.exec(near.slice(0, m.index))?.[1] ?? AMPM_AFTER.exec(near.slice(m.index + m[0].length))?.[1]
+    return withPeriod(Number(m[1]), Number(m[2]), period)
   }
+  const c = CN_CLOCK.exec(near)
+  if (c) return withPeriod(Number(c[2]), c[3] ? 30 : 0, c[1])
+  const e = EN_CLOCK.exec(near)
+  if (e) return withPeriod(Number(e[1]), 0, e[2])
   return null
 }
 
@@ -120,13 +135,17 @@ function cleanLine(line: string): string {
     .slice(0, 100)
 }
 
-/** 只在含"截止 / deadline / due / 提交"的行里找日期（先找明确写截止的行），不在全文乱抓 */
+/**
+ * 只在含"截止 / deadline / due / 提交"的行里找日期（先找明确写截止的行），不在全文乱抓。
+ * 同一行先找关键字后面的日期（"发布：10月9日；截止：10月16日"），没有再看整行。
+ */
 function findDeadline(readme: string, base: Date): { deadline: string; text: string } | null {
   const lines = readme.split(/\r?\n/)
   for (const re of [STRONG_LINE, WEAK_LINE]) {
     for (const line of lines) {
-      if (!re.test(line)) continue
-      const d = dateInLine(line, base)
+      const k = re.exec(line)
+      if (!k) continue
+      const d = dateInLine(line.slice(k.index), base) ?? dateInLine(line, base)
       if (d) return { deadline: toBeijingIso(d), text: cleanLine(line) }
     }
   }
@@ -158,9 +177,17 @@ function requirementsOf(readme: string | null): string[] {
   return out
 }
 
+/** 相对日期的基准：README 更新时间 → 文件夹发布时间 → 当前时间 */
+function relativeBase(input: ExtractInput): Date {
+  for (const iso of [input.readmeUpdatedAt, input.publishedAt]) {
+    const d = iso ? new Date(iso) : null
+    if (d && !Number.isNaN(d.getTime())) return d
+  }
+  return new Date(input.now)
+}
+
 export function extractByRules(input: ExtractInput): Extracted {
-  const published = input.publishedAt ? new Date(input.publishedAt) : null
-  const base = published && !Number.isNaN(published.getTime()) ? published : new Date(input.now)
+  const base = relativeBase(input)
   const found = input.readme ? findDeadline(input.readme, base) : null
   const isAssignment = NON_ASSIGNMENT_DIR.test(input.dir)
     ? false

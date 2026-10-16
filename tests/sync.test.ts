@@ -2,9 +2,21 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Course } from '@shared/types'
+import { completeConflict, resolveConflict } from '../src/main/core/conflicts'
 import { getCourseStatus } from '../src/main/core/courses'
-import { mergeIncoming, syncCourse } from '../src/main/core/sync'
-import { cloneFixtureCourse, createCourseFixture, git, makeTempDir, removeDir, testContext, writeLocal, type CourseFixture, type TestContext } from './helpers/fixtures'
+import { asideName, mergeIncoming, retryRestoreAutostash, syncCourse } from '../src/main/core/sync'
+import {
+  cloneFixtureCourse,
+  createCourseFixture,
+  DEFAULT_COURSE_FILES,
+  git,
+  makeTempDir,
+  removeDir,
+  testContext,
+  writeLocal,
+  type CourseFixture,
+  type TestContext
+} from './helpers/fixtures'
 
 const NOW = new Date('2026-10-16T08:00:00.000Z')
 
@@ -29,6 +41,14 @@ async function studentCommit(files: Record<string, string>, message: string): Pr
   writeLocal(course, files)
   await git(course.localPath, ['add', '-A'])
   await git(course.localPath, ['commit', '-m', message])
+}
+
+/** 模拟一份尚未恢复的自动暂存（legacy = 旧版本用 -u 暂存的，含未跟踪文件） */
+async function pendingAutostash(legacy = false): Promise<void> {
+  await git(course.localPath, ['stash', 'push', ...(legacy ? ['--include-untracked'] : []), '-m', 'springsense-autostash'])
+  ctx.config.update((c) => {
+    c.courseState[course.id] = { stashPending: true }
+  })
 }
 
 describe('syncCourse', () => {
@@ -132,26 +152,146 @@ describe('syncCourse', () => {
     expect((await git(course.localPath, ['rev-parse', 'origin/main'])).trim()).toBe((await git(fx.originBare, ['rev-parse', 'main'])).trim())
   })
 
-  it('keeps the autostash safe when it cannot be restored', async () => {
-    writeLocal(course, { 'assignment-03/README.md': 'my own file' })
-    await fx.teacherCommit({ 'assignment-03/README.md': '# 作业 3' }, 'Publish 03')
+  it('moves an untracked file aside when the course adds the same path, instead of stashing it', async () => {
+    writeLocal(course, { 'assignment-03/answer.md': 'STUDENT WORK', 'assignment-01/README.md': 'my edit\n' })
+    await fx.teacherCommit({ 'assignment-03/README.md': '# 作业 3', 'assignment-03/answer.md': '# template' }, 'Publish 03')
     const r = await syncCourse(ctx, course.id)
-    expect(r.ok).toBe(false)
-    expect(r.conflict).toBeUndefined()
-    expect(r.error).toContain('你的修改仍安全保存在暂存区')
-    expect(read('assignment-03/README.md')).toBe('# 作业 3')
-    expect(await stashSubjects()).toEqual(['On main: springsense-autostash'])
-    const status = await getCourseStatus(ctx, course.id)
-    expect(status).toMatchObject({ stashPending: true, state: { kind: 'error' } })
-
-    // 学生把冲突的文件挪开后再同步，暂存的修改恢复
-    await git(course.localPath, ['mv', 'assignment-03/README.md', 'assignment-03/README-course.md'])
-    await git(course.localPath, ['commit', '-m', 'move'])
-    const again = await syncCourse(ctx, course.id)
-    expect(again).toEqual({ courseId: course.id, ok: true, newCommits: 0 })
-    expect(read('assignment-03/README.md')).toBe('my own file')
+    expect(r).toEqual({
+      courseId: course.id,
+      ok: true,
+      newCommits: 1,
+      notice: '课程库新增的 assignment-03/answer.md 与你未提交的文件同名，你的文件已改名为 assignment-03/answer（我的）.md'
+    })
+    expect(read('assignment-03/answer.md')).toBe('# template')
+    expect(read('assignment-03/answer（我的）.md')).toBe('STUDENT WORK')
+    expect(read('assignment-01/README.md')).toBe('my edit\n')
     expect(await stashSubjects()).toEqual([])
-    expect((await getCourseStatus(ctx, course.id)).stashPending).toBe(false)
+    expect(await getCourseStatus(ctx, course.id)).toMatchObject({ stashPending: false, state: { kind: 'ok' } })
+
+    // 之后的更新照常合并
+    await fx.teacherCommit({ 'assignment-04/README.md': '# 作业 4' }, 'Publish 04')
+    expect(await syncCourse(ctx, course.id)).toMatchObject({ ok: true, newCommits: 1 })
+    expect(read('assignment-04/README.md')).toBe('# 作业 4')
+  })
+
+  it('asideName finds a free name next to the file', () => {
+    expect(asideName('a/answer.md', () => false)).toBe('a/answer（我的）.md')
+    expect(asideName('a/answer.md', (p) => p === 'a/answer（我的）.md')).toBe('a/answer（我的 2）.md')
+    expect(asideName('.DS_Store', () => false)).toBe('.DS_Store（我的）')
+  })
+
+  it('does not delete files created while the merge is running (no git clean)', async () => {
+    writeLocal(course, { 'assignment-01/README.md': 'my edit\n', 'assignment-01/draft.md': 'draft' })
+    await fx.teacherCommit({ 'assignment-03/README.md': '# 作业 3' }, 'Publish 03')
+    const run = ctx.git.run
+    ctx.git.run = async (args, opts) => {
+      const r = await run(args, opts)
+      if (args[0] === 'stash' && args[1] === 'push') writeLocal(course, { 'assignment-01/assets/shot.png': 'PNG' })
+      return r
+    }
+    expect(await syncCourse(ctx, course.id)).toMatchObject({ ok: true, newCommits: 1 })
+    expect(read('assignment-01/assets/shot.png')).toBe('PNG')
+    expect(read('assignment-01/draft.md')).toBe('draft')
+    expect(read('assignment-01/README.md')).toBe('my edit\n')
+  })
+
+  it('does not hold the course lock while fetching', async () => {
+    const run = ctx.git.run
+    let lockFreeDuringFetch: boolean | undefined
+    ctx.git.run = async (args, opts) => {
+      if (args[0] === 'fetch' && lockFreeDuringFetch === undefined)
+        lockFreeDuringFetch = await Promise.race([
+          ctx.withCourseLock(course.id, async () => true),
+          new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 3000))
+        ])
+      return run(args, opts)
+    }
+    expect((await syncCourse(ctx, course.id)).ok).toBe(true)
+    expect(lockFreeDuringFetch).toBe(true)
+  })
+
+  it('a blocked restore names the files, still merges when tracked files are clean, and can be retried', async () => {
+    // 旧版本（-u）暂存了未跟踪的 answer.md；之后老师的同名文件已合并进来
+    writeLocal(course, { 'assignment-03/answer.md': 'STUDENT WORK' })
+    await pendingAutostash(true)
+    await fx.teacherCommit({ 'assignment-03/answer.md': '# template' }, 'Publish 03')
+    await git(course.localPath, ['fetch', 'upstream'])
+    await git(course.localPath, ['merge', '--no-edit', 'upstream/main'])
+    await fx.teacherCommit({ 'assignment-04/README.md': '# 作业 4' }, 'Publish 04')
+
+    const r = await syncCourse(ctx, course.id)
+    expect(r).toMatchObject({ ok: false, newCommits: 1 })
+    expect(r.error).toContain('assignment-03/answer.md')
+    expect(read('assignment-04/README.md')).toBe('# 作业 4') // 已跟踪文件是干净的：照常合并
+    expect(read('assignment-03/answer.md')).toBe('# template') // 什么都没恢复
+    expect(await stashSubjects()).toEqual(['On main: springsense-autostash'])
+    expect(await getCourseStatus(ctx, course.id)).toMatchObject({ stashPending: true, state: { kind: 'error', message: r.error } })
+
+    // 手动重试：仍然列出挡路的文件；把老师的文件改名后重试成功
+    expect((await retryRestoreAutostash(ctx, course.id)).error).toContain('assignment-03/answer.md')
+    await git(course.localPath, ['mv', 'assignment-03/answer.md', 'assignment-03/template.md'])
+    expect(await retryRestoreAutostash(ctx, course.id)).toEqual({ courseId: course.id, ok: true, newCommits: 0 })
+    expect(read('assignment-03/answer.md')).toBe('STUDENT WORK')
+    expect(await stashSubjects()).toEqual([])
+    expect(await getCourseStatus(ctx, course.id)).toMatchObject({ stashPending: false, state: { kind: 'ok' } })
+  })
+
+  it('files edited again during a merge conflict block the restore by name, without merging over them', async () => {
+    await studentCommit({ 'assignment-02/README.md': 'student version\n' }, 'my edit')
+    writeLocal(course, { 'README.md': 'local tweak\n' })
+    await fx.teacherCommit({ 'assignment-02/README.md': 'teacher version\n' }, 'Teacher edit')
+    expect((await syncCourse(ctx, course.id)).conflict?.kind).toBe('merge')
+    writeLocal(course, { 'README.md': 'edited during the conflict\n' })
+    await resolveConflict(ctx, course, 'assignment-02/README.md', 'mine')
+    const done = await completeConflict(ctx, course)
+    expect(done).toMatchObject({ ok: false })
+    expect(done.error).toContain('README.md')
+    expect(read('README.md')).toBe('edited during the conflict\n')
+
+    // 老师又发布了新作业：照常 fetch，但已跟踪文件有改动，不再建第二份暂存、不合并
+    const teacher = await fx.teacherCommit({ 'assignment-04/README.md': '# 作业 4' }, 'Publish 04')
+    const r = await syncCourse(ctx, course.id)
+    expect(r).toMatchObject({ ok: false, newCommits: 0 })
+    expect(r.error).toContain('README.md')
+    expect((await git(course.localPath, ['rev-parse', 'upstream/main'])).trim()).toBe(teacher)
+    expect(existsSync(join(course.localPath, 'assignment-04'))).toBe(false)
+    expect(await stashSubjects()).toEqual(['On main: springsense-autostash'])
+
+    // 丢弃新的改动后恢复成功，之后的同步照常合并
+    await git(course.localPath, ['checkout', '--', 'README.md'])
+    expect(await retryRestoreAutostash(ctx, course.id)).toEqual({ courseId: course.id, ok: true, newCommits: 0 })
+    expect(read('README.md')).toBe('local tweak\n')
+    expect(await syncCourse(ctx, course.id)).toMatchObject({ ok: true, newCommits: 1 })
+    expect(read('assignment-04/README.md')).toBe('# 作业 4')
+    expect(read('README.md')).toBe('local tweak\n')
+    expect(await stashSubjects()).toEqual([])
+  })
+
+  it('a failed restore leaves no half-applied changes, so a retry can succeed', async () => {
+    writeLocal(course, { 'assignment-01/README.md': 'my edit\n', 'assignment-01/new.md': 'new file' })
+    await git(course.localPath, ['add', 'assignment-01/new.md'])
+    await pendingAutostash()
+    const run = ctx.git.run
+    ctx.git.run = async (args, opts) => {
+      if (args[0] === 'stash' && args[1] === 'pop') {
+        // 修改已写入工作区，却报告失败
+        await run(['stash', 'apply', args[2]], opts)
+        return { stdout: '', stderr: 'error: simulated failure', exitCode: 1 }
+      }
+      return run(args, opts)
+    }
+    const r = await retryRestoreAutostash(ctx, course.id)
+    expect(r).toMatchObject({ ok: false })
+    expect(r.error).toContain('仍安全保存在暂存区')
+    expect(read('assignment-01/README.md')).toBe(DEFAULT_COURSE_FILES['assignment-01/README.md'])
+    expect(existsSync(join(course.localPath, 'assignment-01/new.md'))).toBe(false)
+    expect(await stashSubjects()).toEqual(['On main: springsense-autostash'])
+
+    ctx.git.run = run
+    expect(await retryRestoreAutostash(ctx, course.id)).toEqual({ courseId: course.id, ok: true, newCommits: 0 })
+    expect(read('assignment-01/README.md')).toBe('my edit\n')
+    expect(read('assignment-01/new.md')).toBe('new file')
+    expect(await stashSubjects()).toEqual([])
   })
 })
 
@@ -175,6 +315,21 @@ describe('mergeIncoming from origin', () => {
     expect(r).toEqual({ courseId: course.id, ok: true, newCommits: 0 })
   })
 
+  it('never creates a second autostash while one is pending', async () => {
+    writeLocal(course, { 'assignment-01/README.md': 'first\n' })
+    await pendingAutostash()
+    writeLocal(course, { 'assignment-02/README.md': 'second\n' })
+    await fx.remoteStudentCommit({ 'assignment-01/answer.md': 'from laptop' }, 'answer from laptop')
+    await git(course.localPath, ['fetch', 'origin'])
+    const before = (await git(course.localPath, ['rev-parse', 'HEAD'])).trim()
+    const r = await ctx.withCourseLock(course.id, () => mergeIncoming(ctx, course, 'origin'))
+    expect(r).toMatchObject({ ok: false, newCommits: 0 })
+    expect(r.error).toContain('请先恢复')
+    expect(await stashSubjects()).toEqual(['On main: springsense-autostash'])
+    expect(read('assignment-02/README.md')).toBe('second\n')
+    expect((await git(course.localPath, ['rev-parse', 'HEAD'])).trim()).toBe(before)
+  })
+
   it('reports conflicts with source origin', async () => {
     await fx.remoteStudentCommit({ 'assignment-01/answer.md': 'from laptop' }, 'answer from laptop')
     await studentCommit({ 'assignment-01/answer.md': 'from desktop' }, 'answer from desktop')
@@ -182,6 +337,10 @@ describe('mergeIncoming from origin', () => {
     const r = await ctx.withCourseLock(course.id, () => mergeIncoming(ctx, course, 'origin'))
     expect(r.ok).toBe(false)
     expect(r.newCommits).toBe(1)
-    expect(r.conflict).toMatchObject({ kind: 'merge', source: 'origin', files: [{ path: 'assignment-01/answer.md', mineExists: true, incomingExists: true, resolved: false }] })
+    expect(r.conflict).toMatchObject({
+      kind: 'merge',
+      source: 'origin',
+      files: [{ path: 'assignment-01/answer.md', mineExists: true, incomingExists: true, baseExists: false, resolved: false }]
+    })
   })
 })

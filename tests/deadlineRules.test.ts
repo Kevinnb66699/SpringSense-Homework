@@ -3,7 +3,7 @@ import { extractByRules } from '../src/main/core/deadlineRules'
 import type { ExtractInput } from '../src/main/core/extractor'
 
 function input(readme: string | null, publishedAt: string | null = '2026-10-08T14:56:16+08:00', dir = 'assignment-02'): ExtractInput {
-  return { courseName: '2026-PHY1', dir, readme, files: [], publishedAt, now: '2026-10-16T10:00:00+08:00' }
+  return { courseName: '2026-PHY1', dir, readme, files: [], publishedAt, readmeUpdatedAt: null, now: '2026-10-16T10:00:00+08:00' }
 }
 
 const deadlineOf = (readme: string, publishedAt?: string): string | null => extractByRules(input(readme, publishedAt)).deadline
@@ -73,6 +73,39 @@ describe('extractByRules · 日期格式', () => {
 
   it('没有发布时间时以当前时间为基准', () => {
     expect(extractByRules(input('截止：本周日 21:00', null)).deadline).toBe('2026-10-18T21:00:00+08:00')
+  })
+
+  it('相对日期优先以 README 更新时间为基准（文件夹可能更早就建好了）', () => {
+    const r = extractByRules({ ...input('截止时间：本周日 21:00', '2026-09-29T10:00:00+08:00'), readmeUpdatedAt: '2026-10-13T09:00:00+08:00' })
+    expect(r.deadline).toBe('2026-10-18T21:00:00+08:00')
+  })
+
+  it.each([
+    ['截止时间：10 月 16 日晚上 9:00', '2026-10-16T21:00:00+08:00'],
+    ['截止时间：10月16日 下午 5:00', '2026-10-16T17:00:00+08:00'],
+    ['截止：本周五晚上9:30', '2026-10-09T21:30:00+08:00'],
+    ['截止：10月16日傍晚 6:30', '2026-10-16T18:30:00+08:00'],
+    ['截止：10月16日 下午 17:00', '2026-10-16T17:00:00+08:00'],
+    ['截止：10月16日上午 9:00', '2026-10-16T09:00:00+08:00'],
+    ['截止：10月16日凌晨 1:00', '2026-10-16T01:00:00+08:00'],
+    ['截止：10月16日中午 12 点', '2026-10-16T12:00:00+08:00'],
+    ['截止：10月16日中午12:00', '2026-10-16T12:00:00+08:00'],
+    ['截止：10月16日中午 1 点', '2026-10-16T13:00:00+08:00'],
+    ['截止：10月16日晚上 12 点', '2026-10-16T23:59:00+08:00'],
+    ['Deadline: 2026-10-16 9:00 pm', '2026-10-16T21:00:00+08:00'],
+    ['Deadline: 2026-10-16 9:00 a.m.', '2026-10-16T09:00:00+08:00'],
+    ['Due 10/16 11pm', '2026-10-16T23:00:00+08:00'],
+    ['Due 10/16 12 pm', '2026-10-16T12:00:00+08:00']
+  ])('时段：%s', (line, expected) => {
+    expect(deadlineOf(`# 作业\n\n${line}\n`, pub)).toBe(expected)
+  })
+
+  it.each([
+    ['发布时间：10月9日；截止时间：10月16日 21:00', '2026-10-16T21:00:00+08:00'],
+    ['| 发布 | 2026-10-09 | 截止 | 2026-10-16 21:00 |', '2026-10-16T21:00:00+08:00'],
+    ['2026-10-16 21:00 截止', '2026-10-16T21:00:00+08:00']
+  ])('同一行有多个日期时取截止关键字后面的：%s', (line, expected) => {
+    expect(deadlineOf(`# 作业\n\n${line}\n`, pub)).toBe(expected)
   })
 })
 

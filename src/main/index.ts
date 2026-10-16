@@ -1,7 +1,9 @@
+import { realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { app, BrowserWindow, net, protocol, safeStorage, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, net, protocol, safeStorage, session, shell, type WebContents } from 'electron'
+import type { Api } from '@shared/api'
 import { FILE_SCHEME, fromFileUrl } from '@shared/fileUrl'
 import type { AppEvent } from '@shared/types'
 import { createApi } from './api'
@@ -17,6 +19,13 @@ protocol.registerSchemesAsPrivileged([
 ])
 
 let mainWindow: BrowserWindow | null = null
+/** 编辑器里有未保存修改的 webContents（渲染进程通过 bridge.setUnsaved 上报） */
+const unsavedContents = new Set<number>()
+/** 等待渲染进程回复"全部保存"结果的请求 */
+const saveRequests = new Map<number, { wcId: number; done: (ok: boolean) => void }>()
+let saveSeq = 0
+/** 正在退出（⌘Q 等）：关闭窗口的询问结束后要继续退出 */
+let quitting = false
 
 const secrets: SecretCodec = {
   encrypt(plain) {
@@ -35,6 +44,8 @@ function emit(event: AppEvent): void {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('app-event', event)
 }
 
+const isInside = (root: string, p: string): boolean => p === root || p.startsWith(root + sep)
+
 function registerFileProtocol(ctx: AppContext): void {
   protocol.handle(FILE_SCHEME, async (req) => {
     const parsed = fromFileUrl(req.url)
@@ -43,12 +54,129 @@ function registerFileProtocol(ctx: AppContext): void {
     if (!course) return new Response('not found', { status: 404 })
     const root = resolve(course.localPath)
     const abs = resolve(root, parsed.path)
-    if (abs !== root && !abs.startsWith(root + sep)) return new Response('forbidden', { status: 403 })
-    return net.fetch(pathToFileURL(abs).toString(), { headers: req.headers })
+    if (!isInside(root, abs)) return new Response('forbidden', { status: 403 })
+    // 仓库里的符号链接可能指向仓库外：按真实路径再检查一次
+    let real: string
+    try {
+      real = await realpath(abs)
+      if (!isInside(await realpath(root), real)) return new Response('forbidden', { status: 403 })
+    } catch {
+      return new Response('not found', { status: 404 })
+    }
+    return net.fetch(pathToFileURL(real).toString(), { headers: req.headers })
   })
 }
 
-function createWindow(): void {
+/** Electron 默认批准所有权限请求（摄像头、麦克风、读剪贴板、通知……），本应用一个都不需要；只放行主页面自己的全屏（视频预览） */
+function denyPermissions(): void {
+  const allowed = (permission: string, isMainFrame: boolean): boolean => permission === 'fullscreen' && isMainFrame
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, callback, details) =>
+    callback(allowed(permission, details.isMainFrame))
+  )
+  session.defaultSession.setPermissionCheckHandler((_wc, permission, _origin, details) => allowed(permission, details.isMainFrame))
+}
+
+/** 请求渲染进程保存全部未保存的编辑；10 秒没有回应视为失败 */
+function requestSaveAll(wc: WebContents): Promise<boolean> {
+  const id = ++saveSeq
+  return new Promise((done) => {
+    const timer = setTimeout(() => finish(false), 10_000)
+    const finish = (ok: boolean): void => {
+      clearTimeout(timer)
+      saveRequests.delete(id)
+      done(ok)
+    }
+    saveRequests.set(id, { wcId: wc.id, done: finish })
+    wc.send('save-all-request', id)
+  })
+}
+
+function registerUnsavedTracking(): void {
+  ipcMain.on('unsaved-state', (e, unsaved: unknown) => {
+    if (unsaved === true) unsavedContents.add(e.sender.id)
+    else unsavedContents.delete(e.sender.id)
+  })
+  ipcMain.on('save-all-result', (e, r: { id?: unknown; ok?: unknown } | null) => {
+    const req = typeof r?.id === 'number' ? saveRequests.get(r.id) : undefined
+    if (req && req.wcId === e.sender.id) req.done(r?.ok === true)
+  })
+  app.on('before-quit', () => {
+    quitting = true
+  })
+}
+
+/**
+ * 关闭窗口（⌘W、红色按钮、⌘Q 退出）或重新加载（⌘R）前，编辑器有未保存的修改时询问"保存 / 不保存 / 取消"。
+ * 两个入口：窗口 'close'（主进程知道有未保存修改）和 'will-prevent-unload'（渲染进程的 beforeunload 拦下了卸载）。
+ */
+function guardUnsaved(win: BrowserWindow): void {
+  const wc = win.webContents
+  const wcId = wc.id
+  let allowUnload = false // 用户已作出决定（已保存或不保存），放行接下来的关闭/重新加载
+  let closing = false // 关闭已放行，接下来的 will-prevent-unload 属于关闭而不是重新加载
+  let prompting = false
+
+  const resolveUnsaved = async (action: 'close' | 'reload'): Promise<void> => {
+    if (prompting) return
+    prompting = true
+    try {
+      const verb = action === 'reload' ? '重新加载' : quitting ? '退出' : '关闭'
+      const { response } = await dialog.showMessageBox(win, {
+        type: 'warning',
+        message: '有未保存的修改',
+        detail: `编辑器里还有没保存的修改，${verb}前要保存吗？不保存的话这些修改会丢失。`,
+        buttons: [`保存并${verb}`, '不保存', '取消'],
+        defaultId: 0,
+        cancelId: 2,
+        noLink: true
+      })
+      if (response === 2) {
+        quitting = false
+        return
+      }
+      if (response === 0 && !(await requestSaveAll(wc))) {
+        quitting = false
+        await dialog.showMessageBox(win, {
+          type: 'error',
+          message: '保存失败',
+          detail: `有文件没能保存，已取消${verb}。请在编辑器里检查后重试，或者选择"不保存"。`
+        })
+        return
+      }
+      if (win.isDestroyed()) return
+      allowUnload = true
+      if (action === 'reload') wc.reload()
+      else if (quitting) app.quit()
+      else win.close()
+    } finally {
+      prompting = false
+    }
+  }
+
+  win.on('close', (e) => {
+    if (allowUnload || !unsavedContents.has(wcId)) {
+      closing = true
+      return
+    }
+    e.preventDefault()
+    void resolveUnsaved('close')
+  })
+  wc.on('will-prevent-unload', (e) => {
+    // preventDefault = 忽略 beforeunload，继续卸载
+    if (allowUnload) return e.preventDefault()
+    const action = closing ? 'close' : 'reload'
+    closing = false
+    void resolveUnsaved(action)
+  })
+  // 重新加载后是全新的页面
+  wc.on('did-navigate', () => {
+    allowUnload = false
+    unsavedContents.delete(wcId)
+  })
+  win.on('closed', () => unsavedContents.delete(wcId))
+}
+
+function createWindow(api: Api): void {
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 820,
@@ -73,11 +201,18 @@ function createWindow(): void {
     e.preventDefault()
     if (url.startsWith('https://')) void shell.openExternal(url)
   })
+  guardUnsaved(win)
+  // 每次打开窗口都自动刷新（同步课程库 + 提取作业信息），包括 macOS 上从 Dock 重新打开；refreshAll 自带去重
+  if (!process.env.SPRINGSENSE_NO_AUTO_REFRESH) {
+    win.webContents.once('did-finish-load', () => {
+      api.app.refreshAll().catch((err) => console.error('[auto refresh]', err))
+    })
+  }
   if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL)
   else void win.loadFile(join(__dirname, '../renderer/index.html'))
 }
 
-app.whenReady().then(() => {
+function start(): void {
   const ctx = createContext({
     userData: app.getPath('userData'),
     home: homedir(),
@@ -96,21 +231,29 @@ app.whenReady().then(() => {
       }
     }
   })
+  denyPermissions()
   registerFileProtocol(ctx)
+  registerUnsavedTracking()
   const api = createApi(ctx)
   registerApi(api)
-  createWindow()
-  // 每次打开应用自动刷新（同步课程库 + 提取作业信息）
-  if (!process.env.SPRINGSENSE_NO_AUTO_REFRESH) {
-    mainWindow?.webContents.once('did-finish-load', () => {
-      api.app.refreshAll().catch((err) => console.error('[startup refresh]', err))
-    })
-  }
+  createWindow(api)
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    if (BrowserWindow.getAllWindows().length === 0) createWindow(api)
   })
-})
+  // 再次启动应用时，聚焦已有的窗口（没有窗口就新建一个）
+  app.on('second-instance', () => {
+    const win = BrowserWindow.getAllWindows()[0]
+    if (!win) return createWindow(api)
+    if (win.isMinimized()) win.restore()
+    win.show()
+    win.focus()
+  })
+}
+
+// 只允许一个实例：两个实例会互相覆盖 config.json、同时操作同一批仓库。锁跟随 userData 目录（须在 setPath 之后申请）
+if (!app.requestSingleInstanceLock()) app.quit()
+else void app.whenReady().then(start)
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()

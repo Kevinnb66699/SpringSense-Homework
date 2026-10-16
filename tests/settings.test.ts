@@ -140,9 +140,11 @@ describe('settings api', () => {
     expect(view.deepseek.hasKey).toBe(true)
     await expect(api.setDeepseek({ model: ' ' })).rejects.toThrow('模型名称不能为空')
 
+    const emitted = ctx.events.length
     view = await api.setDeepseek({ apiKey: null })
     expect(view.deepseek.hasKey).toBe(false)
     expect(ctx.config.get().deepseek.apiKeyEnc).toBeNull()
+    expect(ctx.events.slice(emitted)).toEqual([{ type: 'assignments-changed' }])
   })
 
   it('setGitSource switches between bundled and detected system git', async () => {
@@ -185,7 +187,11 @@ describe('explainGitError', () => {
     ["remote: Permission to a/b.git denied to x.\nfatal: unable to access 'https://github.com/a/b.git/': The requested URL returned error: 403", '没有权限'],
     ["fatal: unable to access 'https://github.com/a/b.git/': Could not resolve host: github.com", '网络连接失败'],
     ['*** Please tell me who you are.', '提交身份'],
-    ['git@github.com: Permission denied (publickey).', 'SSH 认证失败']
+    ['git@github.com: Permission denied (publickey).', 'SSH 认证失败'],
+    ['error: RPC failed; curl 28 Operation too slow. Less than 1000 bytes/sec transferred the last 60 seconds\nfatal: early EOF', '网络超时'],
+    ['ssh: connect to host github.com port 22: Operation timed out\nfatal: Could not read from remote repository.', '网络超时'],
+    ['Timeout, server github.com not responding.\nfatal: the remote end hung up unexpectedly', '网络超时'],
+    ['fatal: timed out after 900s, killed by SpringSense Homework', '网络超时']
   ])('%s', (output, expected) => {
     expect(explainGitError(output)).toContain(expected)
   })

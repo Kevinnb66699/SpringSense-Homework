@@ -1,5 +1,5 @@
 // 提交历史、撤回自己的提交、文件级版本查看/恢复、丢弃未提交改动。
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import * as fsp from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { CommitInfo, Course, FileContent, FileGitStatus, SubmitResult } from '@shared/types'
@@ -10,6 +10,32 @@ import { identityArgs, isAncestor, revParse, statusEntries, unmergedPaths } from
 import { commitWithIdentity, hasConflict, pushWithRetry } from './submit'
 
 const MAX_DATA_SIZE = 10 * 1024 * 1024
+
+function isFile(abs: string): boolean {
+  try {
+    return statSync(abs).isFile()
+  } catch {
+    return false
+  }
+}
+
+function timestamp(d: Date): string {
+  const p = (n: number): string => String(n).padStart(2, '0')
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`
+}
+
+/** 即将被覆盖/丢弃的未提交内容先复制到 <userData>/backups/<courseId>/<YYYYMMDD-HHmmss>/<path>（它们不在任何版本里） */
+async function backupFiles(ctx: AppContext, course: Course, rels: string[]): Promise<void> {
+  if (!rels.length) return
+  const base = join(ctx.paths.userData, 'backups', course.id, timestamp(ctx.now()))
+  let dir = base
+  for (let i = 2; existsSync(dir); i++) dir = `${base}-${i}`
+  for (const rel of rels) {
+    const dest = join(dir, rel)
+    await fsp.mkdir(dirname(dest), { recursive: true })
+    await fsp.copyFile(join(course.localPath, rel), dest)
+  }
+}
 
 function nameStatus(code: string): FileGitStatus {
   switch (code[0]) {
@@ -163,12 +189,18 @@ export async function fileAt(ctx: AppContext, courseId: string, sha: string, pat
   return buf.length <= MAX_DATA_SIZE ? { kind: 'binary', size: buf.length, data: new Uint8Array(buf) } : { kind: 'binary', size: buf.length }
 }
 
-/** 把文件恢复成某个版本的内容，作为未提交改动留在工作区（不动暂存区） */
-export async function restoreFile(ctx: AppContext, courseId: string, sha: string, path: string): Promise<void> {
+/**
+ * 把文件恢复成某个版本的内容，作为未提交改动留在工作区（不动暂存区）。
+ * path = 该版本中的路径（改名前的旧路径取自 log 的 CommitInfo.files），写到 targetPath（默认同 path）；
+ * targetPath 有未提交的改动时先备份到 backups/。
+ */
+export async function restoreFile(ctx: AppContext, courseId: string, sha: string, path: string, targetPath = path): Promise<void> {
   return ctx.withCourseLock(courseId, async () => {
     const course = requireRepoCourse(ctx, courseId)
     const buf = await showBlob(ctx, course, sha, path)
-    const abs = resolveInRepo(course, path)
+    const target = normalizeRepoPath(targetPath)
+    const abs = resolveInRepo(course, target)
+    if (isFile(abs) && (await statusEntries(ctx, course.localPath, [target])).some((e) => e.path === target)) await backupFiles(ctx, course, [target])
     await fsp.mkdir(dirname(abs), { recursive: true })
     await fsp.writeFile(abs, buf)
     await notifyRepoChanged(ctx, course.id)
@@ -204,6 +236,8 @@ export async function discard(ctx: AppContext, courseId: string, paths: string[]
           restore.push(e.oldPath)
         } else restore.push(e.path)
       }
+      // 恢复成 HEAD 的文件先备份（移到废纸篓的文件本身可以找回）
+      await backupFiles(ctx, course, restore.filter((p) => isFile(join(cwd, p))))
       if (restore.length) await ctx.git.runOk(['restore', '--source=HEAD', '--staged', '--worktree', '--', ...restore], { cwd })
     } finally {
       await notifyRepoChanged(ctx, course.id)

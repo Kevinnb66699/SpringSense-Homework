@@ -42,3 +42,13 @@ export function onAppEvent(listener: (event: AppEvent) => void): () => void {
 export function pathForFile(file: File): string {
   return window.bridge.pathForFile(file)
 }
+
+/** 告诉主进程当前是否有未保存的编辑（关闭窗口 / 退出 / 重新加载前据此询问是否保存） */
+export function setUnsaved(unsaved: boolean): void {
+  window.bridge.setUnsaved(unsaved)
+}
+
+/** 主进程关闭窗口前请求"全部保存"：handler 返回是否全部保存成功。返回取消注册函数 */
+export function onSaveAllRequest(handler: () => Promise<boolean>): () => void {
+  return window.bridge.onSaveAllRequest(handler)
+}

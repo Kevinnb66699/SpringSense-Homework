@@ -107,3 +107,17 @@ test('视频可以播放和拖动进度', async () => {
   )
   expect(seeked).toBeGreaterThan(2)
 })
+
+test('未保存的编辑内容在「提交并推送」时会先自动保存再提交', async () => {
+  await page.locator('button:has(.anticon-file-add)').click()
+  await page.getByPlaceholder('例如 我的答案.md').fill('未保存就提交.md')
+  await page.getByRole('button', { name: '确定' }).click()
+  const editor = page.locator('.vditor-ir .vditor-reset').filter({ visible: true }).first()
+  await editor.click()
+  await page.keyboard.type('这段文字没有按 ⌘S 保存')
+  // 不保存，直接提交
+  await page.getByRole('button', { name: /提交并推送/ }).click()
+  await expect(page.getByText(/已提交到你的作业库/)).toBeVisible({ timeout: 30_000 })
+  const pushed = execFileSync('git', ['--git-dir', join(root, 'origin.git'), 'show', 'main:assignment-01/未保存就提交.md'], { encoding: 'utf8' })
+  expect(pushed).toContain('这段文字没有按 ⌘S 保存')
+})

@@ -14,7 +14,13 @@ mac:
     - target: dmg
       arch: [arm64]
   category: public.app-category.education
-  identity: null
+  # 没有 Apple 开发者证书，用 ad-hoc 签名（"-"）。identity: null 会跳过签名，留下 Electron 自带的残缺签名，
+  # 从网上下载后 Apple Silicon 会提示"已损坏"且无法绕过；ad-hoc 签名后只是"无法验证开发者"，可以手动放行（见 README）。
+  # ad-hoc 签名没有 Team ID，开启 hardened runtime 会因库校验启动失败，所以关闭。
+  identity: '-'
+  hardenedRuntime: false
+# Windows 安装包必须在 Windows 上构建（npm install 后再打包）：dugite 在 npm install 时只下载当前平台的 git，
+# 在 Mac 上打 Windows 包会把 macOS 的 git 打进去，装好后所有 git 操作都会失败。
 win:
   target:
     - target: nsis

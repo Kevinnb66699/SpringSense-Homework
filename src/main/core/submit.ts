@@ -1,5 +1,5 @@
 // 一键提交：只 add/commit 所选路径，然后推送（远端有新提交时自动合并再推送）。
-import { existsSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ChangedFile, Course, SubmitResult } from '@shared/types'
 import { setBusy, type AppContext } from './context'
@@ -8,7 +8,10 @@ import { explainGitError, GitError, UserError } from './errors'
 import type { GitResult } from './gitRunner'
 import { normalizeRepoPath, notifyRepoChanged, requireRepoCourse } from './files'
 import { countCommits, hasMergeHead, identityArgs, revParse, statusEntries, unmergedPaths } from './repo'
-import { mergeIncoming } from './sync'
+import { mergeIncoming, withFetchLock } from './sync'
+
+/** GitHub 拒收超过 100MB 的文件（GH001） */
+const MAX_FILE_SIZE = 100 * 1024 * 1024
 
 /** 未解决的冲突：合并进行中、有未合并文件、或恢复暂存时的冲突尚未完成（与 getConflictState 的判定一致） */
 export async function hasConflict(ctx: AppContext, course: Course): Promise<boolean> {
@@ -36,6 +39,23 @@ export async function listChanges(ctx: AppContext, course: Course, dir?: string)
   }))
 }
 
+/** 要提交的路径里不能有嵌套仓库（自带 .git 的文件夹，git 只会提交一个空链接）或超过 100MB 的文件 */
+function checkSubmittable(cwd: string, rel: string): void {
+  const abs = join(cwd, rel)
+  let st
+  try {
+    st = lstatSync(abs)
+  } catch {
+    return // 已删除的文件
+  }
+  if (st.isFile() && st.size > MAX_FILE_SIZE)
+    throw new UserError(`「${rel}」有 ${(st.size / 1024 / 1024).toFixed(1)} MB，超过了 GitHub 单个文件 100MB 的上限，无法提交。请取消勾选这个文件`)
+  if (!st.isDirectory()) return
+  if (existsSync(join(abs, '.git')))
+    throw new UserError(`「${rel}」文件夹里有 .git，它本身是一个独立的 git 仓库，提交后只会留下一个空链接而不是里面的文件。请先删除其中的 .git 文件夹再提交`)
+  for (const name of readdirSync(abs)) checkSubmittable(cwd, `${rel}/${name}`)
+}
+
 export async function submit(ctx: AppContext, courseId: string, input: { paths: string[]; message: string }): Promise<SubmitResult> {
   return ctx.withCourseLock(courseId, async () => {
     const course = requireRepoCourse(ctx, courseId)
@@ -46,6 +66,7 @@ export async function submit(ctx: AppContext, courseId: string, input: { paths: 
       if (!input.paths.length) throw new UserError('请选择要提交的文件')
       if (!message) throw new UserError('请填写提交说明')
       const paths = [...new Set(input.paths.map((p) => normalizeRepoPath(p)))]
+      for (const p of paths) checkSubmittable(cwd, p)
 
       // 已从索引和工作区消失的路径（如已暂存的重命名的原路径）不能 git add，交给 commit 按 HEAD 处理
       const indexed = new Set((await ctx.git.runOk(['ls-files', '-z', '--', ...paths], { cwd })).split('\0'))
@@ -71,6 +92,13 @@ function pushErrorMessage(output: string): string {
     .split('\n')
     .map((l) => l.trim())
     .filter((l) => l && !l.startsWith('hint:'))
+  const large = /File (.+?) is ([\d.]+ ?MB); this exceeds GitHub's file size limit/i.exec(output)
+  if (large || output.includes('GH001'))
+    return `推送被 GitHub 拒绝：提交里有超过 100MB 的文件${large ? `（${large[1]}，${large[2]}）` : ''}，GitHub 不接收这么大的文件`
+  if (output.includes('[remote rejected]')) {
+    const remote = lines.filter((l) => l.startsWith('remote:')).map((l) => l.slice(7).trim()).filter(Boolean)
+    return `推送被远端拒绝：${remote.join(' ') || lines[lines.length - 1]}`
+  }
   return explainGitError(output) ?? `推送失败：${lines[lines.length - 1] ?? '未知错误'}`
 }
 
@@ -81,15 +109,16 @@ function pushErrorMessage(output: string): string {
 export async function pushWithRetry(ctx: AppContext, course: Course): Promise<SubmitResult> {
   const cwd = course.localPath
   const prevBusy = ctx.runtime.busy.get(course.id) ?? null
+  // 网络操作在 fetch 锁内，避免与同步时锁外的 fetch 同时改 refs/remotes
   const pushOnce = (): Promise<GitResult> =>
-    ctx.git.run(['push', 'origin', `HEAD:refs/heads/${course.branch}`], { cwd, network: true })
+    withFetchLock(ctx, course.id, () => ctx.git.run(['push', 'origin', `HEAD:refs/heads/${course.branch}`], { cwd, network: true }))
   setBusy(ctx, course.id, { phase: 'push', message: '正在推送到作业库' })
   // 必须等它结束：git status 会短暂占用 index.lock，与后面的 stash/merge 并发会失败
   await emitCourseStatus(ctx, course.id).catch(() => {})
   try {
     let r = await pushOnce()
     if (r.exitCode !== 0 && /\[rejected\]|non-fast-forward|fetch first/i.test(r.stderr)) {
-      await ctx.git.runOk(['fetch', 'origin'], { cwd, network: true })
+      await withFetchLock(ctx, course.id, () => ctx.git.runOk(['fetch', 'origin'], { cwd, network: true }))
       setBusy(ctx, course.id, { phase: 'merge', message: '正在合并远端作业库的提交' })
       const merged = await mergeIncoming(ctx, course, 'origin')
       if (merged.conflict) return { committed: false, pushed: false, conflict: merged.conflict }

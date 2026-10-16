@@ -9,13 +9,11 @@ import SshSection from '../components/settings/SshSection'
 import StorageSection from '../components/settings/StorageSection'
 import { api } from '../lib/api'
 import { useFeedback } from '../lib/feedback'
-import { useCourses } from '../store/courses'
 import { useSettings } from '../store/settings'
 
 export default function SettingsPage(): React.JSX.Element {
   const fb = useFeedback()
   const { view, error, load, setView } = useSettings()
-  const statuses = useCourses((s) => s.statuses)
   const [keys, setKeys] = useState<SshKeyInfo[]>([])
 
   const loadKeys = (): void => {
@@ -55,9 +53,6 @@ export default function SettingsPage(): React.JSX.Element {
     )
   }
 
-  // 没有单独的"打开存储目录"接口：借助一门已下载课程在 Finder 中定位（会打开存储目录并选中该课程文件夹）
-  const revealable = statuses.find((s) => s.state.kind !== 'not_cloned')
-
   return (
     <Flex vertical gap={16} style={{ maxWidth: 800 }}>
       <GithubSection
@@ -94,10 +89,7 @@ export default function SettingsPage(): React.JSX.Element {
         onTest={() => check(() => api.settings.testDeepseek())}
       />
       <IdentitySection identity={view.identity} onSave={(identity) => apply(() => api.settings.setIdentity(identity), '已保存')} />
-      <StorageSection
-        reposRoot={view.reposRoot}
-        onReveal={revealable ? () => void api.courses.reveal(revealable.course.id).catch((err) => fb.error(err)) : undefined}
-      />
+      <StorageSection reposRoot={view.reposRoot} onReveal={() => void api.app.revealReposRoot().catch((err) => fb.error(err))} />
     </Flex>
   )
 }

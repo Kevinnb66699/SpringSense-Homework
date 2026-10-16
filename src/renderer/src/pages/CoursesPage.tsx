@@ -8,7 +8,7 @@ import CourseCard from '../components/courses/CourseCard'
 import EditCourseModal from '../components/courses/EditCourseModal'
 import RemoveCourseModal from '../components/courses/RemoveCourseModal'
 import { useAddCourses } from '../components/courses/useAddCourses'
-import { useSyncCourse } from '../components/courses/useSyncCourse'
+import { useRestoreStash, useSyncCourse } from '../components/courses/useSyncCourse'
 import { api, ApiError } from '../lib/api'
 import { useFeedback } from '../lib/feedback'
 import { useCourses } from '../store/courses'
@@ -19,7 +19,8 @@ export default function CoursesPage(): React.JSX.Element {
   const location = useLocation()
   const fb = useFeedback()
   const syncCourse = useSyncCourse()
-  const { statuses, loaded, error, syncing, load } = useCourses()
+  const restoreStash = useRestoreStash()
+  const { statuses, loaded, error, syncing, restoring, load } = useCourses()
   const view = useSettings((s) => s.view)
   const add = useAddCourses(statuses.map((s) => s.course.id))
   const [editing, setEditing] = useState<Course | null>(null)
@@ -68,7 +69,9 @@ export default function CoursesPage(): React.JSX.Element {
               key={s.course.id}
               status={s}
               syncing={syncing.includes(s.course.id)}
+              restoring={restoring.includes(s.course.id)}
               onSync={() => void syncCourse(s.course.id)}
+              onRestoreStash={() => void restoreStash(s.course.id)}
               onReveal={() => reveal(s.course.id)}
               onEdit={() => setEditing(s.course)}
               onRemove={() => setRemoving(s)}

@@ -1,18 +1,44 @@
+import { App } from 'antd'
+import type { SyncResult } from '@shared/types'
 import { ApiError } from '../../lib/api'
 import { useFeedback } from '../../lib/feedback'
 import { useCourses } from '../../store/courses'
 
-/** "立即同步 / 重试"：调用同步并把结果用提示反馈给用户（看板与课程页共用） */
-export function useSyncCourse(): (courseId: string) => Promise<void> {
+/** 调用一个返回 SyncResult 的课程操作，并把结果（含 notice 补充说明）用提示反馈给用户 */
+function useSyncAction(
+  run: (courseId: string) => Promise<SyncResult>,
+  texts: { ok: (r: SyncResult) => string; conflict: string; failed: string }
+): (courseId: string) => Promise<void> {
   const fb = useFeedback()
+  const { message } = App.useApp()
   return async (courseId) => {
     try {
-      const r = await useCourses.getState().sync(courseId)
-      if (r.ok) fb.success(r.newCommits > 0 ? `同步完成，合并了课程库的 ${r.newCommits} 个新提交` : '同步完成，已是最新')
-      else if (r.conflict) fb.warning('同步时有文件冲突，请先解决')
-      else fb.error(new ApiError(r.error ?? '同步失败', r.detail), '同步失败')
+      const r = await run(courseId)
+      if (r.ok) {
+        fb.success(texts.ok(r))
+        if (r.notice) void message.info({ content: r.notice, duration: 10 })
+      } else if (r.conflict) fb.warning(texts.conflict)
+      else fb.error(new ApiError(r.error ?? texts.failed, r.detail), texts.failed)
     } catch (err) {
-      fb.error(err, '同步失败')
+      fb.error(err, texts.failed)
     }
   }
+}
+
+/** "立即同步 / 重试"（看板与课程页共用） */
+export function useSyncCourse(): (courseId: string) => Promise<void> {
+  return useSyncAction((id) => useCourses.getState().sync(id), {
+    ok: (r) => (r.newCommits > 0 ? `同步完成，合并了课程库的 ${r.newCommits} 个新提交` : '同步完成，已是最新'),
+    conflict: '同步时有文件冲突，请先解决',
+    failed: '同步失败'
+  })
+}
+
+/** "恢复暂存的修改"：重试恢复被应用自动暂存的未提交修改（看板与课程页共用） */
+export function useRestoreStash(): (courseId: string) => Promise<void> {
+  return useSyncAction((id) => useCourses.getState().restoreStash(id), {
+    ok: () => '已恢复暂存的修改',
+    conflict: '恢复暂存的修改时有文件冲突，请先解决',
+    failed: '恢复暂存的修改失败'
+  })
 }

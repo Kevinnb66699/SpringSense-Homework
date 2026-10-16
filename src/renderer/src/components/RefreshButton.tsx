@@ -1,5 +1,6 @@
 import { Button, Flex, Popover, Typography } from 'antd'
-import { ExclamationCircleOutlined, ReloadOutlined } from '@ant-design/icons'
+import { ExclamationCircleOutlined, InfoCircleOutlined, ReloadOutlined } from '@ant-design/icons'
+import type { RefreshState } from '@shared/types'
 import { formatShortTime } from '../lib/time'
 
 export interface RefreshFailure {
@@ -9,25 +10,36 @@ export interface RefreshFailure {
   detail?: string
 }
 
+/** 同步成功但需要告诉用户的补充说明（SyncResult.notice） */
+export interface RefreshNotice {
+  courseId: string
+  courseName: string
+  notice: string
+}
+
 interface Props {
   running: boolean
+  progress?: RefreshState['progress']
   lastAt: string | null
   /** 部分失败时的标题，如"2 门课同步失败" */
   failureTitle?: string
   failures: RefreshFailure[]
+  notices: RefreshNotice[]
   onRefresh(): void
 }
 
-/** 全局刷新：空闲显示上次刷新时间；运行中转圈；有失败时显示警告图标，点开列出失败课程 */
-export default function RefreshButton({ running, lastAt, failureTitle, failures, onRefresh }: Props): React.JSX.Element {
-  const showWarning = !running && failures.length > 0
+/** 全局刷新：空闲显示上次刷新时间；运行中转圈并显示进度；有失败或提示时显示图标，点开列出详情 */
+export default function RefreshButton({ running, progress, lastAt, failureTitle, failures, notices, onRefresh }: Props): React.JSX.Element {
+  const hasFailures = failures.length > 0
+  const showPopover = !running && (hasFailures || notices.length > 0)
+  const runningText = progress && progress.done < progress.total ? `正在同步 ${progress.done}/${progress.total} 门课` : '正在刷新…'
   return (
     <Flex align="center" gap={8}>
-      {showWarning && (
+      {showPopover && (
         <Popover
           trigger="click"
           placement="bottomRight"
-          title={failureTitle ?? `${failures.length} 门课同步失败`}
+          title={hasFailures ? (failureTitle ?? `${failures.length} 门课同步失败`) : '同步提示'}
           content={
             <Flex vertical gap={12} style={{ maxWidth: 420 }}>
               {failures.map((f) => (
@@ -46,14 +58,24 @@ export default function RefreshButton({ running, lastAt, failureTitle, failures,
                   )}
                 </div>
               ))}
+              {notices.map((n) => (
+                <div key={`${n.courseId}-notice`}>
+                  <Typography.Text strong>{n.courseName}</Typography.Text>
+                  <Typography.Paragraph style={{ marginBottom: 0 }}>{n.notice}</Typography.Paragraph>
+                </div>
+              ))}
             </Flex>
           }
         >
-          <Button type="text" danger icon={<ExclamationCircleOutlined />} aria-label="查看同步失败的课程" />
+          {hasFailures ? (
+            <Button type="text" danger icon={<ExclamationCircleOutlined />} aria-label="查看同步失败的课程" />
+          ) : (
+            <Button type="text" icon={<InfoCircleOutlined />} aria-label="查看同步提示" />
+          )}
         </Popover>
       )}
       <Typography.Text type="secondary">
-        {running ? '正在刷新…' : lastAt ? `上次刷新 ${formatShortTime(lastAt)}` : '尚未刷新'}
+        {running ? runningText : lastAt ? `上次刷新 ${formatShortTime(lastAt)}` : '尚未刷新'}
       </Typography.Text>
       <Button icon={<ReloadOutlined spin={running} />} disabled={running} onClick={onRefresh}>
         刷新

@@ -77,6 +77,7 @@ function Workspace({ courseId, dir }: { courseId: string; dir: string }): React.
             onActivate={tabs.setActive}
             onClose={(p) => void tabs.close(p)}
             onChange={tabs.change}
+            onEdited={tabs.markEdited}
             onSave={() => void tabs.save()}
             onOpenExternal={tree.openExternal}
             registerGetter={tabs.registerGetter}
@@ -154,6 +155,7 @@ function Workspace({ courseId, dir }: { courseId: string; dir: string }): React.
           selected={fileHistory.selected}
           onSelect={fileHistory.select}
           current={fileHistory.current}
+          uncommitted={fileHistory.uncommitted}
           version={fileHistory.version}
           restoring={fileHistory.restoring}
           onRestore={() => void fileHistory.restore()}

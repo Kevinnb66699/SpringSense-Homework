@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { CommitInfo, Course } from '@shared/types'
@@ -26,10 +26,10 @@ describe('history', () => {
 
   afterEach(() => removeDir(root))
 
-  async function setup(): Promise<void> {
+  async function setup(opts: { now?: () => Date } = {}): Promise<void> {
     root = makeTempDir('history-test-')
     fx = await createCourseFixture(root)
-    ctx = testContext(root)
+    ctx = testContext(root, opts)
     course = await cloneFixtureCourse(ctx, fx)
   }
 
@@ -174,6 +174,52 @@ describe('history', () => {
     writeLocal(course, { 'assignment-01/pic.png': null })
     await restoreFile(ctx, course.id, c2, 'assignment-01/pic.png')
     expect(Array.from(readFileSync(join(course.localPath, 'assignment-01/pic.png')))).toEqual([137, 80, 0, 71])
+  })
+
+  it('versions from before a rename are listed under their old path and restore to the current path', async () => {
+    await setup()
+    const v1 = await commitFile('assignment-01/draft.md', 'line 1\nline 2\nline 3\nline 4\n', 'v1')
+    // 在应用里改名并修改后一起提交（files.rename = 文件系统改名）
+    renameSync(join(course.localPath, 'assignment-01/draft.md'), join(course.localPath, 'assignment-01/final.md'))
+    writeLocal(course, { 'assignment-01/final.md': 'line 1\nline 2\nline 3\nline 4 改过\n' })
+    const r = await submit(ctx, course.id, { paths: ['assignment-01/final.md', 'assignment-01/draft.md'], message: '改名' })
+
+    const list = await log(ctx, course.id, { path: 'assignment-01/final.md' })
+    expect(list.map((c) => [c.sha, c.files])).toEqual([
+      [r.commit, [{ path: 'assignment-01/final.md', status: 'renamed' }]],
+      [v1, [{ path: 'assignment-01/draft.md', status: 'added' }]]
+    ])
+    const old = list[1].files[0].path
+    expect(await fileAt(ctx, course.id, v1, old)).toEqual({ kind: 'text', content: 'line 1\nline 2\nline 3\nline 4\n' })
+    await restoreFile(ctx, course.id, v1, old, 'assignment-01/final.md')
+    expect(readLocal('assignment-01/final.md')).toBe('line 1\nline 2\nline 3\nline 4\n')
+    expect(existsSync(join(course.localPath, 'assignment-01/draft.md'))).toBe(false)
+    expect(await statusOf()).toEqual([' M assignment-01/final.md'])
+  })
+
+  it('restoreFile and discard back up uncommitted content first', async () => {
+    await setup({ now: () => new Date(2026, 9, 16, 10, 20, 30) })
+    const backups = join(ctx.paths.userData, 'backups', course.id)
+    const c1 = await commitFile('assignment-01/answer.md', 'v1\n', 'v1')
+    writeLocal(course, { 'assignment-01/answer.md': '一小时没提交的修改\n' })
+    await restoreFile(ctx, course.id, c1, 'assignment-01/answer.md')
+    expect(readLocal('assignment-01/answer.md')).toBe('v1\n')
+    expect(readFileSync(join(backups, '20261016-102030', 'assignment-01/answer.md'), 'utf8')).toBe('一小时没提交的修改\n')
+
+    // 同一秒内再恢复：不覆盖上一次的备份；没有未提交改动时不备份
+    writeLocal(course, { 'assignment-01/answer.md': '第二次的修改\n' })
+    await restoreFile(ctx, course.id, c1, 'assignment-01/answer.md')
+    await restoreFile(ctx, course.id, c1, 'assignment-01/answer.md')
+    expect(readFileSync(join(backups, '20261016-102030', 'assignment-01/answer.md'), 'utf8')).toBe('一小时没提交的修改\n')
+    expect(readFileSync(join(backups, '20261016-102030-2', 'assignment-01/answer.md'), 'utf8')).toBe('第二次的修改\n')
+    expect(existsSync(join(backups, '20261016-102030-3'))).toBe(false)
+
+    writeLocal(course, { 'assignment-01/answer.md': '要丢弃的修改\n', 'assignment-01/new.md': 'new' })
+    await discard(ctx, course.id, ['assignment-01/answer.md', 'assignment-01/new.md'])
+    expect(readLocal('assignment-01/answer.md')).toBe('v1\n')
+    expect(readFileSync(join(backups, '20261016-102030-3', 'assignment-01/answer.md'), 'utf8')).toBe('要丢弃的修改\n')
+    // 移到废纸篓的文件本身可以找回，不另外备份
+    expect(existsSync(join(backups, '20261016-102030-3', 'assignment-01/new.md'))).toBe(false)
   })
 
   it('discard: untracked, staged new, staged rename and tracked changes', async () => {

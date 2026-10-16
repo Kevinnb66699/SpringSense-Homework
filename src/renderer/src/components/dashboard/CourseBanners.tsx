@@ -3,12 +3,14 @@ import type { ConflictState, CourseStatus } from '@shared/types'
 import { shortCourseName } from '../CourseTag'
 
 interface Props {
-  /** 只会显示处于冲突 / 同步失败状态的课程 */
+  /** 只会显示处于冲突 / 同步失败状态、或有待恢复暂存修改的课程 */
   statuses: CourseStatus[]
   syncing: string[]
+  restoring: string[]
   onResolve(courseId: string): void
   onRetry(courseId: string): void
   onShowDetail(status: CourseStatus): void
+  onRestoreStash(courseId: string): void
 }
 
 function conflictText(name: string, c: ConflictState): string {
@@ -17,10 +19,19 @@ function conflictText(name: string, c: ConflictState): string {
   return left > 0 ? `${name} ${when}有 ${left} 个文件冲突` : `${name} 的冲突文件已全部处理，还差最后一步完成合并`
 }
 
-/** 看板顶部横幅：冲突课程（去解决）、同步失败课程（重试 / 查看详情） */
-export default function CourseBanners({ statuses, syncing, onResolve, onRetry, onShowDetail }: Props): React.JSX.Element | null {
+/** 看板顶部横幅：冲突课程（去解决）、同步失败课程（重试 / 查看详情）、有待恢复暂存修改的课程（恢复） */
+export default function CourseBanners({
+  statuses,
+  syncing,
+  restoring,
+  onResolve,
+  onRetry,
+  onShowDetail,
+  onRestoreStash
+}: Props): React.JSX.Element | null {
   const banners = statuses.flatMap((s) => {
     const name = shortCourseName(s.course.name)
+    // 冲突（含恢复暂存时的冲突）先去冲突页解决
     if (s.state.kind === 'conflict')
       return [
         <Alert
@@ -35,6 +46,23 @@ export default function CourseBanners({ statuses, syncing, onResolve, onRetry, o
           }
         />
       ]
+    // 同步进行中会临时暂存修改，只在空闲（ok / error）时提示
+    const stash =
+      s.stashPending && (s.state.kind === 'ok' || s.state.kind === 'error')
+        ? [
+            <Alert
+              key={`${s.course.id}-stash`}
+              type="warning"
+              showIcon
+              title={`${name} 有被自动暂存、尚未恢复的修改`}
+              action={
+                <Button size="small" type="primary" loading={restoring.includes(s.course.id)} onClick={() => onRestoreStash(s.course.id)}>
+                  恢复暂存的修改
+                </Button>
+              }
+            />
+          ]
+        : []
     if (s.state.kind === 'error')
       return [
         <Alert
@@ -54,9 +82,10 @@ export default function CourseBanners({ statuses, syncing, onResolve, onRetry, o
               )}
             </Flex>
           }
-        />
+        />,
+        ...stash
       ]
-    return []
+    return stash
   })
   if (banners.length === 0) return null
   return (

@@ -7,7 +7,7 @@ import { useCourses } from '../store/courses'
 import { connectStores } from '../store/events'
 import { useRefresh } from '../store/refresh'
 import { useSettings } from '../store/settings'
-import RefreshButton, { type RefreshFailure } from './RefreshButton'
+import RefreshButton, { type RefreshFailure, type RefreshNotice } from './RefreshButton'
 
 const NAV = [
   { key: '/', icon: <AppstoreOutlined />, label: '作业看板' },
@@ -113,11 +113,14 @@ export default function AppLayout({ children }: { children: React.ReactNode }): 
             : []
         )
       : []
+  const notices: RefreshNotice[] = (results ?? []).flatMap((r) =>
+    r.notice ? [{ courseId: r.courseId, courseName: names.get(r.courseId) ?? r.courseId, notice: r.notice }] : []
+  )
 
   const onRefresh = async (): Promise<void> => {
     try {
       const res = await useRefresh.getState().refreshAll()
-      if (res.every((r) => r.ok)) fb.success('刷新完成')
+      if (res.every((r) => r.ok)) fb.success(res.some((r) => r.notice) ? '刷新完成，有需要留意的提示，点刷新按钮左边的图标查看' : '刷新完成')
     } catch (err) {
       fb.error(err, '刷新失败')
     }
@@ -134,9 +137,11 @@ export default function AppLayout({ children }: { children: React.ReactNode }): 
       headerExtra={
         <RefreshButton
           running={refreshState.running}
+          progress={refreshState.progress}
           lastAt={refreshState.lastAt}
           failureTitle={refreshState.lastError}
           failures={failures}
+          notices={notices}
           onRefresh={() => void onRefresh()}
         />
       }

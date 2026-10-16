@@ -83,11 +83,27 @@ export default function ConflictFileView(props: Props): React.JSX.Element {
 
   const { mine, incoming, working } = versions
   const canEdit = !file.binary && working?.kind === 'text'
-  const note = !file.incomingExists ? labels.incomingDeleted : !file.mineExists ? labels.mineDeleted : null
+  // 共同祖先里没有、只有一方有：是那一方新增或被跟着移过来的文件，不是另一方删除了它 → 只提供保留
+  const onlySide: ConflictChoice | null = file.baseExists
+    ? null
+    : file.mineExists && !file.incomingExists
+      ? 'mine'
+      : !file.mineExists && file.incomingExists
+        ? 'incoming'
+        : null
+  const note = onlySide
+    ? onlySide === 'mine'
+      ? labels.onlyMine
+      : labels.onlyIncoming
+    : !file.incomingExists
+      ? labels.incomingDeleted
+      : !file.mineExists
+        ? labels.mineDeleted
+        : null
 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', gap: 8 }}>
-      {note && <Alert type="warning" showIcon title={note} />}
+      {note && <Alert type={onlySide ? 'info' : 'warning'} showIcon title={note} />}
       <div style={{ flex: 1, minHeight: 0, display: 'flex', gap: 12 }}>
         {mine?.kind === 'text' && incoming?.kind === 'text' ? (
           <TextDiff path={file.path} left={mine.content} right={incoming.content} leftTitle={labels.mine} rightTitle={labels.incoming} />
@@ -99,14 +115,22 @@ export default function ConflictFileView(props: Props): React.JSX.Element {
         )}
       </div>
       <Space wrap>
-        <Button type="primary" disabled={props.busy} onClick={() => props.onChoose('mine')}>
-          {labels.keepMine}
-          {file.mineExists ? '' : '（删除此文件）'}
-        </Button>
-        <Button type="primary" disabled={props.busy} onClick={() => props.onChoose('incoming')}>
-          {labels.takeIncoming}
-          {file.incomingExists ? '' : '（删除此文件）'}
-        </Button>
+        {onlySide ? (
+          <Button type="primary" disabled={props.busy} onClick={() => props.onChoose(onlySide)}>
+            保留这个文件
+          </Button>
+        ) : (
+          <>
+            <Button type="primary" disabled={props.busy} onClick={() => props.onChoose('mine')}>
+              {labels.keepMine}
+              {file.mineExists ? '' : '（删除此文件）'}
+            </Button>
+            <Button type="primary" disabled={props.busy} onClick={() => props.onChoose('incoming')}>
+              {labels.takeIncoming}
+              {file.incomingExists ? '' : '（删除此文件）'}
+            </Button>
+          </>
+        )}
         {canEdit && (
           <Button disabled={props.busy} onClick={props.onStartEdit}>
             手动编辑

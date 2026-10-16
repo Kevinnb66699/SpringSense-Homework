@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ConflictChoice, ConflictState, FileContent, SyncResult } from '@shared/types'
 import { api, ApiError } from '../lib/api'
 import { useFeedback } from '../lib/feedback'
+import { useUnsavedGuard } from './useUnsavedGuard'
 
 export interface ConflictVersions {
   mine: FileContent | null
@@ -22,8 +23,14 @@ export function useConflictResolver(courseId: string, onDone: () => void) {
   const [versionsLoading, setVersionsLoading] = useState(false)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
+  // 开始编辑时的内容：draft 与它不同 = 有未保存的手动编辑
+  const [editBase, setEditBase] = useState('')
   const [busy, setBusy] = useState<Busy>(null)
   const request = useRef(0)
+  // 正在手动编辑的文件（供卸载、关闭窗口时同步读取；完成/放弃/确认丢弃后置空）
+  const edit = useRef<{ path: string; draft: string; base: string } | null>(null)
+  edit.current = editing && selected ? { path: selected, draft, base: editBase } : null
+  const draftDirty = (): boolean => !!edit.current && edit.current.draft !== edit.current.base
 
   const loadVersions = useCallback(
     async (path: string) => {
@@ -97,15 +104,56 @@ export function useConflictResolver(courseId: string, onDone: () => void) {
     })
 
   const startEdit = (): void => {
-    setDraft(versions?.working?.kind === 'text' ? versions.working.content : '')
+    const text = versions?.working?.kind === 'text' ? versions.working.content : ''
+    setDraft(text)
+    setEditBase(text)
     setEditing(true)
   }
+
+  /** 有未保存的手动编辑时询问是否丢弃；可以继续（没有编辑或确认丢弃）时返回 true */
+  const confirmDropEdit = async (): Promise<boolean> => {
+    if (!draftDirty()) return true
+    const ok = await feedback.confirm({
+      title: '放弃手动编辑的内容？',
+      content: '你对这个文件的手动编辑还没有保存，离开后会丢失。',
+      okText: '放弃编辑',
+      danger: true
+    })
+    if (ok) {
+      edit.current = null
+      setEditing(false)
+    }
+    return ok
+  }
+
+  /** 把手动编辑的草稿写回工作区文件（仍是未解决状态，回来后点"手动编辑"可继续） */
+  const persistDraft = async (): Promise<boolean> => {
+    const e = edit.current
+    if (!e || e.draft === e.base) return true
+    try {
+      await api.files.write(courseId, e.path, e.draft)
+      e.base = e.draft
+      setEditBase(e.draft)
+      return true
+    } catch (err) {
+      feedback.error(err, '保存失败')
+      return false
+    }
+  }
+
+  // 关闭窗口/退出前由主进程询问并保存草稿；重载页面时拦截
+  useUnsavedGuard(editing && draft !== editBase, draftDirty, persistDraft)
+  // 通过侧边栏等离开本页时无法拦截（HashRouter），把草稿写回文件，不丢失
+  const persistRef = useRef(persistDraft)
+  persistRef.current = persistDraft
+  useEffect(() => () => void persistRef.current(), [])
 
   /** 保存手动编辑的内容，并标记为已解决（仍有冲突标记时主进程会拒绝） */
   const saveEdit = (): Promise<void> =>
     run('save', async () => {
       if (!selected) return
       await api.files.write(courseId, selected, draft)
+      setEditBase(draft)
       const next = await api.conflicts.markResolved(courseId, selected)
       setEditing(false)
       apply(next, true)
@@ -115,6 +163,9 @@ export function useConflictResolver(courseId: string, onDone: () => void) {
     if (r.ok) {
       if (r.error) feedback.warning(`${okText}，但推送失败：${r.error}`)
       else feedback.success(okText)
+      // 合并已完成或已放弃，草稿不能再写回
+      edit.current = null
+      setEditing(false)
       onDone()
     } else if (r.conflict) {
       apply(r.conflict, true)
@@ -146,7 +197,12 @@ export function useConflictResolver(courseId: string, onDone: () => void) {
     loading,
     courseName,
     selected,
-    select: setSelected,
+    /** 切换文件：有未保存的手动编辑时先确认 */
+    select: async (path: string) => {
+      if (path !== selected && (await confirmDropEdit())) setSelected(path)
+    },
+    /** 离开本页前调用：有未保存的手动编辑时先确认 */
+    confirmLeave: confirmDropEdit,
     selectedFile: state?.files.find((f) => f.path === selected) ?? null,
     versions,
     versionsLoading,

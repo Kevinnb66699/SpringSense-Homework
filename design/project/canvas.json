@@ -1,0 +1,16 @@
+{
+  "v": 3,
+  "createdOnFiles": { "v": 1, "at": "2026-10-16T17:30:59Z" },
+  "title": "SpringSense Homework UI",
+  "launch": { "view": "canvas" },
+  "pages": [],
+  "boards": {
+    "Main.dc.html": { "x": 0, "y": 0, "w": 1280, "h": 792, "title": "应用外壳 · 窗口内容区 1280×792", "expand": "fill" },
+    "Foundations.dc.html": { "x": 1360, "y": 0, "w": 1280, "h": 1960, "title": "设计基调 · 纸与墨" }
+  },
+  "order": ["Main.dc.html", "Foundations.dc.html"],
+  "notes": {
+    "align": { "x": 0, "y": -300, "text": "对焦 · 外壳与设计基调", "kind": "title1", "maxW": 2640 }
+  },
+  "designSystems": []
+}

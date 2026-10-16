@@ -11,7 +11,9 @@ export interface ExtractInput {
   dir: string
   readme: string | null
   files: string[]
-  publishedAt: string | null
+  publishedAt: string | null // 课程库中首次加入该文件夹的提交时间
+  /** 课程库中最后一次修改该文件夹 README 的提交时间；相对日期（"本周日"）以它为基准，没有时用 publishedAt */
+  readmeUpdatedAt: string | null
   now: string
 }
 
@@ -26,13 +28,13 @@ export interface Extracted {
 }
 
 /** 提示词或结果处理方式变化时递增，使旧缓存失效 */
-export const PROMPT_VERSION = '1'
+export const PROMPT_VERSION = '2'
 
 const TIMEOUT_MS = 60000
 const DAY = 24 * 3600e3
 const WEEKDAY_NAMES = ['', '一', '二', '三', '四', '五', '六', '日']
 
-const SYSTEM_PROMPT = `你是课程作业信息提取助手。用户会给出课程仓库里一个顶层文件夹的信息：课程名、文件夹名、发布时间、当前时间、日历、文件列表和 README 全文。请提取结构化信息，只输出一个 JSON 对象，不要输出任何其它文字。
+const SYSTEM_PROMPT = `你是课程作业信息提取助手。用户会给出课程仓库里一个顶层文件夹的信息：课程名、文件夹名、文件夹发布时间、README 更新时间、相对日期的基准、当前时间、日历、文件列表和 README 全文。请提取结构化信息，只输出一个 JSON 对象，不要输出任何其它文字。
 
 JSON 格式（字段必须齐全）：
 {
@@ -54,20 +56,21 @@ JSON 格式（字段必须齐全）：
 
 截止时间规则（必须严格遵守）：
 - 时区一律按北京时间（UTC+8）理解和输出。
-- 相对日期（"本周日""这周五""下周三""明天""周五"）一律以【发布时间】为基准推算，不要以当前时间为基准（只有发布时间未知时才用当前时间）。一周从周一开始、到周日结束：
-  · "本周X"/"这周X" = 发布时间所在那一周的星期X；
-  · "下周X" = 发布时间所在周的下一周的星期X；
-  · 只写"周X"/"星期X"（没有"本""这""下"）= 发布时间之后最近的那个星期X；
-  · "明天"/"后天" = 发布日期加 1 天 / 2 天。
-  用户消息附有发布时间所在周和下一周的日历，请直接查日历确定日期，不要自己推算星期几。
+- 相对日期（"本周日""这周五""下周三""明天""周五"）一律以用户消息中的【相对日期的基准】推算：通常是 README 更新时间（老师最后一次修改 README 的时间，截止时间一般随 README 一起写下）；README 更新时间未知时用文件夹发布时间，两者都未知才用当前时间。不要以当前时间为基准。一周从周一开始、到周日结束：
+  · "本周X"/"这周X" = 基准时间所在那一周的星期X；
+  · "下周X" = 基准时间所在周的下一周的星期X；
+  · 只写"周X"/"星期X"（没有"本""这""下"）= 基准时间之后最近的那个星期X；
+  · "明天"/"后天" = 基准日期加 1 天 / 2 天。
+  用户消息附有基准时间所在周和下一周的日历，请直接查日历确定日期，不要自己推算星期几。
 - 只有日期没有具体时刻 → 当天 23:59。"晚上 9 点" = 21:00，"中午 12 点" = 12:00。
-- 日期没写年份 → 取发布时间当天或之后最近的那个日期（例如发布于 2026-12-20，"1 月 5 日"是 2027-01-05）。
+- 日期没写年份 → 取基准时间当天或之后最近的那个日期（例如基准时间为 2026-12-20，"1 月 5 日"是 2027-01-05）。
 - 有多个截止时间（如分阶段提交）时取最终提交的截止时间；补交、迟交的期限不算。
 - 发布日期、上课 / 讲评 / 答疑时间、参考资料里的日期都不是截止时间。
 - README 里没有写截止时间 → deadline 和 deadline_text 都为 null。绝对不要编造，也不要按常识推测（例如不要默认"一周后截止"）。`
 
+/** 不含课程名：课程改名不需要重新提取 */
 export function extractionCacheKey(input: ExtractInput): string {
-  const parts = [PROMPT_VERSION, input.courseName, input.dir, input.readme ?? '', input.files.join('\n'), input.publishedAt ?? '']
+  const parts = [PROMPT_VERSION, input.dir, input.readme ?? '', input.files.join('\n'), input.publishedAt ?? '', input.readmeUpdatedAt ?? '']
   return createHash('sha256').update(parts.join('\0')).digest('hex')
 }
 
@@ -159,27 +162,37 @@ function validDate(iso: string | null): Date | null {
 function buildUserMessage(input: ExtractInput): string {
   const now = validDate(input.now) ?? new Date()
   const published = validDate(input.publishedAt)
+  const readmeAt = validDate(input.readmeUpdatedAt)
+  const baseLabel = readmeAt ? 'README 更新时间' : published ? '文件夹发布时间' : '当前时间'
   return [
     `课程：${input.courseName}`,
     `文件夹：${input.dir}`,
-    `发布时间：${published ? describeTime(published) : '未知（相对日期请以当前时间为基准）'}`,
+    `文件夹发布时间：${published ? describeTime(published) : '未知'}`,
+    `README 更新时间：${readmeAt ? describeTime(readmeAt) : '未知'}`,
     `当前时间：${describeTime(now)}`,
-    `日历（以${published ? '发布时间' : '当前时间'}所在周为"本周"）：`,
-    ...calendar(published ?? now),
+    `相对日期的基准：${baseLabel}`,
+    `日历（以${baseLabel}所在周为"本周"）：`,
+    ...calendar(readmeAt ?? published ?? now),
     '文件列表：',
     ...(input.files.length ? input.files.map((f) => `  ${f}`) : ['  （无）']),
     input.readme ? `README 全文：\n<<<\n${input.readme}\n>>>` : 'README：（没有 README）'
   ].join('\n')
 }
 
-/** 模型给的截止时间 → 带 +08:00 的 ISO；没带时区的按北京时间理解；无法解析返回 null */
+/** YYYY-MM-DD[(T| )HH:MM[:SS[.sss]][Z|±HH:MM]] */
+const DEADLINE_FORMAT = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/i
+
+/** 模型给的截止时间 → 带 +08:00 的 ISO；只认上面的严格格式，没带时区的按北京时间理解；其它写法返回 null */
 function normalizeDeadline(value: string | null): string | null {
-  if (!value) return null
-  const m = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/.exec(value)
-  const date = m
-    ? beijingDate(Number(m[1]), Number(m[2]), Number(m[3]), m[4] ? Number(m[4]) : 23, m[5] ? Number(m[5]) : 59, m[6] ? Number(m[6]) : 0)
-    : validDate(value)
-  return date ? toBeijingIso(date) : null
+  const m = value ? DEADLINE_FORMAT.exec(value) : null
+  if (!m) return null
+  // 先当作北京时间算出时刻（顺带校验日期是否存在），带时区的再换算
+  const date = beijingDate(Number(m[1]), Number(m[2]), Number(m[3]), m[4] ? Number(m[4]) : 23, m[5] ? Number(m[5]) : 59, m[6] ? Number(m[6]) : 0)
+  if (!date) return null
+  const zone = m[7]?.toUpperCase()
+  if (!zone) return toBeijingIso(date)
+  const offsetMin = zone === 'Z' ? 0 : (zone[0] === '-' ? -1 : 1) * (Number(zone.slice(1, 3)) * 60 + Number(zone.slice(-2)))
+  return toBeijingIso(new Date(date.getTime() + (8 * 60 - offsetMin) * 60e3))
 }
 
 function parseContent(content: unknown): Record<string, unknown> {

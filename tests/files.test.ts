@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Course, FileNode } from '@shared/types'
@@ -155,5 +155,62 @@ describe('files on a fixture course', () => {
     const f = await files.saveImage(ctx, course.id, 'notes.md', '../../evil.png', data)
     expect(f).toEqual({ path: 'assets/evil.png', relativePath: 'assets/evil.png' })
     await expect(files.saveImage(ctx, course.id, '../x.md', 'a.png', data)).rejects.toThrow('非法路径')
+  })
+
+  it.runIf(process.platform !== 'win32')('symlinks that lead outside the repo are rejected for read and write', async () => {
+    await setup()
+    const outside = join(root, 'outside')
+    mkdirSync(outside)
+    writeFileSync(join(outside, 'secret.txt'), 'SECRET')
+    const a1 = join(course.localPath, 'assignment-01')
+    symlinkSync('../../../../outside/secret.txt', join(a1, 'link.md')) // 相对链接，同仓库里提交的一样
+    symlinkSync(outside, join(a1, 'assets')) // 图片目录被换成指向仓库外的链接
+    symlinkSync(join(outside, 'created-by-app.md'), join(a1, 'dangling.md')) // 悬空链接：写入会在仓库外新建文件
+    symlinkSync('README.md', join(a1, 'inside.md')) // 仓库内的链接照常可用
+    expect(readFileSync(join(a1, 'link.md'), 'utf8')).toBe('SECRET') // 链接本身确实通到仓库外
+
+    await expect(files.read(ctx, course.id, 'assignment-01/link.md')).rejects.toThrow('非法路径')
+    await expect(files.write(ctx, course.id, 'assignment-01/link.md', 'answer')).rejects.toThrow('非法路径')
+    await expect(files.write(ctx, course.id, 'assignment-01/dangling.md', 'answer')).rejects.toThrow('非法路径')
+    await expect(files.create(ctx, course.id, 'assignment-01/assets/new.md', 'file')).rejects.toThrow('非法路径')
+    await expect(files.saveImage(ctx, course.id, 'assignment-01/README.md', 'a.png', new Uint8Array([1]))).rejects.toThrow('非法路径')
+    await expect(files.tree(ctx, course.id, 'assignment-01/assets')).rejects.toThrow('非法路径')
+    expect(readFileSync(join(outside, 'secret.txt'), 'utf8')).toBe('SECRET')
+    expect(readdirSync(outside)).toEqual(['secret.txt'])
+
+    expect(await files.read(ctx, course.id, 'assignment-01/inside.md')).toEqual({ kind: 'text', content: DEFAULT_COURSE_FILES['assignment-01/README.md'] })
+  })
+
+  it('write, create, rename, trash and saveImage wait for the course lock (no interleaving with sync)', async () => {
+    await setup()
+    writeLocal(course, { 'assignment-01/old.md': 'x', 'assignment-01/bye.md': 'x' })
+    let release!: () => void
+    const held = ctx.withCourseLock(course.id, () => new Promise<void>((r) => (release = r)))
+    const ops = [
+      files.write(ctx, course.id, 'assignment-01/w.md', 'w'),
+      files.create(ctx, course.id, 'assignment-01/c.md', 'file'),
+      files.rename(ctx, course.id, 'assignment-01/old.md', 'assignment-01/new.md'),
+      files.trash(ctx, course.id, 'assignment-01/bye.md'),
+      files.saveImage(ctx, course.id, 'assignment-01/README.md', 'shot.png', new Uint8Array([1]))
+    ]
+    await new Promise((r) => setTimeout(r, 50))
+    const p = (rel: string): string => join(course.localPath, rel)
+    expect([p('assignment-01/w.md'), p('assignment-01/c.md'), p('assignment-01/new.md'), p('assignment-01/assets/shot.png')].map(existsSync)).toEqual([
+      false,
+      false,
+      false,
+      false
+    ])
+    expect(existsSync(p('assignment-01/bye.md'))).toBe(true)
+    release()
+    await held
+    await Promise.all(ops)
+    expect([p('assignment-01/w.md'), p('assignment-01/c.md'), p('assignment-01/new.md'), p('assignment-01/assets/shot.png')].map(existsSync)).toEqual([
+      true,
+      true,
+      true,
+      true
+    ])
+    expect(existsSync(p('assignment-01/bye.md'))).toBe(false)
   })
 })

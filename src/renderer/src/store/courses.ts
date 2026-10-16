@@ -9,10 +9,13 @@ interface CoursesStore {
   error: string | null
   /** 正在由界面触发同步的课程 id */
   syncing: string[]
+  /** 正在恢复自动暂存修改的课程 id */
+  restoring: string[]
   load(): Promise<void>
   /** course-status 事件：就地替换对应课程的状态 */
   applyStatus(status: CourseStatus): void
   sync(id: string): Promise<SyncResult>
+  restoreStash(id: string): Promise<SyncResult>
 }
 
 let seq = 0
@@ -23,6 +26,7 @@ export const useCourses = create<CoursesStore>()((set, get) => ({
   loaded: false,
   error: null,
   syncing: [],
+  restoring: [],
   async load() {
     const my = ++seq
     set({ loading: true })
@@ -44,6 +48,14 @@ export const useCourses = create<CoursesStore>()((set, get) => ({
       return await api.courses.sync(id)
     } finally {
       set({ syncing: get().syncing.filter((x) => x !== id) })
+    }
+  },
+  async restoreStash(id) {
+    set({ restoring: [...get().restoring, id] })
+    try {
+      return await api.courses.restoreStash(id)
+    } finally {
+      set({ restoring: get().restoring.filter((x) => x !== id) })
     }
   }
 }))

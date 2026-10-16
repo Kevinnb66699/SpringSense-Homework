@@ -9,6 +9,7 @@ import { requireCourse, setBusy, type AppContext, type BusyInfo } from './contex
 import { errorDetail, UserError } from './errors'
 import { getRepo } from './githubApi'
 import { countCommits, currentBranch, isRepo, statusEntries } from './repo'
+import { mergeIncoming, withFetchLock } from './sync'
 
 const BAD_ORIGIN_URL = '无法识别的仓库链接，请粘贴 GitHub 上作业库的 https 或 ssh 链接'
 const BAD_UPSTREAM_URL = '无法识别的课程库链接，请粘贴 GitHub 上课程库的 https 或 ssh 链接'
@@ -126,21 +127,47 @@ export async function addCourse(ctx: AppContext, input: { originUrl: string; ups
     delete c.courseState[id]
   })
   ctx.emit({ type: 'courses-changed' })
-  try {
-    await ctx.withCourseLock(id, () => cloneCourse(ctx, course))
-  } catch (err) {
-    ctx.config.update((c) => {
-      c.courses = c.courses.filter((x) => x.id !== id)
-      delete c.courseState[id]
-    })
-    if (!existed) rmSync(course.localPath, { recursive: true, force: true })
-    ctx.emit({ type: 'courses-changed' })
-    throw err
-  }
+  await ctx.withCourseLock(id, async () => {
+    try {
+      await cloneCourse(ctx, course)
+    } catch (err) {
+      ctx.config.update((c) => {
+        c.courses = c.courses.filter((x) => x.id !== id)
+        delete c.courseState[id]
+      })
+      if (!existed) rmSync(course.localPath, { recursive: true, force: true })
+      ctx.emit({ type: 'courses-changed' })
+      throw err
+    }
+    await mergeUpstreamAfterClone(ctx, id)
+  })
   ctx.emit({ type: 'courses-changed' })
   ctx.emit({ type: 'assignments-changed' })
   await emitCourseStatus(ctx, id)
   return requireCourse(ctx, id)
+}
+
+/**
+ * 添加课程后合并课程库：fork 之后老师新发布的作业也出现在工作区里。调用方须持有 course lock。
+ * 冲突照常成为课程的冲突状态、其它失败记为课程错误，都不算添加失败（仓库已经 clone 好）。
+ */
+async function mergeUpstreamAfterClone(ctx: AppContext, courseId: string): Promise<void> {
+  const course = requireCourse(ctx, courseId)
+  if (!course.upstreamUrl) return
+  setBusy(ctx, courseId, { phase: 'merge', message: '正在合并课程更新' })
+  try {
+    const r = await mergeIncoming(ctx, course, 'upstream')
+    updateCourseState(ctx, courseId, (s) => {
+      if (r.ok) s.lastSyncAt = ctx.now().toISOString()
+      else if (!r.conflict) s.lastError = { message: r.error ?? '合并课程库更新失败', detail: r.detail }
+    })
+  } catch (err) {
+    updateCourseState(ctx, courseId, (s) => {
+      s.lastError = { message: err instanceof Error ? err.message : String(err), detail: errorDetail(err) }
+    })
+  } finally {
+    setBusy(ctx, courseId, null)
+  }
 }
 
 /** 设置 upstream 远端：无则 add，有则 set-url；url 为 null 时移除 */
@@ -269,7 +296,7 @@ export async function emitCourseStatus(ctx: AppContext, courseId: string): Promi
 /** 改名 / 修改课程库链接（null = 移除课程库） */
 export async function updateCourse(ctx: AppContext, courseId: string, patch: { name?: string; upstreamUrl?: string | null }): Promise<Course> {
   requireCourse(ctx, courseId)
-  return ctx.withCourseLock(courseId, async () => {
+  const { course, next, fetchUpstream } = await ctx.withCourseLock(courseId, async () => {
     const course = requireCourse(ctx, courseId)
     const next: Course = { ...course }
     if (patch.name !== undefined) next.name = patch.name.trim() || course.repo
@@ -290,15 +317,16 @@ export async function updateCourse(ctx: AppContext, courseId: string, patch: { n
     ctx.config.update((c) => {
       c.courses = c.courses.map((x) => (x.id === courseId ? next : x))
     })
-    try {
-      if (fetchUpstream) await ctx.git.runOk(['fetch', 'upstream'], { cwd: course.localPath, network: true })
-    } finally {
-      ctx.emit({ type: 'courses-changed' })
-      if (next.upstreamUrl !== course.upstreamUrl) ctx.emit({ type: 'assignments-changed' })
-      await emitCourseStatus(ctx, courseId)
-    }
-    return next
+    return { course, next, fetchUpstream }
   })
+  try {
+    if (fetchUpstream) await withFetchLock(ctx, courseId, () => ctx.git.runOk(['fetch', 'upstream'], { cwd: course.localPath, network: true }))
+  } finally {
+    ctx.emit({ type: 'courses-changed' })
+    if (next.upstreamUrl !== course.upstreamUrl) ctx.emit({ type: 'assignments-changed' })
+    await emitCourseStatus(ctx, courseId)
+  }
+  return next
 }
 
 /** 从配置中移除课程及其手动设置、运行状态；deleteLocal 时把本地副本移到废纸篓 */

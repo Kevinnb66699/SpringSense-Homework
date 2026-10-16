@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, truncateSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ConflictState, Course } from '@shared/types'
@@ -107,6 +107,66 @@ describe('submit / push', () => {
     expect(await statusOf()).toEqual(['?? assignment-01/a.md'])
   })
 
+  it('refuses a folder that is its own git repository (it would be pushed as an empty link)', async () => {
+    await setup()
+    const nested = join(course.localPath, 'assignment-01', 'project')
+    mkdirSync(nested, { recursive: true })
+    await git(nested, ['init', '-q', '-b', 'main'])
+    writeFileSync(join(nested, 'main.py'), 'print(1)\n')
+    await git(nested, ['add', '-A'])
+    await git(nested, ['commit', '-m', 'project'])
+    expect((await listChanges(ctx, course, 'assignment-01')).map((c) => c.path)).toEqual(['assignment-01/project/'])
+    const before = await head(course.localPath)
+    await expect(submit(ctx, course.id, { paths: ['assignment-01/project/'], message: 'x' })).rejects.toThrow('独立的 git 仓库')
+    await expect(submit(ctx, course.id, { paths: ['assignment-01'], message: 'x' })).rejects.toThrow('「assignment-01/project」')
+    expect(await head(course.localPath)).toBe(before)
+    expect(await statusOf()).toEqual(['?? assignment-01/project/'])
+  })
+
+  it('refuses files over GitHub’s 100MB limit before committing', async () => {
+    await setup()
+    const big = join(course.localPath, 'assignment-01', 'video.mp4')
+    writeFileSync(big, '')
+    truncateSync(big, 100 * 1024 * 1024 + 1)
+    writeLocal(course, { 'assignment-01/a.md': 'a' })
+    const before = await head(course.localPath)
+    await expect(submit(ctx, course.id, { paths: ['assignment-01/a.md', 'assignment-01/video.mp4'], message: 'x' })).rejects.toThrow(
+      '「assignment-01/video.mp4」有 100.0 MB'
+    )
+    expect(await head(course.localPath)).toBe(before)
+    expect(await statusOf()).toEqual(['?? assignment-01/a.md', '?? assignment-01/video.mp4'])
+  })
+
+  it('explains GitHub rejecting a large file (GH001)', async () => {
+    await setup()
+    const hook = join(fx.originBare, 'hooks', 'pre-receive')
+    writeFileSync(
+      hook,
+      `#!/bin/sh\necho "error: File assignment-01/big.bin is 120.00 MB; this exceeds GitHub's file size limit of 100.00 MB" >&2\necho "error: GH001: Large files detected." >&2\nexit 1\n`
+    )
+    chmodSync(hook, 0o755)
+    writeLocal(course, { 'assignment-01/a.md': 'a' })
+    const r = await submit(ctx, course.id, { paths: ['assignment-01/a.md'], message: 'x' })
+    expect(r).toMatchObject({ committed: true, pushed: false })
+    expect(r.pushError).toBe('推送被 GitHub 拒绝：提交里有超过 100MB 的文件（assignment-01/big.bin，120.00 MB），GitHub 不接收这么大的文件')
+  })
+
+  it('the pre-push merge does not stash a second time while an autostash is pending', async () => {
+    await setup()
+    writeLocal(course, { 'assignment-02/README.md': 'stashed earlier\n' })
+    await git(course.localPath, ['stash', 'push', '-m', 'springsense-autostash'])
+    ctx.config.update((c) => {
+      c.courseState[course.id] = { stashPending: true }
+    })
+    await fx.remoteStudentCommit({ 'assignment-02/网页上传.md': 'web' }, 'upload from web')
+    writeLocal(course, { 'assignment-01/README.md': 'not selected\n', 'assignment-01/a.md': 'a' })
+    const r = await submit(ctx, course.id, { paths: ['assignment-01/a.md'], message: 'mine' })
+    expect(r).toMatchObject({ committed: true, pushed: false })
+    expect(r.pushError).toContain('请先恢复')
+    expect((await git(course.localPath, ['stash', 'list', '--format=%s'])).trim()).toBe('On main: springsense-autostash')
+    expect(ctx.config.get().courseState[course.id].stashPending).toBe(true)
+  })
+
   it('refuses to submit while a merge conflict is unresolved', async () => {
     await setup()
     writeLocal(course, { 'assignment-01/README.md': '学生改的\n' })
@@ -166,7 +226,7 @@ describe('submit / push', () => {
       courseId: course.id,
       kind: 'merge',
       source: 'origin',
-      files: [{ path: 'assignment-01/README.md', binary: false, mineExists: true, incomingExists: true, resolved: false }]
+      files: [{ path: 'assignment-01/README.md', binary: false, mineExists: true, incomingExists: true, baseExists: true, resolved: false }]
     }
     vi.mocked(mergeIncoming).mockResolvedValueOnce({ courseId: course.id, ok: false, newCommits: 1, conflict })
     writeLocal(course, { 'assignment-01/README.md': 'local\n' })

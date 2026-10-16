@@ -7,7 +7,7 @@ import { useAppEvent } from '../lib/useAppEvent'
 import { isMarkdownPath } from './fileKind'
 import { useCommitHistory } from './useCommitHistory'
 import { useDebouncedCallback } from './useDebounced'
-import { useEditorTabs } from './useEditorTabs'
+import { isDirty, useEditorTabs } from './useEditorTabs'
 import { useFileHistory } from './useFileHistory'
 import { useFileTree } from './useFileTree'
 import { useSubmitPanel } from './useSubmitPanel'
@@ -67,6 +67,7 @@ export function useWorkspace(courseId: string, dir: string) {
     }
   })
   const submit = useSubmitPanel(courseId, dir, {
+    beforeSubmit: tabs.saveAll,
     onCommitted: () => {
       void tree.reload()
       void history.reload()
@@ -88,6 +89,8 @@ export function useWorkspace(courseId: string, dir: string) {
     onConflict: goConflict
   })
   const fileHistory = useFileHistory(courseId, historyPath, {
+    // 编辑器里未保存的内容先写到磁盘，恢复前随文件一起备份
+    beforeRestore: (path) => tabs.save(path),
     onRestored: (path) => {
       void tree.reload()
       void submit.reload()
@@ -166,6 +169,12 @@ export function useWorkspace(courseId: string, dir: string) {
     tabs,
     submit,
     history,
-    fileHistory: { ...fileHistory, path: historyPath, open: setHistoryPath, close: () => setHistoryPath(null) }
+    fileHistory: {
+      ...fileHistory,
+      uncommitted: fileHistory.changed || tabs.tabs.some((t) => t.path === historyPath && isDirty(t)),
+      path: historyPath,
+      open: setHistoryPath,
+      close: () => setHistoryPath(null)
+    }
   }
 }

@@ -9,7 +9,7 @@ import type { SshKeyInfo } from '@shared/types'
 import type { AppContext } from './context'
 import { UserError } from './errors'
 import { uploadSshKey, type UploadKeyResult } from './githubApi'
-import { sshArgv } from './gitRunner'
+import { ensureKnownHosts, sshArgv } from './gitRunner'
 import { currentPublicKey, findExecutable } from './settings'
 
 const execFileAsync = promisify(execFile)
@@ -81,9 +81,12 @@ export async function generateSshKey(ctx: AppContext): Promise<void> {
   })
 }
 
-/** null = 使用系统默认 ssh 行为；否则使用指定私钥 */
-export function selectSshKey(ctx: AppContext, privatePath: string | null): void {
-  if (privatePath !== null && !isFile(privatePath)) throw new UserError('找不到这个密钥文件')
+/** null = 使用系统默认 ssh 行为；否则只接受 listSshKeys 列出的密钥或应用专用密钥 */
+export async function selectSshKey(ctx: AppContext, privatePath: string | null): Promise<void> {
+  if (privatePath !== null) {
+    const listed = (await listSshKeys(ctx)).some((k) => k.privatePath === privatePath)
+    if (!listed && !(privatePath === appKeyPath(ctx) && isFile(privatePath))) throw new UserError('找不到这个密钥文件')
+  }
   ctx.config.update((c) => {
     if (privatePath === null) c.ssh = { mode: 'default', keyPath: null }
     else c.ssh = { mode: privatePath === appKeyPath(ctx) ? 'generated' : 'existing', keyPath: privatePath }
@@ -130,10 +133,11 @@ function runCapture(bin: string, args: string[], timeout: number): Promise<{ out
 /** 用与 git 相同的 ssh 参数连接 git@github.com，验证密钥是否被 GitHub 接受 */
 export async function testSsh(ctx: AppContext): Promise<{ ok: boolean; message: string }> {
   const { mode, keyPath } = ctx.config.get().ssh
-  const [cmd, ...args] = sshArgv({ sshKeyPath: mode === 'default' ? null : keyPath, knownHostsPath: join(ctx.paths.ssh, 'known_hosts') })
+  const knownHostsPath = join(ctx.paths.ssh, 'known_hosts')
+  const [cmd, ...args] = sshArgv({ sshKeyPath: mode === 'default' ? null : keyPath, knownHostsPath })
   const bin = await findExecutable(cmd)
   if (!bin) throw new UserError('没有找到 ssh 命令')
-  mkdirSync(ctx.paths.ssh, { recursive: true, mode: 0o700 })
+  await ensureKnownHosts(knownHostsPath)
   const { output, timedOut } = await runCapture(bin, [...args, '-T', 'git@github.com'], 20000)
   return parseSshTestOutput(output, timedOut)
 }

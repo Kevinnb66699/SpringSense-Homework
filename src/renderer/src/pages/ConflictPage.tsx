@@ -24,11 +24,15 @@ export default function ConflictPage(): React.JSX.Element {
   const { state } = c
   const labels = conflictLabels(state)
   const pending = state.files.filter((f) => !f.resolved).length
+  // 有未保存的手动编辑时先确认
+  const leave = async (): Promise<void> => {
+    if (await c.confirmLeave()) goBack()
+  }
 
   return (
     <div style={{ height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column', gap: 12, padding: 16 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-        <Button type="text" icon={<ArrowLeftOutlined />} onClick={goBack}>
+        <Button type="text" icon={<ArrowLeftOutlined />} onClick={() => void leave()}>
           返回
         </Button>
         <Typography.Title level={4} style={{ margin: 0 }}>
@@ -39,7 +43,7 @@ export default function ConflictPage(): React.JSX.Element {
 
       <div style={{ flex: 1, minHeight: 0, display: 'flex', gap: 16 }}>
         <div style={{ width: 300, flex: 'none', overflow: 'auto' }}>
-          <ConflictFileList files={state.files} selected={c.selected} onSelect={c.select} />
+          <ConflictFileList files={state.files} selected={c.selected} onSelect={(p) => void c.select(p)} />
         </div>
         <div style={{ flex: 1, minWidth: 0 }}>
           {c.selectedFile && (

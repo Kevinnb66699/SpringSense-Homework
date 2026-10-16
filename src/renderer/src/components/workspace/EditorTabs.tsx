@@ -13,6 +13,8 @@ interface Props {
   onActivate(path: string): void
   onClose(path: string): void
   onChange(path: string, value: string): void
+  /** Markdown 编辑器里刚有输入（内容稍后由 onChange 报告） */
+  onEdited(path: string): void
   onSave(): void
   onOpenExternal(path: string): void
   registerGetter(path: string, getter: ValueGetter | null): void
@@ -50,6 +52,7 @@ export default function EditorTabs(props: Props): React.JSX.Element {
             value={t.text}
             linkBase={linkBaseOf(courseId, t.path)}
             onChange={(v) => props.onChange(t.path, v)}
+            onEdited={() => props.onEdited(t.path)}
             uploadImage={(file) => props.uploadImage(t.path, file)}
             registerGetter={(g) => props.registerGetter(t.path, g)}
           />

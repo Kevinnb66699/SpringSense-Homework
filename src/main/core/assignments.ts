@@ -5,13 +5,15 @@ import { getDeepseekKey, type AppContext } from './context'
 import { extractByRules } from './deadlineRules'
 import { GitError, UserError } from './errors'
 import { cachedExtraction, extractAssignment, type ExtractInput, type Extracted } from './extractor'
-import { isRepo, revParse, statusEntries } from './repo'
+import { hasMergeHead, isRepo, revParse, statusEntries } from './repo'
 
 const README_NAME = /^readme(\.(md|markdown|txt))?$/i
 const README_MAX_CHARS = 12000
 const FILES_MAX = 60
-const LOG_HEADER = /^[0-9a-f]{40,64}\t(\S+)$/
+const LOG_HEADER = /^[0-9a-f]{40,64}\t(\S+)\t(.*)$/
 const BATCH_HEADER = /^[0-9a-f]{40,64} (\w+) (\d+)$/
+const EXTRACT_CONCURRENCY = 3
+const EMIT_INTERVAL_MS = 500
 
 export interface ScannedAssignment {
   info: AssignmentInfo
@@ -19,13 +21,17 @@ export interface ScannedAssignment {
   input: ExtractInput
 }
 
-const failures = new WeakMap<AppContext, Map<string, string>>()
+const failures = new WeakMap<AppContext, { keyEnc: string | null; errors: Map<string, string> }>()
 
-/** 本次运行中 AI 提取失败的作业：key → 错误信息。refresh 开始提取前清空（即下次 refresh 重试）。 */
+/**
+ * AI 提取失败的作业：key → 错误信息（列表里显示为 failed，不会自动反复重试）。
+ * refresh 开始提取前清空（即下次 refresh 重试）；重新填写 DeepSeek Key 后自动作废。
+ */
 export function extractionFailures(ctx: AppContext): Map<string, string> {
-  let m = failures.get(ctx)
-  if (!m) failures.set(ctx, (m = new Map()))
-  return m
+  const keyEnc = ctx.config.get().deepseek.apiKeyEnc
+  let f = failures.get(ctx)
+  if (!f || f.keyEnc !== keyEnc) failures.set(ctx, (f = { keyEnc, errors: new Map() }))
+  return f.errors
 }
 
 interface CommitTimes {
@@ -33,29 +39,58 @@ interface CommitTimes {
   last: string
 }
 
-/** 一次 git log 取完：每个顶层目录被哪些提交改过 → 最早 / 最晚的提交时间 */
-async function commitTimesByDir(ctx: AppContext, cwd: string, revs: string[]): Promise<Map<string, CommitTimes>> {
-  const out = await ctx.git.runOk(['log', '--no-merges', '--format=%x00%H%x09%cI', '--name-only', '-z', ...revs, '--'], { cwd })
-  const result = new Map<string, CommitTimes>()
+interface LogTimes {
+  /** 顶层目录 → 改过它的提交中最早 / 最晚的提交时间 */
+  dirs: Map<string, CommitTimes>
+  /** opts.files 中的文件 → 最近一次修改它的提交时间 */
+  files: Map<string, string>
+}
+
+/** 一次 `git log --no-merges` 取完各顶层目录（及指定文件）的提交时间；author：只看该邮箱作者的提交 */
+async function commitTimes(ctx: AppContext, cwd: string, revs: string[], opts: { author?: string; files?: Set<string> } = {}): Promise<LogTimes> {
+  const out = await ctx.git.runOk(['log', '--no-merges', '--format=%x00%H%x09%cI%x09%ae', '--name-only', '-z', ...revs, '--'], { cwd })
+  const result: LogTimes = { dirs: new Map(), files: new Map() }
+  const author = opts.author?.toLowerCase()
   let time: string | null = null
   for (const raw of out.split('\0')) {
     const token = raw.startsWith('\n') ? raw.slice(1) : raw
     if (!token) continue
     const header = LOG_HEADER.exec(token)
     if (header) {
-      time = header[1]
+      time = author === undefined || header[2].toLowerCase() === author ? header[1] : null
       continue
     }
     if (!time) continue
     const dir = topDirOf(token)
-    const cur = result.get(dir)
-    if (!cur) result.set(dir, { first: time, last: time })
+    const cur = result.dirs.get(dir)
+    if (!cur) result.dirs.set(dir, { first: time, last: time })
     else {
       if (Date.parse(time) < Date.parse(cur.first)) cur.first = time
       if (Date.parse(time) > Date.parse(cur.last)) cur.last = time
     }
+    if (opts.files?.has(token)) {
+      const prev = result.files.get(token)
+      if (!prev || Date.parse(time) > Date.parse(prev)) result.files.set(token, time)
+    }
   }
   return result
+}
+
+/** target 相对 base 有改动的顶层目录。三点 diff：从两者的共同祖先算起，课程库后来的更新尚未进入 target 时不算 */
+async function changedDirs(ctx: AppContext, cwd: string, base: string, target: string): Promise<Set<string>> {
+  let r = await ctx.git.run(['diff', '--name-only', '--no-renames', '-z', `${base}...${target}`, '--'], { cwd })
+  // 两边没有共同历史（手动填的课程库不是作业库的来源）时退回直接比较
+  if (r.exitCode !== 0) r = await ctx.git.run(['diff', '--name-only', '--no-renames', '-z', base, target, '--'], { cwd })
+  if (r.exitCode !== 0) throw new GitError(['diff', base, target], r.exitCode, r.stderr)
+  return new Set(r.stdout.split('\0').filter(Boolean).map(topDirOf))
+}
+
+/** 学生提交时用的邮箱：与 identityArgs 一致，设置里的身份优先，否则 git 配置 */
+async function studentEmail(ctx: AppContext, cwd: string): Promise<string | null> {
+  const { name, email } = ctx.config.get().identity
+  if (name && email) return email
+  const r = await ctx.git.run(['config', '--get', 'user.email'], { cwd })
+  return r.exitCode === 0 ? r.stdout.trim() || null : null
 }
 
 /** `git cat-file --batch` 一次读出多个 `<ref>:<path>` 的内容；读不到的为 null */
@@ -96,6 +131,9 @@ function submissionStatus(unpushed: boolean, submitted: boolean, changedFiles: n
 /**
  * 扫描一门课的作业（课程库里的顶层文件夹）。git 查询按课程批量执行，与文件夹数量无关。
  * onlyDir：只返回这个文件夹（单个作业查询时用）。
+ *
+ * 已提交 = 作业库（origin）里该文件夹与课程库有差异（安全撤回后差异消失，回到未提交）；提交时间取最近一次改动它的学生提交。
+ * 没有课程库（未配置 upstream）时无从比较：作业库里作者邮箱等于提交身份邮箱的提交算学生的提交（撤回无法识别）。
  */
 export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: string): Promise<ScannedAssignment[]> {
   const cwd = course.localPath
@@ -120,25 +158,35 @@ export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: stri
   }
   const dirs = [...filesByDir.keys()]
   if (!dirs.length) return []
+  const readmePaths = dirs.map((dir) => pickReadme(dir, filesByDir.get(dir) ?? []))
+  const email = upstreamSha ? null : await studentEmail(ctx, cwd)
+  // 本地有、作业库和课程库都没有的提交 = 未推送（排除课程库，否则合并进来但未推送的老师提交也会算进去）
+  const pushedRefs = [...(originSha ? [originRef] : []), ...(upstreamSha ? [upstreamRef] : [])]
 
-  const [published, submitted, unpushed, status, readmes] = await Promise.all([
-    commitTimesByDir(ctx, cwd, [ref]),
-    // 作业库里有、课程库里没有的提交 = 学生提交过的
-    originSha ? commitTimesByDir(ctx, cwd, [originRef, '--not', ref]) : new Map<string, CommitTimes>(),
-    // 本地有、作业库和课程库都没有的提交 = 未推送（排除课程库，否则合并进来但未推送的老师提交也会算进去）
-    commitTimesByDir(ctx, cwd, ['HEAD', '--not', ...(originSha ? [originRef] : []), ref]),
+  const [published, submittedDirs, studentCommits, unpushed, status, readmes] = await Promise.all([
+    commitTimes(ctx, cwd, [ref], { files: new Set(readmePaths.filter((p): p is string => !!p)) }),
+    originSha && upstreamSha ? changedDirs(ctx, cwd, upstreamRef, originRef) : null,
+    // 作业库里有、课程库里没有的提交 = 学生的提交；没有课程库时按作者邮箱认
+    originSha && upstreamSha
+      ? commitTimes(ctx, cwd, [originRef, '--not', upstreamRef])
+      : originSha && email
+        ? commitTimes(ctx, cwd, [originRef], { author: email })
+        : null,
+    commitTimes(ctx, cwd, pushedRefs.length ? ['HEAD', '--not', ...pushedRefs] : ['HEAD']),
     statusEntries(ctx, cwd),
     readBlobs(
       ctx,
       cwd,
-      dirs.map((dir) => {
-        const readme = pickReadme(dir, filesByDir.get(dir) ?? [])
-        return readme && `${ref}:${readme}`
-      })
+      readmePaths.map((readme) => readme && `${ref}:${readme}`)
     )
   ])
+  // 合并进行中：只在暂存区、工作区没再改过的条目是合并带进来的，不算学生的改动
+  const merging = hasMergeHead(cwd)
   const changed = new Map<string, number>()
-  for (const e of status) changed.set(topDirOf(e.path), (changed.get(topDirOf(e.path)) ?? 0) + 1)
+  for (const e of status) {
+    if (merging && e.x !== '?' && e.y === ' ') continue
+    changed.set(topDirOf(e.path), (changed.get(topDirOf(e.path)) ?? 0) + 1)
+  }
 
   const now = ctx.now()
   const hasKey = !!getDeepseekKey(ctx)
@@ -147,13 +195,15 @@ export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: stri
 
   return dirs.map((dir, i) => {
     const key = `${course.id}/${dir}`
-    const pub = published.get(dir)
+    const pub = published.dirs.get(dir)
+    const readmePath = readmePaths[i]
     const input: ExtractInput = {
       courseName: course.name,
       dir,
       readme: readmes[i]?.replace(/^﻿/, '').slice(0, README_MAX_CHARS) ?? null,
       files: (filesByDir.get(dir) ?? []).slice(0, FILES_MAX),
       publishedAt: pub?.first ?? null,
+      readmeUpdatedAt: (readmePath && published.files.get(readmePath)) ?? null,
       now: now.toISOString()
     }
 
@@ -174,7 +224,8 @@ export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: stri
     const manual = ov.deadline !== undefined
     const deadline = manual ? (ov.deadline ?? null) : ex.deadline
     const archived = ov.archived ?? false
-    const sub = submitted.get(dir)
+    const sub = studentCommits?.dirs.get(dir)
+    const submitted = submittedDirs ? submittedDirs.has(dir) : !!sub
     const changedFiles = changed.get(dir) ?? 0
     const info: AssignmentInfo = {
       key,
@@ -192,11 +243,12 @@ export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: stri
       archived,
       publishedAt: pub?.first ?? null,
       updatedAt: pub?.last ?? null,
-      status: submissionStatus(unpushed.has(dir), !!sub, changedFiles),
-      lastSubmittedAt: sub?.last ?? null,
+      status: submissionStatus(unpushed.dirs.has(dir), submitted, changedFiles),
+      lastSubmittedAt: submitted ? (sub?.last ?? null) : null,
       changedFiles,
       category: archived || (deadline !== null && Date.parse(deadline) < now.getTime()) ? 'history' : 'ongoing',
-      extraction
+      extraction,
+      override: { ...ov }
     }
     if (extractionError) info.extractionError = extractionError
     return { info, input }
@@ -220,6 +272,7 @@ function compareAssignments(a: AssignmentInfo, b: AssignmentInfo): number {
   return a.key.localeCompare(b.key, 'zh-CN', { numeric: true })
 }
 
+/** 有尚未提取的作业时在后台开始提取（不等待），完成后通过 assignments-changed 通知刷新 */
 export async function listAssignments(ctx: AppContext): Promise<AssignmentInfo[]> {
   const perCourse = await Promise.all(
     ctx.config.get().courses.map((course) =>
@@ -230,7 +283,97 @@ export async function listAssignments(ctx: AppContext): Promise<AssignmentInfo[]
       })
     )
   )
-  return perCourse.flat().sort(compareAssignments)
+  const list = perCourse.flat().sort(compareAssignments)
+  if (list.some((a) => a.extraction === 'pending')) scheduleExtraction(ctx).catch((err: unknown) => console.error('[assignments] AI 提取失败:', err))
+  return list
+}
+
+interface ExtractionJob {
+  promise: Promise<void>
+  /** 运行期间又被调用：本轮结束后再扫描一轮，捡起期间新出现的作业 */
+  again: boolean
+}
+
+const extractionJobs = new WeakMap<AppContext, ExtractionJob>()
+
+/**
+ * 后台提取所有 extraction === 'pending' 的作业（含隐藏的），并发 3，每完成一个 emit assignments-changed（节流）。
+ * 同一时间只有一个任务，运行中再调用返回同一个 Promise。
+ * 失败记入 extractionFailures（显示为 failed，不再是 pending），所以不会被列表刷新反复触发；下次 refresh / 重新提取时重试。
+ */
+export function scheduleExtraction(ctx: AppContext): Promise<void> {
+  const running = extractionJobs.get(ctx)
+  if (running) {
+    running.again = true
+    return running.promise
+  }
+  const job: ExtractionJob = { promise: Promise.resolve(), again: true }
+  extractionJobs.set(ctx, job)
+  job.promise = (async () => {
+    try {
+      while (job.again) {
+        job.again = false
+        await extractPendingOnce(ctx)
+      }
+    } finally {
+      extractionJobs.delete(ctx)
+    }
+  })()
+  return job.promise
+}
+
+async function extractPendingOnce(ctx: AppContext): Promise<void> {
+  const pending: ScannedAssignment[] = []
+  for (const course of ctx.config.get().courses) {
+    try {
+      pending.push(...(await scanCourse(ctx, course)).filter((s) => s.info.extraction === 'pending'))
+    } catch (err) {
+      console.error(`[assignments] 扫描 ${course.id} 失败:`, err)
+    }
+  }
+  const failed = extractionFailures(ctx)
+  const notify = throttle(() => ctx.emit({ type: 'assignments-changed' }), EMIT_INTERVAL_MS)
+  await runLimited(pending, EXTRACT_CONCURRENCY, async (s) => {
+    try {
+      await extractAssignment(ctx, s.input)
+    } catch (err) {
+      failed.set(s.info.key, err instanceof Error ? err.message : String(err))
+    }
+    notify.call()
+  })
+  notify.flush()
+}
+
+async function runLimited<T>(items: T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
+  let next = 0
+  const worker = async (): Promise<void> => {
+    while (next < items.length) await fn(items[next++])
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
+}
+
+/** 最多每 ms 毫秒执行一次，期间的调用合并到末尾执行；flush 立即执行尚未执行的那次 */
+function throttle(fn: () => void, ms: number): { call(): void; flush(): void } {
+  let last = 0
+  let timer: ReturnType<typeof setTimeout> | null = null
+  const fire = (): void => {
+    timer = null
+    last = Date.now()
+    fn()
+  }
+  return {
+    call() {
+      if (timer) return
+      const wait = last + ms - Date.now()
+      if (wait <= 0) fire()
+      else timer = setTimeout(fire, wait)
+    },
+    flush() {
+      if (!timer) return
+      clearTimeout(timer)
+      fire()
+    }
+  }
 }
 
 async function findScanned(ctx: AppContext, key: string): Promise<ScannedAssignment | null> {

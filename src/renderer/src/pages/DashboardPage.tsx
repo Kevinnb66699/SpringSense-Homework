@@ -7,31 +7,20 @@ import OnboardingChecklist from '../components/OnboardingChecklist'
 import CourseBanners from '../components/dashboard/CourseBanners'
 import DashboardFilters from '../components/dashboard/DashboardFilters'
 import DeadlineModal from '../components/dashboard/DeadlineModal'
-import { useSyncCourse } from '../components/courses/useSyncCourse'
+import { useRestoreStash, useSyncCourse } from '../components/courses/useSyncCourse'
 import { api, ApiError } from '../lib/api'
 import { useFeedback } from '../lib/feedback'
 import { useAssignments } from '../store/assignments'
 import { useCourses } from '../store/courses'
 import { useSettings } from '../store/settings'
 
-/**
- * AssignmentInfo 里没有原始 override，按当前值还原：手动截止时间看 deadlineSource，
- * hidden 只在与默认值（!isAssignment）不同时写入，archived 只在为 true 时写入；title 不提供编辑。
- */
-function currentOverride(a: AssignmentInfo): AssignmentOverride {
-  const o: AssignmentOverride = {}
-  if (a.deadlineSource === 'manual') o.deadline = a.deadline
-  if (a.hidden !== !a.isAssignment) o.hidden = a.hidden
-  if (a.archived) o.archived = true
-  return o
-}
-
 export default function DashboardPage(): React.JSX.Element {
   const navigate = useNavigate()
   const fb = useFeedback()
   const syncCourse = useSyncCourse()
+  const restoreStash = useRestoreStash()
   const { items, loaded, error, filter, setFilter, upsert, load } = useAssignments()
-  const { statuses, loaded: coursesLoaded, error: coursesError, syncing } = useCourses()
+  const { statuses, loaded: coursesLoaded, error: coursesError, syncing, restoring } = useCourses()
   const view = useSettings((s) => s.view)
   const [editing, setEditing] = useState<AssignmentInfo | null>(null)
   const [extracting, setExtracting] = useState<string[]>([])
@@ -73,7 +62,8 @@ export default function DashboardPage(): React.JSX.Element {
   }
 
   const onAction = (a: AssignmentInfo, action: AssignmentCardAction): void => {
-    const o = currentOverride(a)
+    // setOverride 是整体替换：在当前的手动设置上修改
+    const o: AssignmentOverride = { ...a.override }
     switch (action) {
       case 'editDeadline':
         setEditing(a)
@@ -114,8 +104,10 @@ export default function DashboardPage(): React.JSX.Element {
       <CourseBanners
         statuses={statuses}
         syncing={syncing}
+        restoring={restoring}
         onResolve={(id) => navigate(`/conflicts/${encodeURIComponent(id)}`)}
         onRetry={(id) => void syncCourse(id)}
+        onRestoreStash={(id) => void restoreStash(id)}
         onShowDetail={(s) => {
           if (s.state.kind === 'error') fb.error(new ApiError(s.state.message, s.state.detail), '同步失败')
         }}
@@ -170,7 +162,7 @@ export default function DashboardPage(): React.JSX.Element {
           initial={editing.deadline}
           onCancel={() => setEditing(null)}
           onOk={async (deadline) => {
-            if (await save(editing, { ...currentOverride(editing), deadline }, '截止时间已更新')) setEditing(null)
+            if (await save(editing, { ...editing.override, deadline }, '截止时间已更新')) setEditing(null)
           }}
         />
       )}

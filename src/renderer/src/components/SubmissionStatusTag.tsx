@@ -15,6 +15,6 @@ export default function SubmissionStatusTag({ status, changedFiles, lastSubmitte
     case 'modified_after_submit':
       return <Tag color="warning">提交后有修改</Tag>
     case 'unpushed':
-      return <Tag color="error">待推送</Tag>
+      return <Tag color="error">待推送 · 上次推送失败</Tag>
   }
 }

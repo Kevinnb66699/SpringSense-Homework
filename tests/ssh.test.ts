@@ -4,6 +4,7 @@ import { delimiter, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createSshApi } from '../src/main/api/ssh'
 import { UserError } from '../src/main/core/errors'
+import { GITHUB_HOST_KEYS } from '../src/main/core/gitRunner'
 import { listSshKeys, parseSshTestOutput } from '../src/main/core/ssh'
 import { makeTempDir, removeDir, testContext } from './helpers/fixtures'
 
@@ -88,6 +89,22 @@ describe('ssh api', () => {
     await expect(api.useKey(join(root, 'nope'))).rejects.toThrow('找不到这个密钥文件')
   })
 
+  it('useKey only accepts keys that listKeys returns (or the app key)', async () => {
+    const ctx = testContext(root)
+    const api = createSshApi(ctx)
+    // 存在但不在列表里的文件：仓库里的文件、~/.ssh 里没有 .pub 的文件
+    const elsewhere = writeKeyPair(join(root, 'repo', '$(touch PWNED)'), 'key', 'ssh-ed25519 AAAA x\n')
+    const noPub = writeKeyPair(join(ctx.paths.home, '.ssh'), 'config', null)
+    for (const p of [elsewhere, noPub]) {
+      const err = await api.useKey(p).catch((e: unknown) => e)
+      expect(err).toBeInstanceOf(UserError)
+    }
+    expect(ctx.config.get().ssh).toEqual({ mode: 'default', keyPath: null })
+    // 应用专用密钥即使 .pub 丢了也可以选
+    const app = writeKeyPair(ctx.paths.ssh, 'id_ed25519', null)
+    expect((await api.useKey(app)).ssh.mode).toBe('generated')
+  })
+
   it('uploadKey requires a key, then posts the public key with a host title', async () => {
     const calls: { url: string; body: unknown }[] = []
     const fakeFetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
@@ -114,14 +131,16 @@ describe('ssh api', () => {
     const bin = join(root, 'bin')
     const argsFile = join(root, 'ssh-args.txt')
     mkdirSync(bin, { recursive: true })
+    const ctx = testContext(root)
+    const knownHosts = join(ctx.paths.ssh, 'known_hosts')
+    const khAtSpawn = join(root, 'kh-at-spawn.txt')
     writeFileSync(
       join(bin, 'ssh'),
-      `#!/bin/sh\nprintf '%s\\n' "$@" > '${argsFile}'\necho "Hi tester! You've successfully authenticated, but GitHub does not provide shell access." >&2\nexit 1\n`
+      `#!/bin/sh\nprintf '%s\\n' "$@" > '${argsFile}'\ncp '${knownHosts}' '${khAtSpawn}'\necho "Hi tester! You've successfully authenticated, but GitHub does not provide shell access." >&2\nexit 1\n`
     )
     chmodSync(join(bin, 'ssh'), 0o755)
     process.env.PATH = `${bin}${delimiter}${originalPath}`
 
-    const ctx = testContext(root)
     const api = createSshApi(ctx)
     const key = writeKeyPair(join(ctx.paths.home, '.ssh'), 'id_ed25519', 'ssh-ed25519 AAAA me@mac\n')
     await api.useKey(key)
@@ -129,8 +148,11 @@ describe('ssh api', () => {
     const args = readFileSync(argsFile, 'utf8').trim().split('\n')
     expect(args.slice(-2)).toEqual(['-T', 'git@github.com'])
     expect(args).toContain('BatchMode=yes')
-    expect(args).toContain(`UserKnownHostsFile=${join(ctx.paths.ssh, 'known_hosts')}`)
+    expect(args).toContain(`UserKnownHostsFile="${knownHosts}" "~/.ssh/known_hosts"`)
+    expect(args).toContain('ConnectTimeout=20')
     expect(args[args.indexOf('-i') + 1]).toBe(key)
+    // ssh 启动时应用 known_hosts 里已经有 GitHub 官方公钥
+    expect(readFileSync(khAtSpawn, 'utf8')).toBe(GITHUB_HOST_KEYS.join('\n') + '\n')
   })
 })
 

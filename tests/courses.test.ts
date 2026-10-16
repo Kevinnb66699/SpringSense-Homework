@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Course } from '@shared/types'
@@ -232,6 +232,32 @@ describe('addCourse / updateCourse / removeCourse', () => {
     expect((await getCourseStatus(ctx, course.id)).state.kind).toBe('ok')
 
     await expect(addCourse(ctx, { originUrl: 'git@github.com:student/origin.git', upstreamUrl: null })).rejects.toThrow('这门课已经添加过了')
+  })
+
+  it('merges assignments the teacher published after the fork', async () => {
+    await fx.teacherCommit({ 'assignment-03/README.md': '# 作业 3' }, 'Publish 03')
+    const ctx = testContext(root, { fetch: githubFetch(FORK) })
+    const course = await addCourse(ctx, { originUrl: 'https://github.com/student/origin', upstreamUrl: null })
+    expect(readFileSync(join(course.localPath, 'assignment-03', 'README.md'), 'utf8')).toBe('# 作业 3')
+    expect(await getCourseStatus(ctx, course.id)).toMatchObject({ state: { kind: 'ok' }, behindUpstream: 0 })
+    expect(ctx.runtime.busy.size).toBe(0)
+  })
+
+  it('a conflict while merging the course repo after adding is the course conflict state, not an add failure', async () => {
+    const ctx = testContext(root, { fetch: githubFetch(FORK) })
+    const target = join(ctx.paths.repos, 'student__origin')
+    mkdirSync(ctx.paths.repos, { recursive: true })
+    await git(ctx.paths.repos, ['clone', 'https://github.com/student/origin.git', target])
+    writeFileSync(join(target, 'assignment-01', 'README.md'), 'mine\n')
+    await git(target, ['commit', '-am', 'my edit'])
+    await fx.teacherCommit({ 'assignment-01/README.md': 'teacher\n' }, 'Teacher edit')
+
+    const course = await addCourse(ctx, { originUrl: 'https://github.com/student/origin', upstreamUrl: null })
+    expect(ctx.config.course(course.id)).toBeTruthy()
+    expect((await getCourseStatus(ctx, course.id)).state).toMatchObject({
+      kind: 'conflict',
+      conflict: { kind: 'merge', source: 'upstream', files: [{ path: 'assignment-01/README.md', resolved: false }] }
+    })
   })
 
   it('uses a manual course repo and probes its default branch', async () => {

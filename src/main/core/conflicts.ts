@@ -7,7 +7,7 @@ import { requireCourse, type AppContext } from './context'
 import { UserError } from './errors'
 import { hasMergeHead, identityArgs, isRepo, revParse } from './repo'
 import { pushWithRetry } from './submit'
-import { commitError, findAutostash, restoreStash } from './sync'
+import { commitError, dropAutostash, findAutostash, restoreStash } from './sync'
 
 const TEXT_LIMIT = 5 * 1024 * 1024
 const DATA_LIMIT = 10 * 1024 * 1024
@@ -95,12 +95,12 @@ export async function getConflictState(ctx: AppContext, course: Course): Promise
     const abs = join(cwd, path)
     const st = stages.get(path)
     if (!st) {
-      files.push({ path, binary: isBinaryFile(abs), mineExists: true, incomingExists: true, resolved: true })
+      files.push({ path, binary: isBinaryFile(abs), mineExists: true, incomingExists: true, baseExists: true, resolved: true })
       continue
     }
     let binary = isBinaryFile(abs)
     for (const sha of Object.values(st)) if (!binary) binary = await isBinaryBlob(ctx, cwd, sha)
-    files.push({ path, binary, mineExists: !!st[side.mine], incomingExists: !!st[side.incoming], resolved: false })
+    files.push({ path, binary, mineExists: !!st[side.mine], incomingExists: !!st[side.incoming], baseExists: !!st[1], resolved: false })
   }
   return { courseId: course.id, kind, source: saved?.source ?? (await guessSource(ctx, course)), files }
 }
@@ -139,7 +139,11 @@ export async function conflictVersions(
   return { mine: await show(side.mine, file.mineExists), incoming: await show(side.incoming, file.incomingExists), working }
 }
 
-/** 选择保留"我的"或"传入的"版本；已解决的文件可以重新选择 */
+/**
+ * 选择保留"我的"或"传入的"版本；已解决的文件可以重新选择。
+ * 选中的一方没有这个文件时按"删除"处理（git rm）；但共同祖先里也没有、只有我这边有时（我这边新增，或老师移动文件夹时
+ * 被一起移过来的我的文件），传入的一方并没有删除它，选"传入的"也保留这个文件。
+ */
 export async function resolveConflict(ctx: AppContext, course: Course, path: string, choice: ConflictChoice): Promise<ConflictState> {
   return ctx.withCourseLock(course.id, async () => {
     const c = requireCourse(ctx, course.id)
@@ -152,7 +156,8 @@ export async function resolveConflict(ctx: AppContext, course: Course, path: str
       const stages = (await unmergedStages(ctx, cwd, [path])).get(path)
       if (!stages) throw new UserError('无法重新选择这个文件的版本')
       const side = sides(state.kind)
-      const stage = choice === 'mine' ? side.mine : side.incoming
+      const onlyMine = !stages[side.incoming] && !stages[1]
+      const stage = choice === 'mine' || onlyMine ? side.mine : side.incoming
       if (stages[stage]) {
         await ctx.git.runOk(['checkout', stage === 2 ? '--ours' : '--theirs', '--', path], { cwd })
         await ctx.git.runOk(['add', '--', path], { cwd })
@@ -198,12 +203,14 @@ export async function completeConflict(ctx: AppContext, course: Course): Promise
       if (state.kind === 'stash') {
         await ctx.git.runOk(['reset', '-q'], { cwd })
         const ref = await findAutostash(ctx, cwd)
-        if (ref) await ctx.git.runOk(['stash', 'drop', '-q', ref], { cwd })
+        const notice = ref ? await dropAutostash(ctx, cwd, ref) : undefined
         updateCourseState(ctx, c.id, (s) => {
           delete s.stashPending
           delete s.conflict
         })
-        return ok
+        // 推送前合并远端作业库引起的冲突：用户点的是"提交并推送"，解决完接着推送
+        const result = state.source === 'origin' ? await pushMerged(ctx, c, ok) : ok
+        return notice ? { ...result, notice } : result
       }
 
       const args = [...identityArgs(ctx), 'commit', '--no-edit']
@@ -213,18 +220,22 @@ export async function completeConflict(ctx: AppContext, course: Course): Promise
         delete s.conflict
       })
       const restored = await restoreStash(ctx, c, state.source)
-      if (!restored.ok) return restored
-      if (state.source === 'origin') {
-        const pushed = await pushWithRetry(ctx, c)
-        if (pushed.conflict) return { courseId: c.id, ok: false, newCommits: 0, conflict: pushed.conflict }
-        if (!pushed.pushed) return { ...ok, error: pushed.pushError ?? '推送失败' }
-      }
-      return ok
+      // 恢复暂存冲突：解决那次冲突后再推送
+      if (restored.conflict) return restored
+      return state.source === 'origin' ? await pushMerged(ctx, c, restored) : restored
     } finally {
       await emitCourseStatus(ctx, c.id)
       ctx.emit({ type: 'assignments-changed' })
     }
   })
+}
+
+/** 合并的是远端作业库（推送被拒后）：完成后接着推送；推送失败写在 error 里（合并本身已完成） */
+async function pushMerged(ctx: AppContext, c: Course, result: SyncResult): Promise<SyncResult> {
+  const pushed = await pushWithRetry(ctx, c)
+  if (pushed.conflict) return { courseId: c.id, ok: false, newCommits: 0, conflict: pushed.conflict }
+  if (!pushed.pushed && !result.error) return { ...result, error: pushed.pushError ?? '推送失败' }
+  return result
 }
 
 /** 放弃这次合并（仅 merge），并恢复自动暂存的修改 */

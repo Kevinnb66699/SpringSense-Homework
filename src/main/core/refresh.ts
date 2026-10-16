@@ -1,13 +1,9 @@
 // 全局刷新：逐个同步课程，再为尚未提取的作业调用 DeepSeek
 import type { RefreshState, SyncResult } from '@shared/types'
-import { extractionFailures, scanCourse, type ScannedAssignment } from './assignments'
+import { extractionFailures, scheduleExtraction } from './assignments'
 import { getDeepseekKey, type AppContext } from './context'
 import { errorDetail } from './errors'
-import { extractAssignment } from './extractor'
 import { syncCourse } from './sync'
-
-const EXTRACT_CONCURRENCY = 3
-const EMIT_INTERVAL_MS = 500
 
 const inflight = new WeakMap<AppContext, Promise<SyncResult[]>>()
 
@@ -27,19 +23,26 @@ function setRefreshState(ctx: AppContext, state: RefreshState): void {
 }
 
 async function runRefresh(ctx: AppContext, sync: typeof syncCourse): Promise<SyncResult[]> {
-  setRefreshState(ctx, { running: true, lastAt: ctx.runtime.refresh.lastAt })
+  const courses = ctx.config.get().courses
+  const lastAt = ctx.runtime.refresh.lastAt
+  setRefreshState(ctx, { running: true, progress: { done: 0, total: courses.length }, lastAt })
   const results: SyncResult[] = []
   try {
     // 串行同步，避免同时打满网络
-    for (const course of ctx.config.get().courses) {
+    for (const course of courses) {
       try {
         results.push(await sync(ctx, course.id))
       } catch (err) {
         results.push({ courseId: course.id, ok: false, newCommits: 0, error: err instanceof Error ? err.message : String(err), detail: errorDetail(err) })
       }
+      setRefreshState(ctx, { running: true, progress: { done: results.length, total: courses.length }, lastAt })
       ctx.emit({ type: 'assignments-changed' })
     }
-    if (getDeepseekKey(ctx)) await extractPending(ctx)
+    if (getDeepseekKey(ctx)) {
+      // 上次失败的这次重试；正在运行的后台提取会在结束后再扫描一轮，带上刚同步进来的作业
+      extractionFailures(ctx).clear()
+      await scheduleExtraction(ctx)
+    }
   } finally {
     const lastAt = ctx.now().toISOString()
     ctx.config.update((c) => {
@@ -50,60 +53,4 @@ async function runRefresh(ctx: AppContext, sync: typeof syncCourse): Promise<Syn
     setRefreshState(ctx, failed ? { running: false, lastAt, lastError: `${failed} 门课同步失败` } : { running: false, lastAt })
   }
   return results
-}
-
-/** 对所有 extraction === 'pending' 的作业（含隐藏的）并发提取；失败记入 extractionFailures */
-async function extractPending(ctx: AppContext): Promise<void> {
-  const failures = extractionFailures(ctx)
-  failures.clear()
-  const pending: ScannedAssignment[] = []
-  for (const course of ctx.config.get().courses) {
-    try {
-      pending.push(...(await scanCourse(ctx, course)).filter((s) => s.info.extraction === 'pending'))
-    } catch (err) {
-      console.error(`[refresh] 扫描 ${course.id} 失败:`, err)
-    }
-  }
-  const notify = throttle(() => ctx.emit({ type: 'assignments-changed' }), EMIT_INTERVAL_MS)
-  await runLimited(pending, EXTRACT_CONCURRENCY, async (s) => {
-    try {
-      await extractAssignment(ctx, s.input)
-    } catch (err) {
-      failures.set(s.info.key, err instanceof Error ? err.message : String(err))
-    }
-    notify.call()
-  })
-  notify.flush()
-}
-
-async function runLimited<T>(items: T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
-  let next = 0
-  const worker = async (): Promise<void> => {
-    while (next < items.length) await fn(items[next++])
-  }
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
-}
-
-/** 最多每 ms 毫秒执行一次，期间的调用合并到末尾执行；flush 立即执行尚未执行的那次 */
-function throttle(fn: () => void, ms: number): { call(): void; flush(): void } {
-  let last = 0
-  let timer: ReturnType<typeof setTimeout> | null = null
-  const fire = (): void => {
-    timer = null
-    last = Date.now()
-    fn()
-  }
-  return {
-    call() {
-      if (timer) return
-      const wait = last + ms - Date.now()
-      if (wait <= 0) fire()
-      else timer = setTimeout(fire, wait)
-    },
-    flush() {
-      if (!timer) return
-      clearTimeout(timer)
-      fire()
-    }
-  }
 }

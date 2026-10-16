@@ -7,7 +7,7 @@ export function createSshApi(ctx: AppContext): Api['ssh'] {
   return {
     listKeys: () => listSshKeys(ctx),
     async useKey(privatePath) {
-      selectSshKey(ctx, privatePath)
+      await selectSshKey(ctx, privatePath)
       return settingsView(ctx)
     },
     async generateKey() {
