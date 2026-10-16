@@ -1,0 +1,25 @@
+appId: com.springsense.homework
+productName: SpringSense Homework
+directories:
+  output: release
+  buildResources: build
+files:
+  - out/**
+  - package.json
+  - node_modules/dugite/**
+asarUnpack:
+  - node_modules/dugite/git/**
+mac:
+  target:
+    - target: dmg
+      arch: [arm64]
+  category: public.app-category.education
+  identity: null
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+npmRebuild: false

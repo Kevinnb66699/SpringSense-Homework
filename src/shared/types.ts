@@ -1,0 +1,198 @@
+// 主进程与渲染进程共享的领域类型。所有路径字段（除 localPath / reposRoot 外）都是仓库内的 posix 相对路径。
+
+export type GitProtocol = 'https' | 'ssh'
+
+export interface ParsedRepoUrl {
+  protocol: GitProtocol
+  host: string // e.g. github.com
+  owner: string
+  repo: string // 不含 .git
+}
+
+export interface Course {
+  id: string // `${owner}__${repo}`
+  name: string // 显示名，默认 = repo
+  originUrl: string // 自己的作业库（fork）
+  protocol: GitProtocol
+  owner: string
+  repo: string
+  upstreamUrl: string | null // 课程库
+  upstreamSource: 'auto' | 'manual' | null
+  branch: string // 作业库分支（origin 默认分支）
+  upstreamBranch: string // 课程库默认分支
+  localPath: string // 本地 clone 的绝对路径
+  addedAt: string // ISO
+}
+
+export type CourseSyncPhase = 'clone' | 'fetch' | 'merge' | 'push'
+
+export type CourseState =
+  | { kind: 'not_cloned' }
+  | { kind: 'busy'; phase: CourseSyncPhase; message: string; percent?: number }
+  | { kind: 'ok' }
+  | { kind: 'conflict'; conflict: ConflictState }
+  | { kind: 'error'; message: string; detail?: string }
+
+export interface CourseStatus {
+  course: Course
+  state: CourseState
+  lastSyncAt: string | null
+  unpushedCommits: number // HEAD 中尚未推送到 origin 的提交数
+  behindUpstream: number // 课程库中尚未合并的提交数（以上次 fetch 为准）
+  dirtyFiles: number // 未提交修改的文件数
+  stashPending: boolean // 有被应用自动暂存、尚未恢复的修改
+}
+
+export interface SyncResult {
+  courseId: string
+  ok: boolean
+  newCommits: number // 本次从课程库合并进来的提交数
+  conflict?: ConflictState
+  error?: string
+  detail?: string // git 原始输出，供"查看详情"
+}
+
+/** merge: 合并远端（课程库或自己的作业库）时冲突；stash: 恢复被自动暂存的未提交修改时冲突 */
+export type ConflictKind = 'merge' | 'stash'
+
+export interface ConflictFile {
+  path: string
+  binary: boolean
+  mineExists: boolean // "我的版本"中该文件存在（否则是我删除了它）
+  incomingExists: boolean // "传入版本"中该文件存在
+  resolved: boolean
+}
+
+export interface ConflictState {
+  courseId: string
+  kind: ConflictKind
+  source: 'upstream' | 'origin' // 传入的改动来自课程库还是自己的远端作业库
+  files: ConflictFile[]
+}
+
+/** mine = 保留我的；incoming = 采用传入的（课程库 / 远端） */
+export type ConflictChoice = 'mine' | 'incoming'
+
+export type SubmissionStatus =
+  | 'not_submitted' // 从未提交，也没有改动
+  | 'editing' // 从未提交，但有未提交的改动
+  | 'submitted' // 已推送，之后无改动
+  | 'modified_after_submit' // 已推送过，之后又有未提交的改动
+  | 'unpushed' // 有本地提交尚未推送成功
+
+export interface AssignmentInfo {
+  key: string // `${courseId}/${dir}`
+  courseId: string
+  courseName: string
+  dir: string // 顶层文件夹名
+  title: string
+  summary: string | null
+  requirements: string[] // 提交要求，如 "提交单个 Markdown 文件，命名 assignment-xx.md"
+  deadline: string | null // ISO 8601（带时区）
+  deadlineText: string | null // README 中的原文片段
+  deadlineSource: 'ai' | 'regex' | 'manual' | null
+  isAssignment: boolean // AI/规则判断（被 override.hidden 覆盖前）
+  hidden: boolean
+  archived: boolean
+  publishedAt: string | null // 课程库中首次加入该文件夹的提交时间
+  updatedAt: string | null // 课程库中最后一次修改该文件夹的提交时间
+  status: SubmissionStatus
+  lastSubmittedAt: string | null
+  changedFiles: number // 该文件夹内未提交改动的文件数
+  category: 'ongoing' | 'history'
+  extraction: 'pending' | 'done' | 'failed' | 'skipped' // skipped = 未配置 DeepSeek，使用正则
+  extractionError?: string
+}
+
+export interface AssignmentOverride {
+  title?: string
+  deadline?: string | null // null = 明确设为"无截止时间"
+  hidden?: boolean
+  archived?: boolean
+}
+
+export type FileGitStatus = 'modified' | 'added' | 'deleted' | 'untracked' | 'conflicted' | 'renamed'
+
+export interface FileNode {
+  name: string
+  path: string
+  type: 'file' | 'dir'
+  size?: number
+  gitStatus?: FileGitStatus
+  children?: FileNode[]
+}
+
+/** 二进制文件：git.fileAt / conflicts.versions 对 ≤10MB 的文件附带 data（用于图片对比预览）；files.read 不附带（用 hwfile:// URL 预览） */
+export type FileContent = { kind: 'text'; content: string } | { kind: 'binary'; size: number; data?: Uint8Array }
+
+export interface ChangedFile {
+  path: string
+  status: FileGitStatus
+  oldPath?: string // renamed 时的原路径
+  inAssignment: boolean // 是否位于当前作业文件夹内
+}
+
+export interface CommitInfo {
+  sha: string
+  shortSha: string
+  subject: string
+  body: string
+  authorName: string
+  authorEmail: string
+  date: string // ISO
+  isMerge: boolean
+  isMine: boolean // 不在课程库历史中 = 我的提交
+  pushed: boolean // 已存在于 origin
+  files: { path: string; status: FileGitStatus }[]
+}
+
+export interface SubmitResult {
+  committed: boolean
+  commit?: string
+  pushed: boolean
+  pushError?: string
+  conflict?: ConflictState // 推送前需要合并远端、且发生冲突
+}
+
+export interface SshKeyInfo {
+  privatePath: string
+  publicKey: string
+  type: string // ssh-ed25519 / ssh-rsa ...
+  comment: string
+}
+
+export interface CourseInspectResult {
+  parsed: ParsedRepoUrl
+  normalizedUrl: string
+  exists: boolean | null // null = 无法确认（无 Token / 网络问题）
+  isFork: boolean | null
+  upstreamUrl: string | null // 与作业库同协议的课程库链接
+  upstreamBranch: string | null
+  defaultBranch: string | null
+  alreadyAdded: boolean
+  warning?: string
+}
+
+export type GitSource = 'bundled' | 'system'
+export type SshMode = 'default' | 'existing' | 'generated'
+
+export interface SettingsView {
+  git: { source: GitSource; bundledVersion: string | null; systemPath: string | null; systemVersion: string | null }
+  github: { hasToken: boolean; login: string | null; scopes: string[]; tokenSource: 'manual' | 'gh' | null }
+  ssh: { mode: SshMode; keyPath: string | null; publicKey: string | null }
+  deepseek: { hasKey: boolean; model: string; baseUrl: string }
+  identity: { name: string | null; email: string | null }
+  reposRoot: string
+}
+
+export interface RefreshState {
+  running: boolean
+  lastAt: string | null
+  lastError?: string
+}
+
+export type AppEvent =
+  | { type: 'course-status'; status: CourseStatus }
+  | { type: 'courses-changed' }
+  | { type: 'assignments-changed' }
+  | { type: 'refresh-state'; state: RefreshState }

@@ -9,3 +9,4 @@ release/
 test-results/
 playwright-report/
 .tmp/
+src/renderer/public/vditor/

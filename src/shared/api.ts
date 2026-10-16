@@ -1,0 +1,119 @@
+// 渲染进程可调用的全部主进程接口。IPC 通道名 = `${namespace}.${method}`。
+// 主进程中每个 namespace 由 src/main/api/<namespace>.ts 实现。
+import type {
+  AppEvent,
+  AssignmentInfo,
+  AssignmentOverride,
+  ChangedFile,
+  CommitInfo,
+  ConflictChoice,
+  ConflictState,
+  CourseInspectResult,
+  CourseStatus,
+  FileContent,
+  FileNode,
+  GitSource,
+  RefreshState,
+  SettingsView,
+  SshKeyInfo,
+  SubmitResult,
+  SyncResult
+} from './types'
+
+export interface Api {
+  app: {
+    /** 同步所有课程（fetch + merge 课程库），然后为新的/变化的作业调用 DeepSeek 提取信息 */
+    refreshAll(): Promise<SyncResult[]>
+    getRefreshState(): Promise<RefreshState>
+    /** 只允许 https:// 链接 */
+    openExternal(url: string): Promise<void>
+  }
+  settings: {
+    get(): Promise<SettingsView>
+    setGitSource(source: GitSource): Promise<SettingsView>
+    setIdentity(identity: { name: string; email: string }): Promise<SettingsView>
+    /** apiKey: undefined = 不变，null = 清除 */
+    setDeepseek(opts: { apiKey?: string | null; model?: string }): Promise<SettingsView>
+    testDeepseek(): Promise<{ ok: boolean; message: string }>
+  }
+  github: {
+    /** 校验 Token（GET /user）后加密保存；无效则抛错 */
+    setToken(token: string): Promise<SettingsView>
+    /** 读取 `gh auth token` */
+    importFromGh(): Promise<SettingsView>
+    clearToken(): Promise<SettingsView>
+  }
+  ssh: {
+    listKeys(): Promise<SshKeyInfo[]>
+    /** null = 使用系统默认 ssh 行为（ssh-agent / 默认密钥） */
+    useKey(privatePath: string | null): Promise<SettingsView>
+    generateKey(): Promise<SettingsView>
+    uploadKey(): Promise<{ ok: boolean; message: string; settingsUrl?: string }>
+    test(): Promise<{ ok: boolean; message: string }>
+  }
+  courses: {
+    list(): Promise<CourseStatus[]>
+    inspect(originUrl: string): Promise<CourseInspectResult>
+    add(input: { originUrl: string; upstreamUrl: string | null; name?: string }): Promise<CourseStatus>
+    update(id: string, patch: { name?: string; upstreamUrl?: string | null }): Promise<CourseStatus>
+    remove(id: string, opts: { deleteLocal: boolean }): Promise<void>
+    sync(id: string): Promise<SyncResult>
+    reveal(id: string): Promise<void>
+  }
+  assignments: {
+    list(): Promise<AssignmentInfo[]>
+    get(key: string): Promise<AssignmentInfo | null>
+    /** 整体替换该作业的手动设置（不是合并）；传 {} 即清除所有手动设置 */
+    setOverride(key: string, override: AssignmentOverride): Promise<AssignmentInfo>
+    reextract(key: string): Promise<AssignmentInfo>
+  }
+  files: {
+    tree(courseId: string, dir: string): Promise<FileNode>
+    read(courseId: string, path: string): Promise<FileContent>
+    write(courseId: string, path: string, content: string): Promise<void>
+    create(courseId: string, path: string, type: 'file' | 'dir'): Promise<void>
+    rename(courseId: string, from: string, to: string): Promise<void>
+    trash(courseId: string, path: string): Promise<void>
+    /** 图片存到 `<作业文件夹>/assets/`，返回相对于 md 文件所在目录的路径 */
+    saveImage(courseId: string, mdPath: string, fileName: string, data: Uint8Array): Promise<{ relativePath: string; path: string }>
+    reveal(courseId: string, path: string): Promise<void>
+    openExternal(courseId: string, path: string): Promise<void>
+  }
+  git: {
+    /** 全仓库的未提交改动；inAssignment 标记是否位于 dir 内 */
+    changes(courseId: string, dir?: string): Promise<ChangedFile[]>
+    /** add + commit 选中的路径（--only 语义），然后 push */
+    submit(courseId: string, input: { paths: string[]; message: string }): Promise<SubmitResult>
+    /** 重试推送尚未推送的提交 */
+    push(courseId: string): Promise<SubmitResult>
+    log(courseId: string, opts: { dir?: string; path?: string; limit?: number }): Promise<CommitInfo[]>
+    /** git revert 一个"我的"非合并提交，然后 push */
+    revertCommit(courseId: string, sha: string): Promise<SubmitResult>
+    fileAt(courseId: string, sha: string, path: string): Promise<FileContent>
+    /** 把文件恢复成某个版本的内容，作为未提交改动留在工作区 */
+    restoreFile(courseId: string, sha: string, path: string): Promise<void>
+    /** 丢弃未提交改动（已跟踪文件恢复到 HEAD，未跟踪文件移到废纸篓） */
+    discard(courseId: string, paths: string[]): Promise<void>
+  }
+  conflicts: {
+    get(courseId: string): Promise<ConflictState | null>
+    versions(courseId: string, path: string): Promise<{ mine: FileContent | null; incoming: FileContent | null; working: FileContent | null }>
+    resolve(courseId: string, path: string, choice: ConflictChoice): Promise<ConflictState>
+    /** 用户手动编辑（去掉冲突标记）后标记为已解决 */
+    markResolved(courseId: string, path: string): Promise<ConflictState>
+    /** 全部解决后完成合并（merge: commit；stash: 恢复为未提交改动并删除暂存） */
+    complete(courseId: string): Promise<SyncResult>
+    /** 仅 merge 类型可放弃 */
+    abort(courseId: string): Promise<SyncResult>
+  }
+}
+
+export type ApiNamespace = keyof Api
+
+/** preload 暴露在 window.bridge 上的底层接口 */
+export interface Bridge {
+  invoke(channel: string, ...args: unknown[]): Promise<{ ok: true; value: unknown } | { ok: false; error: string; detail?: string }>
+  onEvent(listener: (event: AppEvent) => void): () => void
+  /** 渲染进程中拖入的 File 对象的本地路径 */
+  pathForFile(file: File): string
+}
