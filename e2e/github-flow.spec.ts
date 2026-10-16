@@ -16,8 +16,16 @@ const MD = `E2E-${RUN}.md`
 // 1x1 PNG
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=='
 
+/** gh api 偶尔会瞬时失败，重试几次 */
 function gh(path: string, jq: string): string {
-  return execFileSync('gh', ['api', path, '--jq', jq], { encoding: 'utf8' }).trim()
+  for (let i = 0; ; i++) {
+    try {
+      return execFileSync('gh', ['api', path, '--jq', jq], { encoding: 'utf8' }).trim()
+    } catch (err) {
+      if (i >= 3) throw err
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500)
+    }
+  }
 }
 const repoDir = (): string => join(launched.userData, 'repos', COURSE_ID)
 const mdOnDisk = (): string => readFileSync(join(repoDir(), DIR, MD), 'utf8')

@@ -12,8 +12,10 @@ export interface LaunchedApp {
 /** 用独立的临时数据目录启动构建好的应用（先 npm run build） */
 export async function launchApp(opts: { userData?: string; env?: Record<string, string> } = {}): Promise<LaunchedApp> {
   const userData = opts.userData ?? mkdtempSync(join(tmpdir(), 'ssh-e2e-'))
+  // E2E_EXECUTABLE 指向打包后的应用（如 release/mac-arm64/SpringSense Homework.app/Contents/MacOS/SpringSense Homework）时测试安装包
+  const executablePath = process.env.E2E_EXECUTABLE
   const app = await electron.launch({
-    args: [join(__dirname, '..', 'out', 'main', 'index.js')],
+    ...(executablePath ? { executablePath, args: [] } : { args: [join(__dirname, '..', 'out', 'main', 'index.js')] }),
     env: {
       ...process.env,
       SPRINGSENSE_USER_DATA: userData,
