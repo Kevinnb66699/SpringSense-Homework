@@ -1,0 +1,190 @@
+import { useState } from 'react'
+import { Dropdown, type MenuProps } from 'antd'
+import type { AssignmentInfo } from './types'
+import CourseTag from './CourseTag'
+import DeadlineCountdown from './DeadlineCountdown'
+import SubmissionStatusTag from './SubmissionStatusTag'
+import { cx, urgencyOf } from './format'
+import { useNow } from './useNow'
+import {
+  IconAlertTriangle,
+  IconArchive,
+  IconCalendar,
+  IconCalendarClock,
+  IconChevronDown,
+  IconEye,
+  IconEyeOff,
+  IconMore,
+  IconSparkles,
+  IconSpinner
+} from './icons'
+import styles from './AssignmentCard.module.css'
+
+export type AssignmentCardAction = 'editDeadline' | 'clearDeadline' | 'reextract' | 'toggleArchived' | 'toggleHidden'
+
+export interface AssignmentCardProps {
+  item: AssignmentInfo
+  /** 配置了 DeepSeek 才能「重新 AI 提取」 */
+  canReextract?: boolean
+  /** 正在重新提取（和 extraction === 'pending' 一样显示骨架屏） */
+  extracting?: boolean
+  /** 当前时间；看板里所有卡片传同一个值，避免每张卡各自计时 */
+  now?: Date
+  onOpen(item: AssignmentInfo): void
+  onAction(action: AssignmentCardAction, item: AssignmentInfo): void
+  className?: string
+}
+
+/**
+ * 作业卡片。整张卡可点（进入作业工作区），右上角「…」菜单；
+ * 状态：AI 提取中（骨架屏）/ 提取失败（警告 + 重试）/ 已隐藏（虚线框）/ 不到 24 小时（描边变红）。
+ */
+export default function AssignmentCard({
+  item,
+  canReextract = true,
+  extracting = false,
+  now: fixedNow,
+  onOpen,
+  onAction,
+  className
+}: AssignmentCardProps): React.JSX.Element {
+  const now = useNow(fixedNow)
+  const [expanded, setExpanded] = useState(false)
+  const pending = extracting || item.extraction === 'pending'
+  const failed = !pending && item.extraction === 'failed'
+  const urgent = !item.hidden && !pending && urgencyOf(item.deadline, now) === 'urgent'
+  const act = (a: AssignmentCardAction): void => onAction(a, item)
+
+  const menu: MenuProps = {
+    items: [
+      { key: 'editDeadline', label: '修改截止时间', icon: <IconCalendarClock /> },
+      ...(item.deadlineSource === 'manual' ? [{ key: 'clearDeadline', label: '清除手动截止时间', icon: <IconCalendar strokeWidth={1.75} /> }] : []),
+      { key: 'reextract', label: '重新 AI 提取', icon: <IconSparkles />, disabled: !canReextract || pending },
+      { key: 'toggleArchived', label: item.archived ? '取消归档' : '归档', icon: <IconArchive /> },
+      { type: 'divider' as const },
+      {
+        key: 'toggleHidden',
+        label: item.hidden ? '取消隐藏' : '隐藏（这不是作业）',
+        icon: item.hidden ? <IconEye /> : <IconEyeOff />
+      }
+    ],
+    onClick: ({ key, domEvent }) => {
+      domEvent.stopPropagation()
+      act(key as AssignmentCardAction)
+    }
+  }
+
+  return (
+    <article className={cx(styles.card, urgent && styles.urgent, item.hidden && styles.hidden, className)} aria-busy={pending || undefined}>
+      <div className={styles.head}>
+        <CourseTag courseId={item.courseId} courseName={item.courseName} />
+        <span className={styles.dir} title={item.dir}>
+          {item.dir}
+        </span>
+        {pending && (
+          <span className={styles.extracting}>
+            <IconSpinner size={12} className={styles.spin} />
+            AI 提取中
+          </span>
+        )}
+        {item.archived && (
+          <span className={styles.flag}>
+            <IconArchive size={12} strokeWidth={2} />
+            已归档
+          </span>
+        )}
+        {item.hidden && (
+          <span className={styles.flag}>
+            <IconEyeOff size={12} strokeWidth={2} />
+            已隐藏
+          </span>
+        )}
+        <Dropdown menu={menu} trigger={['click']} placement="bottomRight">
+          <button type="button" className={styles.more} aria-label="更多操作" onClick={(e) => e.stopPropagation()}>
+            <IconMore />
+          </button>
+        </Dropdown>
+      </div>
+
+      {pending ? (
+        <div className={styles.body}>
+          <button type="button" className={styles.open} onClick={() => onOpen(item)} aria-label={`打开 ${item.dir}（AI 正在提取作业信息）`}>
+            <span className={cx(styles.sk, styles.skTitle)} />
+          </button>
+          <span className={cx(styles.sk, styles.skLine)} />
+          <span className={cx(styles.sk, styles.skLine, styles.skShort)} />
+        </div>
+      ) : (
+        <div className={styles.body}>
+          <h3 className={styles.title}>
+            <button type="button" className={styles.open} onClick={() => onOpen(item)}>
+              {item.title || item.dir}
+            </button>
+          </h3>
+          {item.hidden ? (
+            <p className={styles.note}>已标记为“这不是作业”，平时不会显示在看板里。</p>
+          ) : failed ? (
+            <div className={styles.failed}>
+              <IconAlertTriangle size={14} className={styles.failedIcon} />
+              <span>没能读出作业标题和摘要</span>
+              {canReextract && (
+                <button type="button" className={styles.inlineBtn} onClick={() => act('reextract')}>
+                  重试
+                </button>
+              )}
+            </div>
+          ) : (
+            <>
+              {item.summary && <p className={cx(styles.summary, !expanded && styles.clamp)}>{item.summary}</p>}
+              {item.requirements.length > 0 && (
+                <>
+                  <button type="button" className={styles.reqToggle} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+                    {expanded ? '收起提交要求' : `提交要求 · ${item.requirements.length} 条`}
+                    <IconChevronDown size={14} className={cx(styles.chevron, expanded && styles.chevronUp)} />
+                  </button>
+                  {expanded && (
+                    <ul className={styles.reqList}>
+                      {item.requirements.map((r, i) => (
+                        <li key={i}>{r}</li>
+                      ))}
+                    </ul>
+                  )}
+                </>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      <div className={styles.grow} />
+
+      {pending ? (
+        <div className={styles.dueSkeleton} aria-hidden="true">
+          <span className={cx(styles.sk, styles.skDue1)} />
+          <span className={cx(styles.sk, styles.skDue2)} />
+        </div>
+      ) : (
+        !item.hidden && (
+          <DeadlineCountdown
+            deadline={item.deadline}
+            deadlineText={item.deadlineText}
+            deadlineSource={item.deadlineSource}
+            now={now}
+            onSetDeadline={() => act('editDeadline')}
+          />
+        )
+      )}
+
+      <div className={styles.foot}>
+        {item.hidden ? (
+          <button type="button" className={styles.unhide} onClick={() => act('toggleHidden')}>
+            <IconEye size={14} strokeWidth={2} />
+            取消隐藏
+          </button>
+        ) : (
+          <SubmissionStatusTag status={item.status} changedFiles={item.changedFiles} lastSubmittedAt={item.lastSubmittedAt} now={now} />
+        )}
+      </div>
+    </article>
+  )
+}

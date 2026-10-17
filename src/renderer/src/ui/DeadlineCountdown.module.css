@@ -1,0 +1,213 @@
+.icon {
+  flex: none;
+  display: inline-flex;
+}
+
+/* ---- 卡片里的色块 ---- */
+
+.block {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 12px;
+  border-radius: var(--ss-radius-control);
+  border: 1px solid transparent;
+  font-family: var(--ss-font);
+  font-variant-numeric: tabular-nums;
+}
+
+.countdown {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 600;
+}
+
+.meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-height: 20px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-due-meta);
+}
+
+.hint {
+  color: var(--ss-text-3);
+}
+
+.block_normal {
+  background: var(--ss-due-normal-bg);
+}
+.block_normal .countdown {
+  color: var(--ss-text);
+}
+.block_normal .icon {
+  color: var(--ss-text-2);
+}
+
+.block_soon {
+  background: var(--ss-due-soon-bg);
+}
+.block_soon .countdown {
+  color: var(--ss-warning);
+}
+.block_soon .icon {
+  color: var(--ss-warning-icon);
+}
+
+.block_urgent {
+  background: var(--ss-due-urgent-bg);
+  border-color: var(--ss-due-urgent-border);
+}
+.block_urgent .countdown {
+  color: var(--ss-danger);
+  font-size: 15px;
+  font-weight: 700;
+}
+.block_urgent .icon {
+  color: var(--ss-danger-icon);
+}
+
+.block_overdue {
+  background: var(--ss-due-overdue-bg);
+}
+.block_overdue .countdown {
+  color: var(--ss-neutral);
+}
+.block_overdue .icon {
+  color: var(--ss-neutral-dot);
+}
+
+.block_none {
+  background: var(--ss-due-normal-bg);
+}
+.block_none .countdown {
+  color: var(--ss-neutral);
+  font-weight: 500;
+}
+.block_none .icon {
+  color: var(--ss-neutral-dot);
+}
+
+.source {
+  position: relative;
+  z-index: 2;
+  height: 18px;
+  box-sizing: border-box;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid rgba(60, 44, 20, 0.16);
+  background: rgba(255, 255, 255, 0.8);
+  color: var(--ss-due-meta);
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 16px;
+  cursor: help;
+}
+:global([data-theme='dark']) .source {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+}
+.source:focus-visible {
+  outline: none;
+  box-shadow: var(--ss-focus-ring);
+}
+
+.setDeadline {
+  position: relative;
+  z-index: 2;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ss-primary-text);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.setDeadline:hover {
+  color: var(--ss-primary-strong);
+}
+
+.tip {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.tipTitle {
+  font-size: 11px;
+  line-height: 16px;
+  color: #b5bac3;
+}
+.tipText {
+  font-size: 13px;
+  line-height: 20px;
+}
+
+/* ---- 顶栏里的胶囊 ---- */
+
+.pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-family: var(--ss-font);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.pill_normal {
+  background: var(--ss-due-normal-bg);
+  color: var(--ss-text);
+}
+.pill_normal .icon {
+  color: var(--ss-text-2);
+}
+
+.pill_soon {
+  background: var(--ss-due-soon-bg);
+  color: var(--ss-warning);
+}
+.pill_soon .icon {
+  color: var(--ss-warning-icon);
+}
+
+.pill_urgent {
+  background: var(--ss-due-urgent-bg);
+  color: var(--ss-danger);
+  box-shadow: inset 0 0 0 1px var(--ss-due-urgent-border);
+}
+.pill_urgent .icon {
+  color: var(--ss-danger-icon);
+}
+
+.pill_overdue {
+  background: var(--ss-due-overdue-bg);
+  color: var(--ss-neutral);
+}
+.pill_overdue .icon {
+  color: var(--ss-neutral-dot);
+}
+
+.pill_none {
+  background: var(--ss-due-normal-bg);
+  color: var(--ss-neutral);
+  font-weight: 500;
+}
+.pill_none .icon {
+  color: var(--ss-neutral-dot);
+}

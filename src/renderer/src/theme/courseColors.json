@@ -1,0 +1,37 @@
+{
+  "courses": {
+    "Math1": {
+      "label": "数学 I",
+      "light": { "solid": "#6C4AB6", "tint": "#EEE9F8", "text": "#6C4AB6" },
+      "dark": { "solid": "#6C4AB6", "tint": "#2D2640", "text": "#B7A3F2" }
+    },
+    "PHY1": {
+      "label": "物理 I",
+      "light": { "solid": "#137C8B", "tint": "#E3F1F3", "text": "#0F6874" },
+      "dark": { "solid": "#137C8B", "tint": "#19333A", "text": "#6FC8D4" }
+    },
+    "CSF": {
+      "label": "2026-CSF",
+      "light": { "solid": "#6B7A1E", "tint": "#EFF2DF", "text": "#56631A" },
+      "dark": { "solid": "#6B7A1E", "tint": "#2A2F1B", "text": "#BCC968" }
+    },
+    "AIL": {
+      "label": "2026-AIL",
+      "light": { "solid": "#B23A6B", "tint": "#F8E8EE", "text": "#B23A6B" },
+      "dark": { "solid": "#B23A6B", "tint": "#3A2330", "text": "#EF93BA" }
+    },
+    "AIM": {
+      "label": "2026-AIM",
+      "light": { "solid": "#80583A", "tint": "#F3ECE4", "text": "#80583A" },
+      "dark": { "solid": "#80583A", "tint": "#33281F", "text": "#D6AC88" }
+    }
+  },
+  "fallback": [
+    { "light": { "solid": "#3D6FA8", "tint": "#E4EDF6", "text": "#2F5A8A" }, "dark": { "solid": "#3D6FA8", "tint": "#1F2C3D", "text": "#8DB3E0" } },
+    { "light": { "solid": "#A0522D", "tint": "#F6E9E1", "text": "#8A4524" }, "dark": { "solid": "#A0522D", "tint": "#3A261C", "text": "#E3A07E" } },
+    { "light": { "solid": "#4F7D3A", "tint": "#E8F0E1", "text": "#3F6A2D" }, "dark": { "solid": "#4F7D3A", "tint": "#233020", "text": "#9CC488" } },
+    { "light": { "solid": "#8A4F8F", "tint": "#F3E8F3", "text": "#7A4380" }, "dark": { "solid": "#8A4F8F", "tint": "#33243A", "text": "#D3A0D8" } },
+    { "light": { "solid": "#2F7A6B", "tint": "#E1F0EC", "text": "#256658" }, "dark": { "solid": "#2F7A6B", "tint": "#1B302B", "text": "#7FC9B8" } },
+    { "light": { "solid": "#9A6A1E", "tint": "#F5ECDD", "text": "#835A18" }, "dark": { "solid": "#9A6A1E", "tint": "#352A17", "text": "#DDB273" } }
+  ]
+}

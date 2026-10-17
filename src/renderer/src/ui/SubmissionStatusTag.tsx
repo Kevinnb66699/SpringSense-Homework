@@ -1,0 +1,34 @@
+import type { AssignmentInfo } from './types'
+import { cx, formatShortTime } from './format'
+import styles from './SubmissionStatusTag.module.css'
+
+export type SubmissionStatusTagProps = Pick<AssignmentInfo, 'status' | 'changedFiles' | 'lastSubmittedAt'> & {
+  /** 用于「已提交 · 10:32 / 昨天 / 10月12日」的格式化；不传取当前时间 */
+  now?: Date
+  className?: string
+}
+
+export function submissionStatusLabel(p: SubmissionStatusTagProps, now: Date): string {
+  switch (p.status) {
+    case 'not_submitted':
+      return '未开始'
+    case 'editing':
+      return p.changedFiles > 0 ? `编辑中 · ${p.changedFiles} 个文件未提交` : '编辑中'
+    case 'submitted':
+      return p.lastSubmittedAt ? `已提交 · ${formatShortTime(p.lastSubmittedAt, now)}` : '已提交'
+    case 'modified_after_submit':
+      return '提交后有修改'
+    case 'unpushed':
+      return '待推送 · 上次推送失败'
+  }
+}
+
+/** 提交状态：浅底圆点胶囊。未开始灰 / 编辑中蓝 / 已提交绿 / 提交后有修改橙 / 待推送红 */
+export default function SubmissionStatusTag(props: SubmissionStatusTagProps): React.JSX.Element {
+  return (
+    <span className={cx(styles.pill, styles[props.status], props.className)}>
+      <span className={styles.dot} aria-hidden="true" />
+      {submissionStatusLabel(props, props.now ?? new Date())}
+    </span>
+  )
+}

@@ -15,7 +15,8 @@ export async function launchApp(opts: { userData?: string; env?: Record<string, 
   // E2E_EXECUTABLE 指向打包后的应用（如 release/mac-arm64/SpringSense Homework.app/Contents/MacOS/SpringSense Homework）时测试安装包
   const executablePath = process.env.E2E_EXECUTABLE
   const app = await electron.launch({
-    ...(executablePath ? { executablePath, args: [] } : { args: [join(__dirname, '..', 'out', 'main', 'index.js')] }),
+    // E2E_MAIN 指向另一份构建产物的 main/index.js（并行开发时各自 build 到自己的 outDir）
+    ...(executablePath ? { executablePath, args: [] } : { args: [process.env.E2E_MAIN ?? join(__dirname, '..', 'out', 'main', 'index.js')] }),
     env: {
       ...process.env,
       SPRINGSENSE_USER_DATA: userData,

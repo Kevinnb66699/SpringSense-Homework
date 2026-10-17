@@ -1,0 +1,121 @@
+.row {
+  width: 100%;
+  height: 28px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ss-text);
+  font-family: var(--ss-font);
+  font-size: 13px;
+  line-height: 18px;
+  text-align: left;
+  cursor: pointer;
+}
+.row:hover {
+  background: var(--ss-tree-hover);
+}
+.row:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--ss-primary);
+}
+.row > svg {
+  flex: none;
+}
+
+.selected,
+.selected:hover {
+  background: var(--ss-selected);
+  font-weight: 600;
+}
+
+.active {
+  box-shadow: inset 0 0 0 1.5px var(--ss-primary);
+}
+
+.chevron {
+  color: var(--ss-chevron);
+  transition: transform 0.15s ease;
+}
+.chevronClosed {
+  transform: rotate(-90deg);
+}
+
+.folder {
+  color: var(--ss-file-folder);
+}
+
+/* 文件图标颜色按类型 */
+.icon {
+  color: var(--ss-file-other);
+}
+.kind_markdown .icon {
+  color: var(--ss-file-md);
+}
+.kind_pdf .icon {
+  color: var(--ss-file-pdf);
+}
+.kind_table .icon {
+  color: var(--ss-file-table);
+}
+.kind_image .icon {
+  color: var(--ss-file-image);
+}
+.kind_code .icon {
+  color: var(--ss-file-code);
+}
+.kind_media .icon {
+  color: var(--ss-file-media);
+}
+
+.name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.deleted .name {
+  color: var(--ss-text-4);
+  text-decoration: line-through;
+}
+.deleted .icon {
+  color: var(--ss-file-muted);
+}
+
+.conflicted .name {
+  color: var(--ss-danger);
+}
+
+.dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: var(--ss-warning-icon);
+}
+
+.mark {
+  flex: none;
+  width: 14px;
+  text-align: center;
+  font-family: var(--ss-font-mono);
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 700;
+}
+.tone_warning {
+  color: var(--ss-warning);
+}
+.tone_success {
+  color: var(--ss-success);
+}
+.tone_danger {
+  color: var(--ss-danger);
+}

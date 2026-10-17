@@ -11,3 +11,5 @@ playwright-report/
 .tmp/
 src/renderer/public/vditor/
 *.tsbuildinfo
+design/renders/
+design/handoff/node_modules/

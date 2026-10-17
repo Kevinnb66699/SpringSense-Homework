@@ -14,7 +14,8 @@
     "isolatedModules": true,
     "composite": true,
     "baseUrl": ".",
+    "types": ["vite/client"],
     "paths": { "@shared/*": ["src/shared/*"], "@renderer/*": ["src/renderer/src/*"] }
   },
-  "include": ["src/renderer/src/**/*", "src/shared/**/*"]
+  "include": ["src/renderer/src/**/*", "src/shared/**/*", "tests/ui/**/*"]
 }

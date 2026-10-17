@@ -1,0 +1,285 @@
+.list {
+  margin: 0;
+  padding: 4px 14px 16px;
+  list-style: none;
+  color: var(--ss-text);
+  font-family: var(--ss-font);
+}
+
+.item {
+  display: flex;
+  gap: 10px;
+}
+
+.rail {
+  flex: 0 0 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.node {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 1.5px solid transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 700;
+}
+.node_mine {
+  background: var(--ss-primary-tint);
+  border-color: var(--ss-primary-tint);
+  color: var(--ss-primary-text);
+}
+.node_revert {
+  background: var(--ss-warning-tint);
+  border-color: var(--ss-warning-tint);
+  color: var(--ss-warning);
+}
+.node_course {
+  background: var(--ss-course-phy1);
+  border-color: var(--ss-course-phy1);
+  color: var(--ss-on-solid);
+}
+.node_merge {
+  background: var(--ss-neutral-tint);
+  border-color: var(--ss-neutral-tint);
+  color: var(--ss-neutral);
+}
+.nodeNow {
+  background: var(--ss-surface);
+  border-color: var(--ss-border-hover);
+  border-style: dashed;
+  color: var(--ss-text-3);
+}
+
+.line {
+  flex: 1 1 auto;
+  width: 1.5px;
+  min-height: 10px;
+  margin: 4px 0;
+  background: var(--ss-timeline-line);
+}
+
+.card {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-bottom: 14px;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--ss-surface);
+  border: 1px solid var(--ss-border);
+}
+.cardNow {
+  background: transparent;
+  border-style: dashed;
+  border-color: var(--ss-border-dashed);
+}
+
+.meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ss-text-3);
+}
+.kind_mine,
+.kind_course,
+.kind_revert,
+.kind_merge,
+.kindNow {
+  font-weight: 600;
+}
+.kind_mine {
+  color: var(--ss-primary-text);
+}
+.kind_course {
+  color: var(--ss-course-phy1-text);
+}
+.kind_revert {
+  color: var(--ss-warning);
+}
+.kind_merge,
+.kindNow {
+  color: var(--ss-text-3);
+}
+.time {
+  font-variant-numeric: tabular-nums;
+}
+.revertedTag {
+  margin-left: auto;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--ss-neutral-tint);
+  color: var(--ss-neutral);
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 600;
+}
+
+.subject {
+  margin-top: 4px;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  word-break: break-word;
+}
+
+.facts {
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ss-text-3);
+}
+.pushed,
+.unpushed {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.pushed {
+  color: var(--ss-success);
+}
+.unpushed {
+  color: var(--ss-danger);
+}
+.mono {
+  font-family: var(--ss-font-mono);
+}
+
+.goSubmit {
+  margin-top: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ss-primary-text);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.revert {
+  margin-top: 8px;
+  height: 26px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--ss-danger-outline);
+  background: var(--ss-surface);
+  color: var(--ss-danger);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 16px;
+  cursor: pointer;
+}
+.revert:hover:not(:disabled) {
+  background: var(--ss-danger-tint);
+}
+.revert:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.revert[aria-busy='true'] {
+  opacity: 1;
+}
+
+/* ---- 加载中 / 出错 / 空 ---- */
+
+.state {
+  padding: 12px 14px;
+  font-family: var(--ss-font);
+}
+.skRow {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.sk {
+  display: block;
+  background: linear-gradient(90deg, var(--ss-skeleton-from) 25%, var(--ss-skeleton-to) 50%, var(--ss-skeleton-from) 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s ease-in-out infinite;
+}
+.skNode {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+}
+.skCard {
+  flex: 1 1 auto;
+  height: 74px;
+  border-radius: 10px;
+}
+.error {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ss-danger);
+}
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding-top: 40px;
+  text-align: center;
+}
+.emptyTitle {
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--ss-text);
+}
+.emptyText {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+}
+
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes shimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin,
+  .sk {
+    animation: none;
+  }
+}

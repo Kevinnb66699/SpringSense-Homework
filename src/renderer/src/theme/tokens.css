@@ -1,0 +1,276 @@
+/*
+ * SpringSense Homework · 设计 token（纸与墨）
+ * 自定义组件的 CSS Modules 只用这里的变量；antd 组件的颜色来自 theme.light.json / theme.dark.json。
+ * 两边的数值保持一致，改颜色时两处一起改。
+ * 深色：在 <html> 上设置 data-theme="dark"，同时给 ConfigProvider 传 darkTheme。
+ */
+
+:root {
+  color-scheme: light;
+
+  --ss-font: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif;
+  --ss-font-mono: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+
+  /* 底色与面 */
+  --ss-paper: #F7F5F0;
+  --ss-rail: #EFEBE3;
+  --ss-rail-border: #E3DDD1;
+  --ss-surface: #FFFFFF;
+  --ss-surface-sunken: #F7F5F0;
+  --ss-surface-muted: #FBFAF7;
+  --ss-segment-track: #ECE7DE;
+
+  /* 线 */
+  --ss-border: #E6E1D7;
+  --ss-border-strong: #D8D0C2;
+  --ss-border-hover: #B9AF9E;
+  --ss-border-dashed: #D6CEBF;
+  --ss-divider: #EFEBE3;
+  --ss-divider-soft: #F3F0EA;
+
+  /* 文字 */
+  --ss-text: #1D2129;
+  --ss-text-2: #4B515B;
+  --ss-text-3: #6B7079;
+  --ss-text-4: #8A8F98;
+  --ss-text-disabled: #8A8478;
+
+  /* 主色：墨蓝 */
+  --ss-primary: #3355C8;
+  --ss-primary-text: #3355C8;
+  --ss-primary-strong: #26429F;
+  --ss-primary-tint: #DEE4F6;
+  --ss-primary-soft: #EEF2FC;
+  --ss-selected: #E2E7F7;
+  --ss-on-solid: #FFFFFF;
+  --ss-disabled-solid: #CFC6B6;
+
+  /* 状态色：text = 文字，icon = 图标/圆点，tint = 浅底，border = 浅底描边 */
+  --ss-success: #276B43;
+  --ss-success-icon: #2F8A55;
+  --ss-success-tint: #E3F0E7;
+  --ss-success-border: #C5DFCC;
+  --ss-success-strong: #1F5134;
+
+  --ss-warning: #A84B0B;
+  --ss-warning-icon: #D9690F;
+  --ss-warning-tint: #FBEEDF;
+  --ss-warning-border: #F0D2B2;
+  --ss-warning-strong: #6E3507;
+
+  --ss-danger: #B42D27;
+  --ss-danger-icon: #D23B32;
+  --ss-danger-tint: #FAE6E3;
+  --ss-danger-border: #EFC3BD;
+  --ss-danger-solid: #C0322B;
+  --ss-danger-strong: #7E1F1A;
+  --ss-danger-outline: #E7BDB8;
+
+  --ss-neutral: #5C626C;
+  --ss-neutral-tint: #ECE8E0;
+  --ss-neutral-dot: #8A8F98;
+
+  /* 交互 */
+  --ss-hover: #F4F1EA;
+  --ss-hover-soft: #F1EEE7;
+  --ss-tree-hover: #EEEAE2;
+  --ss-focus-ring: 0 0 0 2px #3355C8;
+  --ss-focus-halo: 0 0 0 3px rgba(51, 85, 200, 0.22);
+
+  /* 截止时间色块 */
+  --ss-due-normal-bg: #F4F1EA;
+  --ss-due-soon-bg: #FBF0E4;
+  --ss-due-urgent-bg: #FAE3DF;
+  --ss-due-urgent-border: #EFC0B8;
+  --ss-due-overdue-bg: #F1EEE8;
+  --ss-due-meta: #5C5850;
+  --ss-card-urgent-border: #EFC9C2;
+
+  /* 骨架屏 */
+  --ss-skeleton-from: #EEEAE2;
+  --ss-skeleton-to: #F8F6F1;
+
+  /* 阴影与圆角 */
+  --ss-shadow-card: 0 1px 2px rgba(60, 44, 20, 0.05);
+  --ss-shadow-card-hover: 0 0 0 1px #DDD5C7, 0 8px 20px rgba(60, 44, 20, 0.08);
+  --ss-shadow-pop: 0 12px 32px rgba(20, 16, 10, 0.16), 0 2px 6px rgba(20, 16, 10, 0.06);
+  --ss-shadow-dialog: 0 24px 64px rgba(20, 16, 10, 0.28);
+  --ss-shadow-primary: 0 1px 2px rgba(35, 52, 120, 0.2);
+  --ss-radius-card: 12px;
+  --ss-radius-control: 8px;
+  --ss-radius-tag: 6px;
+
+  /* 文件图标 */
+  --ss-file-md: #4B6BCF;
+  --ss-file-table: #3D8B5A;
+  --ss-file-image: #B0742B;
+  --ss-file-code: #6C4AB6;
+  --ss-file-pdf: #B42D27;
+  --ss-file-media: #137C8B;
+  --ss-file-other: #6B7079;
+  --ss-file-folder: #8F7A55;
+  --ss-file-muted: #B3AA9A;
+  --ss-chevron: #8A8F98;
+
+  /* 时间线 */
+  --ss-timeline-line: #E0D9CC;
+
+  /* 头像 */
+  --ss-avatar-bg: #D9CDB9;
+  --ss-avatar-text: #4E3F2A;
+
+  /* 课程色（与 courseColors.json 一致） */
+  --ss-course-math1: #6C4AB6;
+  --ss-course-math1-tint: #EEE9F8;
+  --ss-course-math1-text: #6C4AB6;
+  --ss-course-phy1: #137C8B;
+  --ss-course-phy1-tint: #E3F1F3;
+  --ss-course-phy1-text: #0F6874;
+  --ss-course-csf: #6B7A1E;
+  --ss-course-csf-tint: #EFF2DF;
+  --ss-course-csf-text: #56631A;
+  --ss-course-ail: #B23A6B;
+  --ss-course-ail-tint: #F8E8EE;
+  --ss-course-ail-text: #B23A6B;
+  --ss-course-aim: #80583A;
+  --ss-course-aim-tint: #F3ECE4;
+  --ss-course-aim-text: #80583A;
+  --ss-course-extra1: #3D6FA8;
+  --ss-course-extra1-tint: #E4EDF6;
+  --ss-course-extra1-text: #2F5A8A;
+  --ss-course-extra2: #A0522D;
+  --ss-course-extra2-tint: #F6E9E1;
+  --ss-course-extra2-text: #8A4524;
+  --ss-course-extra3: #4F7D3A;
+  --ss-course-extra3-tint: #E8F0E1;
+  --ss-course-extra3-text: #3F6A2D;
+  --ss-course-extra4: #8A4F8F;
+  --ss-course-extra4-tint: #F3E8F3;
+  --ss-course-extra4-text: #7A4380;
+  --ss-course-extra5: #2F7A6B;
+  --ss-course-extra5-tint: #E1F0EC;
+  --ss-course-extra5-text: #256658;
+  --ss-course-extra6: #9A6A1E;
+  --ss-course-extra6-tint: #F5ECDD;
+  --ss-course-extra6-text: #835A18;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --ss-paper: #1B1A17;
+  --ss-rail: #161512;
+  --ss-rail-border: #2A2824;
+  --ss-surface: #24231F;
+  --ss-surface-sunken: #1F1E1B;
+  --ss-surface-muted: #211F1C;
+  --ss-segment-track: #161512;
+
+  --ss-border: #34322D;
+  --ss-border-strong: #45423B;
+  --ss-border-hover: #5A564E;
+  --ss-border-dashed: #45423B;
+  --ss-divider: #2E2C28;
+  --ss-divider-soft: #2A2925;
+
+  --ss-text: #ECE8E1;
+  --ss-text-2: #C2BDB3;
+  --ss-text-3: #9A958B;
+  --ss-text-4: #7B776F;
+  --ss-text-disabled: #6C6862;
+
+  --ss-primary: #4A6AD8;
+  --ss-primary-text: #93A9F5;
+  --ss-primary-strong: #B3C3FA;
+  --ss-primary-tint: #26304F;
+  --ss-primary-soft: #222A42;
+  --ss-selected: #2A3455;
+  --ss-on-solid: #FFFFFF;
+  --ss-disabled-solid: #45423B;
+
+  --ss-success: #74C795;
+  --ss-success-icon: #52B07A;
+  --ss-success-tint: #1E3327;
+  --ss-success-border: #2C4A38;
+  --ss-success-strong: #A6DDBB;
+
+  --ss-warning: #EFA867;
+  --ss-warning-icon: #E68A3E;
+  --ss-warning-tint: #3A2A1B;
+  --ss-warning-border: #57402A;
+  --ss-warning-strong: #F3C9A0;
+
+  --ss-danger: #F08F87;
+  --ss-danger-icon: #E8675E;
+  --ss-danger-tint: #3B2321;
+  --ss-danger-border: #5A322E;
+  --ss-danger-solid: #C2443B;
+  --ss-danger-strong: #F6B8B2;
+  --ss-danger-outline: #6A3A35;
+
+  --ss-neutral: #B2ADA4;
+  --ss-neutral-tint: #2E2D29;
+  --ss-neutral-dot: #8A8F98;
+
+  --ss-hover: #2C2B27;
+  --ss-hover-soft: #292824;
+  --ss-tree-hover: #2A2926;
+  --ss-focus-ring: 0 0 0 2px #93A9F5;
+  --ss-focus-halo: 0 0 0 3px rgba(147, 169, 245, 0.25);
+
+  --ss-due-normal-bg: #2A2925;
+  --ss-due-soon-bg: #352819;
+  --ss-due-urgent-bg: #3D2321;
+  --ss-due-urgent-border: #5E302B;
+  --ss-due-overdue-bg: #262522;
+  --ss-due-meta: #B2ADA4;
+  --ss-card-urgent-border: #5A2F2A;
+
+  --ss-skeleton-from: #2A2925;
+  --ss-skeleton-to: #33312C;
+
+  --ss-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --ss-shadow-card-hover: 0 0 0 1px #45423B, 0 8px 20px rgba(0, 0, 0, 0.35);
+  --ss-shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.3);
+  --ss-shadow-dialog: 0 24px 64px rgba(0, 0, 0, 0.6);
+  --ss-shadow-primary: none;
+
+  --ss-file-md: #8DA4F2;
+  --ss-file-table: #6BBF8A;
+  --ss-file-image: #D9A35E;
+  --ss-file-code: #B7A3F2;
+  --ss-file-pdf: #F08F87;
+  --ss-file-media: #6FC8D4;
+  --ss-file-other: #9A958B;
+  --ss-file-folder: #BCA67E;
+  --ss-file-muted: #6C6862;
+  --ss-chevron: #7B776F;
+
+  --ss-timeline-line: #3A3833;
+
+  --ss-avatar-bg: #5C5040;
+  --ss-avatar-text: #F1E7D6;
+
+  --ss-course-math1-tint: #2D2640;
+  --ss-course-math1-text: #B7A3F2;
+  --ss-course-phy1-tint: #19333A;
+  --ss-course-phy1-text: #6FC8D4;
+  --ss-course-csf-tint: #2A2F1B;
+  --ss-course-csf-text: #BCC968;
+  --ss-course-ail-tint: #3A2330;
+  --ss-course-ail-text: #EF93BA;
+  --ss-course-aim-tint: #33281F;
+  --ss-course-aim-text: #D6AC88;
+  --ss-course-extra1-tint: #1F2C3D;
+  --ss-course-extra1-text: #8DB3E0;
+  --ss-course-extra2-tint: #3A261C;
+  --ss-course-extra2-text: #E3A07E;
+  --ss-course-extra3-tint: #233020;
+  --ss-course-extra3-text: #9CC488;
+  --ss-course-extra4-tint: #33243A;
+  --ss-course-extra4-text: #D3A0D8;
+  --ss-course-extra5-tint: #1B302B;
+  --ss-course-extra5-text: #7FC9B8;
+  --ss-course-extra6-tint: #352A17;
+  --ss-course-extra6-text: #DDB273;
+}

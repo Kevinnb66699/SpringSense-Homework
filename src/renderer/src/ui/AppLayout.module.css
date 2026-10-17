@@ -1,0 +1,249 @@
+.app {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  background: var(--ss-paper);
+  color: var(--ss-text);
+  font-family: var(--ss-font);
+  font-size: 14px;
+  line-height: 22px;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ---- 左侧导航栏 ---- */
+
+.rail {
+  flex: 0 0 72px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 16px 0 14px;
+  background: var(--ss-rail);
+  border-right: 1px solid var(--ss-rail-border);
+}
+
+.logo {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  margin-bottom: 14px;
+  border-radius: 10px;
+  background: var(--ss-primary);
+  color: var(--ss-on-solid);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.14);
+}
+
+.navItem {
+  width: 64px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 0 6px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--ss-text-2);
+  font-family: inherit;
+  cursor: pointer;
+}
+.navItem:hover .navPill {
+  background: var(--ss-hover-soft);
+  color: var(--ss-text);
+}
+.navItem:focus-visible {
+  outline: none;
+}
+.navItem:focus-visible .navPill {
+  box-shadow: var(--ss-focus-ring);
+}
+
+.navPill {
+  width: 44px;
+  height: 32px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s ease;
+}
+
+.navLabel {
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 500;
+}
+
+.navActive {
+  color: var(--ss-primary-text);
+}
+.navActive .navPill,
+.navActive:hover .navPill {
+  background: var(--ss-primary-tint);
+  color: var(--ss-primary-text);
+}
+.navActive .navLabel {
+  font-weight: 600;
+}
+
+.grow {
+  flex: 1 1 auto;
+}
+
+.account {
+  width: 64px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--ss-text-2);
+  font-family: inherit;
+  cursor: pointer;
+}
+.account:focus-visible {
+  outline: none;
+  box-shadow: var(--ss-focus-ring);
+}
+
+.avatar {
+  box-sizing: border-box;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--ss-avatar-bg);
+  color: var(--ss-avatar-text);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  line-height: 16px;
+  font-weight: 600;
+  box-shadow:
+    0 0 0 2px var(--ss-rail),
+    0 0 0 3px var(--ss-border-strong);
+}
+
+.avatarEmpty {
+  box-sizing: border-box;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1.5px dashed var(--ss-border-hover);
+  color: var(--ss-text-3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.accountName {
+  max-width: 60px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 14px;
+}
+
+.accountMissing {
+  color: var(--ss-warning);
+}
+.accountMissing .accountName {
+  font-weight: 600;
+}
+
+/* ---- 顶栏与内容 ---- */
+
+.main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.header {
+  position: relative;
+  flex: 0 0 56px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 20px 0 28px;
+  border-bottom: 1px solid var(--ss-border);
+}
+
+.title {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 18px;
+  line-height: 26px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.headerExtra {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.progress {
+  position: absolute;
+  left: 0;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 0 2px 2px 0;
+  background: var(--ss-primary);
+  transition: width 0.3s ease;
+}
+
+.content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  box-sizing: border-box;
+  padding: 20px 28px 28px;
+}
+
+.fullBleed {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+@media (max-width: 720px) {
+  .app {
+    flex-direction: column;
+  }
+  .rail {
+    flex: none;
+    flex-direction: row;
+    padding: 8px 12px;
+    border-right: 0;
+    border-bottom: 1px solid var(--ss-rail-border);
+  }
+  .logo {
+    margin: 0 6px 0 0;
+  }
+  .header {
+    padding: 0 16px;
+  }
+  .content {
+    padding: 16px;
+  }
+}

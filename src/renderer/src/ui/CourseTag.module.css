@@ -1,0 +1,23 @@
+.tag {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--ss-radius-tag);
+  color: var(--ss-on-solid);
+  font-family: var(--ss-font);
+  font-size: 12px;
+  line-height: 22px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.small {
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 5px;
+  font-size: 11px;
+  line-height: 20px;
+}

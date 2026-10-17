@@ -1,0 +1,281 @@
+{
+  "token": {
+    "colorPrimary": "#4A6AD8",
+    "colorInfo": "#4A6AD8",
+    "colorSuccess": "#52B07A",
+    "colorWarning": "#E68A3E",
+    "colorError": "#C2443B",
+    "colorLink": "#93A9F5",
+    "colorTextBase": "#ECE8E1",
+    "colorBgBase": "#1B1A17",
+
+    "colorText": "#ECE8E1",
+    "colorTextSecondary": "#C2BDB3",
+    "colorTextTertiary": "#9A958B",
+    "colorTextQuaternary": "#7B776F",
+    "colorTextPlaceholder": "#7B776F",
+    "colorTextDisabled": "#6C6862",
+    "colorTextHeading": "#ECE8E1",
+    "colorTextDescription": "#9A958B",
+    "colorTextLightSolid": "#FFFFFF",
+
+    "colorBgLayout": "#1B1A17",
+    "colorBgContainer": "#24231F",
+    "colorBgElevated": "#2B2A26",
+    "colorBgSpotlight": "#3A3833",
+    "colorBgMask": "rgba(0, 0, 0, 0.55)",
+    "colorBgContainerDisabled": "#2A2925",
+    "colorBgTextHover": "#2C2B27",
+    "colorBgTextActive": "#34322D",
+
+    "colorBorder": "#45423B",
+    "colorBorderSecondary": "#34322D",
+    "colorSplit": "#2E2C28",
+
+    "colorFill": "#3A3833",
+    "colorFillSecondary": "#33312C",
+    "colorFillTertiary": "#2C2B27",
+    "colorFillQuaternary": "#24231F",
+    "colorFillAlter": "#211F1C",
+
+    "colorPrimaryBg": "#26304F",
+    "colorPrimaryBgHover": "#2D3960",
+    "colorPrimaryBorder": "#3D4F8F",
+    "colorPrimaryHover": "#5C7BE3",
+    "colorPrimaryActive": "#3B58BE",
+    "colorPrimaryText": "#93A9F5",
+    "colorPrimaryTextHover": "#B3C3FA",
+
+    "colorSuccessBg": "#1E3327",
+    "colorSuccessBorder": "#2C4A38",
+    "colorSuccessText": "#74C795",
+    "colorWarningBg": "#3A2A1B",
+    "colorWarningBorder": "#57402A",
+    "colorWarningText": "#EFA867",
+    "colorErrorBg": "#3B2321",
+    "colorErrorBorder": "#5A322E",
+    "colorErrorText": "#F08F87",
+    "colorErrorHover": "#D2554B",
+    "colorErrorActive": "#A8382F",
+    "colorInfoBg": "#26304F",
+    "colorInfoBorder": "#3D4F8F",
+    "colorInfoText": "#93A9F5",
+
+    "controlItemBgHover": "#2C2B27",
+    "controlItemBgActive": "#2A3455",
+    "controlItemBgActiveHover": "#313C61",
+    "controlOutline": "rgba(147, 169, 245, 0.22)",
+    "controlOutlineWidth": 3,
+
+    "fontFamily": "-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif",
+    "fontFamilyCode": "'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace",
+    "fontSize": 14,
+    "fontSizeSM": 12,
+    "fontSizeLG": 16,
+    "fontSizeHeading1": 24,
+    "fontSizeHeading2": 20,
+    "fontSizeHeading3": 18,
+    "fontSizeHeading4": 16,
+    "fontSizeHeading5": 15,
+    "lineHeight": 1.5714285714,
+
+    "borderRadius": 8,
+    "borderRadiusXS": 4,
+    "borderRadiusSM": 6,
+    "borderRadiusLG": 12,
+
+    "controlHeight": 34,
+    "controlHeightSM": 28,
+    "controlHeightLG": 40,
+
+    "boxShadow": "0 12px 32px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.3)",
+    "boxShadowSecondary": "0 12px 32px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.3)",
+    "boxShadowTertiary": "0 1px 2px rgba(0, 0, 0, 0.3)",
+    "wireframe": false
+  },
+  "components": {
+    "Layout": {
+      "bodyBg": "#1B1A17",
+      "headerBg": "#1B1A17",
+      "headerHeight": 56,
+      "headerPadding": "0 20px 0 28px",
+      "siderBg": "#161512",
+      "lightSiderBg": "#161512"
+    },
+    "Button": {
+      "fontWeight": 500,
+      "primaryShadow": "none",
+      "defaultShadow": "none",
+      "dangerShadow": "none",
+      "defaultBg": "#24231F",
+      "defaultBorderColor": "#45423B",
+      "defaultColor": "#ECE8E1",
+      "defaultHoverBorderColor": "#5A564E",
+      "defaultHoverColor": "#ECE8E1",
+      "defaultHoverBg": "#2A2925",
+      "defaultActiveBorderColor": "#5A564E",
+      "defaultActiveColor": "#ECE8E1",
+      "defaultActiveBg": "#2C2B27",
+      "textHoverBg": "#2C2B27",
+      "borderColorDisabled": "#34322D",
+      "defaultBgDisabled": "#2A2925",
+      "paddingInline": 16,
+      "paddingInlineSM": 10,
+      "contentFontSizeSM": 12,
+      "borderRadiusSM": 7
+    },
+    "Input": {
+      "hoverBorderColor": "#5A564E",
+      "activeBorderColor": "#93A9F5",
+      "activeShadow": "0 0 0 3px rgba(147, 169, 245, 0.18)",
+      "paddingInline": 11
+    },
+    "InputNumber": {
+      "hoverBorderColor": "#5A564E",
+      "activeBorderColor": "#93A9F5",
+      "activeShadow": "0 0 0 3px rgba(147, 169, 245, 0.18)"
+    },
+    "Select": {
+      "hoverBorderColor": "#5A564E",
+      "activeBorderColor": "#93A9F5",
+      "activeOutlineColor": "rgba(147, 169, 245, 0.18)",
+      "optionSelectedBg": "#2A3455",
+      "optionSelectedFontWeight": 600,
+      "optionActiveBg": "#2C2B27"
+    },
+    "DatePicker": {
+      "hoverBorderColor": "#5A564E",
+      "activeBorderColor": "#93A9F5",
+      "activeShadow": "0 0 0 3px rgba(147, 169, 245, 0.18)"
+    },
+    "Checkbox": {
+      "borderRadiusSM": 4
+    },
+    "Switch": {
+      "trackHeight": 18,
+      "trackMinWidth": 32,
+      "trackPadding": 2,
+      "handleSize": 14,
+      "trackHeightSM": 16,
+      "trackMinWidthSM": 28,
+      "handleSizeSM": 12,
+      "handleShadow": "0 1px 2px rgba(0, 0, 0, 0.4)",
+      "colorTextQuaternary": "#45423B",
+      "colorTextTertiary": "#5A564E"
+    },
+    "Segmented": {
+      "trackBg": "#161512",
+      "trackPadding": 3,
+      "itemColor": "#C2BDB3",
+      "itemHoverColor": "#ECE8E1",
+      "itemHoverBg": "rgba(255, 255, 255, 0.04)",
+      "itemActiveBg": "rgba(255, 255, 255, 0.08)",
+      "itemSelectedBg": "#34322D",
+      "itemSelectedColor": "#ECE8E1",
+      "borderRadius": 10,
+      "borderRadiusSM": 8,
+      "controlHeight": 36,
+      "fontSize": 13
+    },
+    "Tabs": {
+      "itemColor": "#C2BDB3",
+      "itemHoverColor": "#ECE8E1",
+      "itemSelectedColor": "#ECE8E1",
+      "itemActiveColor": "#ECE8E1",
+      "inkBarColor": "#93A9F5",
+      "titleFontSize": 13,
+      "horizontalItemPadding": "10px 0",
+      "cardBg": "#2A2925"
+    },
+    "Tag": {
+      "defaultBg": "#2E2D29",
+      "defaultColor": "#B2ADA4",
+      "borderRadiusSM": 6
+    },
+    "Card": {
+      "headerBg": "transparent",
+      "headerFontSize": 15,
+      "bodyPadding": 16
+    },
+    "Modal": {
+      "contentBg": "#2B2A26",
+      "headerBg": "#2B2A26",
+      "titleFontSize": 16,
+      "titleLineHeight": 1.5,
+      "borderRadiusLG": 14,
+      "boxShadow": "0 24px 64px rgba(0, 0, 0, 0.6)"
+    },
+    "Dropdown": {
+      "paddingBlock": 7,
+      "fontSize": 13,
+      "borderRadiusLG": 10,
+      "borderRadiusSM": 6
+    },
+    "Menu": {
+      "itemBg": "transparent",
+      "itemHoverBg": "#2C2B27",
+      "itemSelectedBg": "#26304F",
+      "itemSelectedColor": "#93A9F5",
+      "itemBorderRadius": 8,
+      "itemHeight": 36
+    },
+    "Tooltip": {
+      "maxWidth": 240,
+      "borderRadius": 8,
+      "fontSize": 13
+    },
+    "Popover": {
+      "borderRadiusLG": 12
+    },
+    "Message": {
+      "contentBg": "#2B2A26",
+      "contentPadding": "8px 14px 8px 10px",
+      "borderRadiusLG": 10,
+      "fontSize": 13
+    },
+    "Alert": {
+      "borderRadius": 10,
+      "defaultPadding": "9px 12px",
+      "withDescriptionPadding": "12px 14px"
+    },
+    "Progress": {
+      "defaultColor": "#4A6AD8",
+      "remainingColor": "#33312C"
+    },
+    "Steps": {
+      "iconSize": 26,
+      "iconFontSize": 12
+    },
+    "Timeline": {
+      "tailColor": "#3A3833",
+      "tailWidth": 1.5,
+      "dotBorderWidth": 1.5
+    },
+    "Tree": {
+      "directoryNodeSelectedBg": "#2A3455",
+      "directoryNodeSelectedColor": "#ECE8E1",
+      "nodeHoverBg": "#2A2926",
+      "nodeSelectedBg": "#2A3455",
+      "titleHeight": 28
+    },
+    "Skeleton": {
+      "gradientFromColor": "#2A2925",
+      "gradientToColor": "#33312C",
+      "blockRadius": 6
+    },
+    "Badge": {
+      "textFontWeight": 700,
+      "textFontSize": 11,
+      "indicatorHeight": 18
+    },
+    "Form": {
+      "labelColor": "#C2BDB3",
+      "labelFontSize": 12,
+      "verticalLabelPadding": "0 0 6px",
+      "itemMarginBottom": 16
+    },
+    "Divider": {
+      "colorSplit": "#2E2C28"
+    }
+  }
+}
