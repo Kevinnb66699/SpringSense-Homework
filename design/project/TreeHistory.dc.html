@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>文件树与历史 · 细节</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#F7F5F0}
+a{color:#3355C8}a:hover{color:#26429F}
+</style>
+</helmet>
+<div style="width: 1280px; min-height: 1080px; box-sizing: border-box; padding: 56px 64px 64px; display: flex; flex-direction: column; gap: 40px; background: #F7F5F0; color: #1D2129; font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif; font-size: 14px; line-height: 22px; -webkit-font-smoothing: antialiased">
+
+  <header style="display: flex; flex-direction: column; gap: 10px; padding-bottom: 24px; border-bottom: 1px solid #E3DDD1">
+    <span style="font-size: 12px; line-height: 16px; letter-spacing: 0.12em; color: #6B7079">B · 作业工作区 · 左栏与「历史」</span>
+    <h1 style="margin: 0; font-size: 32px; line-height: 40px; font-weight: 600; letter-spacing: 0.02em">文件树与提交历史</h1>
+    <span style="font-size: 12px; line-height: 18px; color: #4B515B; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace">FileTreeRow · HistoryTimeline · 撤回确认弹窗 · 收起状态</span>
+  </header>
+
+  <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 30px">
+
+    <div style="flex: 0 0 300px; display: flex; flex-direction: column; gap: 8px">
+      <span style="font-size: 12px; line-height: 16px; color: #4B515B"><strong style="font-weight: 600; color: #1D2129">文件树</strong> · 改动标记、悬停、选中、右键菜单</span>
+      <div style="position: relative; height: 560px; box-sizing: border-box; display: flex; flex-direction: column; border: 1px solid #E6E1D7; border-radius: 12px; background: #F7F5F0">
+        <div style="flex: 0 0 40px; box-sizing: border-box; display: flex; align-items: center; gap: 2px; padding: 0 6px 0 14px; color: #6B7079">
+          <span style="flex: 1 1 auto; font-size: 12px; line-height: 16px; font-weight: 600; letter-spacing: 0.06em; color: #4B515B">文件</span>
+          <span style="width: 26px; height: 26px; display: flex; align-items: center; justify-content: center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-label="新建文件" role="img"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path><path d="M9 15h6"></path><path d="M12 18v-6"></path></svg></span>
+          <span style="width: 26px; height: 26px; display: flex; align-items: center; justify-content: center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-label="新建文件夹" role="img"><path d="M12 10v6"></path><path d="M9 13h6"></path><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"></path></svg></span>
+          <span style="width: 26px; height: 26px; display: flex; align-items: center; justify-content: center"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-label="刷新" role="img"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"></path><path d="M21 3v5h-5"></path><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"></path><path d="M8 16H3v5"></path></svg></span>
+          <span style="width: 26px; height: 26px; display: flex; align-items: center; justify-content: center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-label="收起" role="img"><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M9 3v18"></path><path d="m16 15-3-3 3-3"></path></svg></span>
+        </div>
+        <div style="padding: 0 6px; font-size: 13px; line-height: 18px">
+          <div style="height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 4px; font-weight: 600">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8A8F98" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8F7A55" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"></path></svg>
+            assignment-03
+          </div>
+          <div style="height: 28px; box-sizing: border-box; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 20px; border-radius: 6px">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8A8F98" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8F7A55" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"></path></svg>
+            <span style="flex: 1 1 auto">assets</span>
+            <span title="里面有改动" style="width: 6px; height: 6px; margin-right: 4px; border-radius: 50%; background: #D9690F"></span>
+          </div>
+          <div style="height: 28px; box-sizing: border-box; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 56px; border-radius: 6px">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#B0742B" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"></rect><circle cx="9" cy="9" r="2"></circle><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"></path></svg>
+            <span style="flex: 1 1 auto">角速度曲线.png</span>
+            <span title="新文件" style="width: 14px; text-align: center; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace; font-size: 11px; font-weight: 700; color: #276B43">U</span>
+          </div>
+          <div style="height: 28px; box-sizing: border-box; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 56px; border-radius: 6px">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#B3AA9A" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"></rect><circle cx="9" cy="9" r="2"></circle><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"></path></svg>
+            <span style="flex: 1 1 auto; color: #8A8F98; text-decoration: line-through">草稿图.png</span>
+            <span title="已删除" style="width: 14px; text-align: center; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace; font-size: 11px; font-weight: 700; color: #B42D27">D</span>
+          </div>
+          <div style="height: 28px; box-sizing: border-box; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 40px; border-radius: 6px">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#3D8B5A" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M3 9h18"></path><path d="M3 15h18"></path><path d="M9 9v12"></path><path d="M15 9v12"></path></svg>
+            <span style="flex: 1 1 auto">1. Raw Data.csv</span>
+          </div>
+          <div style="height: 28px; box-sizing: border-box; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 40px; border-radius: 6px; background: #E2E7F7; font-weight: 600">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4B6BCF" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path><path d="M10 9H8"></path><path d="M16 13H8"></path><path d="M16 17H8"></path></svg>
+            <span style="flex: 1 1 auto">2. 数值动力学作业.md</span>
+            <span title="已修改" style="width: 14px; text-align: center; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace; font-size: 11px; font-weight: 700; color: #A84B0B">M</span>
+          </div>
+          <div style="height: 28px; box-sizing: border-box; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 40px; border-radius: 6px">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#B0742B" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"></rect><circle cx="9" cy="9" r="2"></circle><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"></path></svg>
+            <span style="flex: 1 1 auto">3. 陀螺仪原理.png</span>
+          </div>
+          <div style="height: 28px; box-sizing: border-box; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 40px; border-radius: 6px">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4B6BCF" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path><path d="M10 9H8"></path><path d="M16 13H8"></path><path d="M16 17H8"></path></svg>
+            <span style="flex: 1 1 auto; color: #B42D27">README.md</span>
+            <span title="有冲突" style="width: 14px; text-align: center; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace; font-size: 11px; font-weight: 700; color: #B42D27">!</span>
+          </div>
+          <div style="height: 28px; box-sizing: border-box; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 40px; border-radius: 6px; background: #EEEAE2">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#6B7079" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path></svg>
+            <span style="flex: 1 1 auto">实验记录.txt</span>
+            <span style="font-size: 11px; line-height: 16px; color: #6B7079">悬停</span>
+          </div>
+          <div style="position: relative">
+            <div style="height: 28px; box-sizing: border-box; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 40px; border-radius: 6px; box-shadow: inset 0 0 0 1.5px #3355C8">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4B6BCF" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path><path d="M10 9H8"></path><path d="M16 13H8"></path><path d="M16 17H8"></path></svg>
+              <span style="flex: 1 1 auto">我的答案.md</span>
+              <span title="新文件（已添加）" style="width: 14px; text-align: center; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace; font-size: 11px; font-weight: 700; color: #276B43">A</span>
+            </div>
+            <div role="menu" aria-label="文件操作" style="position: absolute; top: 30px; left: 70px; z-index: 5; width: 200px; box-sizing: border-box; padding: 6px; display: flex; flex-direction: column; gap: 2px; background: #FFFFFF; border-radius: 10px; box-shadow: 0 0 0 1px rgba(60, 44, 20, 0.08), 0 12px 32px rgba(60, 44, 20, 0.16)">
+              <button type="button" role="menuitem" style="display: flex; align-items: center; gap: 10px; width: 100%; height: 32px; box-sizing: border-box; padding: 0 10px; border: 0; border-radius: 6px; background: #F4F1EA; color: #1D2129; font-family: inherit; font-size: 13px; line-height: 20px; text-align: left">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#4B515B" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.62-.62l.838-2.872a2 2 0 0 1 .506-.854z"></path></svg>重命名
+              </button>
+              <button type="button" role="menuitem" style="display: flex; align-items: center; gap: 10px; width: 100%; height: 32px; box-sizing: border-box; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: #B42D27; font-family: inherit; font-size: 13px; line-height: 20px; text-align: left">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#B42D27" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"></path><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path></svg>删除（移到废纸篓）
+              </button>
+              <div aria-hidden="true" style="height: 1px; margin: 4px 6px; background: #EFEBE3"></div>
+              <button type="button" role="menuitem" style="display: flex; align-items: center; gap: 10px; width: 100%; height: 32px; box-sizing: border-box; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: #1D2129; font-family: inherit; font-size: 13px; line-height: 20px; text-align: left">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#4B515B" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path><path d="M12 7v5l4 2"></path></svg>查看版本历史
+              </button>
+              <div aria-hidden="true" style="height: 1px; margin: 4px 6px; background: #EFEBE3"></div>
+              <button type="button" role="menuitem" style="display: flex; align-items: center; gap: 10px; width: 100%; height: 32px; box-sizing: border-box; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: #1D2129; font-family: inherit; font-size: 13px; line-height: 20px; text-align: left">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#4B515B" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"></path></svg>在 Finder 中显示
+              </button>
+              <button type="button" role="menuitem" style="display: flex; align-items: center; gap: 10px; width: 100%; height: 32px; box-sizing: border-box; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: #1D2129; font-family: inherit; font-size: 13px; line-height: 20px; text-align: left">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#4B515B" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"></path><path d="M10 14 21 3"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path></svg>用系统程序打开
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div style="margin-top: 8px; box-sizing: border-box; padding: 12px 14px; border-radius: 10px; background: #FFFFFF; border: 1px solid #E6E1D7; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; font-size: 12px; line-height: 18px; color: #4B515B">
+        <span style="display: flex; align-items: center; gap: 8px"><span style="width: 14px; text-align: center; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace; font-weight: 700; color: #A84B0B">M</span>已修改</span>
+        <span style="display: flex; align-items: center; gap: 8px"><span style="width: 24px; text-align: center; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace; font-weight: 700; color: #276B43">A/U</span>新文件</span>
+        <span style="display: flex; align-items: center; gap: 8px"><span style="width: 14px; text-align: center; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace; font-weight: 700; color: #B42D27">D</span>已删除（删除线）</span>
+        <span style="display: flex; align-items: center; gap: 8px"><span style="width: 14px; text-align: center; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace; font-weight: 700; color: #B42D27">!</span>有冲突</span>
+        <span style="grid-column: span 2; display: flex; align-items: center; gap: 8px"><span style="width: 6px; height: 6px; margin: 0 4px; border-radius: 50%; background: #D9690F"></span>文件夹里有改动</span>
+      </div>
+    </div>
+
+    <div style="flex: 0 0 340px; display: flex; flex-direction: column; gap: 8px">
+      <span style="font-size: 12px; line-height: 16px; color: #4B515B"><strong style="font-weight: 600; color: #1D2129">历史</strong> · 课程发布、我的提交、撤销提交</span>
+      <div style="height: 640px; box-sizing: border-box; display: flex; flex-direction: column; border: 1px solid #E6E1D7; border-radius: 12px; overflow: hidden; background: #F7F5F0">
+        <div style="flex: 0 0 50px; box-sizing: border-box; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 14px">
+          <div role="tablist" aria-label="提交与历史" style="flex: 1 1 auto; display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: #ECE7DE">
+            <button type="button" role="tab" aria-selected="false" style="flex: 1 1 0; height: 30px; border: 0; border-radius: 8px; background: transparent; color: #4B515B; font-family: inherit; font-size: 13px; line-height: 18px; font-weight: 500">提交</button>
+            <button type="button" role="tab" aria-selected="true" style="flex: 1 1 0; height: 30px; border: 0; border-radius: 8px; background: #FFFFFF; box-shadow: 0 1px 2px rgba(60, 44, 20, 0.14); color: #1D2129; font-family: inherit; font-size: 13px; line-height: 18px; font-weight: 600">历史</button>
+          </div>
+          <span aria-hidden="true" style="width: 26px; height: 26px; display: flex; align-items: center; justify-content: center; color: #6B7079"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M15 3v18"></path><path d="m8 9 3 3-3 3"></path></svg></span>
+        </div>
+        <div style="flex: 1 1 auto; min-height: 0; box-sizing: border-box; padding: 4px 14px 16px">
+          <ol aria-label="这个作业文件夹的提交记录" style="margin: 0; padding: 0; list-style: none">
+
+            <li style="display: flex; gap: 10px">
+              <div aria-hidden="true" style="flex: 0 0 24px; display: flex; flex-direction: column; align-items: center">
+                <span style="width: 24px; height: 24px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: #FBEEDF; color: #A84B0B"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"></path><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"></path></svg></span>
+                <span style="flex: 1 1 auto; width: 1.5px; min-height: 10px; margin: 4px 0; background: #E0D9CC"></span>
+              </div>
+              <div style="flex: 1 1 auto; min-width: 0; margin-bottom: 14px; box-sizing: border-box; padding: 10px 12px; border-radius: 10px; background: #FFFFFF; border: 1px solid #E6E1D7">
+                <div style="display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 16px; color: #6B7079"><span style="font-weight: 600; color: #A84B0B">撤销提交</span><span aria-hidden="true">·</span><span>刚刚</span></div>
+                <div style="margin-top: 4px; font-size: 13px; line-height: 20px; font-weight: 500">撤销「提交 assignment-03：新增 1 个文件」</div>
+                <div style="margin-top: 6px; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; line-height: 16px; color: #6B7079">
+                  <span>1 个文件</span>
+                  <span style="display: inline-flex; align-items: center; gap: 4px; color: #276B43"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m17 15-5.5 5.5L9 18"></path><path d="M5 17.743A7 7 0 1 1 15.71 10h1.79a4.5 4.5 0 0 1 1.5 8.742"></path></svg>已推送</span>
+                  <span style="font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace">e91c4b2</span>
+                </div>
+              </div>
+            </li>
+
+            <li style="display: flex; gap: 10px">
+              <div aria-hidden="true" style="flex: 0 0 24px; display: flex; flex-direction: column; align-items: center">
+                <span style="width: 24px; height: 24px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: #DEE4F6; color: #3355C8; font-size: 11px; line-height: 14px; font-weight: 700">K</span>
+                <span style="flex: 1 1 auto; width: 1.5px; min-height: 10px; margin: 4px 0; background: #E0D9CC"></span>
+              </div>
+              <div style="flex: 1 1 auto; min-width: 0; margin-bottom: 14px; box-sizing: border-box; padding: 10px 12px; border-radius: 10px; background: #FFFFFF; border: 1px solid #E6E1D7">
+                <div style="display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 16px; color: #6B7079"><span style="font-weight: 600; color: #3355C8">我的提交</span><span aria-hidden="true">·</span><span>10月15日 21:12</span></div>
+                <div style="margin-top: 4px; font-size: 13px; line-height: 20px; font-weight: 500">提交 assignment-03：新增 1 个文件，修改 1 个文件</div>
+                <div style="margin-top: 6px; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; line-height: 16px; color: #6B7079">
+                  <span>2 个文件</span>
+                  <span style="display: inline-flex; align-items: center; gap: 4px; color: #B42D27"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 2 20 20"></path><path d="M5.782 5.782A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.307-.193"></path><path d="M21.532 16.5A4.5 4.5 0 0 0 17.5 10h-1.79A7.008 7.008 0 0 0 10 5.07"></path></svg>未推送</span>
+                  <span style="font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace">7f3e9a1</span>
+                </div>
+                <button type="button" style="margin-top: 8px; height: 26px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 5px; padding: 0 9px; border-radius: 6px; border: 1px solid #E7BDB8; background: #FFFFFF; color: #B42D27; font-family: inherit; font-size: 12px; line-height: 16px">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"></path><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"></path></svg>撤回此次提交
+                </button>
+              </div>
+            </li>
+
+            <li style="display: flex; gap: 10px">
+              <div aria-hidden="true" style="flex: 0 0 24px; display: flex; flex-direction: column; align-items: center">
+                <span style="width: 24px; height: 24px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: #DEE4F6; color: #3355C8; font-size: 11px; line-height: 14px; font-weight: 700">K</span>
+                <span style="flex: 1 1 auto; width: 1.5px; min-height: 10px; margin: 4px 0; background: #E0D9CC"></span>
+              </div>
+              <div style="flex: 1 1 auto; min-width: 0; margin-bottom: 14px; box-sizing: border-box; padding: 10px 12px; border-radius: 10px; background: #FFFFFF; border: 1px solid #E6E1D7">
+                <div style="display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 16px; color: #6B7079">
+                  <span style="font-weight: 600; color: #3355C8">我的提交</span><span aria-hidden="true">·</span><span>10月14日 22:40</span>
+                  <span style="margin-left: auto; height: 18px; padding: 0 6px; border-radius: 4px; background: #ECE8E0; color: #5C626C; font-size: 11px; line-height: 18px; font-weight: 600">已撤回</span>
+                </div>
+                <div style="margin-top: 4px; font-size: 13px; line-height: 20px; font-weight: 500">提交 assignment-03：新增 1 个文件</div>
+                <div style="margin-top: 6px; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; line-height: 16px; color: #6B7079">
+                  <span>1 个文件</span>
+                  <span style="display: inline-flex; align-items: center; gap: 4px; color: #276B43"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m17 15-5.5 5.5L9 18"></path><path d="M5 17.743A7 7 0 1 1 15.71 10h1.79a4.5 4.5 0 0 1 1.5 8.742"></path></svg>已推送</span>
+                  <span style="font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace">3c52d08</span>
+                </div>
+              </div>
+            </li>
+
+            <li style="display: flex; gap: 10px">
+              <div aria-hidden="true" style="flex: 0 0 24px; display: flex; flex-direction: column; align-items: center">
+                <span style="width: 24px; height: 24px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: #137C8B; color: #FFFFFF"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7v14"></path><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"></path></svg></span>
+              </div>
+              <div style="flex: 1 1 auto; min-width: 0; box-sizing: border-box; padding: 10px 12px; border-radius: 10px; background: #FFFFFF; border: 1px solid #E6E1D7">
+                <div style="display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 16px; color: #6B7079"><span style="font-weight: 600; color: #0F6874">课程发布 · 老师</span><span aria-hidden="true">·</span><span>10月8日 16:05</span></div>
+                <div style="margin-top: 4px; font-size: 13px; line-height: 20px; font-weight: 500">Publish assignment 03 for PHY1</div>
+                <div style="margin-top: 6px; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; line-height: 16px; color: #6B7079">
+                  <span>5 个文件</span>
+                  <span style="font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace">4a1b0e2</span>
+                </div>
+              </div>
+            </li>
+          </ol>
+        </div>
+      </div>
+    </div>
+
+    <div style="flex: 0 0 452px; display: flex; flex-direction: column; gap: 8px">
+      <span style="font-size: 12px; line-height: 16px; color: #4B515B"><strong style="font-weight: 600; color: #1D2129">撤回确认</strong> · 点「撤回此次提交」后弹出</span>
+      <div style="position: relative; height: 420px; box-sizing: border-box; border-radius: 12px; overflow: hidden; border: 1px solid #E6E1D7; background: #F7F5F0">
+        <div aria-hidden="true" style="position: absolute; inset: 0; display: flex; gap: 12px; padding: 16px">
+          <div style="flex: 0 0 90px; display: flex; flex-direction: column; gap: 10px"><span style="height: 10px; border-radius: 3px; background: #E6E1D7"></span><span style="height: 10px; width: 70%; border-radius: 3px; background: #E6E1D7"></span><span style="height: 10px; width: 80%; border-radius: 3px; background: #E6E1D7"></span><span style="height: 10px; width: 60%; border-radius: 3px; background: #E6E1D7"></span></div>
+          <div style="flex: 1 1 auto; border-radius: 8px; background: #FFFFFF"></div>
+          <div style="flex: 0 0 110px; display: flex; flex-direction: column; gap: 10px"><span style="height: 52px; border-radius: 8px; background: #FFFFFF"></span><span style="height: 52px; border-radius: 8px; background: #FFFFFF"></span><span style="height: 52px; border-radius: 8px; background: #FFFFFF"></span></div>
+        </div>
+        <div style="position: absolute; inset: 0; box-sizing: border-box; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(29, 33, 41, 0.36)">
+          <div role="dialog" aria-modal="true" aria-labelledby="rv-title" style="width: 412px; box-sizing: border-box; padding: 22px 24px 20px; border-radius: 14px; background: #FFFFFF; box-shadow: 0 24px 64px rgba(20, 16, 10, 0.28)">
+            <div style="display: flex; gap: 14px">
+              <span aria-hidden="true" style="flex: 0 0 auto; width: 36px; height: 36px; border-radius: 50%; background: #FBEEDF; display: flex; align-items: center; justify-content: center">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#D9690F" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"></path><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"></path></svg>
+              </span>
+              <div style="flex: 1 1 auto; min-width: 0">
+                <h2 id="rv-title" style="margin: 6px 0 0; font-size: 16px; line-height: 24px; font-weight: 600">撤回这次提交？</h2>
+                <div style="margin-top: 12px; padding: 10px 12px; border-radius: 8px; background: #F7F5F0; border: 1px solid #EFEBE3">
+                  <div style="font-size: 13px; line-height: 20px; font-weight: 500">提交 assignment-03：新增 1 个文件，修改 1 个文件</div>
+                  <div style="margin-top: 2px; font-size: 12px; line-height: 16px; color: #6B7079">10月15日 21:12 · 2 个文件 · <span style="font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace">7f3e9a1</span></div>
+                </div>
+                <p style="margin: 12px 0 0; font-size: 13px; line-height: 21px; color: #4B515B">会新建一个“撤销”提交并推送，你的作业库历史会保留这两条记录，老师能看到。撤回后文件会回到提交前的样子。</p>
+              </div>
+            </div>
+            <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 22px">
+              <button type="button" style="height: 34px; box-sizing: border-box; padding: 0 16px; border-radius: 8px; border: 1px solid #D8D0C2; background: #FFFFFF; color: #1D2129; font-family: inherit; font-size: 14px; line-height: 20px">取消</button>
+              <button type="button" style="height: 34px; box-sizing: border-box; padding: 0 16px; border-radius: 8px; border: 1px solid #C0322B; background: #C0322B; color: #FFFFFF; font-family: inherit; font-size: 14px; line-height: 20px; font-weight: 600">撤回此次提交</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <span style="margin-top: 16px; font-size: 12px; line-height: 16px; color: #4B515B"><strong style="font-weight: 600; color: #1D2129">左右栏收起后</strong> · 只留窄条，专心写</span>
+      <div style="height: 168px; box-sizing: border-box; display: flex; border-radius: 12px; overflow: hidden; border: 1px solid #E6E1D7; background: #FFFFFF">
+        <div style="flex: 0 0 40px; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 10px; padding-top: 8px; background: #F7F5F0; border-right: 1px solid #E6E1D7">
+          <span style="width: 26px; height: 26px; display: flex; align-items: center; justify-content: center; color: #6B7079"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="展开文件栏"><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M9 3v18"></path><path d="m14 9 3 3-3 3"></path></svg></span>
+          <span style="writing-mode: vertical-rl; font-size: 12px; line-height: 16px; letter-spacing: 0.3em; color: #6B7079">文件</span>
+        </div>
+        <div style="flex: 1 1 auto; min-width: 0; box-sizing: border-box; padding: 18px 28px; display: flex; flex-direction: column; gap: 10px">
+          <span style="height: 12px; width: 46%; border-radius: 3px; background: #E6E1D7"></span>
+          <span style="height: 8px; width: 92%; border-radius: 3px; background: #EFEBE3"></span>
+          <span style="height: 8px; width: 86%; border-radius: 3px; background: #EFEBE3"></span>
+          <span style="height: 8px; width: 90%; border-radius: 3px; background: #EFEBE3"></span>
+          <span style="height: 8px; width: 54%; border-radius: 3px; background: #EFEBE3"></span>
+        </div>
+        <div style="flex: 0 0 40px; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 10px; padding-top: 8px; background: #F7F5F0; border-left: 1px solid #E6E1D7">
+          <span style="width: 26px; height: 26px; display: flex; align-items: center; justify-content: center; color: #6B7079"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="展开右栏"><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M15 3v18"></path><path d="m10 15-3-3 3-3"></path></svg></span>
+          <span style="writing-mode: vertical-rl; font-size: 12px; line-height: 16px; letter-spacing: 0.3em; color: #6B7079">提交与历史</span>
+          <span style="min-width: 18px; height: 18px; box-sizing: border-box; padding: 0 5px; border-radius: 999px; background: #DEE4F6; color: #3355C8; font-size: 11px; line-height: 18px; font-weight: 700; text-align: center">3</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

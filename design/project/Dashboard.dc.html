@@ -149,9 +149,9 @@ sc-for,sc-if{display:contents}
                   <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.75" fill="currentColor"></circle><circle cx="12" cy="12" r="1.75" fill="currentColor"></circle><circle cx="19" cy="12" r="1.75" fill="currentColor"></circle></svg>
                 </button>
                 <sc-if value="{{c.menuOpen}}" hint-placeholder-val="{{ false }}">
-                  <button type="button" aria-label="关闭菜单" onClick="{{closeMenus}}" style="position: fixed; inset: 0; z-index: 25; padding: 0; border: 0; background: transparent; cursor: default"></button>
+                  <button type="button" aria-label="关闭菜单" onClick="{{c.closeMenus}}" style="position: fixed; inset: 0; z-index: 25; padding: 0; border: 0; background: transparent; cursor: default"></button>
                   <div role="menu" aria-label="作业操作" style="position: absolute; top: 34px; right: 0; z-index: 30; width: 204px; box-sizing: border-box; padding: 6px; display: flex; flex-direction: column; gap: 2px; background: #FFFFFF; border-radius: 10px; box-shadow: 0 0 0 1px rgba(60, 44, 20, 0.08), 0 12px 32px rgba(60, 44, 20, 0.16)">
-                    <button type="button" role="menuitem" class="mi" onClick="{{closeMenus}}" style="display: flex; align-items: center; gap: 10px; width: 100%; height: 34px; box-sizing: border-box; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: #1D2129; font-family: inherit; font-size: 13px; line-height: 20px; text-align: left; cursor: pointer">
+                    <button type="button" role="menuitem" class="mi" onClick="{{c.closeMenus}}" style="display: flex; align-items: center; gap: 10px; width: 100%; height: 34px; box-sizing: border-box; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: #1D2129; font-family: inherit; font-size: 13px; line-height: 20px; text-align: left; cursor: pointer">
                       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4B515B" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5"></path><path d="M16 2v4"></path><path d="M8 2v4"></path><path d="M3 10h5"></path><path d="M17.5 17.5 16 16.3V14"></path><circle cx="16" cy="16" r="6"></circle></svg>修改截止时间
                     </button>
                     <button type="button" role="menuitem" class="mi" onClick="{{c.reextract}}" style="display: flex; align-items: center; gap: 10px; width: 100%; height: 34px; box-sizing: border-box; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: #1D2129; font-family: inherit; font-size: 13px; line-height: 20px; text-align: left; cursor: pointer">
@@ -178,7 +178,7 @@ sc-for,sc-if{display:contents}
 
             <sc-if value="{{c.isDone}}" hint-placeholder-val="{{ true }}">
               <div style="display: flex; flex-direction: column; margin-top: 10px">
-                <a class="card-link" href="#" style="font-size: 16px; line-height: 24px; font-weight: 600; color: #1D2129">{{c.title}}</a>
+                <a class="card-link" href="{{c.href}}" style="font-size: 16px; line-height: 24px; font-weight: 600; color: #1D2129">{{c.title}}</a>
                 <sc-if value="{{c.hasSummary}}" hint-placeholder-val="{{ true }}">
                   <p class="{{c.summaryClass}}" style="margin: 6px 0 0; font-size: 13px; line-height: 20px; color: #4B515B">{{c.summary}}</p>
                 </sc-if>
@@ -197,7 +197,7 @@ sc-for,sc-if{display:contents}
 
             <sc-if value="{{c.isFailed}}" hint-placeholder-val="{{ false }}">
               <div style="display: flex; flex-direction: column; margin-top: 10px">
-                <a class="card-link" href="#" style="font-size: 16px; line-height: 24px; font-weight: 600; color: #1D2129">{{c.title}}</a>
+                <a class="card-link" href="{{c.href}}" style="font-size: 16px; line-height: 24px; font-weight: 600; color: #1D2129">{{c.title}}</a>
                 <div style="position: relative; z-index: 2; display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; line-height: 18px; color: #A84B0B">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#D9690F" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></svg>
                   <span>没能读出作业标题和摘要</span>
@@ -208,7 +208,7 @@ sc-for,sc-if{display:contents}
 
             <sc-if value="{{c.isExtracting}}" hint-placeholder-val="{{ false }}">
               <div style="display: flex; flex-direction: column; margin-top: 12px">
-                <a class="card-link" href="#" aria-label="打开 {{c.dir}}（AI 正在提取作业信息）" style="display: block">
+                <a class="card-link" href="{{c.href}}" aria-label="打开 {{c.dir}}（AI 正在提取作业信息）" style="display: block">
                   <span class="sk" style="display: block; width: 62%; height: 18px; border-radius: 6px"></span>
                 </a>
                 <span class="sk" style="display: block; width: 100%; height: 12px; margin-top: 14px; border-radius: 4px"></span>
@@ -218,7 +218,7 @@ sc-for,sc-if{display:contents}
 
             <sc-if value="{{c.isHidden}}" hint-placeholder-val="{{ false }}">
               <div style="display: flex; flex-direction: column; margin-top: 10px">
-                <a class="card-link" href="#" style="font-size: 16px; line-height: 24px; font-weight: 600; color: #4B515B">{{c.title}}</a>
+                <a class="card-link" href="{{c.href}}" style="font-size: 16px; line-height: 24px; font-weight: 600; color: #4B515B">{{c.title}}</a>
                 <p style="margin: 6px 0 0; font-size: 12px; line-height: 18px; color: #6B7079">已标记为“这不是作业”，平时不会显示在看板里。</p>
               </div>
             </sc-if>
@@ -336,7 +336,7 @@ class Component extends DCLogic {
         status: 'submitted', statusLabel: '已提交 · 10月15日 22:10'
       },
       {
-        key: 'phy1-3', course: 'PHY1', dir: 'assignment-03', state: 'done',
+        key: 'phy1-3', course: 'PHY1', dir: 'assignment-03', state: 'done', href: 'Workspace.dc.html',
         title: '数值动力学与陀螺仪原理',
         summary: '用数值方法模拟刚体转动，处理实验原始数据，并解释陀螺仪进动的原理。',
         requirements: ['提交 Markdown 报告和处理后的数据', '图片放在 assets/ 文件夹'],
@@ -440,6 +440,8 @@ class Component extends DCLogic {
     const urgent = dk === 'urgent';
     return {
       key: key,
+      href: it.href || '#',
+      closeMenus: () => this.setState({ menuFor: null }),
       code: C.code,
       solid: C.solid,
       dir: it.dir,
