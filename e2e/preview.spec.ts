@@ -1,6 +1,9 @@
 // 文件预览（离线）：PDF（内置阅读器）、图片、视频（需要 Range 请求才能拖动进度）通过 hwfile:// 协议显示。
+// GitHub API 由本地桩扮演（SPRINGSENSE_GITHUB_API_BASE），不访问 api.github.com。
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
@@ -29,6 +32,25 @@ const gitconfig = join(root, 'gitconfig')
 let launched: LaunchedApp
 let page: Page
 let hasVideo = true
+let githubStub: Server
+/** 应用发给 GitHub API 桩的请求 */
+const githubCalls: string[] = []
+
+/** GitHub API 桩：GET /repos/:owner/:repo 返回一个不是 fork 的仓库，其它 404 */
+async function startGithubStub(): Promise<string> {
+  githubStub = createServer((req, res) => {
+    githubCalls.push(`${req.method} ${req.url}`)
+    const m = /^\/repos\/([^/]+)\/([^/?]+)$/.exec(req.url ?? '')
+    res.setHeader('content-type', 'application/json')
+    if (req.method !== 'GET' || !m) {
+      res.statusCode = 404
+      return res.end('{"message":"Not Found"}')
+    }
+    res.end(JSON.stringify({ name: m[2], owner: { login: m[1] }, private: true, fork: false, default_branch: 'main' }))
+  })
+  await new Promise<void>((r) => githubStub.listen(0, '127.0.0.1', r))
+  return `http://127.0.0.1:${(githubStub.address() as AddressInfo).port}`
+}
 
 test.beforeAll(async () => {
   const upstream = join(root, 'upstream.git')
@@ -57,10 +79,16 @@ test.beforeAll(async () => {
   git(work, 'push', '-q', upstream, 'HEAD:main')
   git(root, 'clone', '-q', '--bare', upstream, origin)
 
-  launched = await launchApp({ userData: join(root, 'userData'), env: { GIT_CONFIG_GLOBAL: gitconfig, SPRINGSENSE_NO_AUTO_REFRESH: '1' } })
+  const githubApi = await startGithubStub()
+  launched = await launchApp({
+    userData: join(root, 'userData'),
+    env: { GIT_CONFIG_GLOBAL: gitconfig, SPRINGSENSE_NO_AUTO_REFRESH: '1', SPRINGSENSE_GITHUB_API_BASE: githubApi }
+  })
   page = launched.page
   page.on('pageerror', (e) => console.log('[pageerror]', e.message))
-  await addCourseViaUi(page, STUDENT_URL, TEACHER_URL, false)
+  // 桩说"不是 fork"，所以出现的是这句（真实 GitHub 上找不到这个仓库时是"找不到这个仓库"）
+  await addCourseViaUi(page, STUDENT_URL, TEACHER_URL, /这个仓库不是 fork/)
+  expect(githubCalls).toEqual(['GET /repos/e2e-student/2026-PREVIEW'])
   await nav(page, '作业看板').click()
   await page.getByText('assignment-01').first().click()
   await expect(page.getByText('文件', { exact: true })).toBeVisible()
@@ -68,6 +96,7 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   await launched?.app.close()
+  githubStub?.close()
 })
 
 test('README 中的相对路径图片显示出来', async () => {

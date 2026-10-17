@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { App } from 'antd'
 import type { CommitInfo } from '@shared/types'
 import { api } from '../lib/api'
 import { useFeedback } from '../lib/feedback'
@@ -16,7 +15,6 @@ interface Options {
 /** 作业文件夹的提交历史 + 安全撤回（git revert） */
 export function useCommitHistory(courseId: string, dir: string, opts: Options = {}) {
   const feedback = useFeedback()
-  const { message } = App.useApp()
   const optsRef = useRef(opts)
   optsRef.current = opts
   const [commits, setCommits] = useState<CommitInfo[]>([])
@@ -46,7 +44,7 @@ export function useCommitHistory(courseId: string, dir: string, opts: Options = 
     setReverting(commit.sha)
     try {
       const r = await api.git.revertCommit(courseId, commit.sha)
-      if (r.notice) void message.info({ content: r.notice, duration: 10 })
+      if (r.notice) feedback.warning(r.notice, { duration: 10 })
       if (r.conflict) {
         feedback.warning('已在本地撤回，但同步远端作业库时出现冲突，请先解决冲突')
         optsRef.current.onConflict?.()

@@ -11,6 +11,7 @@ import RevertConfirm from '../components/workspace/RevertConfirm'
 import SidePanel, { CollapsedSide, type SideTab } from '../components/workspace/SidePanel'
 import WorkspaceHeader, { ConflictBanner } from '../components/workspace/WorkspaceHeader'
 import { useWorkspace } from '../hooks/useWorkspace'
+import { ApiError } from '../lib/api'
 import { openErrorDetail } from '../lib/feedback'
 import { useCourses } from '../store/courses'
 import { useSettings } from '../store/settings'
@@ -66,8 +67,6 @@ function Workspace({ courseId, dir }: { courseId: string; dir: string }): React.
   const [revertTarget, setRevertTarget] = useState<CommitInfo | null>(null)
   // 提交中显示的文件（点「提交并推送」时的勾选）
   const [runningFiles, setRunningFiles] = useState<ChangedFile[] | null>(null)
-  // 上次推送失败的原因（关掉结果卡片后，「还没推送」提示里继续显示）
-  const [lastPushError, setLastPushError] = useState<string | null>(null)
   const back = (): void => void navigate('/')
 
   useEffect(() => {
@@ -80,11 +79,7 @@ function Workspace({ courseId, dir }: { courseId: string; dir: string }): React.
   const patchLayout = (p: Partial<Layout>): void => setLayout((l) => ({ ...l, ...p }))
 
   const result = submit.result
-  useEffect(() => {
-    if (!result) return
-    if (result.pushed) setLastPushError(null)
-    else if (result.pushError) setLastPushError(result.pushError)
-  }, [result])
+  const lastPushError = submit.lastPushError?.message ?? null
 
   if (!ws.info) {
     return ws.infoLoading ? (
@@ -113,11 +108,11 @@ function Workspace({ courseId, dir }: { courseId: string; dir: string }): React.
   const unpushed = info.status === 'unpushed' || (status?.unpushedCommits ?? 0) > 0
   const mine = history.commits.filter((c) => c.isMine && !c.isMerge)
   const latestMine = mine[0]
-  // 「查看详情」：推送失败的原因 + 重试推送
-  const pushErr = phase === 'failed' ? (result?.pushError ?? null) : lastPushError
+  // 「查看详情」：推送失败的原因 + git 原始输出（技术详情）+ 重试推送
+  const pushErr = submit.lastPushError
   const showPushDetail = pushErr
     ? () =>
-        openErrorDetail(new Error(`${pushErr}。改动已经提交在这台电脑上，不会丢，处理好之后重试推送就行。`), `推送失败：${pushErr}`, {
+        openErrorDetail(new ApiError(`${pushErr.message}。改动已经提交在这台电脑上，不会丢，处理好之后重试推送就行。`, pushErr.detail), `推送失败：${pushErr.message}`, {
           courseId,
           courseName: info.courseName,
           context: `${info.courseName} · ${dir}`,

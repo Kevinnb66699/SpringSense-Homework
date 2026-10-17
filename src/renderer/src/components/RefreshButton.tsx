@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import type { ConflictState, CourseStatus } from '@shared/types'
 import RefreshButton, { type RefreshProblem } from '../ui/RefreshButton'
@@ -28,9 +28,12 @@ function problemOf(s: CourseStatus): Pick<RefreshProblem, 'kind' | 'message'> | 
 
 const add = (ids: string[], id: string): string[] => (ids.includes(id) ? ids : [...ids, id])
 
+/** 失败的排在冲突前面，只有补充说明的排最后 */
+const RANK: Record<RefreshProblem['kind'], number> = { error: 0, conflict: 1, notice: 2 }
+
 /**
- * 顶栏右侧的全局刷新：数据来自课程状态（自动刷新、各处的同步都会更新它）和最近一次手动刷新的结果。
- * 有失败或冲突的课时显示「N 门课需要处理」，弹层里可以重试、看详情、去解决。
+ * 顶栏右侧的全局刷新：数据来自课程状态（自动刷新、各处的同步都会更新它）和最近一次刷新（启动时的自动刷新或手动刷新）的结果。
+ * 有失败、冲突或补充说明（notice）的课时显示「N 门课需要处理」，弹层里可以重试、看详情、去解决；notice 留到下次刷新。
  */
 export default function GlobalRefresh(): React.JSX.Element {
   const navigate = useNavigate()
@@ -38,22 +41,28 @@ export default function GlobalRefresh(): React.JSX.Element {
   const statuses = useCourses((s) => s.statuses)
   const state = useRefresh((s) => s.state)
   const results = useRefresh((s) => s.results)
+  const finished = useRefresh((s) => s.finished)
   const [retrying, setRetrying] = useState<string[]>([])
   const [recovered, setRecovered] = useState<string[]>([])
 
   const names = new Map(statuses.map((s) => [s.course.id, s.course.name]))
   const nameOf = (id: string): string => names.get(id) ?? id
 
-  const rows: RefreshProblem[] = statuses.flatMap((s) => {
-    const base = { courseId: s.course.id, courseName: s.course.name }
-    if (retrying.includes(s.course.id)) return [{ ...base, kind: 'error' as const, message: '', retrying: true }]
+  // 上次刷新的补充说明（如未提交的文件被改名另存）
+  const notices = new Map((results ?? []).flatMap((r) => (r.notice ? [[r.courseId, r.notice] as const] : [])))
+
+  const rows: RefreshProblem[] = statuses.flatMap((s): RefreshProblem[] => {
+    const id = s.course.id
+    const base = { courseId: id, courseName: s.course.name }
+    const notice = notices.get(id)
+    if (retrying.includes(id)) return [{ ...base, kind: 'error', message: '', retrying: true, notice }]
     const p = problemOf(s)
-    if (p) return [{ ...base, ...p }]
-    if (recovered.includes(s.course.id)) return [{ ...base, kind: 'error' as const, message: '', recovered: true }]
+    if (p) return [{ ...base, ...p, notice }]
+    if (recovered.includes(id)) return [{ ...base, kind: 'error', message: '', recovered: true, notice }]
+    if (notice) return [{ ...base, kind: 'notice', message: notice }]
     return []
   })
-  // 失败的排在冲突前面
-  rows.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'error' ? -1 : 1))
+  rows.sort((a, b) => RANK[a.kind] - RANK[b.kind])
   const active = rows.filter((r) => !r.recovered).length
 
   // 问题都处理完后清掉「已同步 · 刚刚」，按钮回到空闲
@@ -61,7 +70,7 @@ export default function GlobalRefresh(): React.JSX.Element {
     if (active === 0 && recovered.length > 0) setRecovered([])
   }, [active, recovered.length])
 
-  const okIds = statuses.filter((s) => s.state.kind === 'ok' && !recovered.includes(s.course.id)).map((s) => s.course.id)
+  const okIds = statuses.filter((s) => s.state.kind === 'ok' && !recovered.includes(s.course.id) && !notices.has(s.course.id)).map((s) => s.course.id)
   let okSummary: string | undefined
   if (results) {
     const ok = results.filter((r) => r.ok && okIds.includes(r.courseId))
@@ -74,12 +83,19 @@ export default function GlobalRefresh(): React.JSX.Element {
   const showNotice = (courseId: string, ok: boolean, notice: string): void =>
     fb.warning(`${nameOf(courseId)}${ok ? ' 已同步。' : '：'}${notice}`, { duration: 10 })
 
+  // 每次刷新结束（启动时的自动刷新或手动刷新）都提示一次各课的 notice；挂载前就结束的不再提示
+  const shownFinished = useRef(finished)
+  useEffect(() => {
+    if (finished === shownFinished.current) return
+    shownFinished.current = finished
+    for (const r of useRefresh.getState().results ?? []) if (r.notice) showNotice(r.courseId, r.ok, r.notice)
+  }, [finished])
+
   const onRefresh = async (): Promise<void> => {
     setRecovered([])
     try {
       const res = await useRefresh.getState().refreshAll()
       if (res.every((r) => r.ok)) fb.success(res.length ? `${res.length} 门课都已同步到最新` : '刷新完成')
-      for (const r of res) if (r.notice) showNotice(r.courseId, r.ok, r.notice)
     } catch (err) {
       fb.error(err, '刷新失败')
     }

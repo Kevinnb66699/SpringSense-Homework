@@ -125,6 +125,15 @@ describe('githubApi', () => {
     expect(calls[0].headers.Authorization).toBe('Bearer ghp_saved')
   })
 
+  it('githubApiBase：所有请求都发到指定地址（E2E 离线用的本地桩），去掉结尾的 /', async () => {
+    root = makeTempDir()
+    const { fetch, calls } = fakeFetch(() => json(200, { ...USER, name: 'r', owner: { login: 'o' }, private: false, fork: false, default_branch: 'main' }))
+    const ctx = testContext(root, { fetch, githubApiBase: 'http://127.0.0.1:4010/' })
+    expect((await getRepo(ctx, 'o', 'r'))?.fork).toBe(false)
+    expect((await getAuthenticatedUser(ctx, 'ghp_x')).login).toBe('octo')
+    expect(calls.map((c) => c.url)).toEqual(['http://127.0.0.1:4010/repos/o/r', 'http://127.0.0.1:4010/user'])
+  })
+
   it('getRepo works without a token and returns null on 404', async () => {
     const { ctx, calls } = setup((url) =>
       url.endsWith('/missing')

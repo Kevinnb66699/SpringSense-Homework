@@ -68,7 +68,7 @@ function createHookRuntime() {
       })
     }
   }
-  function mount<T>(hook: () => T): { readonly current: T; unmount(): void } {
+  function mount<T>(hook: () => T): { readonly current: T; rerender(): void; unmount(): void } {
     let current!: T
     const render = (): void => {
       index = 0
@@ -83,6 +83,8 @@ function createHookRuntime() {
       get current() {
         return current
       },
+      /** 外部状态（被替换的 store）变了：重新渲染 */
+      rerender: render,
       unmount() {
         rerender = null
         for (const c of cells) if (typeof c.cleanup === 'function') c.cleanup()
@@ -108,6 +110,7 @@ class FakeApiError extends Error {
 let rt: ReturnType<typeof createHookRuntime>
 let saveHandlers: Set<() => Promise<boolean>>
 let api: {
+  app: Record<'getRefreshState' | 'refreshAll', ReturnType<typeof vi.fn>>
   conflicts: Record<'get' | 'versions' | 'abort' | 'complete', ReturnType<typeof vi.fn>>
   courses: Record<'list', ReturnType<typeof vi.fn>>
   files: Record<'read' | 'write', ReturnType<typeof vi.fn>>
@@ -117,6 +120,8 @@ let setUnsaved: ReturnType<typeof vi.fn>
 let feedback: Record<'success' | 'warning' | 'error' | 'confirm', ReturnType<typeof vi.fn>>
 let message: Record<'info' | 'success' | 'warning' | 'error', ReturnType<typeof vi.fn>>
 let store: Record<'sync' | 'restoreStash', ReturnType<typeof vi.fn>>
+/** useCourses(selector) 看到的课程状态 */
+let statuses: unknown[]
 
 const R = '../src/renderer/src/'
 
@@ -134,6 +139,7 @@ beforeEach(() => {
   rt = createHookRuntime()
   saveHandlers = new Set()
   api = {
+    app: { getRefreshState: vi.fn(), refreshAll: vi.fn() },
     conflicts: { get: vi.fn(), versions: vi.fn(), abort: vi.fn(), complete: vi.fn() },
     courses: { list: vi.fn(async () => []) },
     files: { read: vi.fn(), write: vi.fn(async () => {}) },
@@ -143,6 +149,7 @@ beforeEach(() => {
   feedback = { success: vi.fn(), warning: vi.fn(), error: vi.fn(), confirm: vi.fn(async () => true) }
   message = { info: vi.fn(), success: vi.fn(), warning: vi.fn(), error: vi.fn() }
   store = { sync: vi.fn(), restoreStash: vi.fn() }
+  statuses = []
   vi.stubGlobal('window', { addEventListener: vi.fn(), removeEventListener: vi.fn() })
   vi.doMock('react', () => rt.react)
   vi.doMock('antd', () => ({ App: { useApp: () => ({ message, modal: {} }) } }))
@@ -156,12 +163,12 @@ beforeEach(() => {
     }
   }))
   vi.doMock(R + 'lib/feedback', () => ({ useFeedback: () => feedback }))
-  vi.doMock(R + 'store/courses', () => ({ useCourses: { getState: () => store } }))
+  vi.doMock(R + 'store/courses', () => ({ useCourses: Object.assign((sel: (s: unknown) => unknown) => sel({ ...store, statuses }), { getState: () => store }) }))
 })
 
 afterEach(() => {
   vi.unstubAllGlobals()
-  for (const m of ['react', 'antd', R + 'lib/api', R + 'lib/feedback', R + 'store/courses']) vi.doUnmock(m)
+  for (const m of ['react', 'antd', 'react-router-dom', R + 'lib/api', R + 'lib/feedback', R + 'store/courses', R + 'store/refresh']) vi.doUnmock(m)
 })
 
 const conflictState = {
@@ -228,6 +235,9 @@ describe('解决冲突页：放弃/完成合并后不再写回手动编辑的草
 })
 
 describe('notice 补充说明（文件被改名另存等）', () => {
+  // 设计里 notice 用警告样式的轻提示（lib/feedback 的 warning，停留 10 秒），不再用 antd 的 message.info
+  afterEach(() => expect(message.info).not.toHaveBeenCalled())
+
   it('完成/放弃合并：成功或失败都显示 notice', async () => {
     const onDone = vi.fn()
     const { useConflictResolver } = await load('hooks/useConflictResolver')
@@ -237,12 +247,12 @@ describe('notice 补充说明（文件被改名另存等）', () => {
     await flush()
     api.conflicts.complete.mockResolvedValueOnce({ courseId: 'c1', ok: true, newCommits: 0, notice: '你的 answer.md 已另存为 answer（我的）.md' })
     await h.current.complete()
-    expect(message.info).toHaveBeenLastCalledWith({ content: '你的 answer.md 已另存为 answer（我的）.md', duration: 10 })
+    expect(feedback.warning).toHaveBeenLastCalledWith('你的 answer.md 已另存为 answer（我的）.md', { duration: 10 })
     expect(onDone).toHaveBeenCalledTimes(1)
     api.conflicts.abort.mockResolvedValueOnce({ courseId: 'c1', ok: false, newCommits: 0, error: '恢复失败', notice: 'hw1/answer.md 已改名为 answer（我的）.md' })
     await h.current.abort()
     expect(feedback.error).toHaveBeenCalledTimes(1)
-    expect(message.info).toHaveBeenLastCalledWith({ content: 'hw1/answer.md 已改名为 answer（我的）.md', duration: 10 })
+    expect(feedback.warning).toHaveBeenLastCalledWith('hw1/answer.md 已改名为 answer（我的）.md', { duration: 10 })
   })
 
   it('提交并推送、重试推送：显示 SubmitResult.notice', async () => {
@@ -253,13 +263,34 @@ describe('notice 补充说明（文件被改名另存等）', () => {
     api.git.submit.mockResolvedValueOnce({ committed: true, pushed: true, notice: '提交前合并：answer.md 已改名为 answer（我的）.md' })
     await h.current.submit()
     expect(api.git.submit).toHaveBeenCalledWith('c1', { paths: ['hw1/a.md'], message: expect.any(String) })
-    expect(message.info).toHaveBeenLastCalledWith({ content: '提交前合并：answer.md 已改名为 answer（我的）.md', duration: 10 })
+    expect(feedback.warning).toHaveBeenLastCalledWith('提交前合并：answer.md 已改名为 answer（我的）.md', { duration: 10 })
     api.git.push.mockResolvedValueOnce({ committed: false, pushed: true, notice: '重试推送：b.md 已改名为 b（我的）.md' })
     await h.current.push()
-    expect(message.info).toHaveBeenLastCalledWith({ content: '重试推送：b.md 已改名为 b（我的）.md', duration: 10 })
+    expect(feedback.warning).toHaveBeenLastCalledWith('重试推送：b.md 已改名为 b（我的）.md', { duration: 10 })
     api.git.push.mockResolvedValueOnce({ committed: false, pushed: true })
     await h.current.push()
-    expect(message.info).toHaveBeenCalledTimes(2)
+    expect(feedback.warning).toHaveBeenCalledTimes(2)
+  })
+
+  it('推送失败：记下原因和 git 原始输出（「查看详情」的技术详情），关掉结果卡片后还在，推送成功后清掉', async () => {
+    const { useSubmitPanel } = await load('hooks/useSubmitPanel')
+    api.git.changes.mockResolvedValue([{ path: 'hw1/a.md', status: 'modified', inAssignment: true }])
+    const h = rt.mount(() => useSubmitPanel('c1', 'hw1'))
+    await flush()
+    expect(h.current.lastPushError).toBeNull()
+    const detail = '$ git push origin HEAD:refs/heads/main\nremote: error: GH001: Large files detected.\n ! [remote rejected] HEAD -> main (pre-receive hook declined)'
+    api.git.submit.mockResolvedValueOnce({ committed: true, pushed: false, commit: 'abc1234', pushError: '推送被 GitHub 拒绝', pushErrorDetail: detail })
+    await h.current.submit()
+    await flush()
+    expect(h.current.lastPushError).toEqual({ message: '推送被 GitHub 拒绝', detail })
+    h.current.clearResult()
+    await flush()
+    expect(h.current.result).toBeNull()
+    expect(h.current.lastPushError).toEqual({ message: '推送被 GitHub 拒绝', detail })
+    api.git.push.mockResolvedValueOnce({ committed: false, pushed: true })
+    await h.current.push()
+    await flush()
+    expect(h.current.lastPushError).toBeNull()
   })
 
   it('推送成功后又改了文件：自动收起"已提交"结果，重新显示提交表单；只提交了一部分时结果保留', async () => {
@@ -290,7 +321,7 @@ describe('notice 补充说明（文件被改名另存等）', () => {
     api.git.revertCommit.mockResolvedValueOnce({ committed: true, pushed: true, notice: 'c.md 已改名为 c（我的）.md' })
     await h.current.revert({ sha: 'abc' })
     expect(feedback.success).toHaveBeenCalled()
-    expect(message.info).toHaveBeenCalledWith({ content: 'c.md 已改名为 c（我的）.md', duration: 10 })
+    expect(feedback.warning).toHaveBeenCalledWith('c.md 已改名为 c（我的）.md', { duration: 10 })
   })
 
   it('课程同步出现冲突时也显示 notice', async () => {
@@ -298,7 +329,75 @@ describe('notice 补充说明（文件被改名另存等）', () => {
     store.sync.mockResolvedValueOnce({ courseId: 'c1', ok: false, newCommits: 1, conflict: conflictState, notice: 'answer.md 已改名为 answer（我的）.md' })
     await useSyncCourse()('c1')
     expect(feedback.warning).toHaveBeenCalledWith('同步时有文件冲突，请先解决')
-    expect(message.info).toHaveBeenCalledWith({ content: 'answer.md 已改名为 answer（我的）.md', duration: 10 })
+    expect(feedback.warning).toHaveBeenCalledWith('answer.md 已改名为 answer（我的）.md', { duration: 10 })
+  })
+})
+
+describe('全局刷新：启动时自动刷新的结果也显示在顶栏刷新按钮里', () => {
+  const status = (id: string, state: unknown) => ({ course: { id, name: `课${id}` }, state })
+  const conflict = { courseId: 'A', kind: 'merge', source: 'upstream', files: conflictState.files }
+
+  it('刷新 store：只有结束事件带 results，更新结果并计数；刷新中保留上次的结果；load 不计数', async () => {
+    const { useRefresh } = await load('store/refresh')
+    const old = [{ courseId: 'A', ok: true, newCommits: 0, notice: '旧的说明' }]
+    api.app.getRefreshState.mockResolvedValueOnce({ running: false, lastAt: 't0', results: old })
+    await useRefresh.getState().load()
+    expect(useRefresh.getState()).toMatchObject({ results: old, finished: 0 })
+    useRefresh.getState().setState({ running: true, progress: { done: 0, total: 1 }, lastAt: 't0' })
+    expect(useRefresh.getState()).toMatchObject({ state: { running: true }, results: old, finished: 0 })
+    const next = [{ courseId: 'A', ok: true, newCommits: 1 }]
+    useRefresh.getState().setState({ running: false, lastAt: 't1', results: next })
+    expect(useRefresh.getState()).toMatchObject({ state: { running: false, lastAt: 't1' }, results: next, finished: 1 })
+  })
+
+  it('刷新结束：notice 用警告提示 10 秒；弹层列出冲突（附 notice）和只有 notice 的课，成功汇总也用这次的结果', async () => {
+    statuses = [status('A', { kind: 'conflict', conflict }), status('B', { kind: 'ok' }), status('C', { kind: 'ok' })]
+    // 挂载前就结束的刷新（如重新加载页面后从 getRefreshState 读到的）：列在弹层里，但不再提示
+    let refresh: Record<string, unknown> = {
+      state: { running: false, lastAt: '2026-10-17T02:00:00.000Z' },
+      results: [{ courseId: 'B', ok: true, newCommits: 0, notice: '旧的说明' }],
+      finished: 0
+    }
+    const useRefresh = Object.assign((sel: (s: unknown) => unknown) => sel(refresh), { getState: () => refresh })
+    vi.doMock(R + 'store/refresh', () => ({ useRefresh }))
+    vi.doMock('react-router-dom', () => ({ useNavigate: () => vi.fn() }))
+    const { default: GlobalRefresh } = await load('components/RefreshButton')
+    const h = rt.mount(() => GlobalRefresh())
+    await flush()
+    expect(feedback.warning).not.toHaveBeenCalled()
+    expect(h.current.props.problems).toEqual([
+      expect.objectContaining({ courseId: 'A', kind: 'conflict', message: '课程库的更新和你的修改冲突（1 个文件）', notice: undefined }),
+      expect.objectContaining({ courseId: 'B', kind: 'notice', message: '旧的说明' })
+    ])
+
+    // 启动时的自动刷新结束（主进程的 refresh-state 事件带上了结果）
+    const renamed = '课程库新增的 hw/a.md 与你未提交的文件同名，你的文件已改名为 hw/a（我的）.md'
+    refresh = {
+      state: { running: false, lastAt: '2026-10-17T03:00:00.000Z' },
+      results: [
+        { courseId: 'A', ok: false, newCommits: 1, conflict, notice: renamed },
+        { courseId: 'B', ok: true, newCommits: 0, notice: 'b.md 已改名为 b（我的）.md' },
+        { courseId: 'C', ok: true, newCommits: 2 }
+      ],
+      finished: 1
+    }
+    h.rerender()
+    await flush()
+    expect(feedback.warning).toHaveBeenCalledTimes(2)
+    expect(feedback.warning).toHaveBeenCalledWith(`课A：${renamed}`, { duration: 10 })
+    expect(feedback.warning).toHaveBeenCalledWith('课B 已同步。b.md 已改名为 b（我的）.md', { duration: 10 })
+    const p = h.current.props
+    expect(p.problems).toEqual([
+      expect.objectContaining({ courseId: 'A', kind: 'conflict', notice: renamed }),
+      expect.objectContaining({ courseId: 'B', kind: 'notice', message: 'b.md 已改名为 b（我的）.md' })
+    ])
+    expect(p.okCount).toBe(1)
+    expect(p.okSummary).toBe('课C 拉取了 2 个更新。')
+
+    // 没有新的刷新结束：不重复提示
+    h.rerender()
+    await flush()
+    expect(feedback.warning).toHaveBeenCalledTimes(2)
   })
 })
 

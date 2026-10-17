@@ -434,7 +434,7 @@ describe('refreshAll', () => {
     root = makeTempDir()
     const ctx = testContext(root, { now: fixedNow('2026-10-16T10:00:00+08:00') })
     expect(await refreshAll(ctx, okSync())).toEqual([])
-    expect(ctx.runtime.refresh).toEqual({ running: false, lastAt: '2026-10-16T02:00:00.000Z' })
+    expect(ctx.runtime.refresh).toEqual({ running: false, lastAt: '2026-10-16T02:00:00.000Z', results: [] })
     expect(ctx.config.get().lastRefreshAt).toBe('2026-10-16T02:00:00.000Z')
     const states = ctx.events.filter((e) => e.type === 'refresh-state')
     expect(states.map((e) => e.type === 'refresh-state' && e.state.running)).toEqual([true, false])
@@ -478,7 +478,11 @@ describe('refreshAll', () => {
       ['b', false, '网络连接失败，请检查网络后重试'],
       ['c', false, undefined]
     ])
-    expect(ctx.runtime.refresh).toEqual({ running: false, lastAt: '2026-10-16T02:00:00.000Z', lastError: '1 门课同步失败' })
+    expect(ctx.runtime.refresh).toEqual({ running: false, lastAt: '2026-10-16T02:00:00.000Z', lastError: '1 门课同步失败', results })
+    // 结束事件带上每门课的结果（启动时的自动刷新没有调用方，渲染进程靠它显示 notice / 冲突 / 失败）
+    const last = ctx.events.filter((e) => e.type === 'refresh-state').at(-1)
+    expect(last?.type === 'refresh-state' && last.state.results).toEqual(results)
+    expect(await createAppApi(ctx).getRefreshState()).toMatchObject({ running: false, results })
     expect(ctx.events.filter((e) => e.type === 'assignments-changed').length).toBeGreaterThanOrEqual(3)
     const progress = ctx.events.flatMap((e) => (e.type === 'refresh-state' ? [e.state.progress ?? null] : []))
     expect(progress).toEqual([{ done: 0, total: 3 }, { done: 1, total: 3 }, { done: 2, total: 3 }, { done: 3, total: 3 }, null])

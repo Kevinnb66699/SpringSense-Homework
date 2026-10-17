@@ -422,6 +422,8 @@ describe('conflicts with my own remote homework repo (origin)', () => {
     const r = await completeConflict(ctx, course)
     expect(r.ok).toBe(true)
     expect(r.error).toBeTruthy()
+    // 推送的 git 原始输出带到 detail（"查看详情"）
+    expect(r.detail).toMatch(/^\$ git push origin [\s\S]*nowhere\.git/)
     expect(await getConflictState(ctx, course)).toBeNull()
     expect(read(ANSWER)).toBe('from laptop\n')
   })

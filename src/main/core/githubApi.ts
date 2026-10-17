@@ -26,7 +26,6 @@ export interface UploadKeyResult {
   settingsUrl?: string
 }
 
-const API_BASE = 'https://api.github.com'
 const SSH_SETTINGS_URL = 'https://github.com/settings/ssh/new'
 
 interface RepoJson {
@@ -47,7 +46,7 @@ async function request(ctx: AppContext, method: string, path: string, token: str
   if (token) headers.Authorization = `Bearer ${token}`
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   try {
-    return await ctx.fetch(`${API_BASE}${path}`, {
+    return await ctx.fetch(`${ctx.githubApiBase}${path}`, {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import type { ChangedFile, Course, SubmitResult } from '@shared/types'
 import { setBusy, withWorktreeLock, type AppContext } from './context'
 import { emitCourseStatus } from './courses'
-import { explainGitError, GitError, UserError } from './errors'
+import { errorDetail, explainGitError, GitError, UserError } from './errors'
 import type { GitResult } from './gitRunner'
 import { normalizeRepoPath, notifyRepoChanged, requireRepoCourse } from './files'
 import { countCommits, hasMergeHead, identityArgs, revParse, statusEntries, unmergedPaths } from './repo'
@@ -107,14 +107,14 @@ function pushErrorMessage(output: string): string {
 
 /**
  * push 当前分支到 origin；被拒绝（远端有本地没有的提交）时 fetch + mergeIncoming('origin') 后再推一次。
- * 调用方须持有 course lock，不能持有工作区锁（推送是网络操作）。不抛错，失败写在 pushError；committed 恒为 false，由调用方按需覆盖。
+ * 调用方须持有 course lock，不能持有工作区锁（推送是网络操作）。不抛错，失败写在 pushError（git 原始输出在 pushErrorDetail）；committed 恒为 false，由调用方按需覆盖。
  * 合并时改名挪开的文件写在 notice。
  */
 export async function pushWithRetry(ctx: AppContext, course: Course): Promise<SubmitResult> {
   const cwd = course.localPath
   // 网络操作在 fetch 锁内，避免与同步时锁外的 fetch 同时改 refs/remotes
-  const pushOnce = (): Promise<GitResult> =>
-    withFetchLock(ctx, course.id, () => ctx.git.run(['push', 'origin', `HEAD:refs/heads/${course.branch}`], { cwd, network: true }))
+  const pushArgs = ['push', 'origin', `HEAD:refs/heads/${course.branch}`]
+  const pushOnce = (): Promise<GitResult> => withFetchLock(ctx, course.id, () => ctx.git.run(pushArgs, { cwd, network: true }))
   const busy = setBusy(ctx, course.id, { phase: 'push', message: '正在推送到作业库' })
   let notice: string | undefined
   const withNotice = (r: SubmitResult): SubmitResult => (notice ? { ...r, notice } : r)
@@ -128,14 +128,20 @@ export async function pushWithRetry(ctx: AppContext, course: Course): Promise<Su
       const merged = await mergeIncoming(ctx, course, 'origin')
       notice = merged.notice
       if (merged.conflict) return withNotice({ committed: false, pushed: false, conflict: merged.conflict })
-      if (!merged.ok) return withNotice({ committed: false, pushed: false, pushError: merged.error ?? '合并远端作业库的提交失败' })
+      if (!merged.ok)
+        return withNotice({ committed: false, pushed: false, pushError: merged.error ?? '合并远端作业库的提交失败', pushErrorDetail: merged.detail })
       busy.update({ phase: 'push', message: '正在推送到作业库' })
       r = await pushOnce()
     }
     if (r.exitCode === 0) return withNotice({ committed: false, pushed: true })
-    return withNotice({ committed: false, pushed: false, pushError: pushErrorMessage(r.stderr || r.stdout) })
+    return withNotice({
+      committed: false,
+      pushed: false,
+      pushError: pushErrorMessage(r.stderr || r.stdout),
+      pushErrorDetail: new GitError(pushArgs, r.exitCode, `${r.stderr}${r.stdout}`).detail
+    })
   } catch (err) {
-    return withNotice({ committed: false, pushed: false, pushError: err instanceof Error ? err.message : String(err) })
+    return withNotice({ committed: false, pushed: false, pushError: err instanceof Error ? err.message : String(err), pushErrorDetail: errorDetail(err) })
   } finally {
     busy.release()
   }

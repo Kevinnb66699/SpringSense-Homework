@@ -219,3 +219,22 @@
 - 一些 E2E 相关的文案变化：添加课程"开始添加"→"开始下载"、"下一步"→"下一步 · N 门课"；暂存冲突按钮"保留我的 / 采用更新后的"；撤回确认按钮"撤回此次提交"；版本历史恢复后按钮变"完成"。
 
 **对照页**：设计 vs 应用逐页截图（浅色/深色）发布为私有 Artifact：https://claude.ai/artifact/WFd7BWzgiFVBRUnDtM2c9c
+
+---
+
+## 2026-10-17 · 收尾打磨：启动刷新的结果、推送失败详情、notice 样式、E2E 完全离线
+
+UI 接入时各区域 agent 报告的四个小遗留，每项都有单元测试和离线 E2E 覆盖。
+
+- **启动时自动刷新的结果**：之前只有手动刷新的结果能在顶栏弹层里看到。现在 `RefreshState.results` 带上最近一次完成的刷新里每门课的 `SyncResult`（自动、手动都算），主进程在刷新结束的 `refresh-state` 事件里发出，`getRefreshState` 也能拿到。渲染进程 `store/refresh` 只在结束事件（带 results 的那个）时更新 `results` 并让 `finished` 加一；`GlobalRefresh` 看到 `finished` 变了就用警告提示各课的 notice（手动刷新也走这一处，不再在 `onRefresh` 里单独提示）；挂载前就结束的（如重新加载页面后从 `getRefreshState` 读到的）不再提示。
+- **刷新弹层**：失败/冲突那一行下面加一行灰字 notice；只有 notice 的课是新的 `kind: 'notice'` 行（橙色三角），算进「N 门课需要处理」，留到下次刷新。原因：全部同步成功时弹层打不开，notice 只剩一个 10 秒的轻提示，错过就找不到了。「其余 N 门已同步」和成功汇总也用这次的结果（之前只有手动刷新才有）。
+- **推送失败的技术详情**：`SubmitResult.pushErrorDetail`（`$ git push origin HEAD:refs/heads/<分支>` + 输出），`pushWithRetry` 的三种失败都填（推送被拒、推送前合并失败、异常）；完成"远端作业库"的合并后推送失败时，`SyncResult.detail` 也带上它。渲染进程：上次推送失败的原因和原始输出从 WorkspacePage 挪进 `useSubmitPanel.lastPushError`，「查看详情」用 `ApiError(说明, detail)` 打开错误详情，技术详情里分开显示命令和输出。
+- **坑**：网络命令自动加的 `--progress` 用 `\r` 原地刷新进度，错误详情按 `\n` 分行就成了一长串 `Counting objects: 3% (1/30)Counting objects: 6% …`。`GitError.detail` 现在每行只留最后一个 `\r` 之后的内容（和终端里看到的一样），`GitError.output` 不变（判断错误类型用）；同步失败的技术详情也跟着干净了。
+- **notice 样式**：`useSubmitPanel` / `useCommitHistory` / `useSyncCourse` / `useConflictResolver` 的 notice 改用 `lib/feedback` 的 `warning`（10 秒，可手动关），不再用 antd 的 `message.info`。
+- **E2E 完全离线**：`AppContext.githubApiBase`（默认 `https://api.github.com`），入口从环境变量 `SPRINGSENSE_GITHUB_API_BASE` 读。`preview.spec` 起一个本地桩（`GET /repos/:owner/:repo` 返回"不是 fork"），断言识别结果和桩收到的请求；`conflict-flow.spec` 指向一个占用后又关掉的本地端口，添加课程时显示"无法连接 GitHub"，手动填课程库后整个流程照常完成。`addCourseViaUi` 的第三个参数可以传正则，等指定的识别结果出现。
+- **conflict-flow 新增**：重启自动刷新时，学生未提交的 `assignment-03/answer.md` 和老师新增的同名 → 警告提示 + 顶栏「1 门课需要处理」弹层里有冲突和改名说明；推送被 pre-receive 钩子拒绝 → 「查看详情」→ 技术详情里有 `$ git push …` 和 `remote:` 原始行，进度不连成一行。
+- **E2E 的两个坑**：① 测试窗口常在别的窗口后面，antd 的弹出/关闭动画会停在半路——Playwright 把 opacity 为 0 的元素也算"可见"，断言照样通过，截图里却看不到。截图改用 `animations: 'disabled'`；弹层截图前再等 `ant-zoom-big` 类消失（动画第一步由脚本驱动，快进不了）。② 应用窗口启动时会抢键盘焦点：有一次课程链接末尾多了个 `n`（trace 里填的是对的，42 毫秒后点「下一步」时已多了一个字母），疑似别处打字落进了输入框，重跑通过。跑 E2E 时尽量别在这台电脑上打字。
+
+**待用户确认**：只有 notice 时也显示「N 门课需要处理」按钮并在弹层里列一行，而设计稿里 notice 只用轻提示。如果觉得打扰，可以改成只有失败/冲突时才显示按钮（notice 仍附在那几行下面）。
+
+**结果**：typecheck 干净；单元测试 361 → 367 全过；离线 E2E（smoke / preview / conflict-flow）10 个全过。这次没跑真实 GitHub 的 github-flow / ssh-flow，也没在打包版上跑。

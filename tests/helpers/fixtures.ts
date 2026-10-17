@@ -30,7 +30,7 @@ export interface TestContext extends AppContext {
 }
 
 /** 测试用 AppContext：配置写在 root/userData，密钥明文编码，shell 操作只记录不执行 */
-export function testContext(root: string, opts: { fetch?: typeof fetch; now?: () => Date } = {}): TestContext {
+export function testContext(root: string, opts: { fetch?: typeof fetch; now?: () => Date; githubApiBase?: string } = {}): TestContext {
   const events: AppEvent[] = []
   const trashed: string[] = []
   const ctx = createContext({
@@ -48,6 +48,7 @@ export function testContext(root: string, opts: { fetch?: typeof fetch; now?: ()
     },
     emit: (e) => events.push(e),
     fetch: opts.fetch,
+    githubApiBase: opts.githubApiBase,
     now: opts.now
   }) as TestContext
   ctx.events = events

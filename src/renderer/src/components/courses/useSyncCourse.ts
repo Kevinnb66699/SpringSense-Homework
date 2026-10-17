@@ -1,4 +1,3 @@
-import { App } from 'antd'
 import type { SyncResult } from '@shared/types'
 import { ApiError } from '../../lib/api'
 import { useFeedback } from '../../lib/feedback'
@@ -10,7 +9,6 @@ function useSyncAction(
   texts: { ok: (r: SyncResult) => string; conflict: string; failed: string }
 ): (courseId: string) => Promise<void> {
   const fb = useFeedback()
-  const { message } = App.useApp()
   return async (courseId) => {
     try {
       const r = await run(courseId)
@@ -18,7 +16,7 @@ function useSyncAction(
       else if (r.conflict) fb.warning(texts.conflict)
       else fb.error(new ApiError(r.error ?? texts.failed, r.detail), texts.failed)
       // 出现冲突或失败时也可能已经改名了文件，同样要告诉用户
-      if (r.notice) void message.info({ content: r.notice, duration: 10 })
+      if (r.notice) fb.warning(r.notice, { duration: 10 })
     } catch (err) {
       fb.error(err, texts.failed)
     }

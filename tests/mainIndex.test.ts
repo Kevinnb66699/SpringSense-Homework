@@ -135,12 +135,19 @@ const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0))
 let root: string
 let userData: string
 let refreshAll: ReturnType<typeof vi.fn>
+/** 传给 createApi 的上下文 */
+let apiCtx: { githubApiBase: string } | undefined
 
 async function loadMain(opts: { lock?: boolean } = {}): Promise<Electron> {
   vi.resetModules()
   const e = makeElectron(userData, opts.lock ?? true)
   vi.doMock('electron', () => e.module)
-  vi.doMock('../src/main/api', () => ({ createApi: () => ({ app: { refreshAll } }) }))
+  vi.doMock('../src/main/api', () => ({
+    createApi: (ctx: { githubApiBase: string }) => {
+      apiCtx = ctx
+      return { app: { refreshAll } }
+    }
+  }))
   await import('../src/main/index')
   await flush()
   return e
@@ -166,6 +173,8 @@ beforeEach(() => {
   refreshAll = vi.fn(async () => [])
   vi.stubEnv('SPRINGSENSE_NO_AUTO_REFRESH', '')
   vi.stubEnv('SPRINGSENSE_USER_DATA', '')
+  vi.stubEnv('SPRINGSENSE_GITHUB_API_BASE', '')
+  apiCtx = undefined
 })
 
 afterEach(() => {
@@ -261,6 +270,17 @@ describe('打开即刷新', () => {
     expect(e.alive()).toHaveLength(1)
     e.alive()[0].webContents.emit('did-finish-load')
     expect(refreshAll).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('E2E 离线', () => {
+  it('SPRINGSENSE_GITHUB_API_BASE：GitHub API 改发到指定地址；没设时是 api.github.com', async () => {
+    vi.stubEnv('SPRINGSENSE_GITHUB_API_BASE', 'http://127.0.0.1:4010/')
+    await loadMain()
+    expect(apiCtx?.githubApiBase).toBe('http://127.0.0.1:4010')
+    vi.stubEnv('SPRINGSENSE_GITHUB_API_BASE', '')
+    await loadMain()
+    expect(apiCtx?.githubApiBase).toBe('https://api.github.com')
   })
 })
 

@@ -18,6 +18,17 @@ function subcommandOf(args: string[]): string {
   return ''
 }
 
+/** --progress 的输出用回车（\r）原地刷新进度：每行只留最后一次，和终端里看到的一样 */
+function terminalText(output: string): string {
+  return output
+    .split('\n')
+    .map((line) => {
+      const l = line.replace(/\r+$/, '')
+      return l.slice(l.lastIndexOf('\r') + 1)
+    })
+    .join('\n')
+}
+
 export class GitError extends Error {
   constructor(
     public readonly args: string[],
@@ -28,7 +39,7 @@ export class GitError extends Error {
     this.name = 'GitError'
   }
   get detail(): string {
-    return `$ git ${this.args.join(' ')}\n${this.output}`.trim()
+    return `$ git ${this.args.join(' ')}\n${terminalText(this.output)}`.trim()
   }
 }
 

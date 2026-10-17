@@ -151,6 +151,10 @@ describe('submit / push', () => {
     const r = await submit(ctx, course.id, { paths: ['assignment-01/a.md'], message: 'x' })
     expect(r).toMatchObject({ committed: true, pushed: false })
     expect(r.pushError).toBe('推送被 GitHub 拒绝：提交里有超过 100MB 的文件（assignment-01/big.bin，120.00 MB），GitHub 不接收这么大的文件')
+    // 「查看详情」的技术详情：命令 + 远端的原始输出
+    expect(r.pushErrorDetail).toMatch(/^\$ git push origin HEAD:refs\/heads\/main\n/)
+    expect(r.pushErrorDetail).toContain('error: GH001: Large files detected.')
+    expect(r.pushErrorDetail).toContain('[remote rejected]')
   })
 
   it('the pre-push merge does not stash a second time while an autostash is pending', async () => {
@@ -198,6 +202,7 @@ describe('submit / push', () => {
     const r = await submit(ctx, course.id, { paths: ['assignment-01/a.md'], message: 'x' })
     expect(r).toMatchObject({ committed: true, pushed: false, commit: await head(course.localPath) })
     expect(r.pushError).toBeTruthy()
+    expect(r.pushErrorDetail).toMatch(/^\$ git push origin HEAD:refs\/heads\/main\n[\s\S]*missing\.git/)
     expect(ctx.runtime.busy.has(course.id)).toBe(false)
     expect(await statusOf()).toEqual([])
   })

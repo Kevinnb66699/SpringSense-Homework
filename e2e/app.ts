@@ -34,13 +34,13 @@ export function nav(page: Page, name: '作业看板' | '课程管理' | '设置'
   return page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name, exact: true })
 }
 
-/** 添加课程弹窗：粘贴作业库链接 → 填课程库（非 fork 时）→ 开始下载 → 等到"已添加" */
-export async function addCourseViaUi(page: Page, originUrl: string, upstreamUrl: string | null, expectNotFork = true): Promise<void> {
+/** 添加课程弹窗：粘贴作业库链接 → 填课程库（非 fork 时）→ 开始下载 → 等到"已添加"。expectNotFork 为正则时等这句识别结果出现 */
+export async function addCourseViaUi(page: Page, originUrl: string, upstreamUrl: string | null, expectNotFork: boolean | RegExp = true): Promise<void> {
   await nav(page, '课程管理').click()
   await page.getByRole('button', { name: '添加课程' }).first().click()
   await page.getByPlaceholder(/github.com\/你的用户名/).fill(originUrl)
   await page.getByRole('button', { name: /^下一步/ }).click()
-  if (expectNotFork) await page.getByText(/不是 fork|手动填写课程库/).first().waitFor()
+  if (expectNotFork) await page.getByText(expectNotFork === true ? /不是 fork|手动填写课程库/ : expectNotFork).first().waitFor()
   if (upstreamUrl) await page.getByLabel('课程库链接').fill(upstreamUrl)
   await page.getByRole('button', { name: '开始下载' }).click()
   await page.getByText(/已添加，发现 \d+ 个作业/).waitFor({ timeout: 120_000 })

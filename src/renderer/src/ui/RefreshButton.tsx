@@ -18,10 +18,12 @@ import styles from './RefreshButton.module.css'
 export interface RefreshProblem {
   courseId: string
   courseName: string
-  /** error = 同步失败；conflict = 课程库的更新和你的修改冲突 */
-  kind: 'error' | 'conflict'
-  /** 一句话：「同步失败：网络错误」「课程库的更新和你的修改冲突（2 个文件）」 */
+  /** error = 同步失败；conflict = 课程库的更新和你的修改冲突；notice = 同步了，但有要留意的补充说明（如你的文件被改名另存） */
+  kind: 'error' | 'conflict' | 'notice'
+  /** 一句话：「同步失败：网络错误」「课程库的更新和你的修改冲突（2 个文件）」；notice 时是补充说明本身 */
   message: string
+  /** 失败、冲突的课附带的补充说明，显示在状态下面 */
+  notice?: string
   /** 这一门正在重试 */
   retrying?: boolean
   /** 重试成功：这一行变成「已同步 · 刚刚」 */
@@ -34,7 +36,7 @@ export interface RefreshButtonProps {
   progress?: { done: number; total: number }
   /** 上次刷新完成的时间（ISO）；从没刷新过为 null */
   lastAt: string | null
-  /** 上次刷新里有问题的课（失败、冲突）；没有就传 [] */
+  /** 上次刷新里有问题的课（失败、冲突、有补充说明）；没有就传 [] */
   problems: RefreshProblem[]
   /** 上次刷新成功的课程数 */
   okCount?: number
@@ -90,17 +92,18 @@ export default function RefreshButton(p: RefreshButtonProps): React.JSX.Element 
                 <IconSpinner size={13} className={styles.spin} />
                 正在重试…
               </span>
-            ) : x.kind === 'conflict' ? (
-              <span className={cx(styles.rowStatus, styles.warn)}>
-                <IconAlertTriangle size={13} />
-                {x.message}
-              </span>
-            ) : (
+            ) : x.kind === 'error' ? (
               <span className={cx(styles.rowStatus, styles.err)}>
                 <IconXCircle size={13} />
                 {x.message}
               </span>
+            ) : (
+              <span className={cx(styles.rowStatus, styles.warn)}>
+                <IconAlertTriangle size={13} />
+                {x.message}
+              </span>
             )}
+            {x.notice && <span className={styles.rowSub}>{x.notice}</span>}
           </div>
           {!x.recovered && !x.retrying && x.kind === 'conflict' && p.onResolve && (
             <button

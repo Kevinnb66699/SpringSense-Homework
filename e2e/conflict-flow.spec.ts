@@ -1,8 +1,12 @@
-// 冲突解决的端到端流程（离线）：用本地裸仓库扮演"课程库/作业库"，通过 git 的 url.insteadOf 让应用以为它们在 GitHub 上。
+// 冲突解决的端到端流程（离线）：用本地裸仓库扮演"课程库/作业库"，通过 git 的 url.insteadOf 让应用以为它们在 GitHub 上；
+// GitHub API 指向一个不可达的本地端口（SPRINGSENSE_GITHUB_API_BASE），添加课程时识别不了 fork，手动填课程库照样完成。
 // 覆盖：添加课程（手动课程库）、提交、老师更新导致 merge 冲突 → 保留我的 → 完成合并；
-//      未提交修改导致 stash 冲突（启动时自动刷新触发）→ 采用更新后的版本 → 恢复修改。
+//      未提交修改导致 stash 冲突（启动时自动刷新触发，结果和 notice 出现在顶栏刷新弹层里）→ 采用更新后的版本 → 恢复修改；
+//      推送被拒 → 查看详情里有 git 的原始输出。
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
@@ -36,12 +40,27 @@ function teacherWrites(file: string, content: string, message: string): void {
 
 let launched: LaunchedApp
 let page: Page
-const shot = (name: string): Promise<Buffer> => page.screenshot({ path: `test-results/conflict-${name}.png` })
+/** 不可达的 GitHub API 地址：占一个本地端口再关掉 */
+let unreachableGithub = ''
+// 测试窗口常在别的窗口后面，动画会被节流停在半路：截图时快进到结束
+const shot = (name: string): Promise<Buffer> => page.screenshot({ path: `test-results/conflict-${name}.png`, animations: 'disabled' })
+
+async function freeLocalUrl(): Promise<string> {
+  const server = createServer()
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const { port } = server.address() as AddressInfo
+  await new Promise((r) => server.close(r))
+  return `http://127.0.0.1:${port}`
+}
 
 async function start(autoRefresh: boolean): Promise<void> {
   launched = await launchApp({
     userData,
-    env: { GIT_CONFIG_GLOBAL: gitconfig, ...(autoRefresh ? {} : { SPRINGSENSE_NO_AUTO_REFRESH: '1' }) }
+    env: {
+      GIT_CONFIG_GLOBAL: gitconfig,
+      SPRINGSENSE_GITHUB_API_BASE: unreachableGithub,
+      ...(autoRefresh ? {} : { SPRINGSENSE_NO_AUTO_REFRESH: '1' })
+    }
   })
   page = launched.page
   page.on('pageerror', (e) => console.log('[pageerror]', e.message))
@@ -58,6 +77,7 @@ test.beforeAll(async () => {
   git(teacherWork, 'remote', 'add', 'origin', upstreamBare)
   teacherWrites(README, '# 作业 2\n\n截止时间：2099 年 1 月 1 日 21:00\n\n第一题：原题目\n', 'Publish assignment 02')
   git(root, 'clone', '-q', '--bare', upstreamBare, originBare)
+  unreachableGithub = await freeLocalUrl()
   await start(false)
 })
 
@@ -65,8 +85,9 @@ test.afterAll(async () => {
   await launched?.app.close()
 })
 
-test('添加课程（非 fork，手动填写课程库）', async () => {
-  await addCourseViaUi(page, STUDENT_URL, TEACHER_URL, false)
+test('添加课程（连不上 GitHub API，手动填写课程库）', async () => {
+  // 识别结果说明请求发到了不可达的地址（真实 GitHub 上会是"找不到这个仓库"）
+  await addCourseViaUi(page, STUDENT_URL, TEACHER_URL, /无法连接 GitHub/)
 })
 
 test('学生改了老师的 README 并提交', async () => {
@@ -104,9 +125,26 @@ test('已提交的答案 + 未提交修改 + 老师又改同一行 → 重启自
   await launched.app.close()
   writeFileSync(join(repo, README), '# 作业 2\n\n截止时间：2099 年 1 月 1 日 21:00\n\n第一题：学生还没提交的新答案\n')
   writeFileSync(join(repo, 'assignment-02/notes.md'), '未提交的笔记\n')
+  // 学生未提交的文件和老师新增的文件同名 → 合并前改名另存，结果里带 notice
+  writeFileSync(join(repo, 'assignment-03/answer.md'), '我自己的答案\n')
+  teacherWrites('assignment-03/answer.md', '老师给的答题模板\n', 'Add answer template')
   teacherWrites(README, '# 作业 2\n\n截止时间：2099 年 1 月 1 日 21:00\n\n第一题：老师第二次修订\n', 'Update assignment 02 again')
   await start(true)
   await expect(page.getByRole('button', { name: '去解决' }).first()).toBeVisible({ timeout: 30_000 })
+  // 启动时的自动刷新：notice 用警告提示显示，冲突和 notice 都列在顶栏刷新按钮的弹层里
+  const renamed = /你的文件已改名为 assignment-03\/answer（我的）\.md/
+  const toast = page.locator('.ss-toast').filter({ hasText: renamed })
+  await expect(toast).toBeVisible()
+  await toast.getByRole('button', { name: '关闭提示' }).click()
+  await page.getByRole('banner').getByRole('button', { name: /1 门课需要处理/ }).click()
+  const popover = page.getByRole('dialog', { name: '刷新结果' })
+  await expect(popover.getByText(/课程库的更新和你的修改冲突（1 个文件）/)).toBeVisible()
+  await expect(popover.getByText(renamed)).toBeVisible()
+  // 弹出动画的第一步由脚本驱动，截图前等它播完
+  await expect(page.locator('.ant-popover', { has: popover })).not.toHaveClass(/ant-zoom-big/)
+  await shot('03a-refresh-popover')
+  await page.keyboard.press('Escape')
+  await expect(popover).toBeHidden()
   await page.getByRole('button', { name: '去解决' }).first().click()
   // 第一步：已提交的答案与老师的修订冲突（未提交的修改此时被安全暂存）
   await expect(page.getByText(/拉取 .* 课程库更新时，有 1 个文件/)).toBeVisible()
@@ -122,7 +160,34 @@ test('已提交的答案 + 未提交修改 + 老师又改同一行 → 重启自
   expect(readFileSync(join(repo, README), 'utf8')).toContain('学生还没提交的新答案')
   expect(readFileSync(join(repo, 'assignment-02/notes.md'), 'utf8')).toBe('未提交的笔记\n')
   expect(git(repo, 'stash', 'list')).toBe('')
-  expect(git(repo, 'status', '--porcelain').split('\n').filter(Boolean).sort()).toEqual([' M assignment-02/README.md', '?? assignment-02/notes.md'])
+  expect(git(repo, '-c', 'core.quotePath=false', 'status', '--porcelain').split('\n').filter(Boolean).sort()).toEqual([
+    ' M assignment-02/README.md',
+    '?? assignment-02/notes.md',
+    '?? assignment-03/answer（我的）.md'
+  ])
+  expect(readFileSync(join(repo, 'assignment-03/answer（我的）.md'), 'utf8')).toBe('我自己的答案\n')
+  expect(readFileSync(join(repo, 'assignment-03/answer.md'), 'utf8')).toBe('老师给的答题模板\n')
   expect(git(repo, 'show', 'HEAD:' + README)).toContain('老师第二次修订')
   await shot('04-resolved')
+})
+
+test('推送被拒 → 查看详情：技术详情里是 git push 的原始输出', async () => {
+  const hook = join(originBare, 'hooks', 'pre-receive')
+  writeFileSync(hook, '#!/bin/sh\necho "E2E hook: push declined for testing" >&2\nexit 1\n')
+  chmodSync(hook, 0o755)
+  await nav(page, '作业看板').click()
+  await page.getByText('assignment-02').first().click()
+  await page.getByRole('tab', { name: /^提交/ }).click()
+  await page.getByRole('button', { name: /提交并推送/ }).click()
+  await expect(page.getByText(/已在本地提交，但推送失败/)).toBeVisible({ timeout: 30_000 })
+  await page.getByRole('button', { name: '查看详情' }).first().click()
+  const dialog = page.getByRole('dialog').filter({ hasText: '技术详情' })
+  await dialog.getByRole('button', { name: /技术详情/ }).click()
+  await expect(dialog.getByText('$ git push origin HEAD:refs/heads/main', { exact: true })).toBeVisible()
+  // 原始输出那一行（标题和说明里是翻译过的一句话）
+  await expect(dialog.getByText(/^remote: E2E hook: push declined for testing/)).toBeVisible()
+  await expect(dialog.getByText(/pre-receive hook declined/)).toBeVisible()
+  // --progress 用回车刷新的进度只留最后一次，不会连成「Counting objects: 3% …Counting objects: 6% …」一长行
+  await expect(dialog.getByText(/^Counting objects: 100% \(\d+\/\d+\), done\.$/)).toBeVisible()
+  await shot('05-push-detail')
 })

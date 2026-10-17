@@ -157,6 +157,8 @@ export interface SubmitResult {
   commit?: string
   pushed: boolean
   pushError?: string
+  /** 推送失败时的 git 原始输出（「$ git push …」+ 输出），供"查看详情"的技术详情 */
+  pushErrorDetail?: string
   conflict?: ConflictState // 推送前需要合并远端、且发生冲突
   /** 推送前合并远端时的补充说明（如同名未提交文件被改名） */
   notice?: string
@@ -199,6 +201,8 @@ export interface RefreshState {
   progress?: { done: number; total: number }
   lastAt: string | null
   lastError?: string
+  /** 最近一次完成的刷新里每门课的结果（启动时的自动刷新和手动刷新都算）；刷新中、本次启动后还没刷新完成过时没有 */
+  results?: SyncResult[]
 }
 
 export type AppEvent =

@@ -189,7 +189,7 @@ tests/               vitest（node 环境），tests/helpers/fixtures.ts 提供�
 - `refreshAll(ctx)`：已在运行则返回同一个 Promise。`runtime.refresh = { running: true, lastAt }` → emit `refresh-state`。
   1. 逐个课程 `syncCourse`（串行，避免同时打满网络），每个结束 emit `assignments-changed`。
   2. 有 DeepSeek Key 时：对所有 `extraction === 'pending'` 的作业（含隐藏的）以并发 3 调用 `extractAssignment`，每完成一个 emit `assignments-changed`（节流 500ms）。提取失败记录到内存 `Map<key, error>`，`listAssignments` 中表现为 `extraction='failed'` + `extractionError`（下次 refresh 重试）。
-  3. 结束：`lastAt = now`，写 `config.lastRefreshAt`；有课程失败时 `lastError = '<n> 门课同步失败'`；emit `refresh-state`。返回所有 `SyncResult`。
+  3. 结束：`lastAt = now`，写 `config.lastRefreshAt`；有课程失败时 `lastError = '<n> 门课同步失败'`；`results` = 本次每门课的 `SyncResult`（启动时的自动刷新没有调用方，渲染进程靠它显示 notice / 冲突 / 失败）；emit `refresh-state`。返回所有 `SyncResult`。
 - `api/app.ts`：`refreshAll`、`getRefreshState`（返回 `ctx.runtime.refresh`）、`openExternal`（仅 https）。
 - `api/assignments.ts`：`reextract(key)` = `extractAssignment(force)` 后返回 `getAssignment`。
 
@@ -241,7 +241,7 @@ tests/               vitest（node 环境），tests/helpers/fixtures.ts 提供�
   - `git add -A -- <paths>`；`git diff --cached --quiet -- <paths>` 退出码 0 → `UserError('所选文件没有改动')`。
   - `git [identity] commit -m <message> -- <paths>`（只提交所选路径，其它已暂存的改动不受影响）。
   - `pushWithRetry` → 返回 `SubmitResult`。finally emitCourseStatus + assignments-changed。
-- `pushWithRetry(ctx, course)`（导出，**调用方须持有锁**）：`git push origin HEAD:refs/heads/<branch>`（network，busy phase 'push'）。被拒（non-fast-forward / fetch first）→ `git fetch origin` → `mergeIncoming(ctx, course, 'origin')`：冲突 → `{ committed: true, pushed: false, conflict }`；成功 → 再 push 一次。其它失败 → `{ pushed: false, pushError: 中文说明 }`（不抛错，提交已在本地）。
+- `pushWithRetry(ctx, course)`（导出，**调用方须持有锁**）：`git push origin HEAD:refs/heads/<branch>`（network，busy phase 'push'）。被拒（non-fast-forward / fetch first）→ `git fetch origin` → `mergeIncoming(ctx, course, 'origin')`：冲突 → `{ committed: true, pushed: false, conflict }`；成功 → 再 push 一次。其它失败 → `{ pushed: false, pushError: 中文说明, pushErrorDetail: git 原始输出 }`（不抛错，提交已在本地）。
 - `push(ctx, courseId)`（加锁）：没有未推送提交 → `{ committed: false, pushed: true }`；否则 `pushWithRetry`。
 
 ### 4.3 history.ts

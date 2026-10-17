@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { App } from 'antd'
 import type { ConflictChoice, ConflictState, FileContent, SyncResult } from '@shared/types'
 import { api, ApiError } from '../lib/api'
 import { useFeedback } from '../lib/feedback'
@@ -21,7 +20,6 @@ export type ConflictResolution = ConflictChoice | 'manual'
 /** 解决冲突页：冲突状态、逐个文件选择版本/手动编辑、完成或放弃合并。onDone 在完成或放弃后调用 */
 export function useConflictResolver(courseId: string, onDone: () => void) {
   const feedback = useFeedback()
-  const { message } = App.useApp()
   const [state, setState] = useState<ConflictState | null>(null)
   const [loading, setLoading] = useState(true)
   const [courseName, setCourseName] = useState('')
@@ -191,7 +189,7 @@ export function useConflictResolver(courseId: string, onDone: () => void) {
 
   const finish = async (r: SyncResult, okText: string): Promise<void> => {
     // 如：老师新增的文件和你未提交的文件同名，你的文件已改名 / 另存
-    if (r.notice) void message.info({ content: r.notice, duration: 10 })
+    if (r.notice) feedback.warning(r.notice, { duration: 10 })
     if (r.ok) {
       if (r.error) feedback.warning(`${okText}，但推送失败：${r.error}`)
       else feedback.success(okText)

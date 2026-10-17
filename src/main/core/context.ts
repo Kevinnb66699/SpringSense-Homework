@@ -46,6 +46,8 @@ export interface AppContext {
   shell: ShellOps
   emit(event: AppEvent): void
   fetch: typeof fetch
+  /** GitHub REST API 的地址（不带结尾的 /），默认 https://api.github.com */
+  githubApiBase: string
   now(): Date
   runtime: {
     /** courseId → 正在进行的操作（按开始顺序；同一课程可以同时有几个，如同步在获取更新时开始推送） */
@@ -63,6 +65,8 @@ export interface CreateContextOptions {
   shell: ShellOps
   emit?: (event: AppEvent) => void
   fetch?: typeof fetch
+  /** 不传或为空时用 https://api.github.com（E2E 测试指向本地桩，完全离线） */
+  githubApiBase?: string
   now?: () => Date
 }
 
@@ -84,6 +88,7 @@ export function createContext(opts: CreateContextOptions): AppContext {
     shell: opts.shell,
     emit: opts.emit ?? (() => {}),
     fetch: opts.fetch ?? fetch,
+    githubApiBase: (opts.githubApiBase || 'https://api.github.com').replace(/\/+$/, ''),
     now: opts.now ?? (() => new Date()),
     runtime: { busy: new Map(), refresh: { running: false, lastAt: config.get().lastRefreshAt } },
     git: createGitRunner({

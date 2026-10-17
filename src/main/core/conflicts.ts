@@ -250,7 +250,7 @@ async function pushMerged(ctx: AppContext, c: Course, result: SyncResult): Promi
   const notice = [result.notice, pushed.notice].filter(Boolean).join('；')
   const withNotice = (r: SyncResult): SyncResult => (notice ? { ...r, notice } : r)
   if (pushed.conflict) return withNotice({ courseId: c.id, ok: false, newCommits: 0, conflict: pushed.conflict })
-  if (!pushed.pushed && !result.error) return withNotice({ ...result, error: pushed.pushError ?? '推送失败' })
+  if (!pushed.pushed && !result.error) return withNotice({ ...result, error: pushed.pushError ?? '推送失败', detail: pushed.pushErrorDetail })
   return withNotice(result)
 }
 

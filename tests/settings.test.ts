@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createGithubApi } from '../src/main/api/github'
 import { createSettingsApi } from '../src/main/api/settings'
 import { getDeepseekKey, getGithubToken } from '../src/main/core/context'
-import { explainGitError, UserError } from '../src/main/core/errors'
+import { explainGitError, GitError, UserError } from '../src/main/core/errors'
 import { detectSystemGit, findExecutable } from '../src/main/core/settings'
 import { makeTempDir, removeDir, testContext } from './helpers/fixtures'
 
@@ -198,5 +198,23 @@ describe('explainGitError', () => {
 
   it('does not treat unrelated "not found" output as a missing repository', () => {
     expect(explainGitError("error: pathspec 'x' did not match any file(s) known to git\nfatal: path not found")).toBeNull()
+  })
+})
+
+describe('GitError.detail', () => {
+  it('--progress 用回车刷新的进度只留最后一次（和终端里看到的一样），\\r\\n 换行也照常', () => {
+    const output =
+      'Counting objects:  50% (1/2)\rCounting objects: 100% (2/2)\rCounting objects: 100% (2/2), done.\n' +
+      'remote: E2E hook: push declined        \r\n' +
+      ' ! [remote rejected] HEAD -> main (pre-receive hook declined)\n'
+    const err = new GitError(['push', 'origin', 'HEAD:refs/heads/main'], 1, output)
+    expect(err.detail).toBe(
+      '$ git push origin HEAD:refs/heads/main\n' +
+        'Counting objects: 100% (2/2), done.\n' +
+        'remote: E2E hook: push declined        \n' +
+        ' ! [remote rejected] HEAD -> main (pre-receive hook declined)'
+    )
+    // 原始输出不变（用来判断错误类型）
+    expect(err.output).toBe(output)
   })
 })

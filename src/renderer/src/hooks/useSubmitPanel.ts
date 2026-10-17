@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { App } from 'antd'
 import type { ChangedFile, SubmitResult } from '@shared/types'
 import { api } from '../lib/api'
 import { useFeedback } from '../lib/feedback'
@@ -44,8 +43,6 @@ interface Options {
 /** 提交面板：改动列表、勾选、提交说明、提交并推送、重试推送、丢弃改动 */
 export function useSubmitPanel(courseId: string, dir: string, opts: Options = {}) {
   const feedback = useFeedback()
-  // message 已用作提交说明
-  const { message: toast } = App.useApp()
   const optsRef = useRef(opts)
   optsRef.current = opts
   const [changes, setChanges] = useState<ChangedFile[]>([])
@@ -59,6 +56,8 @@ export function useSubmitPanel(courseId: string, dir: string, opts: Options = {}
   const [submitting, setSubmitting] = useState(false)
   const [pushing, setPushing] = useState(false)
   const [result, setResult] = useState<SubmitResult | null>(null)
+  // 上次推送失败的原因和 git 原始输出（关掉结果卡片后，「还没推送」提示和「查看详情」里继续用）；推送成功后清掉
+  const [lastPushError, setLastPushError] = useState<{ message: string; detail?: string } | null>(null)
   // 提交进度（只用于显示）：0 保存/添加 → 1 提交 → 2 推送；提交是本地操作很快，开始调用约 0.8 秒后按推送显示
   const [step, setStep] = useState<0 | 1 | 2>(0)
   // 推送成功后剩下的改动（签名）；之后改动有变化（又编辑了文件）就收起"已提交"结果，重新显示提交按钮
@@ -98,8 +97,10 @@ export function useSubmitPanel(courseId: string, dir: string, opts: Options = {}
       }
     }
     setResult(r)
+    if (r.pushed) setLastPushError(null)
+    else if (r.pushError) setLastPushError({ message: r.pushError, detail: r.pushErrorDetail })
     // 推送前合并远端时的补充说明，如未提交的同名文件已改名
-    if (r.notice) void toast.info({ content: r.notice, duration: 10 })
+    if (r.notice) feedback.warning(r.notice, { duration: 10 })
     optsRef.current.onCommitted?.()
     if (r.conflict) optsRef.current.onConflict?.()
   }
@@ -191,6 +192,7 @@ export function useSubmitPanel(courseId: string, dir: string, opts: Options = {}
     step,
     pushing,
     result,
+    lastPushError,
     clearResult: () => {
       afterSuccess.current = null
       setResult(null)

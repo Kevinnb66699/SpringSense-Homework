@@ -50,7 +50,9 @@ async function runRefresh(ctx: AppContext, sync: typeof syncCourse): Promise<Syn
     })
     // 冲突单独在看板横幅里提示，不算同步失败
     const failed = results.filter((r) => !r.ok && !r.conflict).length
-    setRefreshState(ctx, failed ? { running: false, lastAt, lastError: `${failed} 门课同步失败` } : { running: false, lastAt })
+    // 带上每门课的结果：启动时的自动刷新没有调用方，渲染进程从这里拿到 notice / 冲突 / 失败
+    const done: RefreshState = { running: false, lastAt, results }
+    setRefreshState(ctx, failed ? { ...done, lastError: `${failed} 门课同步失败` } : done)
   }
   return results
 }

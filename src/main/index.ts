@@ -229,6 +229,8 @@ function start(): void {
     home: homedir(),
     secrets,
     emit,
+    // E2E 测试：GitHub API 请求发到本地桩（或不可达的地址），不访问 api.github.com
+    githubApiBase: process.env.SPRINGSENSE_GITHUB_API_BASE,
     shell: {
       trash: (abs) => shell.trashItem(abs),
       reveal: (abs) => shell.showItemInFolder(abs),
