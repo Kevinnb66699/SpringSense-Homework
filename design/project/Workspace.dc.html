@@ -98,6 +98,14 @@ sc-for,sc-if{display:contents}
       </button>
     </header>
 
+    <sc-if value="{{courseConflict}}" hint-placeholder-val="{{ false }}">
+      <div role="alert" style="flex: 0 0 auto; display: flex; align-items: center; gap: 10px; padding: 9px 16px 9px 20px; background: #FBEEDF; border-bottom: 1px solid #F0D2B2; color: #6E3507; font-size: 13px; line-height: 20px">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D9690F" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></svg>
+        <span style="flex: 1 1 auto; min-width: 0">拉取 <strong style="font-weight: 600">PHY1</strong> 课程库更新时有 2 个文件冲突。先解决冲突才能提交，你的改动都还在。</span>
+        <a href="Conflict.dc.html" style="flex: 0 0 auto; height: 28px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 4px; padding: 0 12px; border-radius: 8px; border: 1px solid #EBC8A4; background: #FFFFFF; color: #8F3F08; font-size: 13px; line-height: 18px; font-weight: 600; text-decoration: none">去解决<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>
+      </div>
+    </sc-if>
+
     <div class="cols" style="flex: 1 1 auto; min-height: 0; display: flex">
 
       <sc-if value="{{leftOpen}}" hint-placeholder-val="{{ true }}">
@@ -463,6 +471,16 @@ sc-for,sc-if{display:contents}
           <sc-if value="{{isSubmitTab}}" hint-placeholder-val="{{ true }}">
             <div style="flex: 1 1 auto; min-height: 0; overflow: auto; box-sizing: border-box; padding: 2px 14px 14px; display: flex; flex-direction: column; gap: 12px">
 
+              <sc-if value="{{courseConflict}}" hint-placeholder-val="{{ false }}">
+                <div role="alert" style="display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: 10px; background: #FBEEDF; border: 1px solid #F0D2B2">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D9690F" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto; margin-top: 2px"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></svg>
+                  <div style="display: flex; flex-direction: column; font-size: 12px; line-height: 18px; color: #6E3507">
+                    <strong style="font-size: 13px; line-height: 20px; font-weight: 600">这门课有未解决的冲突</strong>
+                    <span>先把冲突处理完才能提交，你的改动都还在。</span>
+                  </div>
+                </div>
+              </sc-if>
+
               <sc-if value="{{showPendingNotice}}" hint-placeholder-val="{{ true }}">
                 <div style="display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 10px; background: #FAE6E3; border: 1px solid #EFC3BD">
                   <div style="display: flex; align-items: flex-start; gap: 8px">
@@ -687,7 +705,7 @@ sc-for,sc-if{display:contents}
   </sc-if>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"pushFails":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":792}}'>
+<script type="text/x-dc" data-dc-script data-props='{"pushFails":{"editor":"boolean","default":false},"courseConflict":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":792}}'>
 class Component extends DCLogic {
   files() {
     return [
@@ -906,6 +924,7 @@ class Component extends DCLogic {
 
   renderVals() {
     const s = this.st();
+    const conflict = !!this.props.courseConflict;
     const files = this.files();
     const ch = this.changes(s);
     const unpushedCount = Object.keys(s.unpushed).length;
@@ -1188,12 +1207,13 @@ class Component extends DCLogic {
       phaseSuccess: s.phase === 'success',
       phaseFailed: s.phase === 'failed',
       message: s.message !== null ? s.message : this.autoMessage(s),
-      messageHint: s.message !== null ? '已修改提交说明' : '已根据改动自动填写，可以修改',
+      messageHint: conflict ? '解决冲突后才能提交' : (s.message !== null ? '已修改提交说明' : '已根据改动自动填写，可以修改'),
       onMessage: (e) => this.setState({ message: e.target.value }),
-      submitDisabled: noneChecked,
-      submitBg: noneChecked ? '#CFC6B6' : '#3355C8',
+      courseConflict: conflict,
+      submitDisabled: noneChecked || conflict,
+      submitBg: noneChecked || conflict ? '#CFC6B6' : '#3355C8',
       submitColor: '#FFFFFF',
-      submitCursor: noneChecked ? 'not-allowed' : 'pointer',
+      submitCursor: noneChecked || conflict ? 'not-allowed' : 'pointer',
       startSubmit: () => this.startSubmit(),
       steps: steps,
       stepText: stepTexts[s.step] || '',

@@ -2,7 +2,7 @@
   "v": 3,
   "createdOnFiles": { "v": 1, "at": "2026-10-16T17:30:59Z" },
   "title": "SpringSense Homework UI",
-  "launch": { "view": "canvas", "page": "global" },
+  "launch": { "view": "canvas", "page": "dark" },
   "pages": [
     { "id": "base", "name": "外壳与基调" },
     { "id": "dashboard", "name": "A · 作业看板" },
@@ -11,7 +11,9 @@
     { "id": "conflict", "name": "D · 解决冲突" },
     { "id": "courses", "name": "E · 课程管理" },
     { "id": "settings", "name": "F · 设置" },
-    { "id": "global", "name": "G · 全局反馈" }
+    { "id": "global", "name": "G · 全局反馈" },
+    { "id": "states", "name": "③ 状态补充" },
+    { "id": "dark", "name": "③ 深色模式" }
   ],
   "boards": {
     "Main.dc.html": { "x": 0, "y": 0, "w": 1280, "h": 792, "title": "应用外壳 · 窗口内容区 1280×792（可点击）", "expand": "fill", "is_interactive": true },
@@ -22,6 +24,7 @@
     "CardStates.dc.html": { "x": 0, "y": 1400, "w": 1280, "h": 2400, "title": "作业卡片 · 状态与细节", "page": "dashboard" },
     "Workspace.dc.html": { "x": 0, "y": 0, "w": 1280, "h": 792, "title": "作业工作区 · 编辑中（可点击）", "expand": "fill", "is_interactive": true, "page": "workspace" },
     "WorkspaceReadme.dc.html": { "x": 1360, "y": 0, "w": 1280, "h": 792, "title": "作业工作区 · 刚进入（README + 历史）", "expand": "fill", "page": "workspace" },
+    "WorkspaceConflict.dc.html": { "x": 2720, "y": 0, "w": 1280, "h": 792, "title": "作业工作区 · 课程有冲突（可点击）", "expand": "fill", "is_interactive": true, "page": "workspace" },
     "EditorStates.dc.html": { "x": 0, "y": 912, "w": 1360, "h": 2160, "title": "编辑区 · 各种文件", "page": "workspace" },
     "SubmitStates.dc.html": { "x": 1440, "y": 912, "w": 1280, "h": 1840, "title": "提交面板 · 状态", "page": "workspace" },
     "TreeHistory.dc.html": { "x": 2800, "y": 912, "w": 1280, "h": 1080, "title": "文件树与历史 · 细节", "page": "workspace" },
@@ -45,9 +48,15 @@
     "Toasts.dc.html": { "x": 1360, "y": 0, "w": 1280, "h": 820, "title": "轻提示 · 成功 / 警告 / 错误", "page": "global" },
     "ErrorDetail.dc.html": { "x": 2720, "y": 0, "w": 1280, "h": 792, "title": "错误详情 · 推送失败（可点击）", "expand": "fill", "is_interactive": true, "page": "global" },
     "ErrorDetailSync.dc.html": { "x": 2720, "y": 912, "w": 1280, "h": 792, "title": "错误详情 · 同步失败，技术详情已展开（可点击）", "expand": "fill", "is_interactive": true, "page": "global" },
-    "DangerConfirm.dc.html": { "x": 0, "y": 1320, "w": 1560, "h": 600, "title": "危险操作确认 · 撤回提交 / 放弃合并 / 移除课程", "page": "global" }
+    "DangerConfirm.dc.html": { "x": 0, "y": 1320, "w": 1560, "h": 600, "title": "危险操作确认 · 撤回提交 / 放弃合并 / 移除课程", "page": "global" },
+    "StatesSheet.dc.html": { "x": 0, "y": 0, "w": 1360, "h": 1640, "title": "空状态 · 加载中 · 出错", "page": "states" },
+    "DashboardDark.dc.html": { "x": 0, "y": 0, "w": 1280, "h": 1280, "title": "深色 · 作业看板（可点击）", "expand": "fill", "is_interactive": true, "page": "dark" },
+    "WorkspaceDark.dc.html": { "x": 1360, "y": 0, "w": 1280, "h": 792, "title": "深色 · 作业工作区（可点击）", "expand": "fill", "is_interactive": true, "page": "dark" },
+    "ConflictDark.dc.html": { "x": 2720, "y": 0, "w": 1280, "h": 792, "title": "深色 · 解决冲突（可点击）", "expand": "fill", "is_interactive": true, "page": "dark" },
+    "SettingsDark.dc.html": { "x": 1360, "y": 912, "w": 1280, "h": 1080, "title": "深色 · 设置（可点击）", "expand": "fill", "is_interactive": true, "page": "dark" },
+    "CoursesDark.dc.html": { "x": 2720, "y": 912, "w": 1280, "h": 1040, "title": "深色 · 课程管理（可点击）", "expand": "fill", "is_interactive": true, "page": "dark" }
   },
-  "order": ["Main.dc.html", "Foundations.dc.html", "Dashboard.dc.html", "DashboardHistory.dc.html", "DashboardEmpty.dc.html", "CardStates.dc.html", "Workspace.dc.html", "WorkspaceReadme.dc.html", "EditorStates.dc.html", "SubmitStates.dc.html", "TreeHistory.dc.html", "FileHistory.dc.html", "FileHistoryContent.dc.html", "FileHistoryImage.dc.html", "Conflict.dc.html", "ConflictManual.dc.html", "ConflictImage.dc.html", "ConflictDeleted.dc.html", "ConflictStash.dc.html", "ConflictAbort.dc.html", "Courses.dc.html", "CourseModals.dc.html", "AddCourse.dc.html", "AddCourseDetect.dc.html", "AddCourseDownload.dc.html", "Settings.dc.html", "SettingsFresh.dc.html", "RefreshStates.dc.html", "Toasts.dc.html", "ErrorDetail.dc.html", "ErrorDetailSync.dc.html", "DangerConfirm.dc.html"],
+  "order": ["Main.dc.html", "Foundations.dc.html", "Dashboard.dc.html", "DashboardHistory.dc.html", "DashboardEmpty.dc.html", "CardStates.dc.html", "Workspace.dc.html", "WorkspaceReadme.dc.html", "WorkspaceConflict.dc.html", "EditorStates.dc.html", "SubmitStates.dc.html", "TreeHistory.dc.html", "FileHistory.dc.html", "FileHistoryContent.dc.html", "FileHistoryImage.dc.html", "Conflict.dc.html", "ConflictManual.dc.html", "ConflictImage.dc.html", "ConflictDeleted.dc.html", "ConflictStash.dc.html", "ConflictAbort.dc.html", "Courses.dc.html", "CourseModals.dc.html", "AddCourse.dc.html", "AddCourseDetect.dc.html", "AddCourseDownload.dc.html", "Settings.dc.html", "SettingsFresh.dc.html", "RefreshStates.dc.html", "Toasts.dc.html", "ErrorDetail.dc.html", "ErrorDetailSync.dc.html", "DangerConfirm.dc.html", "StatesSheet.dc.html", "DashboardDark.dc.html", "WorkspaceDark.dc.html", "ConflictDark.dc.html", "SettingsDark.dc.html", "CoursesDark.dc.html"],
   "notes": {
     "align": { "x": 0, "y": -300, "text": "对焦 · 外壳与设计基调", "kind": "title1", "maxW": 2640 },
     "boardTitle": { "x": 0, "y": -300, "text": "A · 作业看板", "kind": "title1", "maxW": 4000, "page": "dashboard" },
@@ -56,7 +65,9 @@
     "conflictTitle": { "x": 0, "y": -300, "text": "D · 解决冲突", "kind": "title1", "maxW": 4000, "page": "conflict" },
     "coursesTitle": { "x": 0, "y": -300, "text": "E · 课程管理", "kind": "title1", "maxW": 4000, "page": "courses" },
     "settingsTitle": { "x": 0, "y": -300, "text": "F · 设置", "kind": "title1", "maxW": 2640, "page": "settings" },
-    "globalTitle": { "x": 0, "y": -300, "text": "G · 全局反馈", "kind": "title1", "maxW": 4000, "page": "global" }
+    "globalTitle": { "x": 0, "y": -300, "text": "G · 全局反馈", "kind": "title1", "maxW": 4000, "page": "global" },
+    "statesTitle": { "x": 0, "y": -300, "text": "③ 状态补充 · 空状态、加载中、出错", "kind": "title1", "maxW": 4000, "page": "states" },
+    "darkTitle": { "x": 0, "y": -300, "text": "③ 深色模式 · 关键页面", "kind": "title1", "maxW": 4000, "page": "dark" }
   },
   "designSystems": []
 }

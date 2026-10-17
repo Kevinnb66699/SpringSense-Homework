@@ -1,0 +1,62 @@
+.pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-family: var(--ss-font);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.not_submitted {
+  background: var(--ss-neutral-tint);
+  color: var(--ss-neutral);
+}
+.not_submitted .dot {
+  background: var(--ss-neutral-dot);
+}
+
+.editing {
+  background: var(--ss-primary-tint);
+  color: var(--ss-primary-text);
+}
+.editing .dot {
+  background: var(--ss-primary);
+}
+
+.submitted {
+  background: var(--ss-success-tint);
+  color: var(--ss-success);
+}
+.submitted .dot {
+  background: var(--ss-success-icon);
+}
+
+.modified_after_submit {
+  background: var(--ss-warning-tint);
+  color: var(--ss-warning);
+}
+.modified_after_submit .dot {
+  background: var(--ss-warning-icon);
+}
+
+.unpushed {
+  background: var(--ss-danger-tint);
+  color: var(--ss-danger);
+}
+.unpushed .dot {
+  background: var(--ss-danger-icon);
+}

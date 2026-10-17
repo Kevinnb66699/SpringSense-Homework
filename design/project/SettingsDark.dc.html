@@ -1,0 +1,678 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>设置 · 深色</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>:root{color-scheme:dark}
+
+body{margin:0;background:#1B1A17}
+a{color:#93A9F5}a:hover{color:#B3C3FA}
+sc-for,sc-if{display:contents}
+.spin{animation:spin .9s linear infinite;transform-origin:50% 50%}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion: reduce){.spin{animation:none}}
+.btn:hover{border-color:#5A564E !important}
+.opt:hover{border-color:#5A564E !important}
+@media (max-width: 720px){
+.app{flex-direction:column !important;height:auto !important;min-height:100vh !important}
+.rail{flex:0 0 auto !important;flex-direction:row !important;padding:8px 12px !important;border-right:0 !important;border-bottom:1px solid #34322D !important}
+.rail .logo{margin:0 6px 0 0 !important}
+.topbar{padding:0 16px !important}
+.refresh-time{display:none !important}
+.content{padding:16px !important;overflow:visible !important}
+.cols,.pair{grid-template-columns:minmax(0,1fr) !important}
+}
+</style>
+</helmet>
+<div class="app" style="display: flex; height: 100vh; min-height: 640px; background: #1B1A17; color: #ECE8E1; font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif; font-size: 14px; line-height: 22px; -webkit-font-smoothing: antialiased">
+
+  <nav class="rail" aria-label="主导航" style="flex: 0 0 72px; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 16px 0 14px; background: #161512; border-right: 1px solid #34322D">
+    <div class="logo" style="width: 36px; height: 36px; flex: 0 0 auto; margin-bottom: 14px; border-radius: 10px; background: #4A6AD8; display: flex; align-items: center; justify-content: center; box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.14)">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="SpringSense Homework"><path d="M7 20h10"></path><path d="M10 20c5.5-2.5.8-6.4 3-10"></path><path d="M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3-1.2-.6-2.3-1.9-3-4.2 2.8-.5 4.4 0 5.5.8z"></path><path d="M14.1 6a7 7 0 0 0-1.1 4c1.9-.1 3.3-.6 4.3-1.4 1-1 1.6-2.3 1.7-4.6-2.7.1-4 1-4.9 2z"></path></svg>
+    </div>
+    <a href="DashboardDark.dc.html" style="width: 64px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 0 6px; text-decoration: none; color: #C2BDB3">
+      <span style="width: 44px; height: 32px; border-radius: 10px; display: flex; align-items: center; justify-content: center">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"></rect><path d="M8 7v7"></path><path d="M12 7v4"></path><path d="M16 7v9"></path></svg>
+      </span>
+      <span style="font-size: 11px; line-height: 14px; font-weight: 500">作业看板</span>
+    </a>
+    <a href="CoursesDark.dc.html" style="width: 64px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 0 6px; text-decoration: none; color: #C2BDB3">
+      <span style="width: 44px; height: 32px; border-radius: 10px; display: flex; align-items: center; justify-content: center">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 6 4 14"></path><path d="M12 6v14"></path><path d="M8 8v12"></path><path d="M4 4v16"></path></svg>
+      </span>
+      <span style="font-size: 11px; line-height: 14px; font-weight: 500">课程管理</span>
+    </a>
+    <a href="SettingsDark.dc.html" aria-current="page" style="width: 64px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 0 6px; text-decoration: none; color: #93A9F5">
+      <span style="width: 44px; height: 32px; border-radius: 10px; display: flex; align-items: center; justify-content: center; background: #26304F">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+      </span>
+      <span style="font-size: 11px; line-height: 14px; font-weight: 600">设置</span>
+    </a>
+    <div style="flex: 1 1 auto"></div>
+    <a href="SettingsDark.dc.html" title="Kevinnb66699" style="width: 64px; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 4px 0; text-decoration: none; color: #C2BDB3">
+      <span aria-hidden="true" style="width: 32px; height: 32px; border-radius: 50%; background: #5C5040; color: #F1E7D6; display: flex; align-items: center; justify-content: center; font-size: 13px; line-height: 16px; font-weight: 600; box-shadow: 0 0 0 2px #161512, 0 0 0 3px #45423B">K</span>
+      <span style="max-width: 60px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 14px">Kevinnb66699</span>
+    </a>
+  </nav>
+
+  <div style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column">
+    <header class="topbar" style="flex: 0 0 56px; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 20px 0 28px; border-bottom: 1px solid #34322D">
+      <h1 style="margin: 0; font-size: 18px; line-height: 26px; font-weight: 600; letter-spacing: 0.01em">设置</h1>
+      <div style="display: flex; align-items: center; gap: 12px">
+        <span class="refresh-time" style="font-size: 12px; line-height: 16px; color: #9A958B">上次刷新 10:32</span>
+        <button type="button" class="btn" style="height: 32px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; padding: 0 12px 0 10px; border-radius: 8px; border: 1px solid #45423B; background: #24231F; color: #ECE8E1; font-family: inherit; font-size: 13px; line-height: 20px; cursor: pointer">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#C2BDB3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"></path><path d="M21 3v5h-5"></path><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"></path><path d="M8 16H3v5"></path></svg>
+          刷新
+        </button>
+      </div>
+    </header>
+
+    <main class="content" style="flex: 1 1 auto; min-height: 0; overflow: auto; box-sizing: border-box; padding: 20px 28px 32px">
+
+      <sc-if value="{{banner.show}}" hint-placeholder-val="{{ false }}">
+        <div role="status" style="display: flex; align-items: center; gap: 12px; margin-bottom: 16px; padding: 11px 14px 11px 16px; border-radius: 12px; background: {{banner.bg}}; border: 1px solid {{banner.border}}">
+          <sc-if value="{{banner.todo}}" hint-placeholder-val="{{ true }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#93A9F5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto"><circle cx="12" cy="12" r="10"></circle><path d="M12 16v-4"></path><path d="M12 8h.01"></path></svg></sc-if>
+          <sc-if value="{{banner.done}}" hint-placeholder-val="{{ false }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#52B07A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto"><circle cx="12" cy="12" r="10"></circle><path d="m9 12 2 2 4-4"></path></svg></sc-if>
+          <span style="flex: 1 1 auto; min-width: 0; font-size: 13px; line-height: 20px; color: #ECE8E1"><strong style="font-weight: 600; color: {{banner.color}}">{{banner.title}}</strong>{{banner.text}}</span>
+          <sc-if value="{{banner.done}}" hint-placeholder-val="{{ false }}">
+            <a href="AddCourse.dc.html" style="flex: 0 0 auto; height: 30px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; border-radius: 8px; background: #4A6AD8; color: #FFFFFF; font-size: 13px; line-height: 18px; font-weight: 600; text-decoration: none">添加课程<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>
+          </sc-if>
+        </div>
+      </sc-if>
+
+      <p style="margin: 0 0 14px; font-size: 12px; line-height: 18px; color: #9A958B">改动会自动保存；Token 和 API Key 只在本机加密保存。</p>
+
+      <div class="cols" style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start">
+
+        <div style="display: flex; flex-direction: column; gap: 16px; min-width: 0">
+
+          <section aria-labelledby="sec-github" style="box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; padding: 18px 20px 20px; background: #24231F; border: 1px solid #34322D; border-radius: 12px; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15)">
+            <div style="display: flex; align-items: flex-start; gap: 12px">
+              <span aria-hidden="true" style="flex: 0 0 auto; width: 32px; height: 32px; border-radius: 9px; background: #2C2B27; color: #C2BDB3; display: flex; align-items: center; justify-content: center"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"></path><path d="M9 18c-4.51 2-5-2-7-2"></path></svg></span>
+              <div style="flex: 1 1 auto; min-width: 0">
+                <h2 id="sec-github" style="margin: 0; font-size: 15px; line-height: 22px; font-weight: 600">GitHub 账号</h2>
+                <p style="margin: 2px 0 0; font-size: 12px; line-height: 18px; color: #9A958B">HTTPS 链接的课程用它拉取和推送；Token 加密保存在本机。</p>
+              </div>
+              <span style="flex: 0 0 auto; height: 22px; padding: 0 8px; border-radius: 999px; background: {{gh.badgeBg}}; color: {{gh.badgeColor}}; font-size: 12px; line-height: 22px; font-weight: 600; white-space: nowrap">{{gh.badge}}</span>
+            </div>
+
+            <sc-if value="{{gh.connected}}" hint-placeholder-val="{{ true }}">
+              <div style="display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 10px; background: #1B1A17">
+                <span aria-hidden="true" style="flex: 0 0 auto; width: 40px; height: 40px; border-radius: 50%; background: #5C5040; color: #F1E7D6; display: flex; align-items: center; justify-content: center; font-size: 15px; font-weight: 600">K</span>
+                <div style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px">
+                  <span style="font-size: 14px; line-height: 20px; font-weight: 600">已连接 @Kevinnb66699</span>
+                  <span style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; line-height: 18px; color: #9A958B">权限
+                    <sc-for list="{{gh.scopes}}" as="sc" hint-placeholder-count="2">
+                      <span style="height: 18px; padding: 0 6px; border-radius: 4px; background: #24231F; border: 1px solid #34322D; color: #C2BDB3; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace; font-size: 11px; line-height: 16px; box-sizing: border-box">{{sc.name}}</span>
+                    </sc-for>
+                    <span>· 来源：{{gh.source}}</span>
+                  </span>
+                </div>
+                <button type="button" onClick="{{disconnect}}" style="flex: 0 0 auto; height: 30px; box-sizing: border-box; padding: 0 12px; border-radius: 8px; border: 1px solid #6A3A35; background: #24231F; color: #F08F87; font-family: inherit; font-size: 13px; line-height: 18px; cursor: pointer">断开</button>
+              </div>
+            </sc-if>
+            <sc-if value="{{gh.disconnected}}" hint-placeholder-val="{{ false }}">
+              <div style="display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 10px; background: #3A2A1B; color: #F3C9A0">
+                <span aria-hidden="true" style="flex: 0 0 auto; width: 40px; height: 40px; box-sizing: border-box; border-radius: 50%; border: 1.5px dashed #6A4A2C; display: flex; align-items: center; justify-content: center; color: #EFA867"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="5"></circle><path d="M20 21a8 8 0 0 0-16 0"></path></svg></span>
+                <div style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column">
+                  <span style="font-size: 14px; line-height: 20px; font-weight: 600">还没连接 GitHub</span>
+                  <span style="font-size: 12px; line-height: 18px">连接后才能下载 HTTPS 链接的课程、提交作业。</span>
+                </div>
+              </div>
+            </sc-if>
+
+            <div style="display: flex; flex-direction: column; gap: 8px">
+              <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 12px">
+                <label for="gh-token" style="font-size: 12px; line-height: 16px; font-weight: 600; color: #C2BDB3">{{gh.tokenLabel}}</label>
+                <a href="https://github.com/settings/tokens/new?scopes=repo,read:org,admin:public_key" target="_blank" rel="noopener noreferrer" style="display: inline-flex; align-items: center; gap: 4px; font-size: 12px; line-height: 16px; font-weight: 500; text-decoration: none">去 GitHub 生成 Token<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"></path><path d="M10 14 21 3"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path></svg></a>
+              </div>
+              <div style="display: flex; gap: 8px">
+                <input id="gh-token" type="password" value="{{token}}" onChange="{{onToken}}" placeholder="粘贴 Token（ghp_… 或 github_pat_…）" autocomplete="off" spellcheck="false" aria-invalid="{{gh.tokenInvalid}}" aria-describedby="gh-err" style="flex: 1 1 auto; min-width: 0; height: 34px; box-sizing: border-box; padding: 0 11px; border-radius: 8px; border: 1px solid {{gh.inputBorder}}; background: #24231F; color: #ECE8E1; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace; font-size: 13px; line-height: 20px; outline-color: #93A9F5">
+                <button type="button" onClick="{{verify}}" disabled="{{verifyDisabled}}" style="flex: 0 0 auto; height: 34px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; padding: 0 14px; border-radius: 8px; border: 1px solid {{verifyBg}}; background: {{verifyBg}}; color: #FFFFFF; font-family: inherit; font-size: 13px; line-height: 18px; font-weight: 600; cursor: {{verifyCursor}}">
+                  <sc-if value="{{gh.verifying}}" hint-placeholder-val="{{ false }}"><svg class="spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"></path></svg></sc-if>
+                  {{verifyLabel}}
+                </button>
+              </div>
+              <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+                <span style="font-size: 12px; line-height: 18px; color: #9A958B">或者</span>
+                <button type="button" class="btn" onClick="{{importGh}}" disabled="{{gh.busy}}" style="height: 30px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; border-radius: 8px; border: 1px solid #45423B; background: #24231F; color: #ECE8E1; font-family: inherit; font-size: 13px; line-height: 18px; cursor: {{gh.importCursor}}">
+                  <sc-if value="{{gh.importing}}" hint-placeholder-val="{{ false }}"><svg class="spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#93A9F5" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"></path></svg></sc-if>
+                  <sc-if value="{{gh.notImporting}}" hint-placeholder-val="{{ true }}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#C2BDB3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 17 6-6-6-6"></path><path d="M12 19h8"></path></svg></sc-if>
+                  {{gh.importLabel}}
+                </button>
+              </div>
+              <sc-if value="{{gh.justVerified}}" hint-placeholder-val="{{ false }}">
+                <span role="status" style="display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 18px; color: #74C795"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#52B07A" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg>{{gh.verifiedText}}</span>
+              </sc-if>
+              <sc-if value="{{gh.hasError}}" hint-placeholder-val="{{ false }}">
+                <div id="gh-err" role="alert" style="display: flex; align-items: flex-start; gap: 8px; padding: 9px 11px; border-radius: 8px; background: #3B2321; border: 1px solid #5A322E; font-size: 12px; line-height: 18px; color: #F6B8B2">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#E8675E" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto; margin-top: 2px"><circle cx="12" cy="12" r="10"></circle><path d="m15 9-6 6"></path><path d="m9 9 6 6"></path></svg>
+                  <span><strong style="font-weight: 600; color: #F08F87">{{gh.errTitle}}</strong>{{gh.errText}}</span>
+                </div>
+              </sc-if>
+            </div>
+          </section>
+
+          <section aria-labelledby="sec-ssh" style="box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; padding: 18px 20px 20px; background: #24231F; border: 1px solid #34322D; border-radius: 12px; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15)">
+            <div style="display: flex; align-items: flex-start; gap: 12px">
+              <span aria-hidden="true" style="flex: 0 0 auto; width: 32px; height: 32px; border-radius: 9px; background: #2C2B27; color: #C2BDB3; display: flex; align-items: center; justify-content: center"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"></path><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"></circle></svg></span>
+              <div style="flex: 1 1 auto; min-width: 0">
+                <h2 id="sec-ssh" style="margin: 0; font-size: 15px; line-height: 22px; font-weight: 600">SSH 密钥</h2>
+                <p style="margin: 2px 0 0; font-size: 12px; line-height: 18px; color: #9A958B">SSH 链接的课程（PHY1、AIL）用它拉取和推送。</p>
+              </div>
+              <span style="flex: 0 0 auto; height: 22px; padding: 0 8px; border-radius: 999px; background: {{ssh.badgeBg}}; color: {{ssh.badgeColor}}; font-size: 12px; line-height: 22px; font-weight: 600; white-space: nowrap">{{ssh.badge}}</span>
+            </div>
+
+            <div role="radiogroup" aria-label="用哪把 SSH 密钥" style="display: flex; flex-direction: column; gap: 8px">
+              <sc-for list="{{sshModes}}" as="m" hint-placeholder-count="3">
+                <label class="opt" style="display: flex; align-items: flex-start; gap: 10px; padding: 11px 12px; border-radius: 10px; border: 1px solid {{m.border}}; background: {{m.bg}}; cursor: pointer">
+                  <input type="radio" name="ssh-mode" checked="{{m.checked}}" onChange="{{m.pick}}" style="flex: 0 0 auto; width: 15px; height: 15px; margin: 3px 0 0; accent-color: #93A9F5">
+                  <span style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+                    <span style="font-size: 14px; line-height: 20px; font-weight: 600">{{m.title}}</span>
+                    <span style="font-size: 12px; line-height: 18px; color: #9A958B">{{m.sub}}</span>
+                  </span>
+                </label>
+              </sc-for>
+            </div>
+
+            <sc-if value="{{ssh.showSelect}}" hint-placeholder-val="{{ true }}">
+              <div style="display: flex; flex-direction: column; gap: 6px">
+                <label for="ssh-key" style="font-size: 12px; line-height: 16px; font-weight: 600; color: #C2BDB3">选择 ~/.ssh 里的密钥</label>
+                <select id="ssh-key" value="{{ssh.key}}" onChange="{{ssh.onKey}}" style="height: 34px; box-sizing: border-box; padding: 0 10px; border-radius: 8px; border: 1px solid #45423B; background: #24231F; color: #ECE8E1; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace; font-size: 12px; line-height: 18px">
+                  <option value="id_ed25519">id_ed25519 · ssh-ed25519 · kevin@mac</option>
+                  <option value="id_rsa">id_rsa · ssh-rsa · kevin@old-mac</option>
+                </select>
+              </div>
+            </sc-if>
+            <sc-if value="{{ssh.showGenerate}}" hint-placeholder-val="{{ false }}">
+              <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+                <button type="button" onClick="{{ssh.generate}}" style="height: 32px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; padding: 0 14px; border-radius: 8px; border: 1px solid #5C7BE3; background: #4A6AD8; color: #FFFFFF; font-family: inherit; font-size: 13px; line-height: 18px; font-weight: 600; cursor: pointer">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg>生成密钥
+                </button>
+                <span style="font-size: 12px; line-height: 18px; color: #9A958B">ed25519 类型，保存在应用自己的目录里</span>
+              </div>
+            </sc-if>
+            <sc-if value="{{ssh.showSystemNote}}" hint-placeholder-val="{{ false }}">
+              <span style="font-size: 12px; line-height: 18px; color: #9A958B">用哪把密钥由系统决定，应用不保存公钥。不确定能不能用，就点「测试连接」。</span>
+            </sc-if>
+
+            <sc-if value="{{ssh.showPub}}" hint-placeholder-val="{{ true }}">
+              <div style="display: flex; flex-direction: column; gap: 6px">
+                <span style="font-size: 12px; line-height: 16px; font-weight: 600; color: #C2BDB3">公钥 <span style="font-weight: 400; color: #9A958B">· 添加到 GitHub 后才能用 SSH 链接</span></span>
+                <div style="display: flex; align-items: flex-start; gap: 8px; padding: 10px 10px 10px 12px; border-radius: 8px; background: #1B1A17; border: 1px solid #2E2C28">
+                  <code style="flex: 1 1 auto; min-width: 0; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace; font-size: 12px; line-height: 18px; color: #ECE8E1; word-break: break-all">{{ssh.pub}}</code>
+                  <button type="button" class="btn" onClick="{{ssh.copy}}" style="flex: 0 0 auto; height: 28px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 5px; padding: 0 10px; border-radius: 7px; border: 1px solid #45423B; background: #24231F; color: {{ssh.copyColor}}; font-family: inherit; font-size: 12px; line-height: 16px; cursor: pointer">
+                    <sc-if value="{{ssh.copied}}" hint-placeholder-val="{{ false }}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#52B07A" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg></sc-if>
+                    <sc-if value="{{ssh.notCopied}}" hint-placeholder-val="{{ true }}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="14" height="14" rx="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></sc-if>
+                    {{ssh.copyLabel}}
+                  </button>
+                </div>
+              </div>
+            </sc-if>
+
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+              <sc-if value="{{ssh.showPub}}" hint-placeholder-val="{{ true }}">
+                <button type="button" class="btn" onClick="{{ssh.upload}}" disabled="{{ssh.upDisabled}}" style="height: 32px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; border-radius: 8px; border: 1px solid {{ssh.upBorder}}; background: {{ssh.upBg}}; color: {{ssh.upColor}}; font-family: inherit; font-size: 13px; line-height: 18px; cursor: {{ssh.upCursor}}">
+                  <sc-if value="{{ssh.uploading}}" hint-placeholder-val="{{ false }}"><svg class="spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#93A9F5" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"></path></svg></sc-if>
+                  <sc-if value="{{ssh.uploaded}}" hint-placeholder-val="{{ false }}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#52B07A" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg></sc-if>
+                  <sc-if value="{{ssh.upIdle}}" hint-placeholder-val="{{ true }}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#C2BDB3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"></path><path d="m17 8-5-5-5 5"></path><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path></svg></sc-if>
+                  {{ssh.upLabel}}
+                </button>
+              </sc-if>
+              <button type="button" class="btn" onClick="{{ssh.test}}" disabled="{{ssh.testDisabled}}" style="height: 32px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; border-radius: 8px; border: 1px solid #45423B; background: #24231F; color: {{ssh.testColor}}; font-family: inherit; font-size: 13px; line-height: 18px; cursor: {{ssh.testCursor}}">
+                <sc-if value="{{ssh.testing}}" hint-placeholder-val="{{ false }}"><svg class="spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#93A9F5" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"></path></svg></sc-if>
+                <sc-if value="{{ssh.notTesting}}" hint-placeholder-val="{{ true }}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"></path></svg></sc-if>
+                {{ssh.testLabel}}
+              </button>
+              <sc-if value="{{ssh.ok}}" hint-placeholder-val="{{ true }}">
+                <span role="status" style="display: inline-flex; align-items: center; gap: 6px; font-size: 13px; line-height: 20px; font-weight: 500; color: #74C795"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#52B07A" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg>已以 Kevinnb66699 身份连接 GitHub</span>
+              </sc-if>
+            </div>
+
+            <sc-if value="{{ssh.needScope}}" hint-placeholder-val="{{ false }}">
+              <div role="alert" style="display: flex; align-items: flex-start; gap: 10px; padding: 11px 12px; border-radius: 10px; background: #3A2A1B; border: 1px solid #57402A">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#E68A3E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto; margin-top: 2px"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></svg>
+                <div style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 18px; color: #F3C9A0">
+                  <span><strong style="font-weight: 600">没法自动上传：</strong>你的 Token 没有 <code style="padding: 0 4px; border-radius: 3px; background: #24231F; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace">admin:public_key</code> 权限。复制上面的公钥，到 GitHub 的 SSH 设置页点「New SSH key」粘贴进去就行。</span>
+                  <a href="https://github.com/settings/keys" target="_blank" rel="noopener noreferrer" style="align-self: flex-start; height: 28px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 5px; padding: 0 10px; border-radius: 7px; border: 1px solid #6A4A2C; background: #24231F; color: #F3C9A0; font-size: 12px; line-height: 16px; font-weight: 600; text-decoration: none">打开 GitHub SSH 设置页<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"></path><path d="M10 14 21 3"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path></svg></a>
+                </div>
+              </div>
+            </sc-if>
+            <sc-if value="{{ssh.needGh}}" hint-placeholder-val="{{ false }}">
+              <div role="alert" style="display: flex; align-items: flex-start; gap: 10px; padding: 11px 12px; border-radius: 10px; background: #3A2A1B; border: 1px solid #57402A">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#E68A3E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto; margin-top: 2px"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></svg>
+                <div style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 18px; color: #F3C9A0">
+                  <span><strong style="font-weight: 600">还没连接 GitHub 账号，</strong>应用没法替你上传。先在上面连接 GitHub；或者复制公钥，到 GitHub 的 SSH 设置页手动添加。</span>
+                  <a href="https://github.com/settings/keys" target="_blank" rel="noopener noreferrer" style="align-self: flex-start; height: 28px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 5px; padding: 0 10px; border-radius: 7px; border: 1px solid #6A4A2C; background: #24231F; color: #F3C9A0; font-size: 12px; line-height: 16px; font-weight: 600; text-decoration: none">打开 GitHub SSH 设置页<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"></path><path d="M10 14 21 3"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path></svg></a>
+                </div>
+              </div>
+            </sc-if>
+            <sc-if value="{{ssh.denied}}" hint-placeholder-val="{{ false }}">
+              <div role="alert" style="display: flex; align-items: flex-start; gap: 10px; padding: 11px 12px; border-radius: 10px; background: #3B2321; border: 1px solid #5A322E">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#E8675E" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto; margin-top: 2px"><circle cx="12" cy="12" r="10"></circle><path d="m15 9-6 6"></path><path d="m9 9 6 6"></path></svg>
+                <div style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 6px; font-size: 12px; line-height: 18px; color: #F6B8B2">
+                  <span style="font-size: 13px; line-height: 20px; font-weight: 600; color: #F08F87">连接失败：GitHub 还不认识这把密钥</span>
+                  <span>把上面的公钥添加到你的 GitHub 账号，再测试一次。</span>
+                  <code style="display: block; padding: 5px 8px; border-radius: 6px; background: #24231F; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace; font-size: 11px; line-height: 16px; color: #C2BDB3; word-break: break-all">git@github.com: Permission denied (publickey).</code>
+                </div>
+              </div>
+            </sc-if>
+          </section>
+        </div>
+
+        <div style="display: flex; flex-direction: column; gap: 16px; min-width: 0">
+
+          <section aria-labelledby="sec-git" style="box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; padding: 18px 20px 20px; background: #24231F; border: 1px solid #34322D; border-radius: 12px; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15)">
+            <div style="display: flex; align-items: flex-start; gap: 12px">
+              <span aria-hidden="true" style="flex: 0 0 auto; width: 32px; height: 32px; border-radius: 9px; background: #2C2B27; color: #C2BDB3; display: flex; align-items: center; justify-content: center"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3v12"></path><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle><path d="M18 9a9 9 0 0 1-9 9"></path></svg></span>
+              <div style="flex: 1 1 auto; min-width: 0">
+                <h2 id="sec-git" style="margin: 0; font-size: 15px; line-height: 22px; font-weight: 600">Git</h2>
+                <p style="margin: 2px 0 0; font-size: 12px; line-height: 18px; color: #9A958B">内置 Git 只在本应用内使用，不会影响电脑上已安装的 git。</p>
+              </div>
+            </div>
+            <div role="radiogroup" aria-label="使用哪个 Git" style="display: flex; flex-direction: column; gap: 8px">
+              <sc-for list="{{gitModes}}" as="g" hint-placeholder-count="2">
+                <label class="opt" style="display: flex; align-items: flex-start; gap: 10px; padding: 11px 12px; border-radius: 10px; border: 1px solid {{g.border}}; background: {{g.bg}}; cursor: {{g.cursor}}">
+                  <input type="radio" name="git-mode" checked="{{g.checked}}" disabled="{{g.disabled}}" onChange="{{g.pick}}" style="flex: 0 0 auto; width: 15px; height: 15px; margin: 3px 0 0; accent-color: #93A9F5">
+                  <span style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+                    <span style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+                      <span style="font-size: 14px; line-height: 20px; font-weight: 600; color: {{g.titleColor}}">{{g.title}}</span>
+                      <sc-if value="{{g.recommended}}" hint-placeholder-val="{{ false }}"><span style="height: 18px; padding: 0 6px; border-radius: 4px; background: #1E3327; color: #74C795; font-size: 11px; line-height: 18px; font-weight: 600">推荐</span></sc-if>
+                    </span>
+                    <span style="font-size: 12px; line-height: 18px; color: #9A958B">{{g.sub}}</span>
+                  </span>
+                  <span style="flex: 0 0 auto; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace; font-size: 12px; line-height: 20px; color: {{g.metaColor}}">{{g.meta}}</span>
+                </label>
+              </sc-for>
+            </div>
+          </section>
+
+          <section aria-labelledby="sec-ds" style="box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; padding: 18px 20px 20px; background: #24231F; border: 1px solid #34322D; border-radius: 12px; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15)">
+            <div style="display: flex; align-items: flex-start; gap: 12px">
+              <span aria-hidden="true" style="flex: 0 0 auto; width: 32px; height: 32px; border-radius: 9px; background: #2C2B27; color: #C2BDB3; display: flex; align-items: center; justify-content: center"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"></path></svg></span>
+              <div style="flex: 1 1 auto; min-width: 0">
+                <h2 id="sec-ds" style="margin: 0; font-size: 15px; line-height: 22px; font-weight: 600">DeepSeek <span style="font-weight: 400; color: #9A958B">· 识别截止时间</span></h2>
+                <p style="margin: 2px 0 0; font-size: 12px; line-height: 18px; color: #9A958B">用 AI 从作业说明里找出截止时间。未配置时用规则识别，准确度较低。</p>
+              </div>
+              <span style="flex: 0 0 auto; height: 22px; padding: 0 8px; border-radius: 999px; background: {{ds.badgeBg}}; color: {{ds.badgeColor}}; font-size: 12px; line-height: 22px; font-weight: 600; white-space: nowrap">{{ds.badge}}</span>
+            </div>
+            <div class="pair" style="display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 12px">
+              <div style="display: flex; flex-direction: column; gap: 6px; min-width: 0">
+                <label for="ds-key" style="font-size: 12px; line-height: 16px; font-weight: 600; color: #C2BDB3">API Key</label>
+                <input id="ds-key" type="password" value="{{dsKey}}" onChange="{{onDsKey}}" placeholder="粘贴 API Key（sk- 开头）" autocomplete="off" spellcheck="false" style="height: 34px; box-sizing: border-box; padding: 0 11px; border-radius: 8px; border: 1px solid #45423B; background: #24231F; color: #ECE8E1; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace; font-size: 13px; line-height: 20px; outline-color: #93A9F5">
+              </div>
+              <div style="display: flex; flex-direction: column; gap: 6px; min-width: 0">
+                <label for="ds-model" style="font-size: 12px; line-height: 16px; font-weight: 600; color: #C2BDB3">模型</label>
+                <input id="ds-model" type="text" value="{{dsModel}}" onChange="{{onDsModel}}" spellcheck="false" aria-describedby="ds-model-hint" style="height: 34px; box-sizing: border-box; padding: 0 11px; border-radius: 8px; border: 1px solid #45423B; background: #24231F; color: #ECE8E1; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace; font-size: 13px; line-height: 20px; outline-color: #93A9F5">
+                <span id="ds-model-hint" style="font-size: 11px; line-height: 16px; color: #9A958B">默认 deepseek-chat</span>
+              </div>
+            </div>
+            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+              <button type="button" class="btn" onClick="{{testDs}}" disabled="{{ds.testDisabled}}" style="height: 32px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; padding: 0 14px; border-radius: 8px; border: 1px solid {{ds.testBorder}}; background: {{ds.testBg}}; color: {{ds.testColor}}; font-family: inherit; font-size: 13px; line-height: 18px; cursor: {{ds.testCursor}}">
+                <sc-if value="{{ds.testing}}" hint-placeholder-val="{{ false }}"><svg class="spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#93A9F5" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"></path></svg></sc-if>
+                {{ds.testLabel}}
+              </button>
+              <sc-if value="{{ds.ok}}" hint-placeholder-val="{{ false }}">
+                <span role="status" style="display: inline-flex; align-items: center; gap: 6px; font-size: 13px; line-height: 20px; color: #74C795"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#52B07A" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg>连接正常，{{ds.model}} 可以用</span>
+              </sc-if>
+              <sc-if value="{{ds.bad}}" hint-placeholder-val="{{ false }}">
+                <span role="alert" style="display: inline-flex; align-items: center; gap: 6px; font-size: 13px; line-height: 20px; color: #F08F87"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#E8675E" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="m15 9-6 6"></path><path d="m9 9 6 6"></path></svg>没有「{{ds.model}}」这个模型，可用的有 deepseek-chat、deepseek-reasoner</span>
+              </sc-if>
+            </div>
+            <sc-if value="{{ds.empty}}" hint-placeholder-val="{{ false }}">
+              <div style="display: flex; align-items: flex-start; gap: 10px; padding: 11px 12px; border-radius: 10px; background: #2A2925; border: 1px solid #34322D">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#B2ADA4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto; margin-top: 2px"><circle cx="12" cy="12" r="10"></circle><path d="M12 16v-4"></path><path d="M12 8h.01"></path></svg>
+                <div style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 6px; font-size: 12px; line-height: 18px; color: #C2BDB3">
+                  <span>现在用规则识别截止时间，准确度较低。配好之后，像「下周三晚上 11 点前交」这样的写法也能认出来。</span>
+                  <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener noreferrer" style="align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; font-weight: 600; text-decoration: none">去 DeepSeek 开放平台申请 API Key<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"></path><path d="M10 14 21 3"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path></svg></a>
+                </div>
+              </div>
+            </sc-if>
+          </section>
+
+          <section aria-labelledby="sec-id" style="box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; padding: 18px 20px 20px; background: #24231F; border: 1px solid #34322D; border-radius: 12px; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15)">
+            <div style="display: flex; align-items: flex-start; gap: 12px">
+              <span aria-hidden="true" style="flex: 0 0 auto; width: 32px; height: 32px; border-radius: 9px; background: #2C2B27; color: #C2BDB3; display: flex; align-items: center; justify-content: center"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="5"></circle><path d="M20 21a8 8 0 0 0-16 0"></path></svg></span>
+              <div style="flex: 1 1 auto; min-width: 0">
+                <h2 id="sec-id" style="margin: 0; font-size: 15px; line-height: 22px; font-weight: 600">提交身份</h2>
+                <p style="margin: 2px 0 0; font-size: 12px; line-height: 18px; color: #9A958B">每次提交都会带上这个名字和邮箱，老师能看到。默认取自 GitHub 账号。</p>
+              </div>
+              <sc-if value="{{idShowReset}}" hint-placeholder-val="{{ false }}">
+                <button type="button" onClick="{{resetId}}" style="flex: 0 0 auto; padding: 0; border: 0; background: none; color: #93A9F5; font-family: inherit; font-size: 12px; line-height: 22px; font-weight: 600; cursor: pointer">恢复默认</button>
+              </sc-if>
+            </div>
+            <div class="pair" style="display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 12px">
+              <div style="display: flex; flex-direction: column; gap: 6px; min-width: 0">
+                <label for="id-name" style="font-size: 12px; line-height: 16px; font-weight: 600; color: #C2BDB3">姓名</label>
+                <input id="id-name" type="text" value="{{name}}" onChange="{{onName}}" placeholder="连接 GitHub 后自动填写" style="height: 34px; box-sizing: border-box; padding: 0 11px; border-radius: 8px; border: 1px solid #45423B; background: #24231F; color: #ECE8E1; font-family: inherit; font-size: 14px; line-height: 22px; outline-color: #93A9F5">
+              </div>
+              <div style="display: flex; flex-direction: column; gap: 6px; min-width: 0">
+                <label for="id-email" style="font-size: 12px; line-height: 16px; font-weight: 600; color: #C2BDB3">邮箱</label>
+                <input id="id-email" type="email" value="{{email}}" onChange="{{onEmail}}" placeholder="连接 GitHub 后自动填写" spellcheck="false" style="height: 34px; box-sizing: border-box; padding: 0 11px; border-radius: 8px; border: 1px solid #45423B; background: #24231F; color: #ECE8E1; font-family: inherit; font-size: 13px; line-height: 20px; outline-color: #93A9F5">
+              </div>
+            </div>
+            <span style="font-size: 12px; line-height: 18px; color: #9A958B">默认用 GitHub 提供的隐私邮箱（noreply），不会公开你的真实邮箱。</span>
+          </section>
+
+          <section aria-labelledby="sec-store" style="box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; padding: 18px 20px 20px; background: #24231F; border: 1px solid #34322D; border-radius: 12px; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15)">
+            <div style="display: flex; align-items: flex-start; gap: 12px">
+              <span aria-hidden="true" style="flex: 0 0 auto; width: 32px; height: 32px; border-radius: 9px; background: #2C2B27; color: #C2BDB3; display: flex; align-items: center; justify-content: center"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12H2"></path><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"></path><path d="M6 16h.01"></path><path d="M10 16h.01"></path></svg></span>
+              <div style="flex: 1 1 auto; min-width: 0">
+                <h2 id="sec-store" style="margin: 0; font-size: 15px; line-height: 22px; font-weight: 600">存储位置</h2>
+                <p style="margin: 2px 0 0; font-size: 12px; line-height: 18px; color: #9A958B">课程文件保存在这里，每门课一个文件夹。</p>
+              </div>
+            </div>
+            <div style="display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 8px; background: #1B1A17; border: 1px solid #2E2C28">
+              <span style="flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace; font-size: 12px; line-height: 18px; color: #ECE8E1" title="~/Library/Application Support/SpringSense Homework/repos">~/Library/Application Support/SpringSense Homework/repos</span>
+              <button type="button" class="btn" style="flex: 0 0 auto; height: 28px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 5px; padding: 0 10px; border-radius: 7px; border: 1px solid #45423B; background: #24231F; color: #ECE8E1; font-family: inherit; font-size: 12px; line-height: 16px; cursor: pointer">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#C2BDB3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"></path></svg>在 Finder 中打开
+              </button>
+            </div>
+            <span style="font-size: 12px; line-height: 18px; color: #9A958B">{{storeUsage}}</span>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"scenario":{"editor":"enum","options":["已配置","首次使用"],"default":"已配置"},"canUploadKey":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":1080}}'>
+class Component extends DCLogic {
+  componentWillUnmount() {
+    (this.timers || []).forEach((t) => clearTimeout(t));
+  }
+
+  later(ms, fn) {
+    this.timers = this.timers || [];
+    this.timers.push(setTimeout(fn, ms));
+  }
+
+  fresh() {
+    return this.props.scenario === '首次使用';
+  }
+
+  // 两种场景的初始数据：已配置 / 首次使用（这台电脑没装 gh）
+  base() {
+    if (this.fresh()) {
+      return {
+        gh: 'disconnected', ghBusy: '', ghSource: '', ghVerified: false, ghError: 'no-gh', token: '',
+        sshMode: 'generate', key: 'id_ed25519', generated: true, copied: false, sshTest: 'denied', upload: 'idle',
+        git: 'bundled',
+        dsKey: '', dsModel: 'deepseek-chat', dsTest: 'idle',
+        name: '', email: ''
+      };
+    }
+    return {
+      gh: 'connected', ghBusy: '', ghSource: 'GitHub CLI', ghVerified: false, ghError: '', token: '',
+      sshMode: 'existing', key: 'id_ed25519', generated: false, copied: false, sshTest: 'ok', upload: 'idle',
+      git: 'bundled',
+      dsKey: 'deepseek-demo-key-0000', dsModel: 'deepseek-chat', dsTest: 'idle',
+      name: 'Kevinnb66699', email: 'Kevinnb66699@users.noreply.github.com'
+    };
+  }
+
+  st() {
+    const own = this.state && this.state.scenario === this.props.scenario ? this.state : {};
+    return Object.assign(this.base(), own);
+  }
+
+  // 切换场景后第一次改动时，先把新场景的初始数据整份写进 state
+  set(patch) {
+    const reset = this.state && this.state.scenario === this.props.scenario ? {} : this.base();
+    this.setState(Object.assign(reset, { scenario: this.props.scenario }, patch));
+  }
+
+  renderVals() {
+    const s = this.st();
+    const fresh = this.fresh();
+    const canUpload = !!this.props.canUploadKey;
+    const DEF_NAME = 'Kevinnb66699';
+    const DEF_EMAIL = 'Kevinnb66699@users.noreply.github.com';
+    const KEYS = {
+      id_ed25519: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGk7Rz2Vq1mXwP4yT8cN3bL6dJ0sHfE9aQ5uWnYtBr4e kevin@mac',
+      id_rsa: 'ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQC8vW3kL9pQ2rT7xM1nB5yD0cF4hJ6gK8sA3eZ9uWiOq7Lm…Xr2Tn5Vb8QwHs= kevin@old-mac',
+      generated: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPq3XeN7cV2bK8mR1tY6uL0wZ5sD4fH9gJ2aQ7nB3xCk springsense-homework@kevin-mac'
+    };
+
+    // GitHub 账号
+    const connected = s.gh === 'connected';
+    const busy = !!s.ghBusy;
+    const tokenText = String(s.token || '').trim();
+    const verifyDisabled = !tokenText || busy;
+    const ERRS = {
+      'no-gh': { title: '没找到 GitHub CLI 的登录信息。', text: '这台电脑可能没装 gh，或还没运行过 gh auth login。直接在上面粘贴 Token 也可以。' },
+      format: { title: '这不像 GitHub Token。', text: 'Token 一般以 ghp_、github_pat_ 或 gho_ 开头，检查一下是不是复制全了。' }
+    };
+    const err = ERRS[s.ghError] || null;
+    const fillId = (cur) => ({ name: cur.name || DEF_NAME, email: cur.email || DEF_EMAIL });
+
+    // SSH 密钥
+    const hasPub = s.sshMode === 'existing' || (s.sshMode === 'generate' && s.generated);
+    const pub = s.sshMode === 'generate' ? KEYS.generated : KEYS[s.key];
+    const knownToGitHub = (cur) => cur.sshMode === 'system' || (cur.sshMode === 'existing' && cur.key === 'id_ed25519') || cur.upload === 'done';
+    const testDisabled = s.sshTest === 'testing' || (s.sshMode === 'generate' && !s.generated);
+    const SSH_BADGE = {
+      ok: ['可用', '#1E3327', '#74C795'],
+      denied: ['连不上', '#3B2321', '#F08F87'],
+      testing: ['测试中…', '#26304F', '#B3C3FA'],
+      idle: ['未测试', '#2E2D29', '#B2ADA4']
+    }[s.sshTest];
+    const modeDefs = [
+      { id: 'system', title: '使用系统默认 SSH 配置', sub: '和在终端里用 git 一样，按 ~/.ssh/config 来' },
+      { id: 'existing', title: '使用已有密钥', sub: '从 ~/.ssh 里选一把' },
+      { id: 'generate', title: '生成应用专用密钥', sub: '只给这个应用用，不影响电脑上的其他密钥' }
+    ];
+    const sshModes = modeDefs.map((m) => {
+      const on = s.sshMode === m.id;
+      return {
+        title: m.title,
+        sub: m.sub,
+        checked: on,
+        border: on ? '#5C7BE3' : '#34322D',
+        bg: on ? '#20263A' : '#24231F',
+        pick: () => this.set({ sshMode: m.id, sshTest: 'idle', copied: false, upload: 'idle' })
+      };
+    });
+    const up = s.upload;
+    const upBusy = up === 'uploading';
+    const upDone = up === 'done';
+
+    // Git
+    const sysMissing = fresh;
+    const gitDefs = [
+      { id: 'bundled', title: '内置 Git', sub: '随应用安装，版本固定，最省心', meta: '2.53.0', recommended: true, disabled: false },
+      { id: 'system', title: '系统 Git', sub: sysMissing ? '没找到可用的 git，需要先安装 Xcode 命令行工具' : '用电脑上已安装的 git', meta: sysMissing ? '未安装' : '/usr/bin/git · 2.50.1', recommended: false, disabled: sysMissing }
+    ];
+    const gitModes = gitDefs.map((g) => {
+      const on = s.git === g.id;
+      return {
+        title: g.title,
+        sub: g.sub,
+        meta: g.meta,
+        recommended: g.recommended,
+        checked: on,
+        disabled: g.disabled,
+        border: on ? '#5C7BE3' : '#34322D',
+        bg: on ? '#20263A' : (g.disabled ? '#201F1C' : '#24231F'),
+        cursor: g.disabled ? 'not-allowed' : 'pointer',
+        titleColor: g.disabled ? '#9A958B' : '#ECE8E1',
+        metaColor: g.disabled ? '#EFA867' : '#9A958B',
+        pick: () => { if (!g.disabled) this.set({ git: g.id }); }
+      };
+    });
+
+    // DeepSeek
+    const dsEmpty = !String(s.dsKey || '').trim();
+    const MODELS = ['deepseek-chat', 'deepseek-reasoner'];
+    const dsTesting = s.dsTest === 'testing';
+
+    return {
+      banner: {
+        show: fresh,
+        todo: fresh && !connected,
+        done: fresh && connected,
+        bg: connected ? '#1E3327' : '#222A42',
+        border: connected ? '#2C4A38' : '#34416B',
+        color: connected ? '#74C795' : '#B3C3FA',
+        title: connected ? 'GitHub 已连接。' : '第一次使用：',
+        text: connected ? '现在可以去添加课程了，SSH 密钥和 DeepSeek 以后再配也行。' : '先连接 GitHub 账号就能开始。SSH 密钥和 DeepSeek 都可以以后再配。'
+      },
+
+      gh: {
+        connected: connected,
+        disconnected: !connected,
+        busy: busy,
+        verifying: s.ghBusy === 'verifying',
+        importing: s.ghBusy === 'importing',
+        notImporting: s.ghBusy !== 'importing',
+        importLabel: s.ghBusy === 'importing' ? '正在读取 gh 的登录信息…' : '从 GitHub CLI (gh) 一键导入',
+        importCursor: busy ? 'progress' : 'pointer',
+        badge: busy ? '验证中…' : (connected ? '已连接' : '未连接'),
+        badgeBg: busy ? '#26304F' : (connected ? '#1E3327' : '#3A2A1B'),
+        badgeColor: busy ? '#B3C3FA' : (connected ? '#74C795' : '#EFA867'),
+        source: s.ghSource,
+        scopes: ['repo', 'read:org'].concat(canUpload ? ['admin:public_key'] : []).map((x) => ({ name: x })),
+        tokenLabel: connected ? '更换 Token' : '设置 Token',
+        justVerified: connected && s.ghVerified && !busy,
+        verifiedText: s.ghSource === 'GitHub CLI' ? '已从 GitHub CLI 导入并验证。' : '已保存并验证，Token 加密保存在本机。',
+        hasError: !!err,
+        errTitle: err ? err.title : '',
+        errText: err ? err.text : '',
+        tokenInvalid: s.ghError === 'format',
+        inputBorder: s.ghError === 'format' ? '#E8675E' : '#45423B'
+      },
+      token: s.token,
+      onToken: (e) => this.set({ token: e.target.value, ghError: '' }),
+      verifyLabel: s.ghBusy === 'verifying' ? '验证中…' : '保存并验证',
+      verifyDisabled: verifyDisabled,
+      verifyBg: (s.ghBusy === 'verifying' || tokenText) ? '#4A6AD8' : '#45423B',
+      verifyCursor: s.ghBusy === 'verifying' ? 'progress' : (verifyDisabled ? 'not-allowed' : 'pointer'),
+      verify: () => {
+        if (verifyDisabled) return;
+        if (!/^(ghp_|github_pat_|gho_)/.test(tokenText)) {
+          this.set({ ghError: 'format', ghVerified: false });
+          return;
+        }
+        this.set({ ghBusy: 'verifying', ghError: '', ghVerified: false });
+        this.later(1200, () => this.set(Object.assign({ gh: 'connected', ghBusy: '', ghSource: '手动输入', ghVerified: true, token: '' }, fillId(this.st()))));
+      },
+      importGh: () => {
+        if (busy) return;
+        this.set({ ghBusy: 'importing', ghError: '', ghVerified: false });
+        this.later(1100, () => {
+          if (this.fresh()) {
+            this.set({ ghBusy: '', ghError: 'no-gh' });
+            return;
+          }
+          this.set(Object.assign({ gh: 'connected', ghBusy: '', ghSource: 'GitHub CLI', ghVerified: true }, fillId(this.st())));
+        });
+      },
+      disconnect: () => this.set({ gh: 'disconnected', ghVerified: false, ghError: '', upload: 'idle' }),
+
+      sshModes: sshModes,
+      ssh: {
+        badge: SSH_BADGE[0],
+        badgeBg: SSH_BADGE[1],
+        badgeColor: SSH_BADGE[2],
+        showSelect: s.sshMode === 'existing',
+        showGenerate: s.sshMode === 'generate' && !s.generated,
+        showSystemNote: s.sshMode === 'system',
+        showPub: hasPub,
+        key: s.key,
+        pub: pub,
+        copied: s.copied,
+        notCopied: !s.copied,
+        copyLabel: s.copied ? '已复制' : '复制',
+        copyColor: s.copied ? '#74C795' : '#ECE8E1',
+        onKey: (e) => this.set({ key: e.target.value, sshTest: 'idle', copied: false, upload: 'idle' }),
+        generate: () => this.set({ generated: true, sshTest: 'idle' }),
+        copy: () => {
+          try {
+            if (navigator.clipboard) navigator.clipboard.writeText(pub).catch(() => {});
+          } catch (e) { /* 预览环境可能不允许写剪贴板 */ }
+          this.set({ copied: true });
+          this.later(1600, () => this.set({ copied: false }));
+        },
+        uploading: upBusy,
+        uploaded: upDone,
+        upIdle: !upBusy && !upDone,
+        upLabel: upBusy ? '上传中…' : (upDone ? '已添加到 GitHub' : '上传到 GitHub'),
+        upDisabled: upBusy || upDone,
+        upBorder: upDone ? '#2C4A38' : '#45423B',
+        upBg: upDone ? '#1E3327' : '#24231F',
+        upColor: upDone ? '#74C795' : '#ECE8E1',
+        upCursor: upBusy ? 'progress' : (upDone ? 'default' : 'pointer'),
+        upload: () => {
+          if (upBusy || upDone) return;
+          if (!connected) { this.set({ upload: 'need-gh' }); return; }
+          if (!canUpload) { this.set({ upload: 'need-scope' }); return; }
+          this.set({ upload: 'uploading' });
+          this.later(1200, () => this.set({ upload: 'done', sshTest: 'idle' }));
+        },
+        needScope: up === 'need-scope',
+        needGh: up === 'need-gh',
+        testing: s.sshTest === 'testing',
+        notTesting: s.sshTest !== 'testing',
+        testLabel: s.sshTest === 'testing' ? '测试中…' : '测试连接',
+        testDisabled: testDisabled,
+        testColor: testDisabled && s.sshTest !== 'testing' ? '#6C6862' : '#ECE8E1',
+        testCursor: s.sshTest === 'testing' ? 'progress' : (testDisabled ? 'not-allowed' : 'pointer'),
+        ok: s.sshTest === 'ok',
+        denied: s.sshTest === 'denied',
+        test: () => {
+          if (testDisabled) return;
+          this.set({ sshTest: 'testing' });
+          this.later(1300, () => this.set({ sshTest: knownToGitHub(this.st()) ? 'ok' : 'denied' }));
+        }
+      },
+
+      gitModes: gitModes,
+
+      dsKey: s.dsKey,
+      dsModel: s.dsModel,
+      onDsKey: (e) => this.set({ dsKey: e.target.value, dsTest: 'idle' }),
+      onDsModel: (e) => this.set({ dsModel: e.target.value, dsTest: 'idle' }),
+      ds: {
+        empty: dsEmpty,
+        model: String(s.dsModel || '').trim(),
+        badge: dsEmpty ? '未配置' : '已配置',
+        badgeBg: dsEmpty ? '#2E2D29' : '#1E3327',
+        badgeColor: dsEmpty ? '#B2ADA4' : '#74C795',
+        testing: dsTesting,
+        ok: s.dsTest === 'ok',
+        bad: s.dsTest === 'bad-model',
+        testLabel: dsTesting ? '测试中…' : '测试',
+        testDisabled: dsEmpty || dsTesting,
+        testBorder: dsEmpty ? '#34322D' : '#45423B',
+        testBg: dsEmpty ? '#2A2925' : '#24231F',
+        testColor: dsEmpty ? '#6C6862' : '#ECE8E1',
+        testCursor: dsTesting ? 'progress' : (dsEmpty ? 'not-allowed' : 'pointer')
+      },
+      testDs: () => {
+        if (dsEmpty || dsTesting) return;
+        this.set({ dsTest: 'testing' });
+        this.later(1100, () => {
+          const model = String(this.st().dsModel || '').trim();
+          this.set({ dsTest: MODELS.indexOf(model) >= 0 ? 'ok' : 'bad-model' });
+        });
+      },
+
+      name: s.name,
+      email: s.email,
+      onName: (e) => this.set({ name: e.target.value }),
+      onEmail: (e) => this.set({ email: e.target.value }),
+      idShowReset: connected && (s.name !== DEF_NAME || s.email !== DEF_EMAIL),
+      resetId: () => this.set({ name: DEF_NAME, email: DEF_EMAIL }),
+
+      storeUsage: fresh ? '还没有课程。添加课程后，每门课会在这里多一个文件夹。' : '5 门课程 · 共占用 236 MB'
+    };
+  }
+}
+</script>
+</body>
+</html>

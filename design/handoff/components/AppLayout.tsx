@@ -1,0 +1,99 @@
+import { cx } from './format'
+import { IconBoard, IconGithub, IconLibrary, IconSettings, IconSprout } from './icons'
+import styles from './AppLayout.module.css'
+
+/** 和程序的路由一致：/ 作业看板、/courses 课程管理、/settings 设置 */
+export type NavKey = '/' | '/courses' | '/settings'
+
+const NAV: { key: NavKey; label: string; icon: React.ReactNode }[] = [
+  { key: '/', label: '作业看板', icon: <IconBoard size={20} /> },
+  { key: '/courses', label: '课程管理', icon: <IconLibrary size={20} /> },
+  { key: '/settings', label: '设置', icon: <IconSettings size={20} /> }
+]
+
+export interface AppLayoutProps {
+  /** 当前高亮的导航项；工作区算在「作业看板」下，冲突页传 null */
+  navKey: NavKey | null
+  /** 顶栏标题 */
+  title: React.ReactNode
+  /** 已连接的 GitHub 账号；null = 未连接（头像位置显示虚线圈，点了去设置） */
+  github: { login: string; avatarUrl?: string | null } | null
+  /** 顶栏右侧，一般放 <RefreshButton /> */
+  headerExtra?: React.ReactNode
+  /** 0–1：全局刷新进行中时，在顶栏底部画一条细进度线；不刷新时传 null */
+  progress?: number | null
+  /** 工作区、冲突页自己管理内边距和滚动 */
+  fullBleed?: boolean
+  onNavigate(key: NavKey): void
+  children: React.ReactNode
+}
+
+/** 应用外壳：左侧 72px 图标导航栏 + 56px 顶栏 + 内容区 */
+export default function AppLayout({
+  navKey,
+  title,
+  github,
+  headerExtra,
+  progress,
+  fullBleed = false,
+  onNavigate,
+  children
+}: AppLayoutProps): React.JSX.Element {
+  return (
+    <div className={styles.app}>
+      <nav className={styles.rail} aria-label="主导航">
+        <div className={styles.logo} role="img" aria-label="SpringSense Homework">
+          <IconSprout size={20} />
+        </div>
+        {NAV.map((item) => {
+          const on = item.key === navKey
+          return (
+            <button
+              key={item.key}
+              type="button"
+              className={cx(styles.navItem, on && styles.navActive)}
+              aria-current={on ? 'page' : undefined}
+              onClick={() => onNavigate(item.key)}
+            >
+              <span className={styles.navPill}>{item.icon}</span>
+              <span className={styles.navLabel}>{item.label}</span>
+            </button>
+          )
+        })}
+        <div className={styles.grow} />
+        <button
+          type="button"
+          className={cx(styles.account, !github && styles.accountMissing)}
+          title={github ? github.login : '未连接 GitHub，去设置'}
+          onClick={() => onNavigate('/settings')}
+        >
+          {github ? (
+            github.avatarUrl ? (
+              <img className={styles.avatar} src={github.avatarUrl} alt="" />
+            ) : (
+              <span className={styles.avatar} aria-hidden="true">
+                {github.login.slice(0, 1).toUpperCase()}
+              </span>
+            )
+          ) : (
+            <span className={styles.avatarEmpty} aria-hidden="true">
+              <IconGithub size={16} />
+            </span>
+          )}
+          <span className={styles.accountName}>{github ? github.login : '未连接'}</span>
+        </button>
+      </nav>
+
+      <div className={styles.main}>
+        <header className={styles.header}>
+          <h1 className={styles.title}>{title}</h1>
+          {headerExtra && <div className={styles.headerExtra}>{headerExtra}</div>}
+          {progress != null && (
+            <span className={styles.progress} style={{ width: `${Math.max(6, Math.min(100, progress * 100))}%` }} aria-hidden="true" />
+          )}
+        </header>
+        <main className={cx(styles.content, fullBleed && styles.fullBleed)}>{children}</main>
+      </div>
+    </div>
+  )
+}

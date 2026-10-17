@@ -178,3 +178,23 @@
 **原型之间的连线**：各页侧栏的齿轮和头像 → 设置；看板首次使用「管理 / 去配置」、添加课程「去设置」→ 设置；外壳「未连接 GitHub」→ 设置·首次使用；各处「查看详情」→ 对应的错误详情画板；「应用外壳」画板可以点刷新，走完整个流程。
 
 **接下来**：③ 交付物（antd ThemeConfig JSON + React/TS 展示组件，CSS Modules）。
+
+---
+
+## 2026-10-16 · UI 交付物：主题配置 + 展示组件 + 状态补充 + 深色版
+
+完成需求 ③。代码在 `design/handoff/`（说明见那里的 README），画布新增「③ 状态补充」「③ 深色模式」两页。
+
+**交付内容**：
+- 主题：`theme/theme.light.json`、`theme/theme.dark.json`（antd 6 ThemeConfig，深色配合 `theme.darkAlgorithm`），`theme/courseColors.json`（5 门课 + 6 个备用色，浅/深两套），`theme/tokens.css`（自定义组件用的 CSS 变量，深色在 `[data-theme='dark']`）。
+- 组件：AppLayout、RefreshButton、AssignmentCard、DeadlineCountdown、SubmissionStatusTag、CourseTag、FileTreeRow、SubmitPanel、HistoryTimeline、ConflictFileList、ErrorDetailDialog，TSX + CSS Modules，props 用交付要求里的数据结构，只通过回调抛事件。
+- 画布：空状态 / 加载中 / 出错汇总；工作区「课程有冲突」（顶部横幅 + 提交禁用，Workspace 新增调参 `courseConflict`）；看板、工作区、冲突、设置、课程管理的深色版。
+
+**关键点 / 坑**：
+- ThemeConfig 的 token 名靠 TypeScript 校验：把 JSON 生成成 `const x = {...} satisfies ThemeConfig` 再 `tsc`，写错的键会报 TS2353（JSON import 本身不做多余属性检查）。
+- CSS Modules 会把 `animation` 里引用的 keyframes 名本地化，所以每个用到转圈/骨架屏的 module 自己定义 `@keyframes`，不放在全局 tokens.css。
+- 课程代号从课程 id（`owner__2026-PHY1`）取，不用显示名（会被改名）；未知课程按代号哈希到备用色。
+- 深色画板由 `design/tools/to_dark.py` 生成：同一个颜色按用途分别映射（背景 / 文字图标 / 描边），例如 `#FFFFFF` 做背景变深色面、做文字保持白色；课程实心色做底色不变、做文字换成浅一档。浅色画板改了要重新生成。
+- 检查命令：`cd design/handoff && ../../node_modules/.bin/tsc -p tsconfig.json`；`TZ=Asia/Shanghai npx vitest run --config design/handoff/vitest.config.mts`（Node 20，24 个渲染用例）。这两个配置只管 `design/handoff`，不进程序的 typecheck / test。
+
+**接下来**：把 `design/handoff` 接入 `src/renderer`——换掉现有展示组件、挂上主题和 tokens.css、按 G 的设计改 `useFeedback.error` 和刷新结果弹层。

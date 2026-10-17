@@ -1,0 +1,507 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>解决冲突 · 深色</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>:root{color-scheme:dark}
+
+body{margin:0;background:#1B1A17}
+a{color:#93A9F5}a:hover{color:#B3C3FA}
+sc-for,sc-if{display:contents}
+.ib:hover{background:#161512 !important;color:#ECE8E1 !important}
+.fitem:hover{border-color:#5A564E !important}
+.lens:hover{text-decoration:underline}
+.btn:hover{border-color:#5A564E !important}
+.checker{background-color:#2A2925;background-image:linear-gradient(45deg,#161512 25%,transparent 25%),linear-gradient(-45deg,#161512 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#161512 75%),linear-gradient(-45deg,transparent 75%,#161512 75%);background-size:16px 16px;background-position:0 0,0 8px,8px -8px,-8px 0}
+@media (max-width: 720px){
+.app{flex-direction:column !important;height:auto !important;min-height:100vh !important}
+.rail{flex:0 0 auto !important;flex-direction:row !important;padding:8px 12px !important;border-right:0 !important;border-bottom:1px solid #34322D !important}
+.rail .logo{margin:0 6px 0 0 !important}
+.topbar{flex:0 0 auto !important;flex-wrap:wrap !important;padding:8px 12px !important}
+.refresh-time{display:none !important}
+.cols{flex-direction:column !important}
+.flist{flex:0 0 auto !important;border-right:0 !important;border-bottom:1px solid #34322D !important}
+.pair{flex-direction:column !important}
+.foot{flex-wrap:wrap !important}
+}
+</style>
+</helmet>
+<div class="app" style="display: flex; height: 100vh; min-height: 640px; background: #1B1A17; color: #ECE8E1; font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif; font-size: 14px; line-height: 22px; -webkit-font-smoothing: antialiased">
+
+  <nav class="rail" aria-label="主导航" style="flex: 0 0 72px; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 16px 0 14px; background: #161512; border-right: 1px solid #34322D">
+    <div class="logo" style="width: 36px; height: 36px; flex: 0 0 auto; margin-bottom: 14px; border-radius: 10px; background: #4A6AD8; display: flex; align-items: center; justify-content: center; box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.14)">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="SpringSense Homework"><path d="M7 20h10"></path><path d="M10 20c5.5-2.5.8-6.4 3-10"></path><path d="M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3-1.2-.6-2.3-1.9-3-4.2 2.8-.5 4.4 0 5.5.8z"></path><path d="M14.1 6a7 7 0 0 0-1.1 4c1.9-.1 3.3-.6 4.3-1.4 1-1 1.6-2.3 1.7-4.6-2.7.1-4 1-4.9 2z"></path></svg>
+    </div>
+    <a href="DashboardDark.dc.html" aria-current="page" style="width: 64px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 0 6px; text-decoration: none; color: #93A9F5">
+      <span style="width: 44px; height: 32px; border-radius: 10px; display: flex; align-items: center; justify-content: center; background: #26304F">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"></rect><path d="M8 7v7"></path><path d="M12 7v4"></path><path d="M16 7v9"></path></svg>
+      </span>
+      <span style="font-size: 11px; line-height: 14px; font-weight: 600">作业看板</span>
+    </a>
+    <a href="CoursesDark.dc.html" style="width: 64px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 0 6px; text-decoration: none; color: #C2BDB3">
+      <span style="width: 44px; height: 32px; border-radius: 10px; display: flex; align-items: center; justify-content: center">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 6 4 14"></path><path d="M12 6v14"></path><path d="M8 8v12"></path><path d="M4 4v16"></path></svg>
+      </span>
+      <span style="font-size: 11px; line-height: 14px; font-weight: 500">课程管理</span>
+    </a>
+    <a href="SettingsDark.dc.html" style="width: 64px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 0 6px; text-decoration: none; color: #C2BDB3">
+      <span style="width: 44px; height: 32px; border-radius: 10px; display: flex; align-items: center; justify-content: center">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+      </span>
+      <span style="font-size: 11px; line-height: 14px; font-weight: 500">设置</span>
+    </a>
+    <div style="flex: 1 1 auto"></div>
+    <a href="SettingsDark.dc.html" title="Kevinnb66699" style="width: 64px; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 4px 0; text-decoration: none; color: #C2BDB3">
+      <span aria-hidden="true" style="width: 32px; height: 32px; border-radius: 50%; background: #5C5040; color: #F1E7D6; display: flex; align-items: center; justify-content: center; font-size: 13px; line-height: 16px; font-weight: 600; box-shadow: 0 0 0 2px #161512, 0 0 0 3px #45423B">K</span>
+      <span style="max-width: 60px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 14px">Kevinnb66699</span>
+    </a>
+  </nav>
+
+  <div style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column">
+    <header class="topbar" style="flex: 0 0 56px; box-sizing: border-box; display: flex; align-items: center; gap: 10px; padding: 0 20px 0 12px; border-bottom: 1px solid #34322D">
+      <a href="DashboardDark.dc.html" class="ib" aria-label="返回作业看板" style="flex: 0 0 auto; height: 32px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 2px; padding: 0 10px 0 6px; border-radius: 8px; color: #C2BDB3; font-size: 13px; line-height: 20px; text-decoration: none">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"></path></svg>看板
+      </a>
+      <span aria-hidden="true" style="flex: 0 0 auto; width: 1px; height: 20px; background: #3A3833"></span>
+      <h1 style="flex: 0 0 auto; margin: 0; font-size: 16px; line-height: 24px; font-weight: 600">解决冲突</h1>
+      <span style="flex: 0 0 auto; height: 22px; padding: 0 8px; border-radius: 6px; background: #137C8B; color: #FFFFFF; font-size: 12px; line-height: 22px; font-weight: 600; letter-spacing: 0.03em">PHY1</span>
+      <span style="flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 16px; color: #9A958B">拉取课程库更新 · 今天 10:32</span>
+      <span style="flex: 1 1 auto"></span>
+      <span class="refresh-time" style="flex: 0 0 auto; font-size: 12px; line-height: 16px; color: #9A958B; font-variant-numeric: tabular-nums">上次刷新 10:32</span>
+      <button type="button" class="btn" style="flex: 0 0 auto; height: 32px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; padding: 0 12px 0 10px; border-radius: 8px; border: 1px solid #45423B; background: #24231F; color: #ECE8E1; font-family: inherit; font-size: 13px; line-height: 20px; cursor: pointer">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#C2BDB3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"></path><path d="M21 3v5h-5"></path><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"></path><path d="M8 16H3v5"></path></svg>
+        刷新
+      </button>
+    </header>
+
+    <sc-if value="{{notDone}}" hint-placeholder-val="{{ true }}">
+      <div role="status" style="flex: 0 0 auto; display: flex; align-items: center; gap: 10px; padding: 12px 20px; background: #3A2A1B; border-bottom: 1px solid #57402A; color: #F3C9A0; font-size: 13px; line-height: 20px">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#E68A3E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></svg>
+        <span style="flex: 1 1 auto; min-width: 0">拉取 <strong style="font-weight: 600">PHY1</strong> 课程库更新时，有 2 个文件和你的修改冲突。逐个选择要保留的版本，全部处理完后点「完成合并」。</span>
+        <span style="flex: 0 0 auto; height: 24px; padding: 0 10px; border-radius: 999px; background: #24231F; border: 1px solid #57402A; font-size: 12px; line-height: 22px; font-weight: 600; font-variant-numeric: tabular-nums; box-sizing: border-box">已解决 {{resolvedCount}} / 2</span>
+      </div>
+
+      <div class="cols" style="flex: 1 1 auto; min-height: 0; display: flex">
+        <aside class="flist" aria-label="冲突文件" style="flex: 0 0 280px; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; padding: 14px 12px; overflow: auto; background: #1B1A17; border-right: 1px solid #34322D">
+          <span style="padding: 0 4px; font-size: 12px; line-height: 16px; font-weight: 600; letter-spacing: 0.04em; color: #C2BDB3">冲突文件</span>
+          <sc-for list="{{files}}" as="f" hint-placeholder-count="2">
+            <button type="button" class="fitem" aria-pressed="{{f.pressed}}" onClick="{{f.select}}" style="width: 100%; box-sizing: border-box; display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid {{f.border}}; background: {{f.bg}}; color: #ECE8E1; font-family: inherit; text-align: left; cursor: pointer">
+              <sc-if value="{{f.isText}}" hint-placeholder-val="{{ true }}">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8DA4F2" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto; margin-top: 1px"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path><path d="M10 9H8"></path><path d="M16 13H8"></path><path d="M16 17H8"></path></svg>
+              </sc-if>
+              <sc-if value="{{f.isImage}}" hint-placeholder-val="{{ false }}">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D9A35E" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto; margin-top: 1px"><rect x="3" y="3" width="18" height="18" rx="2"></rect><circle cx="9" cy="9" r="2"></circle><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"></path></svg>
+              </sc-if>
+              <span style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px">
+                <span style="font-size: 13px; line-height: 18px; font-weight: 600; word-break: break-all"><span style="color: #9A958B; font-weight: 400">{{f.dir}}</span>{{f.name}}</span>
+                <span style="display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 16px">
+                  <sc-if value="{{f.pending}}" hint-placeholder-val="{{ true }}">
+                    <span style="display: inline-flex; align-items: center; gap: 5px; color: #EFA867; font-weight: 600"><span style="width: 6px; height: 6px; border-radius: 50%; background: #E68A3E"></span>待处理</span>
+                  </sc-if>
+                  <sc-if value="{{f.resolved}}" hint-placeholder-val="{{ false }}">
+                    <span style="display: inline-flex; align-items: center; gap: 4px; color: #74C795; font-weight: 600"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg>已解决</span>
+                  </sc-if>
+                  <span style="color: #9A958B">· {{f.sub}}</span>
+                </span>
+              </span>
+            </button>
+          </sc-for>
+          <span style="margin-top: 8px; padding: 0 4px; font-size: 12px; line-height: 18px; color: #9A958B">其他文件已经自动合并好了，不用管。</span>
+        </aside>
+
+        <section aria-label="处理冲突" style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; background: #24231F">
+          <div style="flex: 0 0 auto; display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid #2E2C28">
+            <span style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column">
+              <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 20px; font-weight: 600"><span style="color: #9A958B; font-weight: 400">{{cur.dir}}</span>{{cur.name}}</span>
+              <span style="font-size: 12px; line-height: 18px; color: #9A958B">{{cur.hint}}</span>
+            </span>
+            <sc-if value="{{showManualBtn}}" hint-placeholder-val="{{ true }}">
+              <button type="button" class="btn" onClick="{{openManual}}" style="flex: 0 0 auto; height: 32px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; border-radius: 8px; border: 1px solid #45423B; background: #24231F; color: #ECE8E1; font-family: inherit; font-size: 13px; line-height: 18px; cursor: pointer">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#C2BDB3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"></path><path d="m15 5 4 4"></path></svg>手动编辑
+              </button>
+            </sc-if>
+          </div>
+
+          <sc-if value="{{rb.show}}" hint-placeholder-val="{{ false }}">
+            <div role="status" style="flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 9px 16px; background: #1C3226; border-bottom: 1px solid #2C4A38; font-size: 13px; line-height: 20px; color: #A6DDBB">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#52B07A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto"><circle cx="12" cy="12" r="10"></circle><path d="m9 12 2 2 4-4"></path></svg>
+              <span style="flex: 1 1 auto; min-width: 0">{{rb.text}}</span>
+              <button type="button" onClick="{{rb.reopen}}" style="flex: 0 0 auto; padding: 0 4px; border: 0; background: none; color: #93A9F5; font-family: inherit; font-size: 13px; line-height: 20px; font-weight: 600; cursor: pointer">改选</button>
+            </div>
+          </sc-if>
+
+          <sc-if value="{{showCompareHeads}}" hint-placeholder-val="{{ true }}">
+            <div class="pair" style="flex: 0 0 auto; display: flex; border-bottom: 1px solid #2E2C28">
+              <div style="flex: 1 1 0; min-width: 0; box-sizing: border-box; display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 16px; background: #20263A; opacity: {{mineOpacity}}">
+                <span aria-hidden="true" style="flex: 0 0 auto; width: 24px; height: 24px; border-radius: 50%; background: #26304F; color: #93A9F5; display: flex; align-items: center; justify-content: center; font-size: 11px; line-height: 14px; font-weight: 700">K</span>
+                <span style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column">
+                  <span style="font-size: 13px; line-height: 18px; font-weight: 600; color: #B3C3FA">我的版本</span>
+                  <span style="font-size: 11px; line-height: 16px; color: #9A958B">你在 10月10日 改过</span>
+                </span>
+                <button type="button" onClick="{{chooseMine}}" aria-pressed="{{minePressed}}" style="flex: 0 0 auto; height: 30px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 5px; padding: 0 12px; border-radius: 8px; border: 1px solid {{mineBtnBorder}}; background: {{mineBtnBg}}; color: {{mineBtnColor}}; font-family: inherit; font-size: 13px; line-height: 18px; font-weight: 600; cursor: pointer">{{mineBtnLabel}}</button>
+              </div>
+              <div style="flex: 1 1 0; min-width: 0; box-sizing: border-box; display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 16px; border-left: 1px solid #2E2C28; background: #152A2E; opacity: {{theirsOpacity}}">
+                <span aria-hidden="true" style="flex: 0 0 auto; width: 24px; height: 24px; border-radius: 50%; background: #137C8B; color: #FFFFFF; display: flex; align-items: center; justify-content: center">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7v14"></path><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"></path></svg>
+                </span>
+                <span style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column">
+                  <span style="font-size: 13px; line-height: 18px; font-weight: 600; color: #6FC8D4">课程库的版本</span>
+                  <span style="font-size: 11px; line-height: 16px; color: #9A958B">老师今天 10:30 更新</span>
+                </span>
+                <button type="button" onClick="{{chooseTheirs}}" aria-pressed="{{theirsPressed}}" style="flex: 0 0 auto; height: 30px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 5px; padding: 0 12px; border-radius: 8px; border: 1px solid {{theirsBtnBorder}}; background: {{theirsBtnBg}}; color: {{theirsBtnColor}}; font-family: inherit; font-size: 13px; line-height: 18px; font-weight: 600; cursor: pointer">{{theirsBtnLabel}}</button>
+              </div>
+            </div>
+          </sc-if>
+
+          <sc-if value="{{showTextCompare}}" hint-placeholder-val="{{ true }}">
+            <div style="flex: 1 1 auto; min-height: 0; overflow: auto; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'PingFang SC', monospace; font-size: 12.5px; line-height: 22px">
+              <sc-for list="{{rows}}" as="d" hint-placeholder-count="14">
+                <sc-if value="{{d.isLabel}}" hint-placeholder-val="{{ false }}">
+                  <div style="display: flex; align-items: center; gap: 8px; padding: 3px 16px; border-top: 1px dashed #3A3833; background: #211F1C; font-family: -apple-system, 'PingFang SC', sans-serif; font-size: 11px; line-height: 16px; font-weight: 600; color: #9A958B">
+                    <span style="width: 6px; height: 6px; border-radius: 50%; background: #E68A3E"></span>{{d.label}}
+                  </div>
+                </sc-if>
+                <sc-if value="{{d.isLine}}" hint-placeholder-val="{{ true }}">
+                  <div class="pair" style="display: flex">
+                    <div style="flex: 1 1 0; min-width: 0; display: flex; background: {{d.lbg}}; opacity: {{mineOpacity}}">
+                      <span aria-hidden="true" style="flex: 0 0 40px; box-sizing: border-box; padding-right: 10px; text-align: right; color: #7B776F; user-select: none">{{d.ln}}</span>
+                      <span style="flex: 1 1 auto; min-width: 0; padding-right: 12px; white-space: pre-wrap; word-break: break-word"><sc-for list="{{d.lt}}" as="g" hint-placeholder-count="1"><span style="border-radius: 3px; background: {{g.bg}}">{{g.t}}</span></sc-for></span>
+                    </div>
+                    <div style="flex: 1 1 0; min-width: 0; display: flex; border-left: 1px solid #2E2C28; background: {{d.rbg}}; opacity: {{theirsOpacity}}">
+                      <span aria-hidden="true" style="flex: 0 0 40px; box-sizing: border-box; padding-right: 10px; text-align: right; color: #7B776F; user-select: none">{{d.rn}}</span>
+                      <span style="flex: 1 1 auto; min-width: 0; padding-right: 12px; white-space: pre-wrap; word-break: break-word"><sc-for list="{{d.rt}}" as="g" hint-placeholder-count="1"><span style="border-radius: 3px; background: {{g.bg}}">{{g.t}}</span></sc-for></span>
+                    </div>
+                  </div>
+                </sc-if>
+              </sc-for>
+            </div>
+          </sc-if>
+
+          <sc-if value="{{showManual}}" hint-placeholder-val="{{ false }}">
+            <div style="flex: 0 0 auto; display: flex; align-items: center; gap: 10px; padding: 10px 16px; background: #211F1C; border-bottom: 1px solid #2E2C28; font-size: 12px; line-height: 18px; color: #C2BDB3">
+              <span style="flex: 1 1 auto; min-width: 0">直接改成你想要的样子，再删掉 <code style="padding: 0 4px; border-radius: 4px; background: #2A2926; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace">&lt;&lt;&lt;&lt;&lt;&lt;&lt;</code> <code style="padding: 0 4px; border-radius: 4px; background: #2A2926; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace">=======</code> <code style="padding: 0 4px; border-radius: 4px; background: #2A2926; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace">&gt;&gt;&gt;&gt;&gt;&gt;&gt;</code> 这几行。<strong style="font-weight: 600; color: {{markerCountColor}}">{{markerText}}</strong></span>
+              <button type="button" class="btn" onClick="{{closeManual}}" style="flex: 0 0 auto; height: 30px; box-sizing: border-box; padding: 0 12px; border-radius: 8px; border: 1px solid #45423B; background: #24231F; color: #ECE8E1; font-family: inherit; font-size: 13px; line-height: 18px; cursor: pointer">返回对比</button>
+              <button type="button" onClick="{{markResolved}}" disabled="{{markDisabled}}" style="flex: 0 0 auto; height: 30px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 5px; padding: 0 12px; border-radius: 8px; border: 1px solid {{markBg}}; background: {{markBg}}; color: #FFFFFF; font-family: inherit; font-size: 13px; line-height: 18px; font-weight: 600; cursor: {{markCursor}}">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg>标记为已解决
+              </button>
+            </div>
+            <div style="flex: 1 1 auto; min-height: 0; overflow: auto; padding: 8px 0 20px; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'PingFang SC', monospace; font-size: 12.5px; line-height: 22px">
+              <sc-for list="{{mlines}}" as="m" hint-placeholder-count="18">
+                <sc-if value="{{m.isLens}}" hint-placeholder-val="{{ false }}">
+                  <div style="display: flex; align-items: center; gap: 6px; padding: 2px 0 2px 52px; font-family: -apple-system, 'PingFang SC', sans-serif; font-size: 12px; line-height: 18px; color: #7B776F">
+                    <button type="button" class="lens" onClick="{{m.pickMine}}" style="padding: 0; border: 0; background: none; color: #93A9F5; font-family: inherit; font-size: 12px; line-height: 18px; cursor: pointer">采用我的</button>·
+                    <button type="button" class="lens" onClick="{{m.pickTheirs}}" style="padding: 0; border: 0; background: none; color: #6FC8D4; font-family: inherit; font-size: 12px; line-height: 18px; cursor: pointer">采用课程库的</button>·
+                    <button type="button" class="lens" onClick="{{m.pickBoth}}" style="padding: 0; border: 0; background: none; color: #C2BDB3; font-family: inherit; font-size: 12px; line-height: 18px; cursor: pointer">两个都要</button>
+                  </div>
+                </sc-if>
+                <sc-if value="{{m.isLine}}" hint-placeholder-val="{{ true }}">
+                  <div style="display: flex; background: {{m.bg}}">
+                    <span aria-hidden="true" style="flex: 0 0 44px; box-sizing: border-box; padding-right: 12px; text-align: right; color: #7B776F; user-select: none">{{m.n}}</span>
+                    <span style="flex: 1 1 auto; min-width: 0; padding-right: 16px; white-space: pre-wrap; word-break: break-word; color: {{m.color}}; font-weight: {{m.weight}}">{{m.t}}</span>
+                  </div>
+                </sc-if>
+              </sc-for>
+            </div>
+          </sc-if>
+
+          <sc-if value="{{showImageCompare}}" hint-placeholder-val="{{ false }}">
+            <div class="pair" style="flex: 1 1 auto; min-height: 0; display: flex">
+              <figure style="flex: 1 1 0; min-width: 0; margin: 0; display: flex; flex-direction: column; opacity: {{mineOpacity}}">
+                <div class="checker" style="flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 20px">
+                  <svg viewBox="0 0 320 240" width="300" height="225" role="img" aria-label="我的版本：实验装置图，加了半径和砝码质量的标注" style="max-width: 100%; height: auto; background: #24231F; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42)">
+                    <text x="16" y="26" font-size="13" fill="#C2BDB3">实验装置</text>
+                    <path d="M160 204V122" stroke="#ECE8E1" stroke-width="3"></path>
+                    <path d="M108 208H212" stroke="#ECE8E1" stroke-width="3" stroke-linecap="round"></path>
+                    <ellipse cx="160" cy="114" rx="92" ry="22" fill="#20263A" stroke="#ECE8E1" stroke-width="2"></ellipse>
+                    <path d="M252 114H276V158" fill="none" stroke="#ECE8E1" stroke-width="1.5"></path>
+                    <circle cx="276" cy="114" r="5" fill="none" stroke="#ECE8E1" stroke-width="1.5"></circle>
+                    <rect x="266" y="158" width="20" height="18" fill="#7B776F"></rect>
+                    <path d="M68 114H160" stroke="#93A9F5" stroke-width="1.5" stroke-dasharray="4 3"></path>
+                    <text x="80" y="92" font-size="13" fill="#93A9F5">R = 0.15 m（我量的）</text>
+                    <text x="230" y="198" font-size="12" fill="#93A9F5">砝码 50 g</text>
+                  </svg>
+                </div>
+                <figcaption style="flex: 0 0 auto; padding: 8px 16px; border-top: 1px solid #2E2C28; font-size: 12px; line-height: 18px; color: #9A958B; font-variant-numeric: tabular-nums">PNG · 1200 × 900 · 214 KB · 你加了半径和砝码的标注</figcaption>
+              </figure>
+              <figure style="flex: 1 1 0; min-width: 0; margin: 0; display: flex; flex-direction: column; border-left: 1px solid #2E2C28; opacity: {{theirsOpacity}}">
+                <div class="checker" style="flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 20px">
+                  <svg viewBox="0 0 320 240" width="300" height="225" role="img" aria-label="课程库的版本：实验装置图，新加了光电门" style="max-width: 100%; height: auto; background: #24231F; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42)">
+                    <text x="16" y="26" font-size="13" fill="#C2BDB3">实验装置</text>
+                    <path d="M160 204V122" stroke="#ECE8E1" stroke-width="3"></path>
+                    <path d="M108 208H212" stroke="#ECE8E1" stroke-width="3" stroke-linecap="round"></path>
+                    <ellipse cx="160" cy="114" rx="92" ry="22" fill="#20263A" stroke="#ECE8E1" stroke-width="2"></ellipse>
+                    <path d="M252 114H276V158" fill="none" stroke="#ECE8E1" stroke-width="1.5"></path>
+                    <circle cx="276" cy="114" r="5" fill="none" stroke="#ECE8E1" stroke-width="1.5"></circle>
+                    <rect x="266" y="158" width="20" height="18" fill="#7B776F"></rect>
+                    <rect x="194" y="126" width="26" height="34" rx="3" fill="#19333A" stroke="#6FC8D4" stroke-width="1.5"></rect>
+                    <text x="186" y="178" font-size="12" fill="#6FC8D4">光电门</text>
+                    <text x="62" y="152" font-size="12" fill="#ECE8E1">转盘</text>
+                    <text x="254" y="196" font-size="12" fill="#ECE8E1">砝码</text>
+                  </svg>
+                </div>
+                <figcaption style="flex: 0 0 auto; padding: 8px 16px; border-top: 1px solid #2E2C28; font-size: 12px; line-height: 18px; color: #9A958B; font-variant-numeric: tabular-nums">PNG · 1200 × 900 · 198 KB · 老师加了光电门</figcaption>
+              </figure>
+            </div>
+          </sc-if>
+        </section>
+      </div>
+
+      <footer class="foot" style="flex: 0 0 auto; display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-top: 1px solid #34322D; background: #211F1C">
+        <button type="button" onClick="{{openAbort}}" style="flex: 0 0 auto; height: 34px; box-sizing: border-box; padding: 0 14px; border-radius: 8px; border: 1px solid #6A3A35; background: #24231F; color: #F08F87; font-family: inherit; font-size: 14px; line-height: 20px; cursor: pointer">放弃这次合并</button>
+        <span style="flex: 1 1 auto"></span>
+        <span style="flex: 0 1 auto; min-width: 0; font-size: 12px; line-height: 18px; color: {{footHintColor}}">{{footHint}}</span>
+        <button type="button" onClick="{{finish}}" disabled="{{finishDisabled}}" style="flex: 0 0 auto; height: 34px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; padding: 0 18px; border-radius: 8px; border: 1px solid {{finishBg}}; background: {{finishBg}}; color: #FFFFFF; font-family: inherit; font-size: 14px; line-height: 20px; font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.32); cursor: {{finishCursor}}">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="18" r="3"></circle><circle cx="6" cy="6" r="3"></circle><path d="M6 21V9a9 9 0 0 0 9 9"></path></svg>
+          完成合并
+        </button>
+      </footer>
+    </sc-if>
+
+    <sc-if value="{{done}}" hint-placeholder-val="{{ false }}">
+      <div style="flex: 1 1 auto; display: flex; align-items: center; justify-content: center; padding: 32px">
+        <div role="status" style="max-width: 460px; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center">
+          <span aria-hidden="true" style="width: 60px; height: 60px; border-radius: 50%; background: #1E3327; display: flex; align-items: center; justify-content: center">
+            <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#52B07A" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"></path></svg>
+          </span>
+          <h2 style="margin: 8px 0 0; font-size: 20px; line-height: 28px; font-weight: 600">合并完成</h2>
+          <p style="margin: 0; font-size: 14px; line-height: 22px; color: #C2BDB3">PHY1 已经更新到课程库的最新版本，2 个冲突文件都处理好了。</p>
+          <a href="DashboardDark.dc.html" style="margin-top: 10px; height: 36px; box-sizing: border-box; display: inline-flex; align-items: center; padding: 0 20px; border-radius: 9px; border: 1px solid #5C7BE3; background: #4A6AD8; color: #FFFFFF; font-size: 14px; line-height: 20px; font-weight: 600; text-decoration: none">回到看板</a>
+        </div>
+      </div>
+    </sc-if>
+  </div>
+
+  <sc-if value="{{abortOpen}}" hint-placeholder-val="{{ false }}">
+    <div style="position: fixed; inset: 0; z-index: 60; box-sizing: border-box; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(0, 0, 0, 0.55)">
+      <div role="dialog" aria-modal="true" aria-labelledby="abort-title" style="width: 440px; max-width: 100%; box-sizing: border-box; padding: 22px 24px 20px; border-radius: 14px; background: #24231F; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.62)">
+        <div style="display: flex; gap: 14px">
+          <span aria-hidden="true" style="flex: 0 0 auto; width: 36px; height: 36px; border-radius: 50%; background: #3B2321; display: flex; align-items: center; justify-content: center">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#E8675E" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></svg>
+          </span>
+          <div style="flex: 1 1 auto; min-width: 0">
+            <h2 id="abort-title" style="margin: 6px 0 0; font-size: 16px; line-height: 24px; font-weight: 600">放弃这次合并？</h2>
+            <div style="margin-top: 12px; padding: 10px 12px; border-radius: 8px; background: #1B1A17; border: 1px solid #2E2C28">
+              <div style="font-size: 13px; line-height: 20px; font-weight: 500">物理 I · 合并课程库的更新</div>
+              <div style="margin-top: 2px; font-size: 12px; line-height: 16px; color: #9A958B">2 个冲突文件 · 已处理 {{resolvedCount}} 个</div>
+            </div>
+            <p style="margin: 12px 0 0; font-size: 13px; line-height: 21px; color: #C2BDB3">文件会回到拉取课程更新之前的样子，已经选好的处理结果也会丢掉。老师的这次更新先不合进来，下次刷新时还会提示你。</p>
+          </div>
+        </div>
+        <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 22px">
+          <button type="button" class="btn" onClick="{{closeAbort}}" style="height: 34px; box-sizing: border-box; padding: 0 16px; border-radius: 8px; border: 1px solid #45423B; background: #24231F; color: #ECE8E1; font-family: inherit; font-size: 14px; line-height: 20px; cursor: pointer">继续处理</button>
+          <a href="DashboardDark.dc.html" style="height: 34px; box-sizing: border-box; display: inline-flex; align-items: center; padding: 0 16px; border-radius: 8px; border: 1px solid #C2443B; background: #C2443B; color: #FFFFFF; font-size: 14px; line-height: 20px; font-weight: 600; text-decoration: none">放弃合并</a>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":792}}'>
+class Component extends DCLogic {
+  readme() {
+    return {
+      head: ['# Assignment 02 · 刚体转动与角动量', '', '截止时间：10月11日（周日）21:00', '', '## 实验要求'],
+      h1: {
+        mine: [['- 每组测 ', ['3', true], ' 次，取平均值'], ['- 记录实验时的室温（我加的备注）']],
+        theirs: [['- 每组测 ', ['5', true], ' 次，取平均值'], ['- 转速不要超过 300 rpm']]
+      },
+      mid: ['- 用 CSV 记录原始数据', '', '## 提交要求', '- 提交 Markdown 报告', ''],
+      h2: {
+        mine: [['## 我的笔记'], ['- 转动惯量用平行轴定理算']],
+        theirs: [['## 补充说明'], ['- 数据表模板见 assets/数据表.xlsx']]
+      }
+    };
+  }
+
+  segs(line, hl) {
+    return line.map((p) => (typeof p === 'string' ? { t: p, bg: 'transparent' } : { t: p[0], bg: p[1] ? hl : 'transparent' }));
+  }
+
+  plain(line) {
+    return line.map((p) => (typeof p === 'string' ? p : p[0])).join('');
+  }
+
+  compareRows() {
+    const R = this.readme();
+    const rows = [];
+    let n = 0;
+    const same = (t) => {
+      n += 1;
+      const seg = [{ t: t.length ? t : ' ', bg: 'transparent' }];
+      rows.push({ isLine: true, isLabel: false, ln: n, rn: n, lt: seg, rt: seg, lbg: 'transparent', rbg: 'transparent' });
+    };
+    const hunk = (h, label) => {
+      rows.push({ isLine: false, isLabel: true, label: label });
+      h.mine.forEach((m, i) => {
+        n += 1;
+        rows.push({ isLine: true, isLabel: false, ln: n, rn: n, lt: this.segs(m, '#3D4F8F'), rt: this.segs(h.theirs[i], '#24525A'), lbg: '#222A42', rbg: '#172F33' });
+      });
+    };
+    R.head.forEach(same);
+    hunk(R.h1, '冲突 1 / 2 · 你和老师都改了这两行');
+    R.mid.forEach(same);
+    hunk(R.h2, '冲突 2 / 2 · 你和老师都在文件末尾加了内容');
+    return rows;
+  }
+
+  manualLines(s) {
+    const R = this.readme();
+    const out = [];
+    let n = 0;
+    const styles = {
+      normal: { bg: 'transparent', color: '#ECE8E1', weight: 400 },
+      marker: { bg: '#2A2926', color: '#B2ADA4', weight: 700 },
+      mine: { bg: '#222A42', color: '#ECE8E1', weight: 400 },
+      theirs: { bg: '#172F33', color: '#ECE8E1', weight: 400 },
+      done: { bg: '#1A2D22', color: '#ECE8E1', weight: 400 }
+    };
+    const push = (t, kind) => {
+      n += 1;
+      const st = styles[kind];
+      out.push({ isLine: true, isLens: false, n: n, t: t.length ? t : ' ', bg: st.bg, color: st.color, weight: st.weight });
+    };
+    const hunk = (id, h) => {
+      const state = s.hunks[id];
+      if (!state) {
+        const pick = (v) => () => this.setState({ hunks: Object.assign({}, this.st().hunks, { [id]: v }) });
+        out.push({ isLine: false, isLens: true, pickMine: pick('mine'), pickTheirs: pick('theirs'), pickBoth: pick('both') });
+        push('<<<<<<< 我的版本', 'marker');
+        h.mine.forEach((l) => push(this.plain(l), 'mine'));
+        push('=======', 'marker');
+        h.theirs.forEach((l) => push(this.plain(l), 'theirs'));
+        push('>>>>>>> 课程库的版本', 'marker');
+      } else {
+        const lines = state === 'mine' ? h.mine : (state === 'theirs' ? h.theirs : h.mine.concat(h.theirs));
+        lines.forEach((l) => push(this.plain(l), 'done'));
+      }
+    };
+    R.head.forEach((t) => push(t, 'normal'));
+    hunk('h1', R.h1);
+    R.mid.forEach((t) => push(t, 'normal'));
+    hunk('h2', R.h2);
+    return out;
+  }
+
+  st() {
+    return Object.assign({
+      selected: 'readme',
+      res: { readme: null, image: null },
+      manual: false,
+      hunks: { h1: null, h2: null },
+      abortOpen: false,
+      done: false
+    }, this.state || {});
+  }
+
+  setRes(id, v) {
+    const s = this.st();
+    const next = { res: Object.assign({}, s.res, { [id]: v }) };
+    if (id === 'readme') next.manual = false;
+    this.setState(next);
+  }
+
+  renderVals() {
+    const s = this.st();
+    const files = [
+      { id: 'readme', dir: 'assignment-02/', name: 'README.md', text: true },
+      { id: 'image', dir: 'assignment-02/', name: '实验装置.png', text: false }
+    ];
+    const howText = { mine: '保留我的', theirs: '采用课程库的', manual: '手动合并' };
+    const resolvedCount = files.filter((f) => !!s.res[f.id]).length;
+    const cur = files.find((f) => f.id === s.selected) || files[0];
+    const curRes = s.res[cur.id];
+    const isReadme = cur.id === 'readme';
+    const manual = isReadme && s.manual;
+    const openHunks = ['h1', 'h2'].filter((h) => !s.hunks[h]).length;
+
+    const fileVm = files.map((f) => {
+      const on = f.id === cur.id;
+      const r = s.res[f.id];
+      return {
+        dir: f.dir,
+        name: f.name,
+        isText: f.text,
+        isImage: !f.text,
+        pending: !r,
+        resolved: !!r,
+        sub: r ? howText[r] : (f.text ? '2 处冲突' : '图片，只能二选一'),
+        pressed: on ? 'true' : 'false',
+        bg: on ? '#24231F' : 'transparent',
+        border: on ? '#5C7BE3' : '#34322D',
+        select: () => this.setState({ selected: f.id })
+      };
+    });
+
+    const mineChosen = curRes === 'mine';
+    const theirsChosen = curRes === 'theirs';
+    const allDone = resolvedCount === files.length;
+    const rbText = {
+      mine: '已解决：保留你的版本，课程库对这个文件的改动不会合进来。',
+      theirs: '已解决：采用课程库的版本，你对这个文件的改动会被替换。',
+      manual: '已解决：用你手动合并后的内容。'
+    };
+
+    return {
+      notDone: !s.done,
+      done: s.done,
+      resolvedCount: resolvedCount,
+      files: fileVm,
+      cur: {
+        dir: cur.dir,
+        name: cur.name,
+        hint: isReadme ? (manual ? '手动编辑 · 带冲突标记' : '文本文件 · 2 处冲突，选一边保留，或者手动合并') : '图片没法合并，只能二选一'
+      },
+      showManualBtn: isReadme && !manual,
+      openManual: () => this.setState({ manual: true }),
+      closeManual: () => this.setState({ manual: false }),
+      rb: {
+        show: !!curRes && !manual,
+        text: curRes ? rbText[curRes] : '',
+        reopen: () => this.setRes(cur.id, null)
+      },
+      showCompareHeads: !manual,
+      showTextCompare: isReadme && !manual,
+      showImageCompare: !isReadme,
+      showManual: manual,
+      rows: this.compareRows(),
+      mlines: this.manualLines(s),
+      markerText: openHunks ? '还有 ' + openHunks + ' 处冲突。' : '冲突标记都处理完了。',
+      markerCountColor: openHunks ? '#EFA867' : '#74C795',
+      markDisabled: openHunks > 0,
+      markBg: openHunks > 0 ? '#45423B' : '#4A6AD8',
+      markCursor: openHunks > 0 ? 'not-allowed' : 'pointer',
+      markResolved: () => { if (openHunks === 0) this.setRes('readme', 'manual'); },
+      mineOpacity: theirsChosen ? 0.45 : 1,
+      theirsOpacity: mineChosen ? 0.45 : 1,
+      minePressed: mineChosen ? 'true' : 'false',
+      theirsPressed: theirsChosen ? 'true' : 'false',
+      mineBtnLabel: mineChosen ? '✓ 已保留我的' : '保留我的',
+      mineBtnBg: mineChosen ? '#4A6AD8' : '#24231F',
+      mineBtnBorder: mineChosen ? '#5C7BE3' : '#3D4F8F',
+      mineBtnColor: mineChosen ? '#FFFFFF' : '#B3C3FA',
+      theirsBtnLabel: theirsChosen ? '✓ 已采用课程库的' : '采用课程库的',
+      theirsBtnBg: theirsChosen ? '#137C8B' : '#24231F',
+      theirsBtnBorder: theirsChosen ? '#1C95A6' : '#24525A',
+      theirsBtnColor: theirsChosen ? '#FFFFFF' : '#6FC8D4',
+      chooseMine: () => this.setRes(cur.id, 'mine'),
+      chooseTheirs: () => this.setRes(cur.id, 'theirs'),
+      footHint: allDone ? '都处理好了，可以完成合并' : '还有 ' + (files.length - resolvedCount) + ' 个文件待处理',
+      footHintColor: allDone ? '#74C795' : '#9A958B',
+      finishDisabled: !allDone,
+      finishBg: allDone ? '#4A6AD8' : '#45423B',
+      finishCursor: allDone ? 'pointer' : 'not-allowed',
+      finish: () => { if (allDone) this.setState({ done: true }); },
+      abortOpen: s.abortOpen,
+      openAbort: () => this.setState({ abortOpen: true }),
+      closeAbort: () => this.setState({ abortOpen: false })
+    };
+  }
+}
+</script>
+</body>
+</html>

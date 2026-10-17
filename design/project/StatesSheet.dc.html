@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>空状态 · 加载中 · 出错</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#F7F5F0}
+.sk{display:block;border-radius:4px;background:linear-gradient(90deg,#EEEAE2 25%,#F8F6F1 50%,#EEEAE2 75%);background-size:200% 100%;animation:sk 1.4s ease-in-out infinite}
+@keyframes sk{0%{background-position:100% 0}100%{background-position:-100% 0}}
+.spin{animation:spin .9s linear infinite;transform-origin:50% 50%}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion: reduce){.sk,.spin{animation:none}}
+.cap{display:block;margin:0 0 8px;font-size:12px;line-height:18px;color:#4B515B}
+.cap strong{font-weight:600;color:#1D2129}
+.frame{position:relative;box-sizing:border-box;border:1px solid #E3DDD1;border-radius:12px;overflow:hidden;background:#F7F5F0}
+.empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:0 24px;text-align:center}
+.eicon{width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;margin-bottom:4px}
+.etitle{font-size:14px;line-height:22px;font-weight:600;color:#1D2129}
+.etext{font-size:12px;line-height:18px;color:#6B7079}
+.btn{height:30px;box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;padding:0 12px;border-radius:8px;border:1px solid #D8D0C2;background:#FFFFFF;color:#1D2129;font-family:inherit;font-size:13px;line-height:18px;cursor:pointer}
+.btn-primary{border-color:#3355C8;background:#3355C8;color:#FFFFFF;font-weight:600}
+.pane-head{height:40px;box-sizing:border-box;display:flex;align-items:center;padding:0 14px;font-size:12px;line-height:16px;font-weight:600;letter-spacing:.06em;color:#4B515B}
+</style>
+</helmet>
+<div style="box-sizing: border-box; width: 1360px; min-height: 1640px; padding: 40px; background: #F7F5F0; color: #1D2129; font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif; font-size: 14px; line-height: 22px; -webkit-font-smoothing: antialiased">
+
+  <h1 style="margin: 0; font-size: 22px; line-height: 30px; font-weight: 600">空状态 · 加载中 · 出错</h1>
+  <p style="margin: 6px 0 0; font-size: 13px; line-height: 20px; color: #6B7079">补齐各页面在没有数据、正在读取、读取失败时的样子。加载用骨架屏（和真实内容同一位置、同一大小），不用整页转圈。</p>
+
+  <section style="margin-top: 32px">
+    <h2 style="margin: 0 0 14px; font-size: 15px; line-height: 22px; font-weight: 600">作业看板</h2>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px">
+
+      <div>
+        <span class="cap"><strong>加载中</strong> · 打开应用、切换筛选时先画卡片骨架</span>
+        <div class="frame" style="height: 300px; padding: 16px">
+          <div style="display: flex; align-items: center; gap: 8px">
+            <span class="sk" style="width: 168px; height: 30px; border-radius: 9px"></span>
+            <span style="flex: 1 1 auto"></span>
+            <span class="sk" style="width: 46px; height: 24px; border-radius: 999px"></span>
+            <span class="sk" style="width: 46px; height: 24px; border-radius: 999px"></span>
+          </div>
+          <div style="margin-top: 16px; display: flex; flex-direction: column; gap: 12px">
+            <div style="box-sizing: border-box; height: 104px; padding: 14px 16px; border-radius: 12px; background: #FFFFFF; border: 1px solid #E6E1D7; display: flex; flex-direction: column; gap: 10px">
+              <div style="display: flex; gap: 8px"><span class="sk" style="width: 44px; height: 22px; border-radius: 6px"></span><span class="sk" style="width: 96px; height: 14px; margin-top: 4px"></span></div>
+              <span class="sk" style="width: 62%; height: 16px; border-radius: 6px"></span>
+              <span class="sk" style="width: 88%; height: 11px"></span>
+            </div>
+            <div style="box-sizing: border-box; height: 104px; padding: 14px 16px; border-radius: 12px; background: #FFFFFF; border: 1px solid #E6E1D7; display: flex; flex-direction: column; gap: 10px">
+              <div style="display: flex; gap: 8px"><span class="sk" style="width: 44px; height: 22px; border-radius: 6px"></span><span class="sk" style="width: 80px; height: 14px; margin-top: 4px"></span></div>
+              <span class="sk" style="width: 54%; height: 16px; border-radius: 6px"></span>
+              <span class="sk" style="width: 76%; height: 11px"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <span class="cap"><strong>筛选后没有作业</strong> · 只选了 AIL</span>
+        <div class="frame" style="height: 300px">
+          <div style="position: absolute; top: 16px; left: 16px; right: 16px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap">
+            <span style="height: 26px; box-sizing: border-box; padding: 0 10px; border-radius: 999px; border: 1px solid #DCD4C6; background: #FFFFFF; font-size: 12px; line-height: 24px; color: #4B515B">全部</span>
+            <span style="height: 26px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 5px; padding: 0 10px; border-radius: 999px; border: 1px solid #B23A6B; background: #F8E8EE; font-size: 12px; line-height: 24px; font-weight: 600; color: #B23A6B"><span style="width: 6px; height: 6px; border-radius: 50%; background: #B23A6B"></span>AIL</span>
+            <span style="height: 26px; box-sizing: border-box; padding: 0 10px; border-radius: 999px; border: 1px solid #DCD4C6; background: #FFFFFF; font-size: 12px; line-height: 24px; color: #4B515B">Math1</span>
+            <span style="height: 26px; box-sizing: border-box; padding: 0 10px; border-radius: 999px; border: 1px solid #DCD4C6; background: #FFFFFF; font-size: 12px; line-height: 24px; color: #4B515B">PHY1</span>
+          </div>
+          <div class="empty" style="top: 48px">
+            <span class="eicon" style="background: #ECE8E0; color: #6B7079"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 20a1 1 0 0 0 .553.895l2 1A1 1 0 0 0 14 21v-7a2 2 0 0 1 .517-1.341L21.74 4.67A1 1 0 0 0 21 3H3a1 1 0 0 0-.742 1.67l7.225 7.989A2 2 0 0 1 10 14z"></path></svg></span>
+            <span class="etitle">AIL 现在没有进行中的作业</span>
+            <span class="etext">可能都已经截止，或者老师还没发布新作业。</span>
+            <button type="button" class="btn" style="margin-top: 8px">看全部课程</button>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <span class="cap"><strong>历史作业 · 还没有</strong></span>
+        <div class="frame" style="height: 300px">
+          <div class="empty">
+            <span class="eicon" style="background: #ECE8E0; color: #6B7079"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="5" rx="1"></rect><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"></path><path d="M10 12h4"></path></svg></span>
+            <span class="etitle">还没有历史作业</span>
+            <span class="etext">已经截止、或者你手动归档的作业会出现在这里。</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section style="margin-top: 40px">
+    <h2 style="margin: 0 0 14px; font-size: 15px; line-height: 22px; font-weight: 600">作业工作区</h2>
+    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px">
+
+      <div>
+        <span class="cap"><strong>文件树 · 加载中</strong></span>
+        <div class="frame" style="height: 300px">
+          <div class="pane-head">文件</div>
+          <div style="padding: 2px 14px; display: flex; flex-direction: column; gap: 14px">
+            <span class="sk" style="width: 58%; height: 12px"></span>
+            <span class="sk" style="width: 46%; height: 12px; margin-left: 18px"></span>
+            <span class="sk" style="width: 66%; height: 12px; margin-left: 36px"></span>
+            <span class="sk" style="width: 52%; height: 12px; margin-left: 36px"></span>
+            <span class="sk" style="width: 70%; height: 12px; margin-left: 36px"></span>
+            <span class="sk" style="width: 40%; height: 12px; margin-left: 36px"></span>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <span class="cap"><strong>文件树 · 读不出来</strong></span>
+        <div class="frame" style="height: 300px">
+          <div class="pane-head">文件</div>
+          <div class="empty" style="top: 40px">
+            <span class="eicon" style="background: #FAE6E3; color: #D23B32"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 2 20 20"></path><path d="M8.35 2.69A10 10 0 0 1 21.3 15.65"></path><path d="M19.08 19.08A10 10 0 1 1 4.92 4.92"></path></svg></span>
+            <span class="etitle">读不出这个文件夹</span>
+            <span class="etext">它可能在应用外被移动或删掉了。</span>
+            <button type="button" class="btn" style="margin-top: 8px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#4B515B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"></path><path d="M21 3v5h-5"></path><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"></path><path d="M8 16H3v5"></path></svg>重试</button>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <span class="cap"><strong>文件树 · 文件夹是空的</strong></span>
+        <div class="frame" style="height: 300px">
+          <div class="pane-head">文件</div>
+          <div style="padding: 0 6px">
+            <div style="height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 4px; font-size: 13px; line-height: 18px; font-weight: 600">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8A8F98" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8F7A55" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"></path></svg>
+              assignment-05
+            </div>
+          </div>
+          <div class="empty" style="top: 70px">
+            <span class="etext">这个作业文件夹是空的。<br>新建一个文件开始写答案吧。</span>
+            <button type="button" class="btn" style="margin-top: 6px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#4B515B" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path><path d="M9 15h6"></path><path d="M12 18v-6"></path></svg>新建文件</button>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <span class="cap"><strong>历史 · 还没有提交</strong></span>
+        <div class="frame" style="height: 300px">
+          <div style="padding: 10px 14px 0">
+            <div style="display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: #ECE7DE">
+              <span style="flex: 1 1 0; height: 28px; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-size: 13px; color: #4B515B">提交</span>
+              <span style="flex: 1 1 0; height: 28px; border-radius: 8px; display: flex; align-items: center; justify-content: center; background: #FFFFFF; box-shadow: 0 1px 2px rgba(60, 44, 20, 0.12); font-size: 13px; font-weight: 600">历史</span>
+            </div>
+          </div>
+          <div class="empty" style="top: 50px">
+            <span class="etitle">还没有与这个作业有关的提交</span>
+            <span class="etext">老师发布作业、你提交答案后，记录会出现在这里。</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div style="margin-top: 20px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px">
+      <div>
+        <span class="cap"><strong>编辑区 · 正在打开</strong> · 大文件或第一次打开 PDF 时</span>
+        <div class="frame" style="height: 240px; background: #FFFFFF">
+          <div style="height: 38px; box-sizing: border-box; display: flex; align-items: flex-end; gap: 2px; padding: 0 10px; background: #F7F5F0; border-bottom: 1px solid #E6E1D7">
+            <span style="height: 32px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; border-radius: 8px 8px 0 0; background: #FFFFFF; border: 1px solid #E6E1D7; border-bottom-color: #FFFFFF; margin-bottom: -1px; font-size: 13px; line-height: 18px; font-weight: 600">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#B42D27" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path><path d="M10 9H8"></path><path d="M16 13H8"></path><path d="M16 17H8"></path></svg>实验讲义.pdf
+            </span>
+          </div>
+          <div class="empty" style="top: 38px">
+            <svg class="spin" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#3355C8" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"></path></svg>
+            <span class="etext" style="margin-top: 4px">正在打开 实验讲义.pdf（12.4 MB）…</span>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <span class="cap"><strong>编辑区 · 文件打不开</strong> · 文件在应用外被删掉或改名了</span>
+        <div class="frame" style="height: 240px; background: #FFFFFF">
+          <div style="height: 38px; box-sizing: border-box; display: flex; align-items: flex-end; gap: 2px; padding: 0 10px; background: #F7F5F0; border-bottom: 1px solid #E6E1D7">
+            <span style="height: 32px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; border-radius: 8px 8px 0 0; background: #FFFFFF; border: 1px solid #E6E1D7; border-bottom-color: #FFFFFF; margin-bottom: -1px; font-size: 13px; line-height: 18px; font-weight: 600; color: #6B7079">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#B3AA9A" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path></svg><span style="text-decoration: line-through">实验记录.txt</span>
+            </span>
+          </div>
+          <div class="empty" style="top: 38px">
+            <span class="eicon" style="background: #FBEEDF; color: #D9690F"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></svg></span>
+            <span class="etitle">找不到这个文件了</span>
+            <span class="etext">它可能在应用外被删掉或改了名字。如果是误删，可以在「版本历史」里找回上次提交的版本。</span>
+            <div style="margin-top: 8px; display: flex; gap: 8px">
+              <button type="button" class="btn">关闭标签</button>
+              <button type="button" class="btn">查看版本历史</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section style="margin-top: 40px">
+    <h2 style="margin: 0 0 14px; font-size: 15px; line-height: 22px; font-weight: 600">课程管理</h2>
+    <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px">
+      <div>
+        <span class="cap"><strong>还没有课程</strong></span>
+        <div class="frame" style="height: 260px">
+          <div class="empty">
+            <span class="eicon" style="background: #DEE4F6; color: #3355C8"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 6 4 14"></path><path d="M12 6v14"></path><path d="M8 8v12"></path><path d="M4 4v16"></path></svg></span>
+            <span class="etitle">还没有课程</span>
+            <span class="etext">粘贴你 fork 出来的作业库链接，应用会自动找到老师的课程库。</span>
+            <button type="button" class="btn btn-primary" style="margin-top: 8px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg>添加课程</button>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <span class="cap"><strong>加载中</strong></span>
+        <div class="frame" style="height: 260px; padding: 16px; display: flex; flex-direction: column; gap: 12px">
+          <div style="box-sizing: border-box; height: 104px; padding: 16px 18px; border-radius: 12px; background: #FFFFFF; border: 1px solid #E6E1D7; display: flex; flex-direction: column; gap: 12px">
+            <div style="display: flex; gap: 10px; align-items: center"><span class="sk" style="width: 44px; height: 22px; border-radius: 6px"></span><span class="sk" style="width: 120px; height: 16px; border-radius: 6px"></span><span style="flex: 1 1 auto"></span><span class="sk" style="width: 88px; height: 28px; border-radius: 8px"></span></div>
+            <span class="sk" style="width: 58%; height: 11px"></span>
+            <span class="sk" style="width: 42%; height: 11px"></span>
+          </div>
+          <div style="box-sizing: border-box; height: 104px; padding: 16px 18px; border-radius: 12px; background: #FFFFFF; border: 1px solid #E6E1D7; display: flex; flex-direction: column; gap: 12px">
+            <div style="display: flex; gap: 10px; align-items: center"><span class="sk" style="width: 44px; height: 22px; border-radius: 6px"></span><span class="sk" style="width: 96px; height: 16px; border-radius: 6px"></span><span style="flex: 1 1 auto"></span><span class="sk" style="width: 88px; height: 28px; border-radius: 8px"></span></div>
+            <span class="sk" style="width: 64%; height: 11px"></span>
+            <span class="sk" style="width: 36%; height: 11px"></span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1360,"height":1640}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>
