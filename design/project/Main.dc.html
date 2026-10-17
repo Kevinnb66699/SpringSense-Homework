@@ -45,7 +45,7 @@ a{color:#3355C8}a:hover{color:#26429F}
       <span style="font-size: 11px; line-height: 14px; font-weight: {{courses.weight}}">课程管理</span>
     </a>
 
-    <a href="#" aria-current="{{settings.current}}" style="width: 64px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 0 6px; text-decoration: none; color: {{settings.color}}">
+    <a href="Settings.dc.html" aria-current="{{settings.current}}" style="width: 64px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 0 6px; text-decoration: none; color: {{settings.color}}">
       <span style="width: 44px; height: 32px; border-radius: 10px; display: flex; align-items: center; justify-content: center; background: {{settings.pill}}">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.740v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path><circle cx="12" cy="12" r="3"></circle></svg>
       </span>
@@ -55,13 +55,13 @@ a{color:#3355C8}a:hover{color:#26429F}
     <div style="flex: 1 1 auto"></div>
 
     <sc-if value="{{connected}}" hint-placeholder-val="{{ true }}">
-      <a href="#" title="Kevinnb66699" style="width: 64px; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 4px 0; text-decoration: none; color: #4B515B">
+      <a href="Settings.dc.html" title="Kevinnb66699" style="width: 64px; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 4px 0; text-decoration: none; color: #4B515B">
         <span aria-hidden="true" style="width: 32px; height: 32px; border-radius: 50%; background: #D9CDB9; color: #4E3F2A; display: flex; align-items: center; justify-content: center; font-size: 13px; line-height: 16px; font-weight: 600; box-shadow: 0 0 0 2px #EFEBE3, 0 0 0 3px #D3C9B8">K</span>
         <span style="max-width: 60px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 14px">Kevinnb66699</span>
       </a>
     </sc-if>
     <sc-if value="{{notConnected}}" hint-placeholder-val="{{ false }}">
-      <a href="#" aria-label="未连接 GitHub，去设置" style="width: 64px; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 4px 0; text-decoration: none; color: #A84B0B">
+      <a href="SettingsFresh.dc.html" aria-label="未连接 GitHub，去设置" style="width: 64px; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 4px 0; text-decoration: none; color: #A84B0B">
         <span aria-hidden="true" style="width: 32px; height: 32px; box-sizing: border-box; border-radius: 50%; border: 1.5px dashed #BDB19D; color: #6B7079; display: flex; align-items: center; justify-content: center">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.050-.85 1.65-.17.6-.22 1.23-.15 1.85v4"></path><path d="M9 18c-4.51 2-5-2-7-2"></path></svg>
         </span>
@@ -73,36 +73,91 @@ a{color:#3355C8}a:hover{color:#26429F}
   <div style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column">
     <header class="topbar" style="position: relative; flex: 0 0 56px; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 20px 0 28px; border-bottom: 1px solid #E6E1D7">
       <h1 style="margin: 0; font-size: 18px; line-height: 26px; font-weight: 600; letter-spacing: 0.01em">{{title}}</h1>
-      <div style="display: flex; align-items: center; gap: 12px">
-        <sc-if value="{{idle}}" hint-placeholder-val="{{ true }}">
-          <div style="display: flex; align-items: center; gap: 12px">
-            <span class="refresh-time" style="font-size: 12px; line-height: 16px; color: #6B7079; font-variant-numeric: tabular-nums">上次刷新 10:32</span>
-            <button type="button" style="height: 32px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; padding: 0 12px 0 10px; border-radius: 8px; border: 1px solid #DCD4C6; background: #FFFFFF; color: #1D2129; font-family: inherit; font-size: 13px; line-height: 20px; cursor: pointer; box-shadow: 0 1px 1px rgba(60, 44, 20, 0.05)">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4B515B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"></path><path d="M21 3v5h-5"></path><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"></path><path d="M8 16H3v5"></path></svg>
-              刷新
-            </button>
-          </div>
+      <div style="position: relative; display: flex; align-items: center; gap: 12px">
+        <sc-if value="{{rf.idle}}" hint-placeholder-val="{{ true }}">
+          <span class="refresh-time" style="font-size: 12px; line-height: 16px; color: #6B7079; font-variant-numeric: tabular-nums">上次刷新 {{rf.lastAt}}</span>
         </sc-if>
-        <sc-if value="{{refreshing}}" hint-placeholder-val="{{ false }}">
-          <div style="display: flex; align-items: center; gap: 12px">
-            <span class="refresh-time" style="font-size: 12px; line-height: 16px; color: #4B515B; font-variant-numeric: tabular-nums">正在同步 3/5 门课</span>
-            <button type="button" disabled aria-busy="true" style="height: 32px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; padding: 0 12px 0 10px; border-radius: 8px; border: 1px solid #E3DDD1; background: #FBFAF7; color: #4B515B; font-family: inherit; font-size: 13px; line-height: 20px; cursor: default">
-              <svg class="spin" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{accent}}" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"></path></svg>
-              刷新中
-            </button>
+        <sc-if value="{{rf.running}}" hint-placeholder-val="{{ false }}">
+          <span class="refresh-time" role="status" style="font-size: 12px; line-height: 16px; color: #4B515B; font-variant-numeric: tabular-nums">正在同步 {{rf.done}}/5 门课</span>
+        </sc-if>
+        <sc-if value="{{rf.partial}}" hint-placeholder-val="{{ false }}">
+          <button type="button" onClick="{{rf.togglePop}}" aria-haspopup="dialog" aria-expanded="{{rf.popOpen}}" style="height: 32px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; padding: 0 9px; border-radius: 8px; border: 1px solid #F0D2B2; background: #FBEEDF; color: #8F3F08; font-family: inherit; font-size: 13px; line-height: 20px; font-weight: 600; cursor: pointer; box-shadow: {{rf.pillRing}}">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D9690F" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M12 8v4"></path><path d="M12 16h.01"></path></svg>
+            {{rf.problems}} 门课需要处理
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="transform: rotate({{rf.chevron}}deg); transition: transform .15s"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+        </sc-if>
+        <button type="button" onClick="{{rf.start}}" disabled="{{rf.running}}" aria-busy="{{rf.running}}" style="height: 32px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; padding: 0 12px 0 10px; border-radius: 8px; border: 1px solid {{rf.btnBorder}}; background: {{rf.btnBg}}; color: {{rf.btnColor}}; font-family: inherit; font-size: 13px; line-height: 20px; cursor: {{rf.btnCursor}}; box-shadow: {{rf.btnShadow}}">
+          <sc-if value="{{rf.running}}" hint-placeholder-val="{{ false }}"><svg class="spin" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{accent}}" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"></path></svg></sc-if>
+          <sc-if value="{{rf.notRunning}}" hint-placeholder-val="{{ true }}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4B515B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"></path><path d="M21 3v5h-5"></path><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"></path><path d="M8 16H3v5"></path></svg></sc-if>
+          {{rf.btnLabel}}
+        </button>
+
+        <sc-if value="{{rf.popShow}}" hint-placeholder-val="{{ false }}">
+          <button type="button" aria-label="关闭刷新结果" onClick="{{rf.closePop}}" style="position: fixed; inset: 0; z-index: 25; padding: 0; border: 0; background: transparent; cursor: default"></button>
+          <div role="dialog" aria-label="刷新结果" style="position: absolute; top: 42px; right: 84px; z-index: 30; width: 400px; box-sizing: border-box; border-radius: 12px; background: #FFFFFF; border: 1px solid #E6E1D7; box-shadow: 0 12px 32px rgba(20, 16, 10, 0.16), 0 2px 6px rgba(20, 16, 10, 0.06)">
+            <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 14px 16px 10px">
+              <span style="font-size: 14px; line-height: 20px; font-weight: 600">{{rf.lastAt}} 刷新结果</span>
+              <span style="font-size: 12px; line-height: 16px; color: #6B7079">{{rf.okCount}} 门已同步 · {{rf.problems}} 门需要处理</span>
+            </div>
+            <div style="display: flex; align-items: flex-start; gap: 10px; padding: 10px 16px; border-top: 1px solid #F3F0EA">
+              <span style="flex: 0 0 auto; height: 20px; padding: 0 6px; border-radius: 5px; background: #80583A; color: #FFFFFF; font-size: 11px; line-height: 20px; font-weight: 600; letter-spacing: 0.03em">AIM</span>
+              <div style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+                <span style="font-size: 13px; line-height: 20px; font-weight: 600">2026-AIM</span>
+                <sc-if value="{{rf.aimFailed}}" hint-placeholder-val="{{ true }}"><span style="display: flex; align-items: center; gap: 5px; font-size: 12px; line-height: 18px; color: #B42D27"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#D23B32" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="m15 9-6 6"></path><path d="m9 9 6 6"></path></svg>同步失败：网络错误</span></sc-if>
+                <sc-if value="{{rf.aimRetrying}}" hint-placeholder-val="{{ false }}"><span role="status" style="display: flex; align-items: center; gap: 5px; font-size: 12px; line-height: 18px; color: #26429F"><svg class="spin" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#3355C8" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"></path></svg>正在重试…</span></sc-if>
+                <sc-if value="{{rf.aimOk}}" hint-placeholder-val="{{ false }}"><span style="display: flex; align-items: center; gap: 5px; font-size: 12px; line-height: 18px; color: #276B43"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#2F8A55" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg>已同步 · 刚刚</span></sc-if>
+              </div>
+              <sc-if value="{{rf.aimFailed}}" hint-placeholder-val="{{ true }}">
+                <div style="flex: 0 0 auto; display: flex; align-items: center; gap: 2px; margin-top: 4px">
+                  <button type="button" onClick="{{rf.retryAim}}" style="height: 26px; box-sizing: border-box; padding: 0 10px; border-radius: 7px; border: 1px solid #E9BDB7; background: #FFFFFF; color: #9A2620; font-family: inherit; font-size: 12px; line-height: 16px; font-weight: 600; cursor: pointer">重试</button>
+                  <a href="ErrorDetailSync.dc.html" style="height: 26px; box-sizing: border-box; display: inline-flex; align-items: center; padding: 0 6px; color: #9A2620; font-size: 12px; line-height: 16px; text-decoration: none">详情</a>
+                </div>
+              </sc-if>
+            </div>
+            <div style="display: flex; align-items: flex-start; gap: 10px; padding: 10px 16px; border-top: 1px solid #F3F0EA">
+              <span style="flex: 0 0 auto; height: 20px; padding: 0 6px; border-radius: 5px; background: #137C8B; color: #FFFFFF; font-size: 11px; line-height: 20px; font-weight: 600; letter-spacing: 0.03em">PHY1</span>
+              <div style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+                <span style="font-size: 13px; line-height: 20px; font-weight: 600">物理 I</span>
+                <span style="display: flex; align-items: center; gap: 5px; font-size: 12px; line-height: 18px; color: #A84B0B"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#D9690F" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></svg>课程库的更新和你的修改冲突（2 个文件）</span>
+              </div>
+              <a href="Conflict.dc.html" style="flex: 0 0 auto; margin-top: 7px; display: inline-flex; align-items: center; gap: 3px; font-size: 12px; line-height: 16px; font-weight: 600; color: #8F3F08; text-decoration: none">去解决<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>
+            </div>
+            <div style="display: flex; align-items: flex-start; gap: 10px; padding: 10px 16px; border-top: 1px solid #F3F0EA">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2F8A55" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto; margin-top: 2px"><circle cx="12" cy="12" r="10"></circle><path d="m9 12 2 2 4-4"></path></svg>
+              <div style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+                <span style="font-size: 13px; line-height: 20px; font-weight: 600; color: #276B43">其余 3 门已同步</span>
+                <span style="font-size: 12px; line-height: 18px; color: #6B7079">数学 I 拉取了 3 个更新；2026-CSF、2026-AIL 已是最新。</span>
+              </div>
+            </div>
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; border-top: 1px solid #EFEBE3; border-radius: 0 0 12px 12px; background: #FBFAF7">
+              <span style="font-size: 12px; line-height: 16px; color: #6B7079">没处理的会留在这里，直到下次刷新</span>
+              <a href="Courses.dc.html" style="font-size: 12px; line-height: 16px; font-weight: 600; text-decoration: none">去课程管理</a>
+            </div>
           </div>
-          <span style="position: absolute; left: 0; bottom: -1px; width: 60%; height: 2px; border-radius: 0 2px 2px 0; background: {{accent}}"></span>
         </sc-if>
       </div>
+      <sc-if value="{{rf.running}}" hint-placeholder-val="{{ false }}">
+        <span aria-hidden="true" style="position: absolute; left: 0; bottom: -1px; width: {{rf.pct}}%; height: 2px; border-radius: 0 2px 2px 0; background: {{accent}}; transition: width .3s"></span>
+      </sc-if>
     </header>
 
     <main class="content" style="flex: 1 1 auto; min-height: 0; box-sizing: border-box; padding: 24px 28px 28px; display: flex; flex-direction: column">
       <div style="flex: 1 1 auto; border: 1.5px dashed #D6CEBF; border-radius: 14px; display: flex; align-items: center; justify-content: center; color: #6B7079; font-size: 13px; line-height: 20px">页面内容区</div>
     </main>
   </div>
+
+  <sc-if value="{{toast}}" hint-placeholder-val="{{ false }}">
+    <div style="position: fixed; top: 68px; left: 72px; right: 0; z-index: 80; display: flex; justify-content: center; pointer-events: none">
+      <div role="status" style="display: flex; align-items: flex-start; gap: 10px; max-width: 440px; box-sizing: border-box; padding: 8px 14px 8px 10px; border-radius: 10px; background: #FFFFFF; border: 1px solid #E6E1D7; box-shadow: 0 8px 24px rgba(20, 16, 10, 0.12), 0 1px 2px rgba(20, 16, 10, 0.06); pointer-events: auto">
+        <span aria-hidden="true" style="flex: 0 0 auto; width: 22px; height: 22px; margin-top: 1px; border-radius: 50%; background: #E3F0E7; display: flex; align-items: center; justify-content: center"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#2F8A55" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"></path></svg></span>
+        <span style="flex: 1 1 auto; min-width: 0; padding: 1px 0; font-size: 13px; line-height: 20px">2026-AIM 已同步到最新</span>
+      </div>
+    </div>
+  </sc-if>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"page":{"editor":"enum","options":["作业看板","课程管理","设置"],"default":"作业看板"},"refreshing":{"editor":"boolean","default":false},"connected":{"editor":"boolean","default":true},"accent":{"editor":"color","default":"#3355C8","options":["#3355C8","#2B4A9E","#4B5FC4","#1F6E8C"]},"$preview":{"width":1280,"height":792}}'>
+<script type="text/x-dc" data-dc-script data-props='{"page":{"editor":"enum","options":["作业看板","课程管理","设置"],"default":"作业看板"},"refresh":{"editor":"enum","options":["空闲","刷新中","部分失败"],"default":"空闲"},"connected":{"editor":"boolean","default":true},"accent":{"editor":"color","default":"#3355C8","options":["#3355C8","#2B4A9E","#4B5FC4","#1F6E8C"]},"$preview":{"width":1280,"height":792}}'>
 class Component extends DCLogic {
   mix(hex, base, t) {
     const parse = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
@@ -110,11 +165,65 @@ class Component extends DCLogic {
     const b = parse(base);
     return '#' + a.map((v, i) => Math.round(v + (b[i] - v) * t).toString(16).padStart(2, '0')).join('');
   }
+
+  componentDidMount() {
+    this.onKey = (e) => {
+      if (e.key === 'Escape' && this.st().pop) this.set({ pop: false });
+    };
+    document.addEventListener('keydown', this.onKey);
+  }
+
+  componentWillUnmount() {
+    document.removeEventListener('keydown', this.onKey);
+    (this.timers || []).forEach((t) => clearTimeout(t));
+  }
+
+  later(ms, fn) {
+    this.timers = this.timers || [];
+    this.timers.push(setTimeout(fn, ms));
+  }
+
+  // 调参里的刷新状态是起点；换了调参就从头演示
+  key() {
+    return String(this.props.refresh ?? '空闲');
+  }
+
+  base() {
+    const r = this.props.refresh ?? '空闲';
+    if (r === '刷新中') return { phase: 'running', done: 3, pop: false, aim: 'failed', toast: false, lastAt: '10:32' };
+    if (r === '部分失败') return { phase: 'partial', done: 5, pop: true, aim: 'failed', toast: false, lastAt: '10:35' };
+    return { phase: 'idle', done: 0, pop: false, aim: 'failed', toast: false, lastAt: '10:32' };
+  }
+
+  st() {
+    const own = this.state && this.state.key === this.key() ? this.state : {};
+    return Object.assign(this.base(), own);
+  }
+
+  set(patch) {
+    const reset = this.state && this.state.key === this.key() ? {} : this.base();
+    this.setState(Object.assign(reset, { key: this.key() }, patch));
+  }
+
+  // 依次同步 5 门课；结束时 AIM 网络错误、PHY1 有冲突
+  run() {
+    this.set({ phase: 'running', done: 0, pop: false, aim: 'failed', toast: false });
+    [1, 2, 3, 4, 5].forEach((n) => this.later(n * 450, () => this.set({ done: n })));
+    this.later(5 * 450 + 300, () => this.set({ phase: 'partial', lastAt: '10:35' }));
+  }
+
+  retryAim() {
+    this.set({ aim: 'retrying' });
+    this.later(1200, () => {
+      this.set({ aim: 'ok', toast: true });
+      this.later(3000, () => this.set({ toast: false }));
+    });
+  }
+
   renderVals() {
     const raw = String(this.props.accent ?? '#3355C8');
     const accent = /^#[0-9a-fA-F]{6}/.test(raw) ? raw.slice(0, 7) : '#3355C8';
     const page = this.props.page ?? '作业看板';
-    const refreshing = this.props.refreshing ?? false;
     const connected = this.props.connected ?? true;
     const tint = this.mix(accent, '#FFFFFF', 0.84);
     const item = (name) => {
@@ -126,16 +235,47 @@ class Component extends DCLogic {
         weight: on ? '600' : '500'
       };
     };
+    const s = this.st();
+    const running = s.phase === 'running';
+    const partial = s.phase === 'partial';
+    const popOpen = partial && s.pop;
     return {
       accent,
       title: page,
-      idle: !refreshing,
-      refreshing,
       connected,
       notConnected: !connected,
       board: item('作业看板'),
       courses: item('课程管理'),
-      settings: item('设置')
+      settings: item('设置'),
+      toast: s.toast,
+      rf: {
+        idle: s.phase === 'idle',
+        running: running,
+        notRunning: !running,
+        partial: partial,
+        done: s.done,
+        pct: Math.max(6, Math.round(s.done / 5 * 100)),
+        lastAt: s.lastAt,
+        problems: s.aim === 'ok' ? 1 : 2,
+        okCount: s.aim === 'ok' ? 4 : 3,
+        popOpen: popOpen,
+        popShow: popOpen,
+        pillRing: popOpen ? '0 0 0 3px rgba(217, 105, 15, 0.14)' : 'none',
+        chevron: popOpen ? '180' : '0',
+        aimFailed: s.aim === 'failed',
+        aimRetrying: s.aim === 'retrying',
+        aimOk: s.aim === 'ok',
+        btnLabel: running ? '刷新中' : '刷新',
+        btnBorder: running ? '#E3DDD1' : '#DCD4C6',
+        btnBg: running ? '#FBFAF7' : '#FFFFFF',
+        btnColor: running ? '#4B515B' : '#1D2129',
+        btnCursor: running ? 'default' : 'pointer',
+        btnShadow: running ? 'none' : '0 1px 1px rgba(60, 44, 20, 0.05)',
+        start: () => { if (!running) this.run(); },
+        togglePop: () => this.set({ pop: !s.pop }),
+        closePop: () => this.set({ pop: false }),
+        retryAim: () => { if (s.aim === 'failed') this.retryAim(); }
+      }
     };
   }
 }

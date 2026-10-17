@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>危险操作确认</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#6E6C68}
+</style>
+</helmet>
+<div style="box-sizing: border-box; width: 1560px; min-height: 600px; padding: 40px 50px; background: #6E6C68; color: #1D2129; font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif; font-size: 14px; line-height: 22px; -webkit-font-smoothing: antialiased">
+
+  <h1 style="margin: 0; font-size: 22px; line-height: 30px; font-weight: 600; color: #FFFFFF">危险操作确认 · 撤回提交 / 放弃合并 / 移除课程</h1>
+  <p style="margin: 6px 0 0; max-width: 1040px; font-size: 13px; line-height: 20px; color: #F1EEE7">同一套样子：红色图标 + 问句标题 + 会被影响的东西 + 一段后果说明。红色按钮写清动作；打开时焦点在左边的安全按钮上，按 Esc 等于取消，点遮罩不会关掉。</p>
+
+  <div style="margin-top: 28px; display: grid; grid-template-columns: repeat(3, 460px); gap: 40px; align-items: start">
+
+    <div style="display: flex; flex-direction: column; gap: 12px">
+      <div style="display: flex; flex-direction: column">
+        <span style="font-size: 14px; line-height: 20px; font-weight: 600; color: #FFFFFF">撤回提交</span>
+        <span style="font-size: 12px; line-height: 18px; color: #E3DDD1">作业工作区 › 历史 › 撤回此次提交</span>
+      </div>
+      <div role="dialog" aria-modal="true" aria-labelledby="dc-revert" style="width: 440px; box-sizing: border-box; padding: 22px 24px 20px; border-radius: 14px; background: #FFFFFF; box-shadow: 0 24px 64px rgba(20, 16, 10, 0.28)">
+        <div style="display: flex; gap: 14px">
+          <span aria-hidden="true" style="flex: 0 0 auto; width: 36px; height: 36px; border-radius: 50%; background: #FAE6E3; display: flex; align-items: center; justify-content: center">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#D23B32" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"></path><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"></path></svg>
+          </span>
+          <div style="flex: 1 1 auto; min-width: 0">
+            <h2 id="dc-revert" style="margin: 6px 0 0; font-size: 16px; line-height: 24px; font-weight: 600">撤回这次提交？</h2>
+            <div style="margin-top: 12px; padding: 10px 12px; border-radius: 8px; background: #F7F5F0; border: 1px solid #EFEBE3">
+              <div style="font-size: 13px; line-height: 20px; font-weight: 500">提交 assignment-03：新增 1 个文件，修改 1 个文件</div>
+              <div style="margin-top: 2px; font-size: 12px; line-height: 16px; color: #6B7079">10月15日 21:12 · 2 个文件 · <span style="font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace">9c41e2a</span></div>
+            </div>
+            <p style="margin: 12px 0 0; font-size: 13px; line-height: 21px; color: #4B515B">会新建一个“撤销”提交并推送，你的作业库历史会保留这两条记录，老师能看到。撤回后文件会回到提交前的样子。</p>
+          </div>
+        </div>
+        <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 22px">
+          <button type="button" style="height: 34px; box-sizing: border-box; padding: 0 16px; border-radius: 8px; border: 1px solid #3355C8; background: #FFFFFF; color: #1D2129; font-family: inherit; font-size: 14px; line-height: 20px; box-shadow: 0 0 0 3px rgba(51, 85, 200, 0.22); cursor: pointer">取消</button>
+          <button type="button" style="height: 34px; box-sizing: border-box; padding: 0 16px; border-radius: 8px; border: 1px solid #C0322B; background: #C0322B; color: #FFFFFF; font-family: inherit; font-size: 14px; line-height: 20px; font-weight: 600; cursor: pointer">撤回此次提交</button>
+        </div>
+      </div>
+    </div>
+
+    <div style="display: flex; flex-direction: column; gap: 12px">
+      <div style="display: flex; flex-direction: column">
+        <span style="font-size: 14px; line-height: 20px; font-weight: 600; color: #FFFFFF">放弃合并</span>
+        <span style="font-size: 12px; line-height: 18px; color: #E3DDD1">解决冲突 › 放弃这次合并</span>
+      </div>
+      <div role="dialog" aria-modal="true" aria-labelledby="dc-abort" style="width: 440px; box-sizing: border-box; padding: 22px 24px 20px; border-radius: 14px; background: #FFFFFF; box-shadow: 0 24px 64px rgba(20, 16, 10, 0.28)">
+        <div style="display: flex; gap: 14px">
+          <span aria-hidden="true" style="flex: 0 0 auto; width: 36px; height: 36px; border-radius: 50%; background: #FAE6E3; display: flex; align-items: center; justify-content: center">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#D23B32" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></svg>
+          </span>
+          <div style="flex: 1 1 auto; min-width: 0">
+            <h2 id="dc-abort" style="margin: 6px 0 0; font-size: 16px; line-height: 24px; font-weight: 600">放弃这次合并？</h2>
+            <div style="margin-top: 12px; padding: 10px 12px; border-radius: 8px; background: #F7F5F0; border: 1px solid #EFEBE3">
+              <div style="font-size: 13px; line-height: 20px; font-weight: 500">物理 I · 合并课程库的更新</div>
+              <div style="margin-top: 2px; font-size: 12px; line-height: 16px; color: #6B7079">2 个冲突文件 · 已处理 1 个</div>
+            </div>
+            <p style="margin: 12px 0 0; font-size: 13px; line-height: 21px; color: #4B515B">文件会回到拉取课程更新之前的样子，已经选好的处理结果也会丢掉。老师的这次更新先不合进来，下次刷新时还会提示你。</p>
+          </div>
+        </div>
+        <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 22px">
+          <button type="button" style="height: 34px; box-sizing: border-box; padding: 0 16px; border-radius: 8px; border: 1px solid #3355C8; background: #FFFFFF; color: #1D2129; font-family: inherit; font-size: 14px; line-height: 20px; box-shadow: 0 0 0 3px rgba(51, 85, 200, 0.22); cursor: pointer">继续处理</button>
+          <button type="button" style="height: 34px; box-sizing: border-box; padding: 0 16px; border-radius: 8px; border: 1px solid #C0322B; background: #C0322B; color: #FFFFFF; font-family: inherit; font-size: 14px; line-height: 20px; font-weight: 600; cursor: pointer">放弃合并</button>
+        </div>
+      </div>
+    </div>
+
+    <div style="display: flex; flex-direction: column; gap: 12px">
+      <div style="display: flex; flex-direction: column">
+        <span style="font-size: 14px; line-height: 20px; font-weight: 600; color: #FFFFFF">移除课程</span>
+        <span style="font-size: 12px; line-height: 18px; color: #E3DDD1">课程管理 › 课程卡片 › 移除</span>
+      </div>
+      <div role="dialog" aria-modal="true" aria-labelledby="dc-remove" style="width: 460px; box-sizing: border-box; padding: 22px 24px 20px; border-radius: 14px; background: #FFFFFF; box-shadow: 0 24px 64px rgba(20, 16, 10, 0.28)">
+        <div style="display: flex; gap: 14px">
+          <span aria-hidden="true" style="flex: 0 0 auto; width: 36px; height: 36px; border-radius: 50%; background: #FAE6E3; display: flex; align-items: center; justify-content: center">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#D23B32" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"></path><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path></svg>
+          </span>
+          <div style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 10px">
+            <h2 id="dc-remove" style="margin: 6px 0 0; font-size: 16px; line-height: 24px; font-weight: 600">移除「物理 I」？</h2>
+            <p style="margin: 0; font-size: 13px; line-height: 21px; color: #4B515B">应用不再管理这门课：看板里不再显示它的作业，也不会再自动同步。你 GitHub 上的作业库不受影响，以后可以重新添加。</p>
+            <div style="display: flex; align-items: flex-start; gap: 8px; padding: 9px 12px; border-radius: 8px; background: #FBEEDF; color: #6E3507; font-size: 12px; line-height: 18px">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#D9690F" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto; margin-top: 2px"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></svg>
+              <span>本地还有 2 个文件未提交。只从应用里移除的话，这些改动会留在本地副本里。</span>
+            </div>
+            <label style="display: flex; align-items: flex-start; gap: 8px; font-size: 13px; line-height: 20px; cursor: pointer">
+              <input type="checkbox" style="flex: 0 0 auto; width: 15px; height: 15px; margin: 3px 0 0; accent-color: #C0322B">
+              <span style="display: flex; flex-direction: column">
+                同时把本地副本移到废纸篓
+                <span style="font-size: 12px; line-height: 18px; color: #6B7079; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace">…/repos/2026-PHY1</span>
+              </span>
+            </label>
+          </div>
+        </div>
+        <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px">
+          <button type="button" style="height: 34px; box-sizing: border-box; padding: 0 16px; border-radius: 8px; border: 1px solid #3355C8; background: #FFFFFF; color: #1D2129; font-family: inherit; font-size: 14px; line-height: 20px; box-shadow: 0 0 0 3px rgba(51, 85, 200, 0.22); cursor: pointer">取消</button>
+          <button type="button" style="height: 34px; box-sizing: border-box; padding: 0 16px; border-radius: 8px; border: 1px solid #C0322B; background: #C0322B; color: #FFFFFF; font-family: inherit; font-size: 14px; line-height: 20px; font-weight: 600; cursor: pointer">移除课程</button>
+        </div>
+      </div>
+      <span style="font-size: 12px; line-height: 18px; color: #E3DDD1">勾选「移到废纸篓」后，红色按钮变成「移除并移到废纸篓」。</span>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1560,"height":600}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

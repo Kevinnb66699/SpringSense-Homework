@@ -47,14 +47,14 @@ sc-for,sc-if{display:contents}
       </span>
       <span style="font-size: 11px; line-height: 14px; font-weight: 600">课程管理</span>
     </a>
-    <a href="#" style="width: 64px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 0 6px; text-decoration: none; color: #4B515B">
+    <a href="Settings.dc.html" style="width: 64px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 0 6px; text-decoration: none; color: #4B515B">
       <span style="width: 44px; height: 32px; border-radius: 10px; display: flex; align-items: center; justify-content: center">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path><circle cx="12" cy="12" r="3"></circle></svg>
       </span>
       <span style="font-size: 11px; line-height: 14px; font-weight: 500">设置</span>
     </a>
     <div style="flex: 1 1 auto"></div>
-    <a href="#" title="Kevinnb66699" style="width: 64px; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 4px 0; text-decoration: none; color: #4B515B">
+    <a href="Settings.dc.html" title="Kevinnb66699" style="width: 64px; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 4px 0; text-decoration: none; color: #4B515B">
       <span aria-hidden="true" style="width: 32px; height: 32px; border-radius: 50%; background: #D9CDB9; color: #4E3F2A; display: flex; align-items: center; justify-content: center; font-size: 13px; line-height: 16px; font-weight: 600; box-shadow: 0 0 0 2px #EFEBE3, 0 0 0 3px #D3C9B8">K</span>
       <span style="max-width: 60px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 14px">Kevinnb66699</span>
     </a>
@@ -111,7 +111,7 @@ sc-for,sc-if{display:contents}
             <sc-if value="{{c.isFailed}}" hint-placeholder-val="{{ false }}">
               <span style="display: inline-flex; align-items: center; gap: 6px; font-size: 13px; line-height: 20px; font-weight: 600; color: #B42D27"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D23B32" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="m15 9-6 6"></path><path d="m9 9 6 6"></path></svg>同步失败：{{c.error}}</span>
               <button type="button" onClick="{{c.sync}}" style="height: 28px; box-sizing: border-box; padding: 0 10px; border-radius: 7px; border: 1px solid #E9BDB7; background: #FFFFFF; color: #9A2620; font-family: inherit; font-size: 12px; line-height: 16px; font-weight: 600; cursor: pointer">重试</button>
-              <button type="button" style="height: 28px; padding: 0 4px; border: 0; background: transparent; color: #9A2620; font-family: inherit; font-size: 12px; line-height: 16px; cursor: pointer">查看详情</button>
+              <a href="ErrorDetailSync.dc.html" style="height: 28px; padding: 0 4px; color: #9A2620; font-size: 12px; line-height: 16px; box-sizing: border-box; display: inline-flex; align-items: center; text-decoration: none">查看详情</a>
             </sc-if>
             <sc-if value="{{c.isDownloading}}" hint-placeholder-val="{{ false }}">
               <div role="status" style="width: 300px; max-width: 100%; display: flex; flex-direction: column; gap: 5px">

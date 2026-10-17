@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>轻提示 · 成功 / 警告 / 错误</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#F7F5F0}
+</style>
+</helmet>
+<div style="box-sizing: border-box; width: 1280px; min-height: 820px; padding: 40px; background: #F7F5F0; color: #1D2129; font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif; font-size: 14px; line-height: 22px; -webkit-font-smoothing: antialiased">
+
+  <h1 style="margin: 0; font-size: 22px; line-height: 30px; font-weight: 600">轻提示 · 成功 / 警告 / 错误</h1>
+  <p style="margin: 6px 0 0; font-size: 13px; line-height: 20px; color: #6B7079">出现在窗口顶部居中、顶栏下方 12px。按出现的先后往下排，最多同时 3 条；鼠标移上去时暂停计时。</p>
+
+  <section style="margin-top: 28px">
+    <h2 style="margin: 0 0 8px; font-size: 13px; line-height: 20px; font-weight: 600; color: #4B515B">在窗口里的位置</h2>
+    <div style="display: flex; height: 250px; border: 1px solid #E3DDD1; border-radius: 12px; overflow: hidden; background: #F7F5F0">
+      <div aria-hidden="true" style="flex: 0 0 72px; box-sizing: border-box; display: flex; justify-content: center; padding-top: 10px; background: #EFEBE3; border-right: 1px solid #E3DDD1">
+        <span style="width: 36px; height: 36px; border-radius: 10px; background: #3355C8; display: flex; align-items: center; justify-content: center; box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.14)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 20h10"></path><path d="M10 20c5.5-2.5.8-6.4 3-10"></path><path d="M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3-1.2-.6-2.3-1.9-3-4.2 2.8-.5 4.4 0 5.5.8z"></path><path d="M14.1 6a7 7 0 0 0-1.1 4c1.9-.1 3.3-.6 4.3-1.4 1-1 1.6-2.3 1.7-4.6-2.7.1-4 1-4.9 2z"></path></svg></span>
+      </div>
+      <div style="position: relative; flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column">
+        <div style="flex: 0 0 56px; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 20px 0 28px; border-bottom: 1px solid #E6E1D7">
+          <span style="font-size: 18px; line-height: 26px; font-weight: 600">作业看板</span>
+          <div style="display: flex; align-items: center; gap: 12px">
+            <span style="font-size: 12px; line-height: 16px; color: #6B7079; font-variant-numeric: tabular-nums">上次刷新 10:35</span>
+            <span style="height: 32px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; padding: 0 12px 0 10px; border-radius: 8px; border: 1px solid #DCD4C6; background: #FFFFFF; font-size: 13px; line-height: 20px">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4B515B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"></path><path d="M21 3v5h-5"></path><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"></path><path d="M8 16H3v5"></path></svg>
+              刷新
+            </span>
+          </div>
+        </div>
+        <div aria-hidden="true" style="flex: 1 1 auto; display: flex; gap: 16px; padding: 20px 28px 0">
+          <span style="flex: 1 1 0; border-radius: 12px 12px 0 0; background: #FFFFFF; border: 1px solid #E6E1D7; border-bottom: 0"></span>
+          <span style="flex: 1 1 0; border-radius: 12px 12px 0 0; background: #FFFFFF; border: 1px solid #E6E1D7; border-bottom: 0"></span>
+          <span style="flex: 1 1 0; border-radius: 12px 12px 0 0; background: #FFFFFF; border: 1px solid #E6E1D7; border-bottom: 0"></span>
+        </div>
+
+        <div style="position: absolute; top: 68px; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; gap: 8px">
+          <div role="status" style="display: flex; align-items: flex-start; gap: 10px; max-width: 440px; box-sizing: border-box; padding: 8px 14px 8px 10px; border-radius: 10px; background: #FFFFFF; border: 1px solid #E6E1D7; box-shadow: 0 8px 24px rgba(20, 16, 10, 0.12), 0 1px 2px rgba(20, 16, 10, 0.06)">
+            <span aria-hidden="true" style="flex: 0 0 auto; width: 22px; height: 22px; margin-top: 1px; border-radius: 50%; background: #E3F0E7; display: flex; align-items: center; justify-content: center"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#2F8A55" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"></path></svg></span>
+            <span style="flex: 1 1 auto; min-width: 0; padding: 1px 0; font-size: 13px; line-height: 20px">5 门课都已同步到最新</span>
+          </div>
+          <div role="status" style="display: flex; align-items: flex-start; gap: 10px; max-width: 440px; box-sizing: border-box; padding: 8px 8px 8px 10px; border-radius: 10px; background: #FFFFFF; border: 1px solid #E6E1D7; box-shadow: 0 8px 24px rgba(20, 16, 10, 0.12), 0 1px 2px rgba(20, 16, 10, 0.06)">
+            <span aria-hidden="true" style="flex: 0 0 auto; width: 22px; height: 22px; margin-top: 1px; border-radius: 50%; background: #FBEEDF; display: flex; align-items: center; justify-content: center"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#D9690F" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6v7"></path><path d="M12 18h.01"></path></svg></span>
+            <span style="flex: 1 1 auto; min-width: 0; padding: 1px 0; font-size: 13px; line-height: 20px">离「assignment-03」截止还有 2 小时，改动还没提交</span>
+            <button type="button" style="flex: 0 0 auto; height: 24px; padding: 0 8px; border: 0; border-radius: 6px; background: #F1EEE7; color: #1D2129; font-family: inherit; font-size: 12px; line-height: 16px; font-weight: 600; cursor: pointer">去提交</button>
+            <button type="button" aria-label="关闭" style="flex: 0 0 auto; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: #8A8478; display: flex; align-items: center; justify-content: center; cursor: pointer"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg></button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p style="margin: 8px 0 0; font-size: 12px; line-height: 18px; color: #6B7079">提示盖在页面上，不挤动下面的内容；超过 3 条时，最早的一条先收起。</p>
+  </section>
+
+  <section style="margin-top: 32px">
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px">
+
+      <div style="display: flex; flex-direction: column; gap: 10px">
+        <div style="display: flex; align-items: center; gap: 8px">
+          <span style="width: 8px; height: 8px; border-radius: 50%; background: #2F8A55"></span>
+          <h2 style="margin: 0; font-size: 15px; line-height: 22px; font-weight: 600">成功</h2>
+          <span style="height: 20px; padding: 0 7px; border-radius: 999px; background: #ECE8E0; color: #5C626C; font-size: 11px; line-height: 20px; font-weight: 600">3 秒后消失</span>
+        </div>
+        <span style="font-size: 12px; line-height: 18px; color: #6B7079">操作完成、不需要再做什么的时候。不带按钮。</span>
+        <div style="display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 20px; border-radius: 12px; background: #EFEBE3">
+          <div role="status" style="display: flex; align-items: flex-start; gap: 10px; max-width: 100%; box-sizing: border-box; padding: 8px 14px 8px 10px; border-radius: 10px; background: #FFFFFF; border: 1px solid #E6E1D7; box-shadow: 0 8px 24px rgba(20, 16, 10, 0.12), 0 1px 2px rgba(20, 16, 10, 0.06)">
+            <span aria-hidden="true" style="flex: 0 0 auto; width: 22px; height: 22px; margin-top: 1px; border-radius: 50%; background: #E3F0E7; display: flex; align-items: center; justify-content: center"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#2F8A55" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"></path></svg></span>
+            <span style="flex: 1 1 auto; min-width: 0; padding: 1px 0; font-size: 13px; line-height: 20px">已提交并推送到作业库</span>
+          </div>
+          <div role="status" style="display: flex; align-items: flex-start; gap: 10px; max-width: 100%; box-sizing: border-box; padding: 8px 14px 8px 10px; border-radius: 10px; background: #FFFFFF; border: 1px solid #E6E1D7; box-shadow: 0 8px 24px rgba(20, 16, 10, 0.12), 0 1px 2px rgba(20, 16, 10, 0.06)">
+            <span aria-hidden="true" style="flex: 0 0 auto; width: 22px; height: 22px; margin-top: 1px; border-radius: 50%; background: #E3F0E7; display: flex; align-items: center; justify-content: center"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#2F8A55" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"></path></svg></span>
+            <span style="flex: 1 1 auto; min-width: 0; padding: 1px 0; font-size: 13px; line-height: 20px">已恢复到 10月8日 16:05 的版本，可以在提交面板检查后再提交</span>
+          </div>
+        </div>
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 10px">
+        <div style="display: flex; align-items: center; gap: 8px">
+          <span style="width: 8px; height: 8px; border-radius: 50%; background: #D9690F"></span>
+          <h2 style="margin: 0; font-size: 15px; line-height: 22px; font-weight: 600">警告</h2>
+          <span style="height: 20px; padding: 0 7px; border-radius: 999px; background: #ECE8E0; color: #5C626C; font-size: 11px; line-height: 20px; font-weight: 600">5 秒后消失 · 可关闭</span>
+        </div>
+        <span style="font-size: 12px; line-height: 18px; color: #6B7079">需要留意，但不影响刚才的操作。可以带一个按钮。</span>
+        <div style="display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 20px; border-radius: 12px; background: #EFEBE3">
+          <div role="status" style="display: flex; align-items: flex-start; gap: 10px; max-width: 100%; box-sizing: border-box; padding: 8px 8px 8px 10px; border-radius: 10px; background: #FFFFFF; border: 1px solid #E6E1D7; box-shadow: 0 8px 24px rgba(20, 16, 10, 0.12), 0 1px 2px rgba(20, 16, 10, 0.06)">
+            <span aria-hidden="true" style="flex: 0 0 auto; width: 22px; height: 22px; margin-top: 1px; border-radius: 50%; background: #FBEEDF; display: flex; align-items: center; justify-content: center"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#D9690F" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6v7"></path><path d="M12 18h.01"></path></svg></span>
+            <span style="flex: 1 1 auto; min-width: 0; padding: 1px 0; font-size: 13px; line-height: 20px">离「assignment-03」截止还有 2 小时，改动还没提交</span>
+            <button type="button" style="flex: 0 0 auto; height: 24px; padding: 0 8px; border: 0; border-radius: 6px; background: #F1EEE7; color: #1D2129; font-family: inherit; font-size: 12px; line-height: 16px; font-weight: 600; cursor: pointer">去提交</button>
+            <button type="button" aria-label="关闭" style="flex: 0 0 auto; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: #8A8478; display: flex; align-items: center; justify-content: center; cursor: pointer"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg></button>
+          </div>
+          <div role="status" style="display: flex; align-items: flex-start; gap: 10px; max-width: 100%; box-sizing: border-box; padding: 8px 8px 8px 10px; border-radius: 10px; background: #FFFFFF; border: 1px solid #E6E1D7; box-shadow: 0 8px 24px rgba(20, 16, 10, 0.12), 0 1px 2px rgba(20, 16, 10, 0.06)">
+            <span aria-hidden="true" style="flex: 0 0 auto; width: 22px; height: 22px; margin-top: 1px; border-radius: 50%; background: #FBEEDF; display: flex; align-items: center; justify-content: center"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#D9690F" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6v7"></path><path d="M12 18h.01"></path></svg></span>
+            <span style="flex: 1 1 auto; min-width: 0; padding: 1px 0; font-size: 13px; line-height: 20px">数学 I 已同步。老师新增的「data.csv」和你没提交的文件同名，你的文件已改名为「data（我的）.csv」</span>
+            <button type="button" aria-label="关闭" style="flex: 0 0 auto; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: #8A8478; display: flex; align-items: center; justify-content: center; cursor: pointer"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg></button>
+          </div>
+        </div>
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 10px">
+        <div style="display: flex; align-items: center; gap: 8px">
+          <span style="width: 8px; height: 8px; border-radius: 50%; background: #D23B32"></span>
+          <h2 style="margin: 0; font-size: 15px; line-height: 22px; font-weight: 600">错误</h2>
+          <span style="height: 20px; padding: 0 7px; border-radius: 999px; background: #ECE8E0; color: #5C626C; font-size: 11px; line-height: 20px; font-weight: 600">8 秒后消失 · 可关闭</span>
+        </div>
+        <span style="font-size: 12px; line-height: 18px; color: #6B7079">操作没成功。有 git 原始输出的，带「查看详情」打开错误详情弹窗。</span>
+        <div style="display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 20px; border-radius: 12px; background: #EFEBE3">
+          <div role="alert" style="display: flex; align-items: flex-start; gap: 10px; max-width: 100%; box-sizing: border-box; padding: 8px 8px 8px 10px; border-radius: 10px; background: #FFFFFF; border: 1px solid #E6E1D7; box-shadow: 0 8px 24px rgba(20, 16, 10, 0.12), 0 1px 2px rgba(20, 16, 10, 0.06)">
+            <span aria-hidden="true" style="flex: 0 0 auto; width: 22px; height: 22px; margin-top: 1px; border-radius: 50%; background: #FAE6E3; display: flex; align-items: center; justify-content: center"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#D23B32" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg></span>
+            <span style="flex: 1 1 auto; min-width: 0; padding: 1px 0; font-size: 13px; line-height: 20px">重命名失败：这个文件夹里已经有「我的答案.md」了</span>
+            <button type="button" aria-label="关闭" style="flex: 0 0 auto; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: #8A8478; display: flex; align-items: center; justify-content: center; cursor: pointer"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg></button>
+          </div>
+          <div role="alert" style="display: flex; align-items: flex-start; gap: 10px; max-width: 100%; box-sizing: border-box; padding: 8px 8px 8px 10px; border-radius: 10px; background: #FFFFFF; border: 1px solid #E6E1D7; box-shadow: 0 8px 24px rgba(20, 16, 10, 0.12), 0 1px 2px rgba(20, 16, 10, 0.06)">
+            <span aria-hidden="true" style="flex: 0 0 auto; width: 22px; height: 22px; margin-top: 1px; border-radius: 50%; background: #FAE6E3; display: flex; align-items: center; justify-content: center"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#D23B32" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg></span>
+            <span style="flex: 1 1 auto; min-width: 0; padding: 1px 0; font-size: 13px; line-height: 20px">图片没粘贴进去：磁盘空间不足</span>
+            <button type="button" style="flex: 0 0 auto; height: 24px; padding: 0 8px; border: 0; border-radius: 6px; background: #F1EEE7; color: #1D2129; font-family: inherit; font-size: 12px; line-height: 16px; font-weight: 600; cursor: pointer">查看详情</button>
+            <button type="button" aria-label="关闭" style="flex: 0 0 auto; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: #8A8478; display: flex; align-items: center; justify-content: center; cursor: pointer"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg></button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":820}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>
