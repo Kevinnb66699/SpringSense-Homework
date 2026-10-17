@@ -1,0 +1,431 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>文件版本历史 · 与当前对比</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#F7F5F0}
+a{color:#3355C8}a:hover{color:#26429F}
+sc-for,sc-if{display:contents}
+.clamp2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.hatch{background-image:repeating-linear-gradient(-45deg,#F4F1EA 0,#F4F1EA 5px,#FAF8F4 5px,#FAF8F4 10px) !important}
+.ver:hover{border-color:#B9AF9E !important}
+.ib:hover{background:#F1EEE7 !important;color:#1D2129 !important}
+.btn:hover{border-color:#B9AF9E !important}
+@media (max-width: 720px){
+.app{height:auto !important;min-height:100vh !important}
+.backdrop{display:none !important}
+.overlay{position:static !important;min-height:100vh;padding:12px !important}
+.dialog{height:auto !important}
+.fh-body{flex-direction:column !important}
+.fh-list{flex:0 0 auto !important;border-right:0 !important;border-bottom:1px solid #EFEBE3 !important}
+.fh-foot{flex-wrap:wrap !important}
+}
+</style>
+</helmet>
+<div class="app" style="position: relative; display: flex; height: 100vh; min-height: 640px; background: #F7F5F0; color: #1D2129; font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif; font-size: 14px; line-height: 22px; -webkit-font-smoothing: antialiased">
+
+  <div class="backdrop" aria-hidden="true" style="flex: 1 1 auto; min-width: 0; display: flex">
+    <div style="flex: 0 0 72px; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 16px 0 14px; background: #EFEBE3; border-right: 1px solid #E3DDD1">
+      <div style="width: 36px; height: 36px; margin-bottom: 14px; border-radius: 10px; background: #3355C8; display: flex; align-items: center; justify-content: center">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 20h10"></path><path d="M10 20c5.5-2.5.8-6.4 3-10"></path><path d="M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3-1.2-.6-2.3-1.9-3-4.2 2.8-.5 4.4 0 5.5.8z"></path><path d="M14.1 6a7 7 0 0 0-1.1 4c1.9-.1 3.3-.6 4.3-1.4 1-1 1.6-2.3 1.7-4.6-2.7.1-4 1-4.9 2z"></path></svg>
+      </div>
+      <span style="width: 44px; height: 32px; border-radius: 10px; background: #DEE4F6"></span>
+      <span style="font-size: 11px; line-height: 14px; font-weight: 600; color: #3355C8">作业看板</span>
+      <span style="width: 44px; height: 32px; margin-top: 8px"></span>
+      <span style="font-size: 11px; line-height: 14px; color: #4B515B">课程管理</span>
+      <span style="width: 44px; height: 32px; margin-top: 8px"></span>
+      <span style="font-size: 11px; line-height: 14px; color: #4B515B">设置</span>
+      <span style="flex: 1 1 auto"></span>
+      <span style="width: 32px; height: 32px; border-radius: 50%; background: #D9CDB9"></span>
+    </div>
+    <div style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column">
+      <div style="flex: 0 0 56px; box-sizing: border-box; display: flex; align-items: center; gap: 10px; padding: 0 20px 0 18px; border-bottom: 1px solid #E6E1D7">
+        <span style="font-size: 13px; color: #4B515B">‹ 看板</span>
+        <span style="width: 1px; height: 20px; background: #E0D9CC"></span>
+        <span style="height: 22px; padding: 0 8px; border-radius: 6px; background: #137C8B; color: #FFFFFF; font-size: 12px; line-height: 22px; font-weight: 600">PHY1</span>
+        <span style="font-size: 16px; line-height: 24px; font-weight: 600">数值动力学与陀螺仪原理</span>
+        <span style="height: 24px; padding: 0 9px; border-radius: 999px; background: #FBF0E4; color: #A84B0B; font-size: 12px; line-height: 24px; font-weight: 600">还剩 1 天 10 小时 · 周六 21:00</span>
+        <span style="height: 24px; padding: 0 10px; border-radius: 999px; background: #FAE6E3; color: #B42D27; font-size: 12px; line-height: 24px; font-weight: 600">待推送 · 上次推送失败</span>
+      </div>
+      <div style="flex: 1 1 auto; min-height: 0; display: flex">
+        <div style="flex: 0 0 244px; box-sizing: border-box; padding: 12px 10px; border-right: 1px solid #E6E1D7; display: flex; flex-direction: column; gap: 2px; font-size: 13px; line-height: 28px">
+          <span style="padding-left: 6px; font-size: 12px; font-weight: 600; color: #4B515B">文件</span>
+          <span style="padding-left: 6px; font-weight: 600">assignment-03</span>
+          <span style="padding-left: 26px">assets</span>
+          <span style="padding-left: 42px">1. Raw Data.csv</span>
+          <span style="padding-left: 42px; border-radius: 6px; background: #E2E7F7; font-weight: 600">2. 数值动力学作业.md</span>
+          <span style="padding-left: 42px">3. 陀螺仪原理.png</span>
+          <span style="padding-left: 42px">README.md</span>
+          <span style="padding-left: 42px">我的答案.md</span>
+        </div>
+        <div style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; background: #FFFFFF">
+          <div style="flex: 0 0 40px; background: #F7F5F0; border-bottom: 1px solid #E6E1D7; display: flex; align-items: flex-end; padding: 0 8px; gap: 2px; font-size: 13px">
+            <span style="height: 34px; padding: 0 12px; line-height: 34px; color: #4B515B">README.md</span>
+            <span style="height: 34px; padding: 0 12px; line-height: 34px; border-radius: 8px 8px 0 0; background: #FFFFFF; font-weight: 600">2. 数值动力学作业.md</span>
+          </div>
+          <div style="padding: 28px 48px; display: flex; flex-direction: column; gap: 12px">
+            <span style="font-size: 24px; line-height: 32px; font-weight: 700">数值动力学作业</span>
+            <span style="font-size: 18px; line-height: 26px; font-weight: 600">1. 角速度随时间的变化</span>
+            <span style="font-size: 15px; line-height: 26px">根据 1. Raw Data.csv 中的数据，转子绕 z 轴的角速度从 318 rad/s 缓慢下降到约 312 rad/s。</span>
+            <span style="height: 150px; border-radius: 8px; border: 1px solid #E6E1D7"></span>
+            <span style="font-size: 18px; line-height: 26px; font-weight: 600">2. 转动惯量与角动量</span>
+          </div>
+        </div>
+        <div style="flex: 0 0 340px; box-sizing: border-box; padding: 10px 14px; border-left: 1px solid #E6E1D7; display: flex; flex-direction: column; gap: 12px">
+          <span style="height: 36px; border-radius: 10px; background: #ECE7DE"></span>
+          <span style="height: 150px; border-radius: 10px; background: #FFFFFF; border: 1px solid #E6E1D7"></span>
+          <span style="flex: 1 1 auto"></span>
+          <span style="height: 40px; border-radius: 9px; background: #3355C8"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="overlay" style="position: absolute; inset: 0; z-index: 10; box-sizing: border-box; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(29, 33, 41, 0.42)">
+    <div role="dialog" aria-modal="true" aria-labelledby="fh-title" class="dialog" style="width: 980px; max-width: 100%; height: 664px; max-height: 100%; box-sizing: border-box; display: flex; flex-direction: column; border-radius: 14px; overflow: hidden; background: #FFFFFF; box-shadow: 0 24px 64px rgba(20, 16, 10, 0.30)">
+
+      <div style="flex: 0 0 auto; display: flex; align-items: center; gap: 12px; padding: 14px 14px 14px 20px; border-bottom: 1px solid #EFEBE3">
+        <span aria-hidden="true" style="flex: 0 0 auto; width: 34px; height: 34px; border-radius: 10px; background: #DEE4F6; display: flex; align-items: center; justify-content: center">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#3355C8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path><path d="M12 7v5l4 2"></path></svg>
+        </span>
+        <div style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column">
+          <h2 id="fh-title" style="margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; line-height: 24px; font-weight: 600">版本历史 · <span style="font-weight: 500">2. 数值动力学作业.md</span></h2>
+          <span style="font-size: 12px; line-height: 16px; color: #6B7079">PHY1 · assignment-03 · 共 2 个历史版本</span>
+        </div>
+        <a href="Workspace.dc.html" class="ib" aria-label="关闭版本历史" style="flex: 0 0 auto; width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; border-radius: 8px; color: #6B7079; text-decoration: none">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
+        </a>
+      </div>
+
+      <div class="fh-body" style="flex: 1 1 auto; min-height: 0; display: flex">
+        <aside class="fh-list" aria-label="版本列表" style="flex: 0 0 288px; box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; padding: 14px 12px; overflow: auto; background: #F7F5F0; border-right: 1px solid #EFEBE3">
+          <span style="padding: 0 4px; font-size: 12px; line-height: 16px; font-weight: 600; letter-spacing: 0.04em; color: #4B515B">版本</span>
+          <sc-for list="{{versions}}" as="v" hint-placeholder-count="3">
+            <button type="button" class="ver" aria-pressed="{{v.pressed}}" onClick="{{v.select}}" style="width: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: 10px; border: 1px {{v.borderStyle}} {{v.border}}; background: {{v.bg}}; color: #1D2129; font-family: inherit; text-align: left; cursor: pointer">
+              <span style="display: flex; align-items: center; gap: 6px">
+                <span style="flex: 1 1 auto; min-width: 0; font-size: 13px; line-height: 18px; font-weight: 600; font-variant-numeric: tabular-nums">{{v.label}}</span>
+                <span style="flex: 0 0 auto; height: 18px; padding: 0 7px; border-radius: 999px; background: {{v.authorBg}}; color: {{v.authorColor}}; font-size: 11px; line-height: 18px; font-weight: 600">{{v.author}}</span>
+              </span>
+              <span class="clamp2" style="font-size: 12px; line-height: 18px; color: #4B515B">{{v.title}}</span>
+              <span style="display: flex; align-items: center; gap: 8px; font-size: 11px; line-height: 16px; color: #6B7079">
+                <sc-if value="{{v.hasSha}}" hint-placeholder-val="{{ true }}"><span style="font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace">{{v.sha}}</span></sc-if>
+                <sc-if value="{{v.isCurrent}}" hint-placeholder-val="{{ false }}"><span>还没提交，只在这台电脑上</span></sc-if>
+                <sc-if value="{{v.unpushed}}" hint-placeholder-val="{{ false }}"><span style="color: #B42D27">未推送</span></sc-if>
+              </span>
+            </button>
+          </sc-for>
+        </aside>
+
+        <section aria-label="版本内容" style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column">
+          <div style="flex: 0 0 auto; display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid #EFEBE3">
+            <div style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column">
+              <span style="font-size: 13px; line-height: 20px; font-weight: 600">{{sel.heading}}</span>
+              <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 18px; color: #6B7079">{{sel.title}}</span>
+            </div>
+            <div role="tablist" aria-label="显示方式" style="flex: 0 0 auto; display: flex; gap: 2px; padding: 3px; border-radius: 9px; background: #ECE7DE">
+              <button type="button" role="tab" aria-selected="{{contentSel}}" onClick="{{showContentMode}}" style="height: 28px; box-sizing: border-box; padding: 0 12px; border: 0; border-radius: 7px; background: {{contentBg}}; box-shadow: {{contentShadow}}; color: {{contentColor}}; font-family: inherit; font-size: 13px; line-height: 18px; font-weight: {{contentWeight}}; cursor: pointer">查看内容</button>
+              <button type="button" role="tab" aria-selected="{{diffSel}}" aria-disabled="{{diffDisabledStr}}" title="{{diffTitle}}" onClick="{{showDiffMode}}" style="height: 28px; box-sizing: border-box; padding: 0 12px; border: 0; border-radius: 7px; background: {{diffBg}}; box-shadow: {{diffShadow}}; color: {{diffColor}}; font-family: inherit; font-size: 13px; line-height: 18px; font-weight: {{diffWeight}}; opacity: {{diffOpacity}}; cursor: {{diffCursor}}">与当前对比</button>
+            </div>
+          </div>
+
+          <sc-if value="{{showDiff}}" hint-placeholder-val="{{ true }}">
+            <div style="flex: 0 0 34px; box-sizing: border-box; display: flex; border-bottom: 1px solid #EFEBE3; background: #FBFAF7; font-size: 12px; line-height: 16px; color: #4B515B">
+              <div style="flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 0 12px">
+                <span style="font-weight: 600; white-space: nowrap">{{sel.label}} 的版本</span>
+                <span style="color: #B42D27; font-variant-numeric: tabular-nums">−{{delCount}} 行</span>
+              </div>
+              <div style="flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-left: 1px solid #EFEBE3">
+                <span style="font-weight: 600; white-space: nowrap">当前（未提交）</span>
+                <span style="color: #276B43; font-variant-numeric: tabular-nums">+{{addCount}} 行</span>
+              </div>
+            </div>
+            <div style="flex: 1 1 auto; min-height: 0; overflow: auto; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'PingFang SC', monospace; font-size: 12.5px; line-height: 21px">
+              <sc-for list="{{rows}}" as="d" hint-placeholder-count="12">
+                <div style="display: flex">
+                  <div class="{{d.lClass}}" style="flex: 1 1 0; min-width: 0; display: flex; background: {{d.lbg}}">
+                    <span aria-hidden="true" style="flex: 0 0 36px; box-sizing: border-box; padding-right: 6px; text-align: right; color: {{d.lnColor}}; user-select: none">{{d.ln}}</span>
+                    <span aria-hidden="true" style="flex: 0 0 16px; text-align: center; color: {{d.lmarkColor}}; user-select: none">{{d.lmark}}</span>
+                    <span style="flex: 1 1 auto; min-width: 0; padding-right: 10px; white-space: pre-wrap; word-break: break-word"><sc-for list="{{d.lt}}" as="g" hint-placeholder-count="1"><span style="border-radius: 3px; background: {{g.bg}}">{{g.t}}</span></sc-for></span>
+                  </div>
+                  <div class="{{d.rClass}}" style="flex: 1 1 0; min-width: 0; display: flex; border-left: 1px solid #EFEBE3; background: {{d.rbg}}">
+                    <span aria-hidden="true" style="flex: 0 0 36px; box-sizing: border-box; padding-right: 6px; text-align: right; color: {{d.rnColor}}; user-select: none">{{d.rn}}</span>
+                    <span aria-hidden="true" style="flex: 0 0 16px; text-align: center; color: {{d.rmarkColor}}; user-select: none">{{d.rmark}}</span>
+                    <span style="flex: 1 1 auto; min-width: 0; padding-right: 10px; white-space: pre-wrap; word-break: break-word"><sc-for list="{{d.rt}}" as="g" hint-placeholder-count="1"><span style="border-radius: 3px; background: {{g.bg}}">{{g.t}}</span></sc-for></span>
+                  </div>
+                </div>
+              </sc-for>
+            </div>
+          </sc-if>
+
+          <sc-if value="{{showContent}}" hint-placeholder-val="{{ false }}">
+            <div style="flex: 1 1 auto; min-height: 0; overflow: auto; background: #FFFFFF">
+              <sc-if value="{{sel.isCourse}}" hint-placeholder-val="{{ false }}">
+                <div style="margin: 16px 28px 0; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 8px; background: #E3F1F3; color: #0F6874; font-size: 12px; line-height: 18px">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 7v14"></path><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"></path></svg>
+                  这是老师发布作业时的原始版本
+                </div>
+              </sc-if>
+              <article style="max-width: 620px; margin: 0 auto; padding: 22px 32px 40px; font-size: 14px; line-height: 25px; color: #1D2129">
+                <h1 style="margin: 0 0 14px; font-size: 22px; line-height: 30px; font-weight: 700">数值动力学作业</h1>
+                <h2 style="margin: 0 0 6px; font-size: 16px; line-height: 24px; font-weight: 600">1. 角速度随时间的变化</h2>
+                <sc-if value="{{sel.isCourse}}" hint-placeholder-val="{{ false }}">
+                  <p style="margin: 0 0 16px; color: #8A8F98">（在这里写你的分析）</p>
+                </sc-if>
+                <sc-if value="{{sel.isC3}}" hint-placeholder-val="{{ false }}">
+                  <p style="margin: 0 0 16px">根据 <code style="padding: 1px 5px; border-radius: 4px; background: #F4F1EA; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace; font-size: 12px">1. Raw Data.csv</code> 中的数据，转子绕 z 轴的角速度从 318 rad/s 缓慢下降到约 312 rad/s。</p>
+                </sc-if>
+                <sc-if value="{{sel.isNow}}" hint-placeholder-val="{{ false }}">
+                  <p style="margin: 0 0 10px">根据 <code style="padding: 1px 5px; border-radius: 4px; background: #F4F1EA; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace; font-size: 12px">1. Raw Data.csv</code> 中的数据，转子绕 z 轴的角速度从 318 rad/s 缓慢下降到约 312 rad/s，x、y 方向只有很小的抖动。</p>
+                  <div style="margin: 0 0 16px; border: 1px solid #E6E1D7; border-radius: 8px; overflow: hidden">
+                    <svg viewBox="0 0 560 210" width="100%" role="img" aria-label="z 轴角速度随时间变化的曲线" style="display: block; background: #FFFFFF">
+                      <path d="M56 20H540M56 60H540M56 100H540M56 140H540" stroke="#EEEAE2" stroke-width="1"></path>
+                      <path d="M56 14V180H540" fill="none" stroke="#8A8F98" stroke-width="1.2"></path>
+                      <polyline points="56,40 80,46.6 104,51.8 128,58.4 152,63.7 176,70.2 200,75.6 224,82.1 248,87.5 272,94.3 296,99.6 320,106.2 344,111.4 368,118.1 392,123.5 416,130.2 440,135.4 464,142 488,147.6 512,154.1 536,159.5" fill="none" stroke="#3355C8" stroke-width="2.2" stroke-linejoin="round"></polyline>
+                    </svg>
+                  </div>
+                </sc-if>
+                <h2 style="margin: 0 0 6px; font-size: 16px; line-height: 24px; font-weight: 600">2. 转动惯量与角动量</h2>
+                <sc-if value="{{sel.isCourse}}" hint-placeholder-val="{{ false }}">
+                  <p style="margin: 0 0 16px; color: #8A8F98">（在这里写你的推导）</p>
+                </sc-if>
+                <sc-if value="{{sel.isC3}}" hint-placeholder-val="{{ false }}">
+                  <p style="margin: 0 0 16px">把转子看作均匀圆盘：<i style="font-family: 'Times New Roman', serif">I</i> = ½<i style="font-family: 'Times New Roman', serif">mR</i>²，<i style="font-family: 'Times New Roman', serif">L = Iω</i>。</p>
+                </sc-if>
+                <sc-if value="{{sel.isNow}}" hint-placeholder-val="{{ false }}">
+                  <p style="margin: 0 0 8px">把转子看作均匀圆盘，转动惯量和角动量分别为：</p>
+                  <div style="margin: 0 0 12px; padding: 10px 0; border-radius: 8px; background: #FBFAF7; text-align: center; font-family: 'Times New Roman', serif; font-size: 19px; line-height: 28px"><i>I</i> = ½<i>mR</i><sup style="font-size: 12px">2</sup>　　<i>L</i> = <i>Iω</i></div>
+                  <table style="border-collapse: collapse; margin: 0 0 16px; font-size: 13px; line-height: 20px">
+                    <tr><th style="padding: 4px 14px; border: 1px solid #E6E1D7; background: #F7F5F0; font-weight: 600; text-align: left">物理量</th><th style="padding: 4px 14px; border: 1px solid #E6E1D7; background: #F7F5F0; font-weight: 600; text-align: left">数值</th><th style="padding: 4px 14px; border: 1px solid #E6E1D7; background: #F7F5F0; font-weight: 600; text-align: left">单位</th></tr>
+                    <tr><td style="padding: 4px 14px; border: 1px solid #E6E1D7; font-style: italic; font-family: 'Times New Roman', serif">m</td><td style="padding: 4px 14px; border: 1px solid #E6E1D7">0.25</td><td style="padding: 4px 14px; border: 1px solid #E6E1D7">kg</td></tr>
+                    <tr><td style="padding: 4px 14px; border: 1px solid #E6E1D7; font-style: italic; font-family: 'Times New Roman', serif">R</td><td style="padding: 4px 14px; border: 1px solid #E6E1D7">0.04</td><td style="padding: 4px 14px; border: 1px solid #E6E1D7">m</td></tr>
+                    <tr><td style="padding: 4px 14px; border: 1px solid #E6E1D7; font-style: italic; font-family: 'Times New Roman', serif">ω</td><td style="padding: 4px 14px; border: 1px solid #E6E1D7">315</td><td style="padding: 4px 14px; border: 1px solid #E6E1D7">rad/s</td></tr>
+                    <tr><td style="padding: 4px 14px; border: 1px solid #E6E1D7; font-style: italic; font-family: 'Times New Roman', serif">I</td><td style="padding: 4px 14px; border: 1px solid #E6E1D7">2.0 × 10⁻⁴</td><td style="padding: 4px 14px; border: 1px solid #E6E1D7">kg·m²</td></tr>
+                    <tr><td style="padding: 4px 14px; border: 1px solid #E6E1D7; font-style: italic; font-family: 'Times New Roman', serif">L</td><td style="padding: 4px 14px; border: 1px solid #E6E1D7">6.3 × 10⁻²</td><td style="padding: 4px 14px; border: 1px solid #E6E1D7">kg·m²/s</td></tr>
+                  </table>
+                </sc-if>
+                <h2 style="margin: 0 0 6px; font-size: 16px; line-height: 24px; font-weight: 600">3. 进动角速度</h2>
+                <sc-if value="{{sel.isNow}}" hint-placeholder-val="{{ false }}">
+                  <p style="margin: 0">重力矩 <i style="font-family: 'Times New Roman', serif">τ = mgr</i> 让角动量的方向不断改变，进动角速度 <i style="font-family: 'Times New Roman', serif">Ω = τ / L</i>。代入 <i style="font-family: 'Times New Roman', serif">r</i> = 0.05 m，得 Ω ≈</p>
+                </sc-if>
+                <sc-if value="{{sel.isOld}}" hint-placeholder-val="{{ false }}">
+                  <p style="margin: 0; color: #8A8F98">（在这里写你的推导）</p>
+                </sc-if>
+              </article>
+            </div>
+          </sc-if>
+        </section>
+      </div>
+
+      <div class="fh-foot" style="flex: 0 0 auto; display: flex; align-items: center; gap: 16px; padding: 14px 20px; border-top: 1px solid #EFEBE3; background: #FBFAF7">
+        <sc-if value="{{phaseIdle}}" hint-placeholder-val="{{ true }}">
+          <div style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 12px; line-height: 18px">
+            <span style="display: flex; align-items: flex-start; gap: 6px; color: #4B515B">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6B7079" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto; margin-top: 2px"><circle cx="12" cy="12" r="10"></circle><path d="M12 16v-4"></path><path d="M12 8h.01"></path></svg>
+              {{footHint}}
+            </span>
+            <sc-if value="{{showOverwriteWarn}}" hint-placeholder-val="{{ true }}">
+              <span style="display: flex; align-items: flex-start; gap: 6px; color: #A84B0B">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#D9690F" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto; margin-top: 2px"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></svg>
+                这个文件现在有未提交的改动，恢复后会被替换。想保留的话，先去提交。
+              </span>
+            </sc-if>
+          </div>
+          <a href="Workspace.dc.html" class="btn" style="flex: 0 0 auto; height: 34px; box-sizing: border-box; display: inline-flex; align-items: center; padding: 0 16px; border-radius: 8px; border: 1px solid #D8D0C2; background: #FFFFFF; color: #1D2129; font-size: 14px; line-height: 20px; text-decoration: none">关闭</a>
+          <button type="button" onClick="{{restore}}" disabled="{{restoreDisabled}}" style="flex: 0 0 auto; height: 34px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; padding: 0 16px; border-radius: 8px; border: 1px solid {{restoreBg}}; background: {{restoreBg}}; color: #FFFFFF; font-family: inherit; font-size: 14px; line-height: 20px; font-weight: 600; box-shadow: 0 1px 2px rgba(35, 52, 120, 0.2); cursor: {{restoreCursor}}">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"></path><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"></path></svg>
+            恢复到此版本
+          </button>
+        </sc-if>
+        <sc-if value="{{phaseDone}}" hint-placeholder-val="{{ false }}">
+          <div role="status" style="flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 20px; color: #1F5134">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#2F8A55" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto"><circle cx="12" cy="12" r="10"></circle><path d="m9 12 2 2 4-4"></path></svg>
+            <span>已恢复到 {{sel.label}} 的版本。改动已经放进「提交」面板，检查后再提交。</span>
+          </div>
+          <a href="Workspace.dc.html" style="flex: 0 0 auto; height: 34px; box-sizing: border-box; display: inline-flex; align-items: center; padding: 0 18px; border-radius: 8px; border: 1px solid #3355C8; background: #3355C8; color: #FFFFFF; font-size: 14px; line-height: 20px; font-weight: 600; text-decoration: none">完成</a>
+        </sc-if>
+      </div>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"version":{"editor":"enum","options":["10月15日 21:12","10月8日 16:05","当前（未提交）"],"default":"10月15日 21:12"},"mode":{"editor":"enum","options":["与当前对比","查看内容"],"default":"与当前对比"},"$preview":{"width":1280,"height":792}}'>
+class Component extends DCLogic {
+  versions() {
+    return [
+      { id: 'now', label: '当前（未提交）', title: '这个文件有还没提交的改动', author: '我', current: true },
+      { id: 'c3', label: '10月15日 21:12', title: '提交 assignment-03：新增 1 个文件，修改 1 个文件', author: '我', sha: '7f3e9a1', unpushed: true },
+      { id: 'c1', label: '10月8日 16:05', title: 'Publish assignment 03 for PHY1', author: '课程', sha: '4a1b0e2', course: true }
+    ];
+  }
+
+  // 右侧 = 当前（未提交）；左侧 = 选中的版本
+  diffSpec(id) {
+    const now = {
+      p1: '根据 `1. Raw Data.csv` 中的数据，转子绕 z 轴的角速度从 318 rad/s 缓慢下降到约 312 rad/s',
+      p1add: '，x、y 方向只有很小的抖动。',
+      img: '![图 1　z 轴角速度随时间的变化](assets/角速度曲线.png)',
+      p2: '把转子看作均匀圆盘，转动惯量和角动量分别为：',
+      p3: '重力矩 $\\tau = mgr$ 让角动量的方向不断改变，进动角速度 $\\Omega = \\tau / L$。代入 $r$ = 0.05 m，得 Ω ≈'
+    };
+    const table = [
+      '$$I = \\frac{1}{2}mR^2,\\quad L = I\\omega$$',
+      '| 物理量 | 数值 | 单位 |',
+      '| --- | --- | --- |',
+      '| $m$ | 0.25 | kg |',
+      '| $R$ | 0.04 | m |',
+      '| $\\omega$ | 315 | rad/s |',
+      '| $I$ | 2.0 × 10⁻⁴ | kg·m² |',
+      '| $L$ | 6.3 × 10⁻² | kg·m²/s |'
+    ];
+    const rows = [];
+    rows.push(['same', 1, '# 数值动力学作业', 1, '# 数值动力学作业']);
+    rows.push(['same', 2, '', 2, '']);
+    rows.push(['same', 3, '## 1. 角速度随时间的变化', 3, '## 1. 角速度随时间的变化']);
+    if (id === 'c3') {
+      rows.push(['chg', 4, [[now.p1, false], ['。', true]], 4, [[now.p1, false], [now.p1add, true]]]);
+    } else {
+      rows.push(['chg', 4, [['（在这里写你的分析）', true]], 4, [[now.p1 + now.p1add, true]]]);
+    }
+    rows.push(['same', 5, '', 5, '']);
+    rows.push(['add', null, null, 6, now.img]);
+    rows.push(['add', null, null, 7, '']);
+    rows.push(['same', 6, '## 2. 转动惯量与角动量', 8, '## 2. 转动惯量与角动量']);
+    if (id === 'c3') {
+      rows.push(['chg', 7, [['把转子看作均匀圆盘', false], ['：$I = \\frac{1}{2}mR^2$，$L = I\\omega$。', true]], 9, [['把转子看作均匀圆盘', false], ['，转动惯量和角动量分别为：', true]]]);
+    } else {
+      rows.push(['chg', 7, [['（在这里写你的推导）', true]], 9, [[now.p2, true]]]);
+    }
+    table.forEach((line, i) => rows.push(['add', null, null, 10 + i, line]));
+    rows.push(['same', 8, '', 18, '']);
+    rows.push(['same', 9, '## 3. 进动角速度', 19, '## 3. 进动角速度']);
+    rows.push(['chg', 10, [['（在这里写你的推导）', true]], 20, [[now.p3, true]]]);
+    return rows;
+  }
+
+  segs(v, hl) {
+    if (v === null || v === undefined) return [];
+    if (typeof v === 'string') return [{ t: v.length ? v : ' ', bg: 'transparent' }];
+    return v.map((p) => ({ t: p[0], bg: p[1] ? hl : 'transparent' }));
+  }
+
+  st() {
+    return Object.assign({ selected: null, mode: null, done: false }, this.state || {});
+  }
+
+  renderVals() {
+    const s = this.st();
+    const propSel = { '10月15日 21:12': 'c3', '10月8日 16:05': 'c1', '当前（未提交）': 'now' }[this.props.version ?? '10月15日 21:12'] || 'c3';
+    const sel = s.selected || propSel;
+    const propMode = (this.props.mode ?? '与当前对比') === '查看内容' ? 'content' : 'diff';
+    const isNow = sel === 'now';
+    const mode = isNow ? 'content' : (s.mode || propMode);
+    const all = this.versions();
+    const selV = all.find((v) => v.id === sel) || all[1];
+
+    const versions = all.map((v) => {
+      const on = v.id === sel;
+      return {
+        label: v.label,
+        title: v.title,
+        author: v.author,
+        authorBg: v.course ? '#E3F1F3' : '#DEE4F6',
+        authorColor: v.course ? '#0F6874' : '#3355C8',
+        sha: v.sha || '',
+        hasSha: !!v.sha,
+        isCurrent: !!v.current,
+        unpushed: !!v.unpushed,
+        pressed: on ? 'true' : 'false',
+        bg: on ? '#FFFFFF' : (v.current ? 'transparent' : 'transparent'),
+        border: on ? '#3355C8' : (v.current ? '#CFC6B6' : '#E6E1D7'),
+        borderStyle: v.current ? 'dashed' : 'solid',
+        select: () => this.setState({ selected: v.id, done: false })
+      };
+    });
+
+    let rows = [];
+    let addCount = 0;
+    let delCount = 0;
+    if (!isNow) {
+      rows = this.diffSpec(sel).map((r) => {
+        const kind = r[0];
+        const leftDel = kind === 'chg' || kind === 'del';
+        const rightAdd = kind === 'chg' || kind === 'add';
+        const leftEmpty = kind === 'add';
+        const rightEmpty = kind === 'del';
+        if (leftDel) delCount += 1;
+        if (rightAdd) addCount += 1;
+        return {
+          ln: r[1] === null ? '' : r[1],
+          rn: r[3] === null ? '' : r[3],
+          lt: leftEmpty ? [] : this.segs(r[2], '#F6C9C2'),
+          rt: rightEmpty ? [] : this.segs(r[4], '#B9E0C4'),
+          lbg: leftDel ? '#FDECEA' : 'transparent',
+          rbg: rightAdd ? '#E8F5EC' : 'transparent',
+          lClass: leftEmpty ? 'hatch' : '',
+          rClass: rightEmpty ? 'hatch' : '',
+          lmark: leftDel ? '−' : '',
+          rmark: rightAdd ? '+' : '',
+          lmarkColor: '#B42D27',
+          rmarkColor: '#276B43',
+          lnColor: leftDel ? '#C98A82' : '#A39D92',
+          rnColor: rightAdd ? '#7FAE8E' : '#A39D92'
+        };
+      });
+    }
+
+    const heading = isNow ? '当前（未提交）· 这台电脑上的最新内容' : (selV.course ? selV.label + ' · 课程发布（老师）' : selV.label + ' · 我的提交');
+    const isContent = mode === 'content';
+    const restoreDisabled = isNow;
+
+    return {
+      versions: versions,
+      sel: {
+        label: selV.label,
+        heading: heading,
+        title: isNow ? '恢复某个历史版本前，可以先在这里看看现在写到哪了' : selV.title,
+        isNow: isNow,
+        isC3: sel === 'c3',
+        isCourse: sel === 'c1',
+        isOld: !isNow
+      },
+      showDiff: !isContent,
+      showContent: isContent,
+      rows: rows,
+      addCount: addCount,
+      delCount: delCount,
+      contentSel: isContent ? 'true' : 'false',
+      diffSel: isContent ? 'false' : 'true',
+      contentBg: isContent ? '#FFFFFF' : 'transparent',
+      contentShadow: isContent ? '0 1px 2px rgba(60, 44, 20, 0.14)' : 'none',
+      contentColor: isContent ? '#1D2129' : '#4B515B',
+      contentWeight: isContent ? 600 : 500,
+      diffBg: isContent ? 'transparent' : '#FFFFFF',
+      diffShadow: isContent ? 'none' : '0 1px 2px rgba(60, 44, 20, 0.14)',
+      diffColor: isContent ? '#4B515B' : '#1D2129',
+      diffWeight: isContent ? 500 : 600,
+      diffOpacity: isNow ? 0.45 : 1,
+      diffCursor: isNow ? 'not-allowed' : 'pointer',
+      diffDisabledStr: isNow ? 'true' : 'false',
+      diffTitle: isNow ? '当前版本不需要和自己对比' : '和当前（未提交）的内容并排对比',
+      showContentMode: () => this.setState({ mode: 'content' }),
+      showDiffMode: () => { if (!isNow) this.setState({ mode: 'diff' }); },
+      phaseIdle: !s.done,
+      phaseDone: s.done,
+      footHint: isNow ? '在左边选一个历史版本，可以查看内容或和当前对比。' : '恢复后会作为未提交的改动出现在「提交」面板，你可以检查后再提交。',
+      showOverwriteWarn: !isNow,
+      restoreDisabled: restoreDisabled,
+      restoreBg: restoreDisabled ? '#CFC6B6' : '#3355C8',
+      restoreCursor: restoreDisabled ? 'not-allowed' : 'pointer',
+      restore: () => { if (!restoreDisabled) this.setState({ done: true }); }
+    };
+  }
+}
+</script>
+</body>
+</html>

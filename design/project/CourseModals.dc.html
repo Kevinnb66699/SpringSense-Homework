@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>课程管理 · 编辑与移除弹窗</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#6E6C68}
+</style>
+</helmet>
+<div style="width: 1280px; height: 680px; box-sizing: border-box; padding: 40px 64px; display: flex; align-items: flex-start; justify-content: center; gap: 48px; background: #6E6C68; color: #1D2129; font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif; font-size: 14px; line-height: 22px; -webkit-font-smoothing: antialiased">
+
+  <div style="display: flex; flex-direction: column; gap: 10px">
+    <span style="font-size: 12px; line-height: 16px; font-weight: 600; letter-spacing: 0.04em; color: #FFFFFF">点「编辑」</span>
+    <div role="dialog" aria-modal="true" aria-labelledby="edit-title" style="width: 560px; box-sizing: border-box; display: flex; flex-direction: column; border-radius: 14px; overflow: hidden; background: #FFFFFF; box-shadow: 0 24px 64px rgba(20, 16, 10, 0.28)">
+      <div style="display: flex; align-items: center; gap: 10px; padding: 18px 20px 14px">
+        <span style="height: 22px; padding: 0 8px; border-radius: 6px; background: #137C8B; color: #FFFFFF; font-size: 12px; line-height: 22px; font-weight: 600">PHY1</span>
+        <h2 id="edit-title" style="margin: 0; font-size: 16px; line-height: 24px; font-weight: 600">编辑课程</h2>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 16px; padding: 4px 20px 20px">
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <label for="course-name" style="font-size: 12px; line-height: 16px; font-weight: 600; color: #4B515B">课程名称</label>
+          <input id="course-name" type="text" value="物理 I" style="height: 34px; box-sizing: border-box; padding: 0 11px; border-radius: 8px; border: 1px solid #3355C8; background: #FFFFFF; color: #1D2129; font-family: inherit; font-size: 14px; line-height: 22px; box-shadow: 0 0 0 3px rgba(51, 85, 200, 0.16); outline: none">
+          <span style="font-size: 12px; line-height: 16px; color: #6B7079">默认是仓库名 2026-PHY1，可以改成好记的名字</span>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <span style="display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 16px; font-weight: 600; color: #4B515B">我的作业库<span style="height: 16px; padding: 0 5px; border-radius: 4px; background: #ECE8E0; color: #4B515B; font-size: 10px; line-height: 16px; font-weight: 700; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace">SSH</span></span>
+          <div style="min-height: 34px; box-sizing: border-box; display: flex; align-items: center; padding: 6px 11px; border-radius: 8px; background: #F7F5F0; border: 1px solid #EFEBE3; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace; font-size: 12px; line-height: 18px; color: #4B515B">git@github.com:Kevinnb66699/2026-PHY1.git</div>
+          <span style="font-size: 12px; line-height: 16px; color: #6B7079">作业库不能在这里改。要换仓库，先移除这门课，再重新添加。</span>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <label for="course-upstream" style="font-size: 12px; line-height: 16px; font-weight: 600; color: #4B515B">课程库链接</label>
+          <input id="course-upstream" type="text" value="https://github.com/SpringSense-Innovation-Institute/2026-PHY1" style="height: 34px; box-sizing: border-box; padding: 0 11px; border-radius: 8px; border: 1px solid #D8D0C2; background: #FFFFFF; color: #1D2129; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace; font-size: 12px; line-height: 18px">
+          <span style="display: flex; align-items: center; gap: 8px; font-size: 12px; line-height: 16px; color: #6B7079">来源：自动识别（fork 来源）<button type="button" style="padding: 0; border: 0; background: none; color: #3355C8; font-family: inherit; font-size: 12px; line-height: 16px; font-weight: 600">重新自动识别</button></span>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <span style="font-size: 12px; line-height: 16px; font-weight: 600; color: #4B515B">本地位置</span>
+          <span style="display: flex; align-items: center; gap: 10px; font-size: 12px; line-height: 18px; color: #6B7079"><span style="flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace">~/Library/Application Support/SpringSense Homework/repos/2026-PHY1</span><button type="button" style="flex: 0 0 auto; padding: 0; border: 0; background: none; color: #3355C8; font-family: inherit; font-size: 12px; line-height: 16px; font-weight: 600">在 Finder 中显示</button></span>
+        </div>
+      </div>
+      <div style="display: flex; justify-content: flex-end; gap: 8px; padding: 14px 20px; border-top: 1px solid #EFEBE3; background: #FBFAF7">
+        <button type="button" style="height: 34px; box-sizing: border-box; padding: 0 16px; border-radius: 8px; border: 1px solid #D8D0C2; background: #FFFFFF; color: #1D2129; font-family: inherit; font-size: 14px; line-height: 20px">取消</button>
+        <button type="button" style="height: 34px; box-sizing: border-box; padding: 0 18px; border-radius: 8px; border: 1px solid #3355C8; background: #3355C8; color: #FFFFFF; font-family: inherit; font-size: 14px; line-height: 20px; font-weight: 600">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <div style="display: flex; flex-direction: column; gap: 10px">
+    <span style="font-size: 12px; line-height: 16px; font-weight: 600; letter-spacing: 0.04em; color: #FFFFFF">点「移除」</span>
+    <div role="dialog" aria-modal="true" aria-labelledby="remove-title" style="width: 460px; box-sizing: border-box; padding: 22px 24px 20px; border-radius: 14px; background: #FFFFFF; box-shadow: 0 24px 64px rgba(20, 16, 10, 0.28)">
+      <div style="display: flex; gap: 14px">
+        <span aria-hidden="true" style="flex: 0 0 auto; width: 36px; height: 36px; border-radius: 50%; background: #FAE6E3; display: flex; align-items: center; justify-content: center">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#D23B32" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"></path><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path></svg>
+        </span>
+        <div style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 10px">
+          <h2 id="remove-title" style="margin: 6px 0 0; font-size: 16px; line-height: 24px; font-weight: 600">移除「物理 I」？</h2>
+          <p style="margin: 0; font-size: 13px; line-height: 21px; color: #4B515B">应用不再管理这门课：看板里不再显示它的作业，也不会再自动同步。你 GitHub 上的作业库不受影响，以后可以重新添加。</p>
+          <div style="display: flex; align-items: flex-start; gap: 8px; padding: 9px 12px; border-radius: 8px; background: #FBEEDF; color: #6E3507; font-size: 12px; line-height: 18px">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#D9690F" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto; margin-top: 2px"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></svg>
+            <span>本地还有 1 个未推送的提交、3 个文件未提交。只从应用里移除的话，这些改动会留在本地副本里。</span>
+          </div>
+          <label style="display: flex; align-items: flex-start; gap: 8px; font-size: 13px; line-height: 20px">
+            <input type="checkbox" style="flex: 0 0 auto; width: 15px; height: 15px; margin: 3px 0 0; accent-color: #C0322B">
+            <span style="display: flex; flex-direction: column">
+              同时把本地副本移到废纸篓
+              <span style="font-size: 12px; line-height: 18px; color: #6B7079; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace">…/repos/2026-PHY1</span>
+            </span>
+          </label>
+        </div>
+      </div>
+      <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px">
+        <button type="button" style="height: 34px; box-sizing: border-box; padding: 0 16px; border-radius: 8px; border: 1px solid #D8D0C2; background: #FFFFFF; color: #1D2129; font-family: inherit; font-size: 14px; line-height: 20px">取消</button>
+        <button type="button" style="height: 34px; box-sizing: border-box; padding: 0 16px; border-radius: 8px; border: 1px solid #C0322B; background: #C0322B; color: #FFFFFF; font-family: inherit; font-size: 14px; line-height: 20px; font-weight: 600">移除课程</button>
+      </div>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":680}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

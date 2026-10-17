@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>解决冲突 · 图片二选一</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#F7F5F0}
+a{color:#3355C8}a:hover{color:#26429F}
+.checker{background-color:#F4F1EA;background-image:linear-gradient(45deg,#ECE7DE 25%,transparent 25%),linear-gradient(-45deg,#ECE7DE 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#ECE7DE 75%),linear-gradient(-45deg,transparent 75%,#ECE7DE 75%);background-size:16px 16px;background-position:0 0,0 8px,8px -8px,-8px 0}
+@media (max-width: 720px){
+.app{flex-direction:column !important;height:auto !important;min-height:100vh !important}
+.rail{flex:0 0 auto !important;flex-direction:row !important;padding:8px 12px !important;border-right:0 !important;border-bottom:1px solid #E3DDD1 !important}
+.rail .logo{margin:0 6px 0 0 !important}
+.topbar{flex:0 0 auto !important;flex-wrap:wrap !important;padding:8px 12px !important}
+.refresh-time{display:none !important}
+.cols{flex-direction:column !important}
+.flist{flex:0 0 auto !important;border-right:0 !important;border-bottom:1px solid #E6E1D7 !important}
+.pair{flex-direction:column !important}
+.foot{flex-wrap:wrap !important}
+}
+</style>
+</helmet>
+<div class="app" style="display: flex; height: 100vh; min-height: 640px; background: #F7F5F0; color: #1D2129; font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif; font-size: 14px; line-height: 22px; -webkit-font-smoothing: antialiased">
+
+  <nav class="rail" aria-label="主导航" style="flex: 0 0 72px; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 16px 0 14px; background: #EFEBE3; border-right: 1px solid #E3DDD1">
+    <div class="logo" style="width: 36px; height: 36px; flex: 0 0 auto; margin-bottom: 14px; border-radius: 10px; background: #3355C8; display: flex; align-items: center; justify-content: center; box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.14)">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="SpringSense Homework"><path d="M7 20h10"></path><path d="M10 20c5.5-2.5.8-6.4 3-10"></path><path d="M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3-1.2-.6-2.3-1.9-3-4.2 2.8-.5 4.4 0 5.5.8z"></path><path d="M14.1 6a7 7 0 0 0-1.1 4c1.9-.1 3.3-.6 4.3-1.4 1-1 1.6-2.3 1.7-4.6-2.7.1-4 1-4.9 2z"></path></svg>
+    </div>
+    <a href="Dashboard.dc.html" aria-current="page" style="width: 64px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 0 6px; text-decoration: none; color: #3355C8">
+      <span style="width: 44px; height: 32px; border-radius: 10px; display: flex; align-items: center; justify-content: center; background: #DEE4F6">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"></rect><path d="M8 7v7"></path><path d="M12 7v4"></path><path d="M16 7v9"></path></svg>
+      </span>
+      <span style="font-size: 11px; line-height: 14px; font-weight: 600">作业看板</span>
+    </a>
+    <a href="#" style="width: 64px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 0 6px; text-decoration: none; color: #4B515B">
+      <span style="width: 44px; height: 32px; border-radius: 10px; display: flex; align-items: center; justify-content: center">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 6 4 14"></path><path d="M12 6v14"></path><path d="M8 8v12"></path><path d="M4 4v16"></path></svg>
+      </span>
+      <span style="font-size: 11px; line-height: 14px; font-weight: 500">课程管理</span>
+    </a>
+    <a href="#" style="width: 64px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 0 6px; text-decoration: none; color: #4B515B">
+      <span style="width: 44px; height: 32px; border-radius: 10px; display: flex; align-items: center; justify-content: center">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+      </span>
+      <span style="font-size: 11px; line-height: 14px; font-weight: 500">设置</span>
+    </a>
+    <div style="flex: 1 1 auto"></div>
+    <a href="#" title="Kevinnb66699" style="width: 64px; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 4px 0; text-decoration: none; color: #4B515B">
+      <span aria-hidden="true" style="width: 32px; height: 32px; border-radius: 50%; background: #D9CDB9; color: #4E3F2A; display: flex; align-items: center; justify-content: center; font-size: 13px; line-height: 16px; font-weight: 600; box-shadow: 0 0 0 2px #EFEBE3, 0 0 0 3px #D3C9B8">K</span>
+      <span style="max-width: 60px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 14px">Kevinnb66699</span>
+    </a>
+  </nav>
+
+  <div style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column">
+    <header class="topbar" style="flex: 0 0 56px; box-sizing: border-box; display: flex; align-items: center; gap: 10px; padding: 0 20px 0 12px; border-bottom: 1px solid #E6E1D7">
+      <a href="Dashboard.dc.html" aria-label="返回作业看板" style="flex: 0 0 auto; height: 32px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 2px; padding: 0 10px 0 6px; border-radius: 8px; color: #4B515B; font-size: 13px; line-height: 20px; text-decoration: none">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"></path></svg>看板
+      </a>
+      <span aria-hidden="true" style="flex: 0 0 auto; width: 1px; height: 20px; background: #E0D9CC"></span>
+      <h1 style="flex: 0 0 auto; margin: 0; font-size: 16px; line-height: 24px; font-weight: 600">解决冲突</h1>
+      <span style="flex: 0 0 auto; height: 22px; padding: 0 8px; border-radius: 6px; background: #137C8B; color: #FFFFFF; font-size: 12px; line-height: 22px; font-weight: 600; letter-spacing: 0.03em">PHY1</span>
+      <span style="flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 16px; color: #6B7079">拉取课程库更新 · 今天 10:32</span>
+      <span style="flex: 1 1 auto"></span>
+      <span class="refresh-time" style="flex: 0 0 auto; font-size: 12px; line-height: 16px; color: #6B7079">上次刷新 10:32</span>
+    </header>
+
+    <div role="status" style="flex: 0 0 auto; display: flex; align-items: center; gap: 10px; padding: 12px 20px; background: #FBEEDF; border-bottom: 1px solid #F0D2B2; color: #6E3507; font-size: 13px; line-height: 20px">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D9690F" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></svg>
+      <span style="flex: 1 1 auto; min-width: 0">拉取 <strong style="font-weight: 600">PHY1</strong> 课程库更新时，有 2 个文件和你的修改冲突。逐个选择要保留的版本，全部处理完后点「完成合并」。</span>
+      <span style="flex: 0 0 auto; height: 24px; box-sizing: border-box; padding: 0 10px; border-radius: 999px; background: #FFFFFF; border: 1px solid #F0D2B2; font-size: 12px; line-height: 22px; font-weight: 600">已解决 1 / 2</span>
+    </div>
+
+    <div class="cols" style="flex: 1 1 auto; min-height: 0; display: flex">
+      <aside class="flist" aria-label="冲突文件" style="flex: 0 0 280px; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; padding: 14px 12px; background: #F7F5F0; border-right: 1px solid #E6E1D7">
+        <span style="padding: 0 4px; font-size: 12px; line-height: 16px; font-weight: 600; letter-spacing: 0.04em; color: #4B515B">冲突文件</span>
+        <button type="button" aria-pressed="false" style="width: 100%; box-sizing: border-box; display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid #E6E1D7; background: transparent; color: #1D2129; font-family: inherit; text-align: left">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4B6BCF" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto; margin-top: 1px"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path><path d="M10 9H8"></path><path d="M16 13H8"></path><path d="M16 17H8"></path></svg>
+          <span style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px">
+            <span style="font-size: 13px; line-height: 18px; font-weight: 600"><span style="color: #6B7079; font-weight: 400">assignment-02/</span>README.md</span>
+            <span style="display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 16px"><span style="display: inline-flex; align-items: center; gap: 4px; color: #276B43; font-weight: 600"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg>已解决</span><span style="color: #6B7079">· 保留我的</span></span>
+          </span>
+        </button>
+        <button type="button" aria-pressed="true" style="width: 100%; box-sizing: border-box; display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid #3355C8; background: #FFFFFF; color: #1D2129; font-family: inherit; text-align: left">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#B0742B" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto; margin-top: 1px"><rect x="3" y="3" width="18" height="18" rx="2"></rect><circle cx="9" cy="9" r="2"></circle><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"></path></svg>
+          <span style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px">
+            <span style="font-size: 13px; line-height: 18px; font-weight: 600"><span style="color: #6B7079; font-weight: 400">assignment-02/</span>实验装置.png</span>
+            <span style="display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 16px"><span style="display: inline-flex; align-items: center; gap: 5px; color: #A84B0B; font-weight: 600"><span style="width: 6px; height: 6px; border-radius: 50%; background: #D9690F"></span>待处理</span><span style="color: #6B7079">· 图片，只能二选一</span></span>
+          </span>
+        </button>
+        <span style="margin-top: 8px; padding: 0 4px; font-size: 12px; line-height: 18px; color: #6B7079">其他文件已经自动合并好了，不用管。</span>
+      </aside>
+
+      <section aria-label="处理冲突" style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; background: #FFFFFF">
+        <div style="flex: 0 0 auto; display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid #EFEBE3">
+          <span style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column">
+            <span style="font-size: 14px; line-height: 20px; font-weight: 600"><span style="color: #6B7079; font-weight: 400">assignment-02/</span>实验装置.png</span>
+            <span style="font-size: 12px; line-height: 18px; color: #6B7079">图片没法合并，只能二选一</span>
+          </span>
+        </div>
+        <div class="pair" style="flex: 0 0 auto; display: flex; border-bottom: 1px solid #EFEBE3">
+          <div style="flex: 1 1 0; min-width: 0; box-sizing: border-box; display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 16px; background: #F5F7FD">
+            <span aria-hidden="true" style="flex: 0 0 auto; width: 24px; height: 24px; border-radius: 50%; background: #DEE4F6; color: #3355C8; display: flex; align-items: center; justify-content: center; font-size: 11px; line-height: 14px; font-weight: 700">K</span>
+            <span style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column">
+              <span style="font-size: 13px; line-height: 18px; font-weight: 600; color: #26429F">我的版本</span>
+              <span style="font-size: 11px; line-height: 16px; color: #6B7079">你在 10月10日 改过</span>
+            </span>
+            <button type="button" style="flex: 0 0 auto; height: 30px; box-sizing: border-box; padding: 0 12px; border-radius: 8px; border: 1px solid #B9C6EE; background: #FFFFFF; color: #26429F; font-family: inherit; font-size: 13px; line-height: 18px; font-weight: 600">保留我的</button>
+          </div>
+          <div style="flex: 1 1 0; min-width: 0; box-sizing: border-box; display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 16px; border-left: 1px solid #EFEBE3; background: #F1F8F9">
+            <span aria-hidden="true" style="flex: 0 0 auto; width: 24px; height: 24px; border-radius: 50%; background: #137C8B; color: #FFFFFF; display: flex; align-items: center; justify-content: center">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7v14"></path><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"></path></svg>
+            </span>
+            <span style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column">
+              <span style="font-size: 13px; line-height: 18px; font-weight: 600; color: #0F6874">课程库的版本</span>
+              <span style="font-size: 11px; line-height: 16px; color: #6B7079">老师今天 10:30 更新</span>
+            </span>
+            <button type="button" style="flex: 0 0 auto; height: 30px; box-sizing: border-box; padding: 0 12px; border-radius: 8px; border: 1px solid #A9D2D8; background: #FFFFFF; color: #0F6874; font-family: inherit; font-size: 13px; line-height: 18px; font-weight: 600">采用课程库的</button>
+          </div>
+        </div>
+        <div class="pair" style="flex: 1 1 auto; min-height: 0; display: flex">
+          <figure style="flex: 1 1 0; min-width: 0; margin: 0; display: flex; flex-direction: column">
+            <div class="checker" style="flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 20px">
+              <svg viewBox="0 0 320 240" width="300" height="225" role="img" aria-label="我的版本：实验装置图，加了半径和砝码质量的标注" style="max-width: 100%; height: auto; background: #FFFFFF; box-shadow: 0 6px 18px rgba(60, 44, 20, 0.14)">
+                <text x="16" y="26" font-size="13" fill="#4B515B">实验装置</text>
+                <path d="M160 204V122" stroke="#1D2129" stroke-width="3"></path>
+                <path d="M108 208H212" stroke="#1D2129" stroke-width="3" stroke-linecap="round"></path>
+                <ellipse cx="160" cy="114" rx="92" ry="22" fill="#F4F6FC" stroke="#1D2129" stroke-width="2"></ellipse>
+                <path d="M252 114H276V158" fill="none" stroke="#1D2129" stroke-width="1.5"></path>
+                <circle cx="276" cy="114" r="5" fill="none" stroke="#1D2129" stroke-width="1.5"></circle>
+                <rect x="266" y="158" width="20" height="18" fill="#8A8F98"></rect>
+                <path d="M68 114H160" stroke="#3355C8" stroke-width="1.5" stroke-dasharray="4 3"></path>
+                <text x="80" y="92" font-size="13" fill="#3355C8">R = 0.15 m（我量的）</text>
+                <text x="230" y="198" font-size="12" fill="#3355C8">砝码 50 g</text>
+              </svg>
+            </div>
+            <figcaption style="flex: 0 0 auto; padding: 8px 16px; border-top: 1px solid #EFEBE3; font-size: 12px; line-height: 18px; color: #6B7079">PNG · 1200 × 900 · 214 KB · 你加了半径和砝码的标注</figcaption>
+          </figure>
+          <figure style="flex: 1 1 0; min-width: 0; margin: 0; display: flex; flex-direction: column; border-left: 1px solid #EFEBE3">
+            <div class="checker" style="flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 20px">
+              <svg viewBox="0 0 320 240" width="300" height="225" role="img" aria-label="课程库的版本：实验装置图，新加了光电门" style="max-width: 100%; height: auto; background: #FFFFFF; box-shadow: 0 6px 18px rgba(60, 44, 20, 0.14)">
+                <text x="16" y="26" font-size="13" fill="#4B515B">实验装置</text>
+                <path d="M160 204V122" stroke="#1D2129" stroke-width="3"></path>
+                <path d="M108 208H212" stroke="#1D2129" stroke-width="3" stroke-linecap="round"></path>
+                <ellipse cx="160" cy="114" rx="92" ry="22" fill="#F4F6FC" stroke="#1D2129" stroke-width="2"></ellipse>
+                <path d="M252 114H276V158" fill="none" stroke="#1D2129" stroke-width="1.5"></path>
+                <circle cx="276" cy="114" r="5" fill="none" stroke="#1D2129" stroke-width="1.5"></circle>
+                <rect x="266" y="158" width="20" height="18" fill="#8A8F98"></rect>
+                <rect x="194" y="126" width="26" height="34" rx="3" fill="#E3F1F3" stroke="#0F6874" stroke-width="1.5"></rect>
+                <text x="186" y="178" font-size="12" fill="#0F6874">光电门</text>
+                <text x="62" y="152" font-size="12" fill="#1D2129">转盘</text>
+                <text x="254" y="196" font-size="12" fill="#1D2129">砝码</text>
+              </svg>
+            </div>
+            <figcaption style="flex: 0 0 auto; padding: 8px 16px; border-top: 1px solid #EFEBE3; font-size: 12px; line-height: 18px; color: #6B7079">PNG · 1200 × 900 · 198 KB · 老师加了光电门</figcaption>
+          </figure>
+        </div>
+      </section>
+    </div>
+
+    <footer class="foot" style="flex: 0 0 auto; display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-top: 1px solid #E6E1D7; background: #FBFAF7">
+      <button type="button" style="flex: 0 0 auto; height: 34px; box-sizing: border-box; padding: 0 14px; border-radius: 8px; border: 1px solid #E7BDB8; background: #FFFFFF; color: #B42D27; font-family: inherit; font-size: 14px; line-height: 20px">放弃这次合并</button>
+      <span style="flex: 1 1 auto"></span>
+      <span style="font-size: 12px; line-height: 18px; color: #6B7079">还有 1 个文件待处理</span>
+      <button type="button" disabled="{{ true }}" style="flex: 0 0 auto; height: 34px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; padding: 0 18px; border-radius: 8px; border: 1px solid #CFC6B6; background: #CFC6B6; color: #FFFFFF; font-family: inherit; font-size: 14px; line-height: 20px; font-weight: 600; cursor: not-allowed">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="18" r="3"></circle><circle cx="6" cy="6" r="3"></circle><path d="M6 21V9a9 9 0 0 0 9 9"></path></svg>
+        完成合并
+      </button>
+    </footer>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":792}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

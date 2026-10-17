@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>添加课程</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#F7F5F0}
+a{color:#3355C8}a:hover{color:#26429F}
+sc-for,sc-if{display:contents}
+.spin{animation:spin .9s linear infinite;transform-origin:50% 50%}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion: reduce){.spin{animation:none}}
+.btn:hover{border-color:#B9AF9E !important}
+@media (max-width: 720px){
+.app{height:auto !important;min-height:100vh !important}
+.backdrop{display:none !important}
+.overlay{position:static !important;min-height:100vh;padding:12px !important}
+.steps{flex-wrap:wrap !important}
+}
+</style>
+</helmet>
+<div class="app" style="position: relative; display: flex; height: 100vh; min-height: 640px; background: #F7F5F0; color: #1D2129; font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif; font-size: 14px; line-height: 22px; -webkit-font-smoothing: antialiased">
+
+  <div class="backdrop" aria-hidden="true" style="flex: 1 1 auto; min-width: 0; display: flex">
+    <div style="flex: 0 0 72px; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 16px 0 14px; background: #EFEBE3; border-right: 1px solid #E3DDD1">
+      <div style="width: 36px; height: 36px; margin-bottom: 14px; border-radius: 10px; background: #3355C8"></div>
+      <span style="width: 44px; height: 32px"></span>
+      <span style="font-size: 11px; line-height: 14px; color: #4B515B">作业看板</span>
+      <span style="width: 44px; height: 32px; margin-top: 8px; border-radius: 10px; background: #DEE4F6"></span>
+      <span style="font-size: 11px; line-height: 14px; font-weight: 600; color: #3355C8">课程管理</span>
+      <span style="width: 44px; height: 32px; margin-top: 8px"></span>
+      <span style="font-size: 11px; line-height: 14px; color: #4B515B">设置</span>
+      <span style="flex: 1 1 auto"></span>
+      <span style="width: 32px; height: 32px; border-radius: 50%; background: #D9CDB9"></span>
+    </div>
+    <div style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column">
+      <div style="flex: 0 0 56px; box-sizing: border-box; display: flex; align-items: center; padding: 0 28px; border-bottom: 1px solid #E6E1D7; font-size: 18px; font-weight: 600">课程管理</div>
+      <div style="flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: #6B7079">
+        <span style="width: 120px; height: 84px; border-radius: 12px; border: 1.5px dashed #D6CEBF"></span>
+        <span style="font-size: 15px; font-weight: 600; color: #4B515B">还没有课程</span>
+        <span style="width: 110px; height: 34px; border-radius: 8px; background: #3355C8"></span>
+      </div>
+    </div>
+  </div>
+
+  <div class="overlay" style="position: absolute; inset: 0; z-index: 10; box-sizing: border-box; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(29, 33, 41, 0.42)">
+    <div role="dialog" aria-modal="true" aria-labelledby="add-title" style="width: 680px; max-width: 100%; max-height: 100%; box-sizing: border-box; display: flex; flex-direction: column; border-radius: 14px; overflow: hidden; background: #FFFFFF; box-shadow: 0 24px 64px rgba(20, 16, 10, 0.30)">
+
+      <div style="flex: 0 0 auto; display: flex; align-items: center; gap: 12px; padding: 16px 14px 12px 22px">
+        <h2 id="add-title" style="flex: 1 1 auto; margin: 0; font-size: 17px; line-height: 24px; font-weight: 600">添加课程</h2>
+        <a href="Courses.dc.html" aria-label="关闭" style="width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; border-radius: 8px; color: #6B7079; text-decoration: none">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
+        </a>
+      </div>
+
+      <ol class="steps" aria-label="添加课程的步骤" style="flex: 0 0 auto; margin: 0; padding: 0 22px 14px; list-style: none; display: flex; align-items: center; gap: 10px; border-bottom: 1px solid #EFEBE3">
+        <sc-for list="{{steps}}" as="p" hint-placeholder-count="3">
+          <li aria-current="{{p.current}}" style="display: flex; align-items: center; gap: 8px; flex: 0 0 auto">
+            <span style="width: 24px; height: 24px; box-sizing: border-box; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: {{p.bg}}; border: 1.5px solid {{p.border}}; color: {{p.color}}; font-size: 12px; line-height: 16px; font-weight: 700">
+              <sc-if value="{{p.done}}" hint-placeholder-val="{{ false }}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg></sc-if>
+              <sc-if value="{{p.notDone}}" hint-placeholder-val="{{ true }}">{{p.num}}</sc-if>
+            </span>
+            <span style="font-size: 13px; line-height: 18px; font-weight: {{p.weight}}; color: {{p.labelColor}}">{{p.label}}</span>
+          </li>
+          <sc-if value="{{p.notLast}}" hint-placeholder-val="{{ true }}">
+            <li aria-hidden="true" style="flex: 1 1 auto; min-width: 16px; height: 1.5px; background: {{p.line}}"></li>
+          </sc-if>
+        </sc-for>
+      </ol>
+
+      <sc-if value="{{isStep1}}" hint-placeholder-val="{{ true }}">
+        <div style="flex: 1 1 auto; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 12px; padding: 18px 22px 20px">
+          <div style="display: flex; flex-direction: column; gap: 4px">
+            <label for="repo-links" style="font-size: 14px; line-height: 20px; font-weight: 600">粘贴你的作业库链接</label>
+            <span style="font-size: 12px; line-height: 18px; color: #6B7079">就是你 fork 之后、在自己账号下的那个仓库。一行一个，可以一次添加多门课。</span>
+          </div>
+          <textarea id="repo-links" rows="4" value="{{text}}" onChange="{{onText}}" spellcheck="false" placeholder="https://github.com/你的用户名/2026-PHY1" style="width: 100%; box-sizing: border-box; resize: vertical; padding: 10px 12px; border-radius: 9px; border: 1px solid #3355C8; background: #FFFFFF; color: #1D2129; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace; font-size: 13px; line-height: 22px; box-shadow: 0 0 0 3px rgba(51, 85, 200, 0.14); outline: none"></textarea>
+          <ul aria-label="识别结果" aria-live="polite" style="margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px">
+            <sc-for list="{{parsed}}" as="r" hint-placeholder-count="3">
+              <li style="display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border-radius: 8px; background: {{r.bg}}; font-size: 13px; line-height: 20px">
+                <sc-if value="{{r.ok}}" hint-placeholder-val="{{ true }}">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2F8A55" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto; margin-top: 2px"><circle cx="12" cy="12" r="10"></circle><path d="m9 12 2 2 4-4"></path></svg>
+                  <span style="flex: 0 0 auto; height: 18px; margin-top: 1px; padding: 0 6px; border-radius: 4px; background: #FFFFFF; border: 1px solid #DDD5C7; color: #4B515B; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace; font-size: 10px; line-height: 16px; font-weight: 700; box-sizing: border-box">{{r.proto}}</span>
+                  <span style="flex: 1 1 auto; min-width: 0">{{r.proto}} 链接 · <strong style="font-weight: 600">{{r.owner}} / {{r.repo}}</strong></span>
+                </sc-if>
+                <sc-if value="{{r.bad}}" hint-placeholder-val="{{ false }}">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D23B32" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto; margin-top: 2px"><circle cx="12" cy="12" r="10"></circle><path d="m15 9-6 6"></path><path d="m9 9 6 6"></path></svg>
+                  <span style="flex: 1 1 auto; min-width: 0; color: #7E1F1A">第 {{r.line}} 行：{{r.reason}}</span>
+                </sc-if>
+              </li>
+            </sc-for>
+          </ul>
+          <sc-if value="{{showSshWarn}}" hint-placeholder-val="{{ true }}">
+            <div role="alert" style="display: flex; align-items: flex-start; gap: 10px; padding: 12px; border-radius: 10px; background: #FBEEDF; border: 1px solid #F0D2B2">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D9690F" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto; margin-top: 2px"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"></path><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"></circle></svg>
+              <div style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; line-height: 20px; color: #6E3507">
+                <strong style="font-weight: 600">你还没设置 SSH 密钥</strong>
+                <span style="font-size: 12px; line-height: 18px">{{sshWarnText}}设置好之前，这门课会下载失败；也可以把它换成 HTTPS 链接。</span>
+              </div>
+              <a href="#" style="flex: 0 0 auto; height: 30px; box-sizing: border-box; display: inline-flex; align-items: center; padding: 0 12px; border-radius: 8px; border: 1px solid #EBC8A4; background: #FFFFFF; color: #8F3F08; font-size: 13px; line-height: 18px; font-weight: 600; text-decoration: none">去设置</a>
+            </div>
+          </sc-if>
+        </div>
+        <div style="flex: 0 0 auto; display: flex; align-items: center; gap: 10px; padding: 14px 22px; border-top: 1px solid #EFEBE3; background: #FBFAF7">
+          <span style="flex: 1 1 auto; min-width: 0; font-size: 12px; line-height: 18px; color: #6B7079">{{step1Hint}}</span>
+          <a href="Courses.dc.html" class="btn" style="height: 34px; box-sizing: border-box; display: inline-flex; align-items: center; padding: 0 16px; border-radius: 8px; border: 1px solid #D8D0C2; background: #FFFFFF; color: #1D2129; font-size: 14px; line-height: 20px; text-decoration: none">取消</a>
+          <button type="button" onClick="{{toStep2}}" disabled="{{nextDisabled}}" style="height: 34px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; padding: 0 16px; border-radius: 8px; border: 1px solid {{nextBg}}; background: {{nextBg}}; color: #FFFFFF; font-family: inherit; font-size: 14px; line-height: 20px; font-weight: 600; cursor: {{nextCursor}}">{{nextLabel}}<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></button>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{isStep2}}" hint-placeholder-val="{{ false }}">
+        <div style="flex: 1 1 auto; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 12px; padding: 18px 22px 20px">
+          <div style="display: flex; flex-direction: column; gap: 4px">
+            <span style="font-size: 14px; line-height: 20px; font-weight: 600">确认每门课对应的课程库</span>
+            <span style="font-size: 12px; line-height: 18px; color: #6B7079">课程库是老师发布作业的地方，新作业都从这里拉下来。</span>
+          </div>
+          <sc-for list="{{detect}}" as="d" hint-placeholder-count="2">
+            <div style="display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 10px; border: 1px solid #E6E1D7; background: #FFFFFF">
+              <div style="display: flex; align-items: center; gap: 8px">
+                <span style="height: 18px; padding: 0 6px; border-radius: 4px; background: #ECE8E0; color: #4B515B; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace; font-size: 10px; line-height: 18px; font-weight: 700">{{d.proto}}</span>
+                <span style="font-size: 14px; line-height: 20px; font-weight: 600">{{d.owner}} / {{d.repo}}</span>
+              </div>
+              <sc-if value="{{d.auto}}" hint-placeholder-val="{{ true }}">
+                <div style="display: flex; align-items: flex-start; gap: 8px; font-size: 13px; line-height: 20px; color: #1F5134">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2F8A55" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto; margin-top: 2px"><circle cx="12" cy="12" r="10"></circle><path d="m9 12 2 2 4-4"></path></svg>
+                  <span style="flex: 1 1 auto; min-width: 0">这是从 <strong style="font-weight: 600; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace; font-size: 12px">{{d.upstream}}</strong> fork 来的，已自动设为课程库</span>
+                  <button type="button" onClick="{{d.edit}}" style="flex: 0 0 auto; padding: 0; border: 0; background: none; color: #3355C8; font-family: inherit; font-size: 13px; line-height: 20px; font-weight: 600; cursor: pointer">修改</button>
+                </div>
+              </sc-if>
+              <sc-if value="{{d.manual}}" hint-placeholder-val="{{ false }}">
+                <div style="display: flex; flex-direction: column; gap: 8px">
+                  <sc-if value="{{d.notDetected}}" hint-placeholder-val="{{ true }}">
+                    <span style="display: flex; align-items: flex-start; gap: 8px; font-size: 13px; line-height: 20px; color: #6E3507">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D9690F" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto; margin-top: 2px"><circle cx="12" cy="12" r="10"></circle><path d="M12 8v4"></path><path d="M12 16h.01"></path></svg>
+                      检测不到它是从哪个课程库 fork 来的（可能不是 fork，或者还没连接 GitHub Token）。请手动填写课程库链接：
+                    </span>
+                  </sc-if>
+                  <label for="{{d.inputId}}" style="font-size: 12px; line-height: 16px; font-weight: 600; color: #4B515B">课程库链接</label>
+                  <input id="{{d.inputId}}" type="text" value="{{d.value}}" onChange="{{d.onInput}}" placeholder="https://github.com/老师的组织/课程仓库" style="height: 34px; box-sizing: border-box; padding: 0 11px; border-radius: 8px; border: 1px solid #D8D0C2; background: #FFFFFF; color: #1D2129; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace; font-size: 12px; line-height: 18px; outline-color: #3355C8">
+                  <sc-if value="{{d.showGuess}}" hint-placeholder-val="{{ true }}">
+                    <span style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; line-height: 18px; color: #6B7079">
+                      可能是
+                      <button type="button" onClick="{{d.useGuess}}" style="height: 24px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; border-radius: 6px; border: 1px dashed #B9C6EE; background: #F5F7FD; color: #26429F; font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace; font-size: 12px; line-height: 16px; cursor: pointer">{{d.guess}}<span style="font-family: -apple-system, 'PingFang SC', sans-serif; font-weight: 600">用这个</span></button>
+                    </span>
+                  </sc-if>
+                </div>
+              </sc-if>
+            </div>
+          </sc-for>
+        </div>
+        <div style="flex: 0 0 auto; display: flex; align-items: center; gap: 10px; padding: 14px 22px; border-top: 1px solid #EFEBE3; background: #FBFAF7">
+          <span style="flex: 1 1 auto; min-width: 0; font-size: 12px; line-height: 18px; color: #6B7079">{{step2Hint}}</span>
+          <button type="button" class="btn" onClick="{{toStep1}}" style="height: 34px; box-sizing: border-box; padding: 0 16px; border-radius: 8px; border: 1px solid #D8D0C2; background: #FFFFFF; color: #1D2129; font-family: inherit; font-size: 14px; line-height: 20px; cursor: pointer">上一步</button>
+          <button type="button" onClick="{{startDownload}}" disabled="{{downloadDisabled}}" style="height: 34px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; padding: 0 16px; border-radius: 8px; border: 1px solid {{downloadBg}}; background: {{downloadBg}}; color: #FFFFFF; font-family: inherit; font-size: 14px; line-height: 20px; font-weight: 600; cursor: {{downloadCursor}}">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3"></path><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><path d="m7 10 5 5 5-5"></path></svg>开始下载
+          </button>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{isStep3}}" hint-placeholder-val="{{ false }}">
+        <div style="flex: 1 1 auto; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 12px; padding: 18px 22px 20px">
+          <span style="font-size: 14px; line-height: 20px; font-weight: 600">下载到这台电脑</span>
+          <sc-for list="{{downloads}}" as="w" hint-placeholder-count="2">
+            <div style="display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 10px; border: 1px solid #E6E1D7; background: #FFFFFF">
+              <div style="display: flex; align-items: center; gap: 8px">
+                <span style="flex: 1 1 auto; min-width: 0; font-size: 14px; line-height: 20px; font-weight: 600">{{w.owner}} / {{w.repo}}</span>
+                <sc-if value="{{w.done}}" hint-placeholder-val="{{ false }}">
+                  <span style="display: inline-flex; align-items: center; gap: 6px; font-size: 13px; line-height: 20px; font-weight: 600; color: #276B43"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2F8A55" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="m9 12 2 2 4-4"></path></svg>已添加，发现 {{w.found}} 个作业</span>
+                </sc-if>
+                <sc-if value="{{w.running}}" hint-placeholder-val="{{ true }}">
+                  <span style="font-size: 13px; line-height: 20px; font-weight: 600; color: #26429F; font-variant-numeric: tabular-nums">{{w.pct}}%</span>
+                </sc-if>
+              </div>
+              <div role="progressbar" aria-valuenow="{{w.pct}}" aria-valuemin="0" aria-valuemax="100" aria-label="{{w.repo}} 下载进度" style="height: 6px; border-radius: 3px; background: #ECE7DE; overflow: hidden">
+                <div style="width: {{w.pct}}%; height: 100%; border-radius: 3px; background: {{w.barColor}}; transition: width 0.3s ease"></div>
+              </div>
+              <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; line-height: 18px">
+                <sc-for list="{{w.phases}}" as="h" hint-placeholder-count="3">
+                  <span style="display: inline-flex; align-items: center; gap: 5px; color: {{h.color}}; font-weight: {{h.weight}}">
+                    <sc-if value="{{h.done}}" hint-placeholder-val="{{ false }}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#2F8A55" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg></sc-if>
+                    <sc-if value="{{h.active}}" hint-placeholder-val="{{ false }}"><svg class="spin" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#3355C8" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"></path></svg></sc-if>
+                    {{h.label}}
+                  </span>
+                  <sc-if value="{{h.notLast}}" hint-placeholder-val="{{ true }}"><span aria-hidden="true" style="color: #B3AA9A">→</span></sc-if>
+                </sc-for>
+                <span style="flex: 1 1 auto"></span>
+                <span style="color: #6B7079; font-variant-numeric: tabular-nums">{{w.detail}}</span>
+              </div>
+            </div>
+          </sc-for>
+        </div>
+        <div style="flex: 0 0 auto; display: flex; align-items: center; gap: 10px; padding: 14px 22px; border-top: 1px solid #EFEBE3; background: #FBFAF7">
+          <span style="flex: 1 1 auto; min-width: 0; font-size: 12px; line-height: 18px; color: #6B7079">{{step3Hint}}</span>
+          <sc-if value="{{notAllDone}}" hint-placeholder-val="{{ true }}">
+            <a href="Courses.dc.html" class="btn" style="height: 34px; box-sizing: border-box; display: inline-flex; align-items: center; padding: 0 16px; border-radius: 8px; border: 1px solid #D8D0C2; background: #FFFFFF; color: #1D2129; font-size: 14px; line-height: 20px; text-decoration: none">在后台继续</a>
+          </sc-if>
+          <sc-if value="{{allDone}}" hint-placeholder-val="{{ false }}">
+            <a href="Courses.dc.html" style="height: 34px; box-sizing: border-box; display: inline-flex; align-items: center; padding: 0 18px; border-radius: 8px; border: 1px solid #3355C8; background: #3355C8; color: #FFFFFF; font-size: 14px; line-height: 20px; font-weight: 600; text-decoration: none">完成</a>
+          </sc-if>
+        </div>
+      </sc-if>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"sshConfigured":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":792}}'>
+class Component extends DCLogic {
+  st() {
+    return Object.assign({
+      step: 1,
+      text: 'git@github.com:Kevinnb66699/2026-PHY1.git\nhttps://github.com/Kevinnb66699/2026-Math1\nhttps://github.com/Kevinnb66699',
+      upstreams: {},
+      editing: {},
+      progress: {}
+    }, this.state || {});
+  }
+
+  parseLine(line, i) {
+    const t = line.trim();
+    if (!t) return null;
+    let m = t.match(/^git@github\.com:([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/);
+    if (m) return { ok: true, line: i + 1, proto: 'SSH', owner: m[1], repo: m[2] };
+    m = t.match(/^(?:https?:\/\/)?(?:www\.)?github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?(?:\/.*)?$/);
+    if (m) return { ok: true, line: i + 1, proto: 'HTTPS', owner: m[1], repo: m[2] };
+    if (/^(?:https?:\/\/)?(?:www\.)?github\.com\/[A-Za-z0-9_.-]+\/?$/.test(t)) {
+      return { ok: false, line: i + 1, reason: '链接里缺少仓库名，应该像 https://github.com/用户名/仓库名' };
+    }
+    if (/github\.com/.test(t)) {
+      return { ok: false, line: i + 1, reason: '看不懂这个链接，应该像 https://github.com/用户名/仓库名 或 git@github.com:用户名/仓库名.git' };
+    }
+    return { ok: false, line: i + 1, reason: '不是 GitHub 仓库链接' };
+  }
+
+  parseAll(text) {
+    return text.split('\n').map((l, i) => this.parseLine(l, i)).filter((r) => r !== null);
+  }
+
+  guessFor(repo) {
+    return 'https://github.com/SpringSense-Innovation-Institute/' + repo;
+  }
+
+  detected(repo) {
+    return repo.indexOf('Math1') === -1;
+  }
+
+  componentWillUnmount() {
+    if (this.timer) clearInterval(this.timer);
+  }
+
+  startDownload(valid) {
+    const start = {};
+    valid.forEach((v) => { start[v.repo] = 0; });
+    this.setState({ step: 3, progress: start });
+    if (this.timer) clearInterval(this.timer);
+    this.timer = setInterval(() => {
+      const cur = Object.assign({}, this.st().progress);
+      let running = false;
+      Object.keys(cur).forEach((k, i) => {
+        if (cur[k] < 100) {
+          cur[k] = Math.min(100, cur[k] + (i === 0 ? 6 : 3));
+          running = true;
+        }
+      });
+      this.setState({ progress: cur });
+      if (!running && this.timer) {
+        clearInterval(this.timer);
+        this.timer = null;
+      }
+    }, 300);
+  }
+
+  renderVals() {
+    const s = this.st();
+    const sshReady = !!this.props.sshConfigured;
+    const parsed = this.parseAll(s.text);
+    const valid = parsed.filter((r) => r.ok);
+    const bad = parsed.filter((r) => !r.ok);
+    const sshLines = valid.filter((r) => r.proto === 'SSH').map((r) => '第 ' + r.line + ' 行');
+
+    const labels = ['粘贴链接', '确认课程库', '下载到本地'];
+    const steps = labels.map((label, i) => {
+      const n = i + 1;
+      const done = n < s.step;
+      const cur = n === s.step;
+      return {
+        label: label,
+        num: n,
+        done: done,
+        notDone: !done,
+        current: cur ? 'step' : 'false',
+        bg: done ? '#2F8A55' : (cur ? '#3355C8' : '#FFFFFF'),
+        border: done ? '#2F8A55' : (cur ? '#3355C8' : '#CFC6B6'),
+        color: cur ? '#FFFFFF' : '#6B7079',
+        weight: cur ? 600 : 400,
+        labelColor: cur ? '#1D2129' : (done ? '#276B43' : '#6B7079'),
+        line: done ? '#2F8A55' : '#E0D9CC',
+        notLast: i < labels.length - 1
+      };
+    });
+
+    const detect = valid.map((v) => {
+      const auto = this.detected(v.repo) && !s.editing[v.repo];
+      const value = s.upstreams[v.repo] !== undefined ? s.upstreams[v.repo] : (this.detected(v.repo) ? this.guessFor(v.repo) : '');
+      return {
+        proto: v.proto,
+        owner: v.owner,
+        repo: v.repo,
+        auto: auto,
+        manual: !auto,
+        notDetected: !this.detected(v.repo),
+        upstream: this.guessFor(v.repo).replace('https://github.com/', ''),
+        inputId: 'up-' + v.repo,
+        value: value,
+        guess: this.guessFor(v.repo).replace('https://github.com/', ''),
+        showGuess: !this.detected(v.repo) && !value,
+        edit: () => this.setState({ editing: Object.assign({}, s.editing, { [v.repo]: true }) }),
+        onInput: (e) => this.setState({ upstreams: Object.assign({}, s.upstreams, { [v.repo]: e.target.value }) }),
+        useGuess: () => this.setState({ upstreams: Object.assign({}, s.upstreams, { [v.repo]: this.guessFor(v.repo) }) })
+      };
+    });
+    const missing = detect.filter((d) => d.manual && !String(d.value || '').trim()).length;
+
+    const phaseLabels = ['下载作业库', '关联课程库', '拉取课程更新'];
+    const sizes = { 0: 3.4, 1: 2.6 };
+    const found = (repo) => (repo.indexOf('Math1') !== -1 ? 5 : 4);
+    const downloads = valid.map((v, i) => {
+      const pct = s.progress[v.repo] || 0;
+      const phase = pct >= 100 ? 3 : (pct < 60 ? 0 : (pct < 85 ? 1 : 2));
+      const total = sizes[i] || 3;
+      const detail = pct >= 100 ? '' : (phase === 0 ? '正在接收文件 ' + (total * pct / 60).toFixed(1) + ' MB' : (phase === 1 ? '正在关联课程库' : '正在拉取课程更新'));
+      return {
+        owner: v.owner,
+        repo: v.repo,
+        pct: pct,
+        done: pct >= 100,
+        running: pct < 100,
+        found: found(v.repo),
+        barColor: pct >= 100 ? '#2F8A55' : '#3355C8',
+        detail: detail,
+        phases: phaseLabels.map((label, k) => ({
+          label: label,
+          done: k < phase,
+          active: k === phase,
+          color: k < phase ? '#276B43' : (k === phase ? '#1D2129' : '#6B7079'),
+          weight: k === phase ? 600 : 400,
+          notLast: k < phaseLabels.length - 1
+        }))
+      };
+    });
+    const allDone = downloads.length > 0 && downloads.every((d) => d.done);
+
+    return {
+      steps: steps,
+      isStep1: s.step === 1,
+      isStep2: s.step === 2,
+      isStep3: s.step === 3,
+      text: s.text,
+      onText: (e) => this.setState({ text: e.target.value }),
+      parsed: parsed.map((r) => ({
+        ok: r.ok,
+        bad: !r.ok,
+        line: r.line,
+        proto: r.proto || '',
+        owner: r.owner || '',
+        repo: r.repo || '',
+        reason: r.reason || '',
+        bg: r.ok ? '#F3F9F5' : '#FDF1EF'
+      })),
+      showSshWarn: !sshReady && sshLines.length > 0,
+      sshWarnText: sshLines.join('、') + '是 SSH 链接，',
+      step1Hint: valid.length === 0 ? '粘贴至少一个正确的作业库链接' : (bad.length ? '格式不对的行会先跳过，可以改好再添加' : '识别到 ' + valid.length + ' 门课'),
+      nextLabel: valid.length ? '下一步 · ' + valid.length + ' 门课' : '下一步',
+      nextDisabled: valid.length === 0,
+      nextBg: valid.length ? '#3355C8' : '#CFC6B6',
+      nextCursor: valid.length ? 'pointer' : 'not-allowed',
+      toStep2: () => { if (valid.length) this.setState({ step: 2 }); },
+      toStep1: () => this.setState({ step: 1 }),
+      detect: detect,
+      step2Hint: missing ? '还有 ' + missing + ' 门课没填课程库链接' : '都确认好了',
+      downloadDisabled: missing > 0,
+      downloadBg: missing > 0 ? '#CFC6B6' : '#3355C8',
+      downloadCursor: missing > 0 ? 'not-allowed' : 'pointer',
+      startDownload: () => { if (missing === 0) this.startDownload(valid); },
+      downloads: downloads,
+      allDone: allDone,
+      notAllDone: !allDone,
+      step3Hint: allDone ? '全部添加好了，新作业会出现在看板上' : '可以先关掉窗口，下载会在后台继续'
+    };
+  }
+}
+</script>
+</body>
+</html>
