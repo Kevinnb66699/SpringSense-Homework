@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
-import { launchApp, type LaunchedApp } from './app'
+import { addCourseViaUi, launchApp, nav, type LaunchedApp } from './app'
 
 const SSH_REPO = 'git@github.com:Kevinnb66699/homework-app-test.git'
 const SSH_UPSTREAM = 'git@github.com:SpringSense-Innovation-Institute/2026-PHY1.git'
@@ -33,7 +33,7 @@ test.afterAll(async () => {
 })
 
 test('设置：GitHub Token + 选择已有 SSH 密钥 + 测试连接', async () => {
-  await page.getByRole('menuitem', { name: '设置' }).click()
+  await nav(page, '设置').click()
   await page.getByRole('button', { name: /从 GitHub CLI/ }).click()
   await expect(page.getByText('Kevinnb66699').first()).toBeVisible()
   await page.getByText('使用已有密钥', { exact: true }).click()
@@ -55,16 +55,7 @@ test('上传公钥：Token 没有 admin:public_key 时给出手动添加的兜�
 })
 
 test('用 SSH 链接添加课程', async () => {
-  await page.getByRole('menuitem', { name: '课程管理' }).click()
-  await page.getByRole('button', { name: '添加课程' }).first().click()
-  await page.getByPlaceholder(/github.com\/你的用户名/).fill(SSH_REPO)
-  await expect(page.getByText(/SSH/).first()).toBeVisible()
-  await page.getByRole('button', { name: '下一步' }).click()
-  await expect(page.getByText(/不是 fork/)).toBeVisible()
-  await page.getByPlaceholder(/例如 https:\/\/github.com\/SpringSense/).fill(SSH_UPSTREAM)
-  await page.getByRole('button', { name: '开始添加' }).click()
-  await expect(page.getByText(/已添加，发现 \d+ 个作业/)).toBeVisible({ timeout: 120_000 })
-  await page.getByRole('button', { name: '完成' }).click()
+  await addCourseViaUi(page, SSH_REPO, SSH_UPSTREAM, true)
   const remotes = execFileSync('git', ['-C', join(launched.userData, 'repos', COURSE_ID), 'remote', '-v'], { encoding: 'utf8' })
   expect(remotes).toContain(SSH_REPO)
   expect(remotes).toContain(SSH_UPSTREAM)
@@ -72,10 +63,10 @@ test('用 SSH 链接添加课程', async () => {
 })
 
 test('SSH 推送：新建文件提交，再删除并提交', async () => {
-  await page.getByRole('menuitem', { name: '作业看板' }).click()
-  await page.getByRole('tab', { name: /历史作业/ }).click()
+  await nav(page, '作业看板').click()
+  await page.getByRole('radio', { name: /历史作业/ }).click()
   await page.getByText(DIR).first().click()
-  await page.locator('button:has(.anticon-file-add)').click()
+  await page.getByRole('button', { name: '新建文件', exact: true }).click()
   await page.getByPlaceholder('例如 我的答案.md').fill(FILE)
   await page.getByRole('button', { name: '确定' }).click()
   const editor = page.locator('.vditor-ir .vditor-reset').filter({ visible: true }).first()
@@ -88,9 +79,9 @@ test('SSH 推送：新建文件提交，再删除并提交', async () => {
   expect(gh('repos/Kevinnb66699/homework-app-test/commits/main', '[.files[].filename] | join(",")')).toContain(`${DIR}/${FILE}`)
 
   // 删除（移到废纸篓）后提交删除
-  await page.locator('.ant-tree').getByText(FILE).click({ button: 'right' })
+  await page.getByRole('treeitem', { name: FILE, exact: true }).click({ button: 'right' })
   await page.getByText('删除（移到废纸篓）').click()
-  await page.locator('.ant-modal-confirm').getByRole('button', { name: '移到废纸篓' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '移到废纸篓' }).click()
   await expect(page.getByText(FILE).last()).toBeVisible()
   await page.getByRole('button', { name: /提交并推送/ }).click()
   await expect(page.getByText(/已提交到你的作业库/)).toBeVisible({ timeout: 60_000 })

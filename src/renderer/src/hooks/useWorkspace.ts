@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import type { AssignmentInfo, FileNode } from '@shared/types'
+import type { AssignmentInfo, ConflictState, FileNode } from '@shared/types'
 import { api } from '../lib/api'
 import { useFeedback } from '../lib/feedback'
 import { useAppEvent } from '../lib/useAppEvent'
@@ -20,7 +20,9 @@ export function useWorkspace(courseId: string, dir: string) {
   const feedback = useFeedback()
   const [info, setInfo] = useState<AssignmentInfo | null>(null)
   const [infoLoading, setInfoLoading] = useState(true)
-  const [inConflict, setInConflict] = useState(false)
+  // 课程未解决的冲突（横幅里显示冲突来源和文件数）
+  const [conflict, setConflict] = useState<ConflictState | null>(null)
+  const inConflict = !!conflict
   const [historyPath, setHistoryPath] = useState<string | null>(null)
 
   const loadInfo = useCallback(async () => {
@@ -35,7 +37,7 @@ export function useWorkspace(courseId: string, dir: string) {
 
   const loadConflict = useCallback(async () => {
     try {
-      setInConflict(!!(await api.conflicts.get(courseId)))
+      setConflict(await api.conflicts.get(courseId))
     } catch (err) {
       console.error('[workspace] conflicts.get', err)
     }
@@ -118,7 +120,7 @@ export function useWorkspace(courseId: string, dir: string) {
   useAppEvent(['assignments-changed'], useDebouncedCallback(() => refreshRef.current(), 400))
   useAppEvent(['course-status'], (e) => {
     if (e.type !== 'course-status' || e.status.course.id !== courseId || e.status.state.kind === 'busy') return
-    setInConflict(e.status.state.kind === 'conflict')
+    setConflict(e.status.state.kind === 'conflict' ? e.status.state.conflict : null)
   })
 
   // 窗口重新获得焦点时刷新（文件可能在 Finder 或其它程序里被改过）
@@ -159,6 +161,7 @@ export function useWorkspace(courseId: string, dir: string) {
     info,
     infoLoading,
     inConflict,
+    conflict,
     goConflict,
     refresh,
     reveal: () => {

@@ -93,17 +93,20 @@ export function useFileHistory(courseId: string, path: string | null, opts: Opti
     }
   }, [courseId, versionPath, selected])
 
-  const restore = async (): Promise<void> => {
-    if (!path || !versionPath || selected === 'working') return
+  /** 返回是否恢复成功 */
+  const restore = async (): Promise<boolean> => {
+    if (!path || !versionPath || selected === 'working') return false
     setRestoring(true)
     try {
-      if (optsRef.current.beforeRestore && !(await optsRef.current.beforeRestore(path))) return
+      if (optsRef.current.beforeRestore && !(await optsRef.current.beforeRestore(path))) return false
       await api.git.restoreFile(courseId, selected, versionPath, path)
       feedback.success('已恢复，可在提交面板检查后提交')
       loadCurrent(path)
       optsRef.current.onRestored?.(path)
+      return true
     } catch (err) {
       feedback.error(err, '恢复失败')
+      return false
     } finally {
       setRestoring(false)
     }

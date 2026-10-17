@@ -28,3 +28,21 @@ export async function launchApp(opts: { userData?: string; env?: Record<string, 
   await page.waitForLoadState('domcontentloaded')
   return { app, page, userData }
 }
+
+/** 左侧导航栏的按钮（作业看板 / 课程管理 / 设置） */
+export function nav(page: Page, name: '作业看板' | '课程管理' | '设置'): ReturnType<Page['locator']> {
+  return page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name, exact: true })
+}
+
+/** 添加课程弹窗：粘贴作业库链接 → 填课程库（非 fork 时）→ 开始下载 → 等到"已添加" */
+export async function addCourseViaUi(page: Page, originUrl: string, upstreamUrl: string | null, expectNotFork = true): Promise<void> {
+  await nav(page, '课程管理').click()
+  await page.getByRole('button', { name: '添加课程' }).first().click()
+  await page.getByPlaceholder(/github.com\/你的用户名/).fill(originUrl)
+  await page.getByRole('button', { name: /^下一步/ }).click()
+  if (expectNotFork) await page.getByText(/不是 fork|手动填写课程库/).first().waitFor()
+  if (upstreamUrl) await page.getByLabel('课程库链接').fill(upstreamUrl)
+  await page.getByRole('button', { name: '开始下载' }).click()
+  await page.getByText(/已添加，发现 \d+ 个作业/).waitFor({ timeout: 120_000 })
+  await page.getByRole('button', { name: '完成' }).click()
+}

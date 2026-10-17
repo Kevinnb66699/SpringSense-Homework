@@ -160,7 +160,26 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 提交中：只读列表，整体变淡 */
+.groupRunning {
+  opacity: 0.6;
+}
+
+/* 作业文件夹外的改动 */
+.groupHeadOutside {
+  height: 34px;
+  gap: 6px;
+}
+.groupHeadOutside > svg {
+  flex: none;
+  color: var(--ss-text-3);
+}
+.groupTitle {
+  font-weight: 600;
+}
+
 .fileRow {
+  position: relative;
   min-height: 38px;
   box-sizing: border-box;
   display: flex;
@@ -225,9 +244,12 @@
   color: var(--ss-text-2);
 }
 
-/* 悬停或键盘聚焦到这一行时才显示「丢弃此改动」 */
+/* 悬停或键盘聚焦到这一行时才显示「丢弃此改动」；浮在路径上面，平时不占路径的宽度 */
 .discard {
-  flex: none;
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  transform: translateY(-50%);
   height: 24px;
   display: inline-flex;
   align-items: center;
@@ -235,7 +257,8 @@
   padding: 0 6px;
   border: 0;
   border-radius: 6px;
-  background: var(--ss-hover);
+  background: linear-gradient(var(--ss-hover), var(--ss-hover)), var(--ss-surface-muted);
+  box-shadow: -12px 0 8px var(--ss-surface-muted);
   color: var(--ss-text-2);
   font-family: inherit;
   font-size: 12px;
@@ -250,7 +273,7 @@
 }
 .discard:focus-visible {
   outline: none;
-  box-shadow: var(--ss-focus-ring);
+  box-shadow: -12px 0 8px var(--ss-surface-muted), var(--ss-focus-ring);
 }
 
 .askText {
@@ -308,6 +331,26 @@
   color: var(--ss-text-3);
 }
 
+.lastCommit {
+  margin-top: 8px;
+  height: 26px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--ss-border);
+  background: var(--ss-surface);
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ss-text-2);
+}
+.lastCommit > svg {
+  flex: none;
+  color: var(--ss-success-icon);
+}
+
 .outsideSwitch {
   display: flex;
   align-items: center;
@@ -352,6 +395,13 @@
 .submit {
   margin-top: 4px;
   font-weight: 600;
+}
+.submit:disabled,
+.submit:disabled:hover {
+  background: var(--ss-disabled-solid) !important;
+  border-color: var(--ss-disabled-solid) !important;
+  color: var(--ss-on-solid) !important;
+  box-shadow: none !important;
 }
 .repo {
   font-size: 12px;

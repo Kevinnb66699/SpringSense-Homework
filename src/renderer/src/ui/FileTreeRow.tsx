@@ -59,11 +59,15 @@ export default function FileTreeRow({
   const deleted = status === 'deleted'
   const kind = fileKindOf(node.name)
   const Icon = FILE_ICON[kind]
+  // 读屏：名字作为名称，改动状态作为补充说明
+  const description = [mark?.label, isDir && hasChangesInside ? '里面有改动' : null].filter(Boolean).join('，')
 
   return (
     <button
       type="button"
       role="treeitem"
+      aria-label={node.name}
+      aria-description={description || undefined}
       aria-level={depth + 1}
       aria-selected={selected}
       aria-expanded={isDir ? expanded : undefined}

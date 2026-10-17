@@ -59,8 +59,16 @@ export default function RefreshButton(p: RefreshButtonProps): React.JSX.Element 
   const showProblems = !p.running && active.length > 0
   const time = p.lastAt ? formatShortTime(p.lastAt, now) : null
 
+  // Esc 关闭弹层（焦点在按钮或弹层里时）
+  const onKeyDown = (e: React.KeyboardEvent): void => {
+    if (e.key === 'Escape' && open) {
+      e.stopPropagation()
+      setOpen(false)
+    }
+  }
+
   const content = (
-    <div className={styles.pop}>
+    <div className={styles.pop} role="dialog" aria-label="刷新结果" onKeyDown={onKeyDown}>
       <div className={styles.popHead}>
         <span className={styles.popTitle}>{time ? `${time} 刷新结果` : '刷新结果'}</span>
         <span className={styles.popSub}>
@@ -166,7 +174,7 @@ export default function RefreshButton(p: RefreshButtonProps): React.JSX.Element 
           content={content}
           styles={{ container: { padding: 0 } }}
         >
-          <button type="button" className={cx(styles.problems, open && styles.problemsOpen)} aria-haspopup="dialog" aria-expanded={open}>
+          <button type="button" className={cx(styles.problems, open && styles.problemsOpen)} aria-haspopup="dialog" aria-expanded={open} onKeyDown={onKeyDown}>
             <IconAlertCircle size={16} className={styles.problemsIcon} />
             {active.length} 门课需要处理
             <IconChevronDown size={14} className={cx(styles.chevron, open && styles.chevronUp)} />

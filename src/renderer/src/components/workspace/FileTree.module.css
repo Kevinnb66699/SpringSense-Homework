@@ -1,0 +1,132 @@
+.pane {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--ss-paper);
+}
+
+.toolbar {
+  flex: 0 0 40px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 6px 0 14px;
+}
+
+.title {
+  flex: 1 1 auto;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--ss-text-2);
+}
+
+.scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 6px 12px;
+}
+
+.tree {
+  display: flex;
+  flex-direction: column;
+}
+
+.rootRow {
+  height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px 0 4px;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--ss-text);
+}
+.rootRow > svg {
+  flex: none;
+}
+.rootChevron {
+  color: var(--ss-chevron);
+}
+.rootFolder {
+  color: var(--ss-file-folder);
+}
+.rootName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rowWrap {
+  position: relative;
+}
+
+.menu {
+  min-width: 200px;
+}
+
+.empty,
+.error {
+  margin: 8px 10px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+}
+.error {
+  color: var(--ss-danger);
+}
+
+.skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 8px 4px;
+}
+.sk {
+  display: block;
+  height: 12px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, var(--ss-skeleton-from) 25%, var(--ss-skeleton-to) 50%, var(--ss-skeleton-from) 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s ease-in-out infinite;
+}
+
+/* 收起后的窄条 */
+.strip {
+  height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding-top: 7px;
+  background: var(--ss-paper);
+}
+.stripLabel {
+  writing-mode: vertical-rl;
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: 0.3em;
+  color: var(--ss-text-3);
+}
+
+@keyframes shimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sk {
+    animation: none;
+  }
+}

@@ -1,0 +1,24 @@
+.btn {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ss-text-3);
+  cursor: pointer;
+}
+.btn:hover:not(:disabled) {
+  background: var(--ss-segment-track);
+  color: var(--ss-text);
+}
+.btn:focus-visible {
+  outline: none;
+  box-shadow: var(--ss-focus-ring);
+}
+.btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}

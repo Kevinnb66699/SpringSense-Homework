@@ -1,20 +1,34 @@
-import { useEffect, useState } from 'react'
-import { Alert, Button, Flex, Spin } from 'antd'
+import { useEffect, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { Alert, Button, Spin } from 'antd'
 import type { SettingsView, SshKeyInfo } from '@shared/types'
+import Btn from '../components/courses/Btn'
+import { IconInfo } from '../components/courses/icons'
 import DeepseekSection from '../components/settings/DeepseekSection'
 import GitSection from '../components/settings/GitSection'
-import GithubSection from '../components/settings/GithubSection'
+import GithubSection, { type Outcome } from '../components/settings/GithubSection'
 import IdentitySection from '../components/settings/IdentitySection'
 import SshSection from '../components/settings/SshSection'
 import StorageSection from '../components/settings/StorageSection'
 import { api } from '../lib/api'
 import { useFeedback } from '../lib/feedback'
+import { useCourses } from '../store/courses'
 import { useSettings } from '../store/settings'
+import { courseCode } from '../ui'
+import { cx } from '../ui/format'
+import { IconArrowRight, IconCheckCircle } from '../ui/icons'
+import styles from '../components/settings/Settings.module.css'
 
 export default function SettingsPage(): React.JSX.Element {
   const fb = useFeedback()
+  const navigate = useNavigate()
   const { view, error, load, setView } = useSettings()
+  const courses = useCourses((s) => s.statuses)
+  const coursesLoaded = useCourses((s) => s.loaded)
   const [keys, setKeys] = useState<SshKeyInfo[]>([])
+  // 进入页面时还没连接 GitHub：连接成功后提示去添加课程
+  const firstRun = useRef<boolean | null>(null)
+  if (view && firstRun.current === null) firstRun.current = !view.github.hasToken
 
   const loadKeys = (): void => {
     api.ssh.listKeys().then(setKeys, (err) => fb.error(err, '读取 SSH 密钥失败'))
@@ -35,6 +49,15 @@ export default function SettingsPage(): React.JSX.Element {
       return false
     }
   }
+  /** 同上，但错误交给分区就地显示 */
+  const applyInline = async (fn: () => Promise<SettingsView>): Promise<Outcome> => {
+    try {
+      setView(await fn())
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, error }
+    }
+  }
   /** 返回 { ok, message } 的检查类接口；抛错时提示并返回 null */
   const check = async <T,>(fn: () => Promise<T>): Promise<T | null> => {
     try {
@@ -44,52 +67,99 @@ export default function SettingsPage(): React.JSX.Element {
       return null
     }
   }
+  const openUrl = (url: string): void => void api.app.openExternal(url).catch((err) => fb.error(err))
 
   if (!view) {
     return error ? (
       <Alert type="error" showIcon title={`读取设置失败：${error}`} action={<Button size="small" onClick={() => void load()}>重试</Button>} />
     ) : (
-      <Spin style={{ display: 'block', margin: '80px auto' }} />
+      <div className={styles.loading}>
+        <Spin />
+      </div>
     )
   }
 
+  const connected = view.github.hasToken
+  const noCourses = coursesLoaded && courses.length === 0
+  const fresh = !connected && noCourses
+  const justConnected = !!firstRun.current && connected && noCourses
+  const sshCourses = courses.filter((s) => s.course.protocol === 'ssh').map((s) => courseCode(s.course.id))
+
   return (
-    <Flex vertical gap={16} style={{ maxWidth: 800 }}>
-      <GithubSection
-        github={view.github}
-        onSaveToken={(token) => apply(() => api.github.setToken(token), 'GitHub 已连接')}
-        onImportGh={() => apply(() => api.github.importFromGh(), '已从 GitHub CLI 导入 Token')}
-        onDisconnect={async () => {
-          const ok = await fb.confirm({
-            title: '断开 GitHub？',
-            content: '会删除本机保存的 Token。HTTPS 链接的课程在重新设置 Token 之前将无法拉取和推送。',
-            okText: '断开',
-            danger: true
-          })
-          return ok && apply(() => api.github.clearToken(), '已断开')
-        }}
-      />
-      <SshSection
-        ssh={view.ssh}
-        keys={keys}
-        onUseKey={(path) => apply(() => api.ssh.useKey(path), '已保存')}
-        onGenerate={async () => {
-          const ok = await apply(() => api.ssh.generateKey(), '已生成应用专用密钥')
-          if (ok) loadKeys()
-          return ok
-        }}
-        onUpload={() => check(() => api.ssh.uploadKey())}
-        onTest={() => check(() => api.ssh.test())}
-        onOpenUrl={(url) => void api.app.openExternal(url).catch((err) => fb.error(err))}
-      />
-      <GitSection git={view.git} onChange={(source) => apply(() => api.settings.setGitSource(source), '已切换')} />
-      <DeepseekSection
-        deepseek={view.deepseek}
-        onSave={(opts) => apply(() => api.settings.setDeepseek(opts), opts.apiKey === null ? '已清除 API Key' : '已保存')}
-        onTest={() => check(() => api.settings.testDeepseek())}
-      />
-      <IdentitySection identity={view.identity} onSave={(identity) => apply(() => api.settings.setIdentity(identity), '已保存')} />
-      <StorageSection reposRoot={view.reposRoot} onReveal={() => void api.app.revealReposRoot().catch((err) => fb.error(err))} />
-    </Flex>
+    <div className={styles.page}>
+      {(fresh || justConnected) && (
+        <div className={cx(styles.banner, justConnected && styles.bannerDone)} role="status">
+          {justConnected ? <IconCheckCircle size={18} /> : <IconInfo size={18} />}
+          <span className={styles.bannerText}>
+            {justConnected ? (
+              <>
+                <strong>GitHub 已连接。</strong>现在可以去添加课程了，SSH 密钥和 DeepSeek 以后再配也行。
+              </>
+            ) : (
+              <>
+                <strong>第一次使用：</strong>先连接 GitHub 账号就能开始。SSH 密钥和 DeepSeek 都可以以后再配。
+              </>
+            )}
+          </span>
+          {justConnected && (
+            <Btn variant="primary" className={styles.bannerBtn} onClick={() => navigate('/courses', { state: { openAdd: true } })}>
+              添加课程
+              <IconArrowRight size={14} />
+            </Btn>
+          )}
+        </div>
+      )}
+      <p className={styles.note}>改动会自动保存；Token 和 API Key 只在本机加密保存。</p>
+
+      <div className={styles.cols}>
+        <div className={styles.col}>
+          <GithubSection
+            github={view.github}
+            onSaveToken={(token) => applyInline(() => api.github.setToken(token))}
+            onImportGh={() => applyInline(() => api.github.importFromGh())}
+            onDisconnect={async () => {
+              const ok = await fb.confirm({
+                title: '断开 GitHub？',
+                content: '会删除本机保存的 Token。HTTPS 链接的课程在重新设置 Token 之前将无法拉取和推送。',
+                okText: '断开',
+                danger: true
+              })
+              return ok && apply(() => api.github.clearToken(), '已断开')
+            }}
+            onOpenUrl={openUrl}
+            onShowError={(err, title) => fb.error(err, title)}
+          />
+          <SshSection
+            ssh={view.ssh}
+            keys={keys}
+            sshCourses={sshCourses}
+            onUseKey={(path) => apply(() => api.ssh.useKey(path), '已保存')}
+            onGenerate={async () => {
+              const ok = await apply(() => api.ssh.generateKey(), '已生成应用专用密钥')
+              if (ok) loadKeys()
+              return ok
+            }}
+            onUpload={() => check(() => api.ssh.uploadKey())}
+            onTest={() => check(() => api.ssh.test())}
+            onOpenUrl={openUrl}
+          />
+        </div>
+        <div className={styles.col}>
+          <GitSection git={view.git} onChange={(source) => apply(() => api.settings.setGitSource(source), '已切换')} />
+          <DeepseekSection
+            deepseek={view.deepseek}
+            onSave={(opts) => apply(() => api.settings.setDeepseek(opts), opts.apiKey === null ? '已清除 API Key' : '已保存')}
+            onTest={() => check(() => api.settings.testDeepseek())}
+            onOpenUrl={openUrl}
+          />
+          <IdentitySection identity={view.identity} onSave={(identity) => apply(() => api.settings.setIdentity(identity), '已保存')} />
+          <StorageSection
+            reposRoot={view.reposRoot}
+            courseCount={courses.length}
+            onReveal={() => void api.app.revealReposRoot().catch((err) => fb.error(err))}
+          />
+        </div>
+      </div>
+    </div>
   )
 }

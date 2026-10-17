@@ -1,27 +1,33 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Alert, Button, Empty, Spin, Tabs } from 'antd'
 import type { AssignmentInfo, AssignmentOverride } from '@shared/types'
-import AssignmentCard, { type AssignmentCardAction } from '../components/AssignmentCard'
-import OnboardingChecklist from '../components/OnboardingChecklist'
+import AssignmentCard, { type AssignmentCardAction } from '../ui/AssignmentCard'
+import { courseCode } from '../ui/courseColors'
+import { useNow } from '../ui/useNow'
 import CourseBanners from '../components/dashboard/CourseBanners'
 import DashboardFilters from '../components/dashboard/DashboardFilters'
+import { CardGridSkeleton, EmptyAssignments } from '../components/dashboard/DashboardStates'
 import DeadlineModal from '../components/dashboard/DeadlineModal'
+import OnboardingChecklist from '../components/dashboard/OnboardingChecklist'
 import { useRestoreStash, useSyncCourse } from '../components/courses/useSyncCourse'
 import { api, ApiError } from '../lib/api'
-import { useFeedback } from '../lib/feedback'
+import { openErrorDetail, useFeedback } from '../lib/feedback'
 import { useAssignments } from '../store/assignments'
 import { useCourses } from '../store/courses'
+import { useRefresh } from '../store/refresh'
 import { useSettings } from '../store/settings'
+import styles from '../components/dashboard/DashboardPage.module.css'
 
 export default function DashboardPage(): React.JSX.Element {
   const navigate = useNavigate()
   const fb = useFeedback()
+  const now = useNow()
   const syncCourse = useSyncCourse()
   const restoreStash = useRestoreStash()
   const { items, loaded, error, filter, setFilter, upsert, load } = useAssignments()
   const { statuses, loaded: coursesLoaded, error: coursesError, syncing, restoring } = useCourses()
   const view = useSettings((s) => s.view)
+  const refreshing = useRefresh((s) => s.state.running)
   const [editing, setEditing] = useState<AssignmentInfo | null>(null)
   const [extracting, setExtracting] = useState<string[]>([])
 
@@ -44,7 +50,7 @@ export default function DashboardPage(): React.JSX.Element {
       fb.success(done)
       return true
     } catch (err) {
-      fb.error(err)
+      fb.error(err, '保存失败')
       return false
     }
   }
@@ -61,7 +67,7 @@ export default function DashboardPage(): React.JSX.Element {
     }
   }
 
-  const onAction = (a: AssignmentInfo, action: AssignmentCardAction): void => {
+  const onAction = (action: AssignmentCardAction, a: AssignmentInfo): void => {
     // setOverride 是整体替换：在当前的手动设置上修改
     const o: AssignmentOverride = { ...a.override }
     switch (action) {
@@ -78,13 +84,13 @@ export default function DashboardPage(): React.JSX.Element {
       case 'toggleArchived':
         if (a.archived) delete o.archived
         else o.archived = true
-        void save(a, o, a.archived ? '已取消归档' : '已归档')
+        void save(a, o, a.archived ? '已取消归档' : '已归档，可以在「历史作业」里找到')
         break
       case 'toggleHidden': {
         const hidden = !a.hidden
         if (hidden === !a.isAssignment) delete o.hidden
         else o.hidden = hidden
-        void save(a, o, hidden ? '已隐藏，打开"显示已隐藏的项目"可以找回' : '已恢复显示')
+        void save(a, o, hidden ? '已隐藏，打开「显示已隐藏的项目」可以找回' : '已恢复显示')
         break
       }
     }
@@ -92,15 +98,38 @@ export default function DashboardPage(): React.JSX.Element {
 
   // 已移除课程的筛选项忽略
   const courseIds = filter.courseIds.filter((id) => statuses.some((s) => s.course.id === id))
-  const visible = items.filter(
-    (a) => (filter.showHidden || !a.hidden) && (courseIds.length === 0 || courseIds.includes(a.courseId))
-  )
-  const ongoing = visible.filter((a) => a.category === 'ongoing')
-  const history = visible.filter((a) => a.category === 'history')
-  const shown = filter.tab === 'ongoing' ? ongoing : history
+  const inFilter = items.filter((a) => courseIds.length === 0 || courseIds.includes(a.courseId))
+  const inTab = (tab: 'ongoing' | 'history'): AssignmentInfo[] => inFilter.filter((a) => a.category === tab)
+  const counts = { ongoing: inTab('ongoing').filter((a) => !a.hidden).length, history: inTab('history').filter((a) => !a.hidden).length }
+  const current = inTab(filter.tab)
+  const hidden = current.filter((a) => a.hidden)
+  // 已隐藏的排在最后（列表本身已按截止时间排好）
+  const shown = [...current.filter((a) => !a.hidden), ...(filter.showHidden ? hidden : [])]
+
+  const showSyncDetail = (courseId: string): void => {
+    const s = statuses.find((x) => x.course.id === courseId)
+    if (s?.state.kind !== 'error') return
+    openErrorDetail(new ApiError(s.state.message, s.state.detail), '同步失败', {
+      courseId,
+      courseName: s.course.name,
+      context: s.course.name,
+      retry: { label: '重试同步', onClick: () => syncCourse(courseId) }
+    })
+  }
 
   return (
-    <>
+    <div className={styles.page}>
+      <DashboardFilters
+        tab={filter.tab}
+        counts={loaded ? counts : null}
+        courses={statuses.map((s) => ({ id: s.course.id, name: s.course.name }))}
+        selected={courseIds}
+        showHidden={filter.showHidden}
+        hiddenCount={hidden.length}
+        onTabChange={(tab) => setFilter({ tab })}
+        onSelectedChange={(ids) => setFilter({ courseIds: ids })}
+        onShowHiddenChange={(showHidden) => setFilter({ showHidden })}
+      />
       <CourseBanners
         statuses={statuses}
         syncing={syncing}
@@ -108,64 +137,50 @@ export default function DashboardPage(): React.JSX.Element {
         onResolve={(id) => navigate(`/conflicts/${encodeURIComponent(id)}`)}
         onRetry={(id) => void syncCourse(id)}
         onRestoreStash={(id) => void restoreStash(id)}
-        onShowDetail={(s) => {
-          if (s.state.kind === 'error') fb.error(new ApiError(s.state.message, s.state.detail), '同步失败')
-        }}
-      />
-      <Tabs
-        activeKey={filter.tab}
-        onChange={(k) => setFilter({ tab: k as 'ongoing' | 'history' })}
-        items={[
-          { key: 'ongoing', label: `进行中 (${ongoing.length})` },
-          { key: 'history', label: `历史作业 (${history.length})` }
-        ]}
-        tabBarExtraContent={
-          <DashboardFilters
-            courses={statuses.map((s) => ({ id: s.course.id, name: s.course.name }))}
-            selected={courseIds}
-            showHidden={filter.showHidden}
-            onSelectedChange={(ids) => setFilter({ courseIds: ids })}
-            onShowHiddenChange={(showHidden) => setFilter({ showHidden })}
-          />
-        }
+        onShowDetail={(s) => showSyncDetail(s.course.id)}
       />
       {error && (
-        <Alert
-          type="error"
-          showIcon
-          title={`读取作业列表失败：${error}`}
-          action={<Button size="small" onClick={() => void load()}>重试</Button>}
-          style={{ marginBottom: 16 }}
-        />
+        <div className={styles.loadError} role="alert">
+          <span>读取作业列表失败：{error}</span>
+          <button type="button" className={styles.loadRetry} onClick={() => void load()}>
+            重试
+          </button>
+        </div>
       )}
       {!loaded ? (
-        <Spin style={{ display: 'block', margin: '80px auto' }} />
+        <CardGridSkeleton />
       ) : shown.length === 0 ? (
-        <Empty style={{ marginTop: 80 }} description={filter.tab === 'ongoing' ? '没有进行中的作业' : '没有历史作业'} />
+        // 刷新中先别说"没有作业"，新作业可能马上就拉下来
+        refreshing && items.length === 0 ? (
+          <CardGridSkeleton count={3} />
+        ) : (
+          <EmptyAssignments tab={filter.tab} filtered={courseIds.map(courseCode)} onShowAll={() => setFilter({ courseIds: [] })} />
+        )
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 16 }}>
+        <div className={styles.grid}>
           {shown.map((a) => (
             <AssignmentCard
               key={a.key}
               item={a}
+              now={now}
               canReextract={!!view?.deepseek.hasKey}
               extracting={extracting.includes(a.key)}
               onOpen={() => navigate(`/assignment/${encodeURIComponent(a.courseId)}/${encodeURIComponent(a.dir)}`)}
-              onAction={(action) => onAction(a, action)}
+              onAction={onAction}
+              onConfigureAi={() => navigate('/settings')}
             />
           ))}
         </div>
       )}
       {editing && (
         <DeadlineModal
-          subject={`${editing.courseName} · ${editing.title}`}
-          initial={editing.deadline}
+          item={editing}
           onCancel={() => setEditing(null)}
           onOk={async (deadline) => {
             if (await save(editing, { ...editing.override, deadline }, '截止时间已更新')) setEditing(null)
           }}
         />
       )}
-    </>
+    </div>
   )
 }

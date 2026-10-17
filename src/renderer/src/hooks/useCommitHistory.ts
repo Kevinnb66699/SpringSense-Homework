@@ -39,8 +39,9 @@ export function useCommitHistory(courseId: string, dir: string, opts: Options = 
     void reload()
   }, [reload])
 
-  const revert = async (commit: CommitInfo): Promise<void> => {
-    const ok = await feedback.confirm({ title: '撤回此次提交？', content: REVERT_CONFIRM_TEXT, okText: '撤回', danger: true })
+  /** confirmed：界面已经用自己的确认框确认过，不再弹确认框 */
+  const revert = async (commit: CommitInfo, opts: { confirmed?: boolean } = {}): Promise<void> => {
+    const ok = opts.confirmed || (await feedback.confirm({ title: '撤回此次提交？', content: REVERT_CONFIRM_TEXT, okText: '撤回', danger: true }))
     if (!ok) return
     setReverting(commit.sha)
     try {

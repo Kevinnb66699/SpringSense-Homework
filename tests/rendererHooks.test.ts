@@ -262,6 +262,27 @@ describe('notice 补充说明（文件被改名另存等）', () => {
     expect(message.info).toHaveBeenCalledTimes(2)
   })
 
+  it('推送成功后又改了文件：自动收起"已提交"结果，重新显示提交表单；只提交了一部分时结果保留', async () => {
+    const { useSubmitPanel } = await load('hooks/useSubmitPanel')
+    const a = { path: 'hw1/a.md', status: 'modified' as const, inAssignment: true }
+    const b = { path: 'hw1/b.md', status: 'modified' as const, inAssignment: true }
+    api.git.changes.mockResolvedValue([a, b])
+    const h = rt.mount(() => useSubmitPanel('c1', 'hw1'))
+    await flush()
+    h.current.toggle('hw1/b.md', false)
+    // 只提交 a，b 还没提交：结果应保留
+    api.git.changes.mockResolvedValue([b])
+    api.git.submit.mockResolvedValueOnce({ committed: true, pushed: true, commit: 'abc1234' })
+    await h.current.submit()
+    await flush()
+    expect(h.current.result?.pushed).toBe(true)
+    // 再次编辑 a：改动列表变了，结果收起
+    api.git.changes.mockResolvedValue([a, b])
+    await h.current.reload()
+    await flush()
+    expect(h.current.result).toBeNull()
+  })
+
   it('撤回提交：显示 SubmitResult.notice', async () => {
     const { useCommitHistory } = await load('hooks/useCommitHistory')
     const h = rt.mount(() => useCommitHistory('c1', 'hw1'))

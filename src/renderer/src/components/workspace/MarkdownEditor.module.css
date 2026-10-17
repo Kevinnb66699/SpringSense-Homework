@@ -1,0 +1,307 @@
+.wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--ss-surface);
+}
+
+/* ---- 格式工具条 ---- */
+
+.toolbar {
+  position: relative;
+  z-index: 3;
+  flex: 0 0 42px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--ss-divider);
+  background: var(--ss-surface);
+}
+
+.tool {
+  flex: none;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ss-text-2);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tool:hover:not(:disabled),
+.tool[aria-expanded='true'] {
+  background: var(--ss-hover);
+  color: var(--ss-text);
+}
+.tool:focus-visible,
+.menuItem:focus-visible {
+  outline: none;
+  box-shadow: var(--ss-focus-ring);
+}
+.tool:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.tool > svg {
+  flex: none;
+}
+.caret {
+  color: var(--ss-text-3);
+}
+
+.divider {
+  flex: none;
+  width: 1px;
+  height: 18px;
+  margin: 0 6px;
+  background: var(--ss-border);
+}
+
+.grow {
+  flex: 1 1 auto;
+}
+
+.hint {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ss-text-3);
+}
+
+.menuWrap {
+  position: relative;
+  flex: none;
+}
+
+.menu {
+  position: absolute;
+  top: 34px;
+  left: 0;
+  z-index: 10;
+  min-width: 168px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  border-radius: 10px;
+  background: var(--ss-surface);
+  box-shadow: var(--ss-shadow-pop);
+  border: 1px solid var(--ss-border);
+}
+
+.menuItem {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 32px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ss-text);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  text-align: left;
+  cursor: pointer;
+}
+.menuItem:hover {
+  background: var(--ss-hover);
+}
+.h1 {
+  font-size: 16px;
+  font-weight: 700;
+}
+.h2 {
+  font-size: 15px;
+  font-weight: 600;
+}
+.h3 {
+  font-size: 14px;
+  font-weight: 600;
+}
+.menuKey {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--ss-text-4);
+}
+
+/* ---- Vditor：隐藏原生工具条，配色换成 tokens ---- */
+
+.host {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.host > div {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.host :global(.vditor) {
+  --border-color: var(--ss-border);
+  --second-color: var(--ss-text-4);
+  --panel-background-color: var(--ss-surface);
+  --panel-shadow: var(--ss-shadow-pop);
+  --toolbar-background-color: var(--ss-surface);
+  --toolbar-icon-color: var(--ss-text-2);
+  --toolbar-icon-hover-color: var(--ss-primary);
+  --textarea-background-color: var(--ss-surface);
+  --textarea-text-color: var(--ss-text);
+  --heading-border-color: transparent;
+  --blockquote-color: var(--ss-text-3);
+  --ir-heading-color: var(--ss-text-4);
+  --ir-title-color: var(--ss-text-4);
+  --ir-bi-color: var(--ss-text-4);
+  --ir-link-color: var(--ss-primary-text);
+  --ir-bracket-color: var(--ss-text-4);
+  --ir-paren-color: var(--ss-text-4);
+  height: 100% !important;
+  border: 0;
+  border-radius: 0;
+  background: var(--ss-surface);
+}
+
+.host :global(.vditor-toolbar) {
+  display: none;
+}
+
+.host :global(.vditor-content),
+.host :global(.vditor-ir) {
+  background: var(--ss-surface);
+}
+
+.host :global(.vditor-ir pre.vditor-reset) {
+  padding-top: 28px !important;
+  padding-bottom: 56px !important;
+  /* 正文最宽 580px 居中（Vditor 只在窗口大小变化时重算左右留白，收起左右栏时靠这里跟上） */
+  padding-right: max(40px, calc((100% - 580px) / 2)) !important;
+  padding-left: max(40px, calc((100% - 580px) / 2)) !important;
+  background: var(--ss-surface);
+}
+.host :global(.vditor-ir pre.vditor-reset:focus) {
+  background: var(--ss-surface);
+}
+
+/* 标题左边的 H1/H2 角标不显示（设计稿里没有） */
+.host :global(.vditor-ir .vditor-reset) > h1::before,
+.host :global(.vditor-ir .vditor-reset) > h2::before,
+.host :global(.vditor-ir .vditor-reset) > h3::before,
+.host :global(.vditor-ir .vditor-reset) > h4::before,
+.host :global(.vditor-ir .vditor-reset) > h5::before,
+.host :global(.vditor-ir .vditor-reset) > h6::before {
+  content: none;
+}
+
+.host :global(.vditor-ir__marker),
+.host :global(.vditor-ir__marker--heading),
+.host :global(.vditor-ir__marker--bi) {
+  color: var(--ss-text-4);
+}
+.host :global(.vditor-ir__node[data-type='math-block'] .vditor-ir__marker--pre),
+.host :global(.vditor-ir__node[data-type='code-block'] .vditor-ir__marker--pre) {
+  background: var(--ss-surface-muted);
+}
+
+/* Vditor 自己的小提示（如「只能插入图片」） */
+.host :global(.vditor-tip__content) {
+  background: var(--ss-surface);
+  color: var(--ss-text);
+  box-shadow: var(--ss-shadow-pop);
+}
+
+/* ---- 拖入图片 ---- */
+
+.drop {
+  position: absolute;
+  top: 52px;
+  right: 10px;
+  bottom: 10px;
+  left: 10px;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1.5px dashed var(--ss-primary);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ss-primary-soft) 92%, transparent);
+  pointer-events: none;
+}
+.dropIcon {
+  width: 44px;
+  height: 44px;
+  margin-bottom: 4px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ss-surface);
+  color: var(--ss-primary-text);
+  box-shadow: var(--ss-shadow-card);
+}
+.dropTitle {
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--ss-primary-text);
+}
+.dropText {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-2);
+}
+
+/* ---- 图片已保存 ---- */
+
+.saved {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  z-index: 4;
+  transform: translateX(-50%);
+  height: 30px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--ss-border);
+  background: var(--ss-surface);
+  box-shadow: var(--ss-shadow-pop);
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ss-text-2);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.savedIcon {
+  flex: none;
+  color: var(--ss-success-icon);
+}
+.savedPath {
+  font-family: var(--ss-font-mono);
+  color: var(--ss-text);
+}

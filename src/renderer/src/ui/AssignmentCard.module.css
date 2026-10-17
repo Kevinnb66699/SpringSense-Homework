@@ -38,6 +38,9 @@
 }
 
 .dir {
+  position: relative;
+  z-index: 2;
+  cursor: pointer;
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
@@ -224,6 +227,19 @@
   line-height: 18px;
   color: var(--ss-warning);
 }
+.skipped {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+}
+
 .failedIcon {
   flex: none;
   color: var(--ss-warning-icon);

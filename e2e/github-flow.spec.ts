@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
-import { launchApp, type LaunchedApp } from './app'
+import { addCourseViaUi, launchApp, nav, type LaunchedApp } from './app'
 
 const TEST_REPO = 'https://github.com/Kevinnb66699/homework-app-test.git'
 const UPSTREAM = 'https://github.com/SpringSense-Innovation-Institute/2026-PHY1.git'
@@ -51,29 +51,19 @@ test.afterAll(async () => {
 })
 
 test('连接 GitHub（从 gh CLI 导入）', async () => {
-  await page.getByRole('menuitem', { name: '设置' }).click()
+  await nav(page, '设置').click()
   await page.getByRole('button', { name: /从 GitHub CLI/ }).click()
   await expect(page.getByText('Kevinnb66699').first()).toBeVisible()
   await shot('01-settings')
 })
 
 test('添加课程：HTTPS 测试仓库 + 手动填写课程库', async () => {
-  await page.getByRole('menuitem', { name: '课程管理' }).click()
-  await page.getByRole('button', { name: '添加课程' }).first().click()
-  await page.getByPlaceholder(/github.com\/你的用户名/).fill(TEST_REPO)
-  await page.getByRole('button', { name: '下一步' }).click()
-  await expect(page.getByText(/不是 fork/)).toBeVisible()
-  await page.getByPlaceholder(/例如 https:\/\/github.com\/SpringSense/).fill(UPSTREAM)
-  await shot('02-add-inspect')
-  await page.getByRole('button', { name: '开始添加' }).click()
-  await expect(page.getByText(/已添加，发现 \d+ 个作业/)).toBeVisible({ timeout: 120_000 })
-  await shot('03-add-done')
-  await page.getByRole('button', { name: '完成' }).click()
+  await addCourseViaUi(page, TEST_REPO, UPSTREAM, true)
   await shot('04-courses')
 })
 
 test('看板显示作业', async () => {
-  await page.getByRole('menuitem', { name: '作业看板' }).click()
+  await nav(page, '作业看板').click()
   await expect(page.getByText(/assignment-04|万有引力/).first()).toBeVisible()
   await shot('05-dashboard')
 })
@@ -81,7 +71,7 @@ test('看板显示作业', async () => {
 test('打开作业、新建 md、输入内容、粘贴图片、保存', async () => {
   await page.getByText(/assignment-04|万有引力/).first().click()
   await expect(page.getByText('文件', { exact: true })).toBeVisible()
-  await page.locator('button:has(.anticon-file-add)').click()
+  await page.getByRole('button', { name: '新建文件', exact: true }).click()
   await page.getByPlaceholder('例如 我的答案.md').fill(MD)
   await page.getByRole('button', { name: '确定' }).click()
   await expect(editor()).toBeVisible()
@@ -133,7 +123,7 @@ test('修改为 v2 并提交', async () => {
 })
 
 test('版本历史：恢复到 v1（成为未提交改动）', async () => {
-  await page.locator('.ant-tree').getByText(MD).click({ button: 'right' })
+  await page.getByRole('treeitem', { name: MD, exact: true }).click({ button: 'right' })
   await page.getByText('查看版本历史').click()
   const modal = page.locator('.ant-modal').filter({ hasText: '版本历史' })
   await expect(modal).toBeVisible()
@@ -144,20 +134,21 @@ test('版本历史：恢复到 v1（成为未提交改动）', async () => {
   await page.locator('.ant-popconfirm').getByRole('button', { name: '恢复' }).click()
   await expect.poll(mdOnDisk).not.toContain(`v2 ${RUN}`)
   expect(mdOnDisk()).toContain(`v1 ${RUN}`)
-  await modal.locator('.ant-modal-footer').getByRole('button', { name: '关闭' }).click()
+  await modal.getByRole('button', { name: /^(关闭|完成)$/ }).click()
   await shot('09-restored')
 })
 
 test('丢弃恢复产生的改动', async () => {
-  await page.locator('button:has(.anticon-undo)').first().click()
-  await page.locator('.ant-modal-confirm').getByRole('button', { name: /丢弃|确定/ }).click()
+  await page.getByText(MD).last().hover()
+  await page.getByRole('button', { name: '丢弃此改动' }).first().click()
+  await page.getByRole('button', { name: '丢弃', exact: true }).click()
   await expect.poll(mdOnDisk).toContain(`v2 ${RUN}`)
 })
 
 test('撤回 v2 提交并推送', async () => {
   await page.getByRole('tab', { name: '历史' }).click()
   await page.getByRole('button', { name: /撤回此次提交/ }).first().click()
-  await page.getByRole('button', { name: '撤回', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '撤回此次提交' }).click()
   await expect.poll(mdOnDisk, { timeout: 60_000 }).not.toContain(`v2 ${RUN}`)
   await shot('10-reverted')
   await expect

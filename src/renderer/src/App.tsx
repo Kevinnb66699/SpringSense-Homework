@@ -1,5 +1,6 @@
 import { Navigate, Route, Routes } from 'react-router-dom'
 import AppLayout from './components/AppLayout'
+import { FeedbackHost } from './lib/feedback'
 import ConflictPage from './pages/ConflictPage'
 import CoursesPage from './pages/CoursesPage'
 import DashboardPage from './pages/DashboardPage'
@@ -23,6 +24,8 @@ export default function App(): React.JSX.Element {
         <Route path="/conflicts/:courseId" element={<ConflictPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      {/* 错误详情弹窗（轻提示里的「查看详情」、横幅里的「查看详情」都打开它） */}
+      <FeedbackHost />
     </AppLayout>
   )
 }

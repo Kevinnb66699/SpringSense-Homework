@@ -1,0 +1,64 @@
+.container {
+  padding: 22px 24px 20px !important;
+}
+.head {
+  display: flex;
+  gap: 14px;
+}
+.icon {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ss-danger-tint);
+  color: var(--ss-danger-icon);
+}
+.main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.title {
+  margin: 6px 0 0;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+  color: var(--ss-text);
+}
+.commit {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--ss-paper);
+  border: 1px solid var(--ss-divider);
+}
+.subject {
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--ss-text);
+  word-break: break-word;
+}
+.meta {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ss-text-3);
+}
+.mono {
+  font-family: var(--ss-font-mono);
+}
+.text {
+  margin: 12px 0 0;
+  font-size: 13px;
+  line-height: 21px;
+  color: var(--ss-text-2);
+}
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 22px;
+}

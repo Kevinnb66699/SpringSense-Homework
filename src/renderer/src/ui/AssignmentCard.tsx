@@ -32,6 +32,8 @@ export interface AssignmentCardProps {
   now?: Date
   onOpen(item: AssignmentInfo): void
   onAction(action: AssignmentCardAction, item: AssignmentInfo): void
+  /** 没配置 DeepSeek（extraction === 'skipped'）且没有摘要时，显示「配置 DeepSeek 后会自动提取…去配置」 */
+  onConfigureAi?(): void
   className?: string
 }
 
@@ -46,6 +48,7 @@ export default function AssignmentCard({
   now: fixedNow,
   onOpen,
   onAction,
+  onConfigureAi,
   className
 }: AssignmentCardProps): React.JSX.Element {
   const now = useNow(fixedNow)
@@ -78,7 +81,8 @@ export default function AssignmentCard({
     <article className={cx(styles.card, urgent && styles.urgent, item.hidden && styles.hidden, className)} aria-busy={pending || undefined}>
       <div className={styles.head}>
         <CourseTag courseId={item.courseId} courseName={item.courseName} />
-        <span className={styles.dir} title={item.dir}>
+        {/* 文件夹名也能点开（和整张卡一样进入工作区） */}
+        <span className={styles.dir} title={item.dir} onClick={() => onOpen(item)}>
           {item.dir}
         </span>
         {pending && (
@@ -136,6 +140,14 @@ export default function AssignmentCard({
           ) : (
             <>
               {item.summary && <p className={cx(styles.summary, !expanded && styles.clamp)}>{item.summary}</p>}
+              {!item.summary && item.extraction === 'skipped' && onConfigureAi && (
+                <div className={styles.skipped}>
+                  <span>配置 DeepSeek 后会自动提取标题和摘要</span>
+                  <button type="button" className={styles.inlineBtn} onClick={onConfigureAi}>
+                    去配置
+                  </button>
+                </div>
+              )}
               {item.requirements.length > 0 && (
                 <>
                   <button type="button" className={styles.reqToggle} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>

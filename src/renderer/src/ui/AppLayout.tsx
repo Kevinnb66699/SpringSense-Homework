@@ -24,6 +24,11 @@ export interface AppLayoutProps {
   progress?: number | null
   /** 工作区、冲突页自己管理内边距和滚动 */
   fullBleed?: boolean
+  /** 页面自定义顶栏左侧内容的挂载点（工作区：返回、课程、标题…）；customHeader 时不显示 title */
+  headerSlotRef?: React.Ref<HTMLDivElement>
+  /** 页面自定义顶栏右侧按钮的挂载点，排在 headerExtra 左边 */
+  headerExtraSlotRef?: React.Ref<HTMLDivElement>
+  customHeader?: boolean
   onNavigate(key: NavKey): void
   children: React.ReactNode
 }
@@ -36,6 +41,9 @@ export default function AppLayout({
   headerExtra,
   progress,
   fullBleed = false,
+  headerSlotRef,
+  headerExtraSlotRef,
+  customHeader = false,
   onNavigate,
   children
 }: AppLayoutProps): React.JSX.Element {
@@ -65,6 +73,7 @@ export default function AppLayout({
           type="button"
           className={cx(styles.account, !github && styles.accountMissing)}
           title={github ? github.login : '未连接 GitHub，去设置'}
+          aria-label={github ? `GitHub 账号 ${github.login}` : '未连接 GitHub'}
           onClick={() => onNavigate('/settings')}
         >
           {github ? (
@@ -86,8 +95,12 @@ export default function AppLayout({
 
       <div className={styles.main}>
         <header className={styles.header}>
-          <h1 className={styles.title}>{title}</h1>
-          {headerExtra && <div className={styles.headerExtra}>{headerExtra}</div>}
+          {!customHeader && <h1 className={styles.title}>{title}</h1>}
+          <div ref={headerSlotRef} className={cx(styles.headerSlot, !customHeader && styles.slotEmpty)} />
+          <div className={styles.headerExtra}>
+            <div ref={headerExtraSlotRef} className={styles.headerExtraSlot} />
+            {headerExtra}
+          </div>
           {progress != null && (
             <span className={styles.progress} style={{ width: `${Math.max(6, Math.min(100, progress * 100))}%` }} aria-hidden="true" />
           )}

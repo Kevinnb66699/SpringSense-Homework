@@ -1,0 +1,78 @@
+.page {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  color: var(--ss-text);
+  font-family: var(--ss-font);
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+
+.count {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.countMain {
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+}
+.countSub {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+}
+
+.addBtn {
+  padding: 0 16px 0 12px;
+}
+
+.empty {
+  flex: 1 1 auto;
+  min-height: 360px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--ss-text-3);
+  text-align: center;
+}
+.emptyArt {
+  width: 120px;
+  height: 84px;
+  box-sizing: border-box;
+  border-radius: 12px;
+  border: 1.5px dashed var(--ss-border-dashed);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ss-file-muted);
+}
+.emptyTitle {
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--ss-text-2);
+}
+.emptyText {
+  max-width: 420px;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.loading {
+  display: flex;
+  justify-content: center;
+  padding: 80px 0;
+}

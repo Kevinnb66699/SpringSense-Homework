@@ -1,0 +1,124 @@
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 16px;
+}
+
+.card {
+  box-sizing: border-box;
+  min-height: 236px;
+  display: flex;
+  flex-direction: column;
+  padding: 16px;
+  background: var(--ss-surface);
+  border: 1px solid var(--ss-border);
+  border-radius: var(--ss-radius-card);
+  box-shadow: var(--ss-shadow-card);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+}
+
+.grow {
+  flex: 1 1 auto;
+  min-height: 14px;
+}
+
+.skTag,
+.skDir,
+.skTitle,
+.skLine,
+.skDue,
+.skStatus {
+  display: block;
+  border-radius: 4px;
+  background: linear-gradient(90deg, var(--ss-skeleton-from) 25%, var(--ss-skeleton-to) 50%, var(--ss-skeleton-from) 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s ease-in-out infinite;
+}
+.skTag {
+  width: 44px;
+  height: 22px;
+  border-radius: 6px;
+}
+.skDir {
+  height: 14px;
+}
+.skTitle {
+  height: 18px;
+  margin-top: 13px;
+  border-radius: 6px;
+}
+.skLine {
+  height: 12px;
+  margin-top: 14px;
+}
+.skDue {
+  height: 64px;
+  border-radius: var(--ss-radius-control);
+}
+.skStatus {
+  width: 72px;
+  height: 22px;
+  margin-top: 12px;
+  border-radius: 999px;
+}
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 72px 24px;
+  text-align: center;
+}
+.emptyIcon {
+  width: 44px;
+  height: 44px;
+  margin-bottom: 4px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ss-neutral-tint);
+  color: var(--ss-text-3);
+}
+.emptyTitle {
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--ss-text);
+}
+.emptyText {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+}
+.emptyBtn {
+  margin-top: 8px;
+}
+
+@keyframes shimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skTag,
+  .skDir,
+  .skTitle,
+  .skLine,
+  .skDue,
+  .skStatus {
+    animation: none;
+  }
+}

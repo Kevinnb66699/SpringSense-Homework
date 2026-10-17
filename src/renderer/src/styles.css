@@ -16,3 +16,185 @@ body {
 .ant-app {
   height: 100%;
 }
+
+/* ---- 轻提示（lib/feedback.tsx）：白底细线卡片，左边浅底圆形图标，警告/错误带关闭按钮 ---- */
+
+.ant-message .ant-message-notice-content:has(.ss-toast) {
+  max-width: 440px;
+  padding: 8px 8px 8px 10px;
+  border: 1px solid var(--ss-border);
+  box-shadow: var(--ss-shadow-pop);
+  text-align: left;
+}
+.ant-message .ant-message-notice-content:has(.ss-toast-icon-success) {
+  padding-right: 14px;
+}
+.ant-message .ant-message-custom-content:has(.ss-toast) {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.ant-message .ant-message-custom-content:has(.ss-toast) > .ss-toast-icon {
+  margin: 1px 0 0;
+}
+
+.ss-toast-icon {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.ss-toast-icon-success {
+  background: var(--ss-success-tint);
+  color: var(--ss-success-icon);
+}
+.ss-toast-icon-warning {
+  background: var(--ss-warning-tint);
+  color: var(--ss-warning-icon);
+}
+.ss-toast-icon-error {
+  background: var(--ss-danger-tint);
+  color: var(--ss-danger-icon);
+}
+
+.ss-toast {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  color: var(--ss-text);
+  font-size: 13px;
+  line-height: 20px;
+}
+.ss-toast-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 1px 0;
+  overflow-wrap: anywhere;
+}
+.ss-toast-action {
+  flex: none;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--ss-hover-soft);
+  color: var(--ss-text);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ss-toast-action:hover {
+  background: var(--ss-neutral-tint);
+}
+.ss-toast-close {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ss-text-disabled);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.ss-toast-close:hover {
+  background: var(--ss-hover-soft);
+  color: var(--ss-text);
+}
+.ss-toast-action:focus-visible,
+.ss-toast-close:focus-visible {
+  outline: none;
+  box-shadow: var(--ss-focus-ring);
+}
+
+/* ---- 危险操作确认（useFeedback().confirm）：红色图标 + 问句标题 + 受影响的对象 + 后果说明 ---- */
+
+.ss-confirm .ant-modal-container {
+  padding: 22px 24px 20px;
+}
+.ss-confirm .ant-modal-confirm-body {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  gap: 14px;
+}
+.ss-confirm .ant-modal-confirm-paragraph {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: none;
+}
+.ss-confirm .ant-modal-confirm-title {
+  margin-top: 6px;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+.ss-confirm .ant-modal-confirm-content {
+  margin-top: 12px;
+}
+.ss-confirm .ant-modal-confirm-btns {
+  margin-top: 22px;
+}
+.ss-confirm .ant-modal-confirm-btns .ant-btn-dangerous.ant-btn-variant-solid {
+  font-weight: 600;
+}
+/* 打开时焦点在「取消」上：鼠标打开的也画出焦点环，让人知道回车 / Esc 是安全的 */
+.ss-confirm .ant-modal-confirm-btns .ant-btn-variant-outlined:focus {
+  border-color: var(--ss-primary);
+  box-shadow: var(--ss-focus-halo);
+}
+
+.ss-confirm-icon {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ss-primary-tint);
+  color: var(--ss-primary-text);
+}
+.ss-confirm-icon-danger {
+  background: var(--ss-danger-tint);
+  color: var(--ss-danger-icon);
+}
+
+.ss-confirm-subject {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--ss-surface-sunken);
+  border: 1px solid var(--ss-divider);
+}
+.ss-confirm-subject-title {
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--ss-text);
+}
+.ss-confirm-subject-meta {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ss-text-3);
+}
+
+.ss-confirm-text {
+  font-size: 13px;
+  line-height: 21px;
+  color: var(--ss-text-2);
+}
+.ss-confirm-text > :last-child {
+  margin-bottom: 0;
+}

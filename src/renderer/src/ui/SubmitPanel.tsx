@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { Button, Checkbox, Input, Switch } from 'antd'
 import type { ChangedFile, FileGitStatus } from './types'
-import { cx, splitPath } from './format'
+import { cx, formatShortTime, splitPath } from './format'
 import { GIT_MARKS } from './gitStatus'
-import { IconAlertTriangle, IconCheck, IconCheckCircle, IconCloudOff, IconSpinner, IconUndo, IconUpload } from './icons'
+import { IconAlertTriangle, IconCheck, IconCheckCircle, IconCloudCheck, IconCloudOff, IconFolder, IconSpinner, IconUndo, IconUpload } from './icons'
 import styles from './SubmitPanel.module.css'
 
 /** idle 填写中；running 提交中（看 step）；success 已推送；failed 已在本地提交但推送失败 */
@@ -41,6 +41,13 @@ export interface SubmitPanelProps {
   pushError?: string | null
   /** 正在重试推送 */
   pushing?: boolean
+  /** running 时正在提交的文件（不传则用勾选的文件） */
+  runningFiles?: ChangedFile[]
+  /** 没有改动时下面那行小字（默认「在左边编辑或添加文件后，改动会出现在这里」） */
+  emptyText?: string
+  /** 没有改动时显示「最近一次提交：10月15日 21:12 · 已推送」 */
+  lastCommit?: { date: string; pushed: boolean } | null
+  now?: Date
   onToggle(path: string, checked: boolean): void
   onToggleAll(checked: boolean): void
   onShowOutsideChange(value: boolean): void
@@ -72,6 +79,67 @@ export default function SubmitPanel(p: SubmitPanelProps): React.JSX.Element {
   const checkedCount = p.files.filter((f) => selected.has(f.path)).length
   const allChecked = p.files.length > 0 && checkedCount === p.files.length
   const canSubmit = !p.inConflict && checkedCount > 0 && p.message.trim().length > 0
+  const inside = p.files.filter((f) => f.inAssignment)
+  const outside = p.files.filter((f) => !f.inAssignment)
+  const running = p.runningFiles ?? p.files.filter((f) => selected.has(f.path))
+
+  /** 作业文件夹内的显示成相对路径；外面的前面加 ../ */
+  const displayPath = (f: ChangedFile, path = f.path): { dir: string; name: string } => {
+    const sp = splitPath(path, p.dir)
+    return f.inAssignment ? sp : { dir: `../${sp.dir}`, name: sp.name }
+  }
+
+  const row = (f: ChangedFile): React.JSX.Element => {
+    const mark = GIT_MARKS[f.status]
+    const { dir, name } = displayPath(f)
+    const old = f.oldPath ? displayPath(f, f.oldPath) : null
+    const asking = confirming === f.path
+    return (
+      <div key={f.path} className={cx(styles.fileRow, asking && styles.fileRowAsking, !f.inAssignment && styles.outside)}>
+        {asking ? (
+          <>
+            <span className={styles.askText}>
+              丢弃「{name}」的改动？{DISCARD_HINT[f.status]}
+            </span>
+            <button type="button" className={styles.textBtn} onClick={() => setConfirming(null)}>
+              取消
+            </button>
+            <button
+              type="button"
+              className={styles.dangerBtn}
+              onClick={() => {
+                setConfirming(null)
+                p.onDiscard(f)
+              }}
+            >
+              丢弃
+            </button>
+          </>
+        ) : (
+          <>
+            <Checkbox checked={selected.has(f.path)} onChange={(e) => p.onToggle(f.path, e.target.checked)} aria-label={`选择 ${f.path}`} />
+            <span className={cx(styles.mark, styles[`mark_${mark.tone}`])} title={mark.label}>
+              {mark.letter}
+            </span>
+            <span className={cx(styles.path, f.status === 'deleted' && styles.pathDeleted)} title={f.path}>
+              {old && (
+                <span className={styles.pathOld}>
+                  {old.dir}
+                  {old.name} →{' '}
+                </span>
+              )}
+              <span className={styles.pathDir}>{dir}</span>
+              {name}
+            </span>
+            <button type="button" className={styles.discard} title="丢弃此改动" onClick={() => setConfirming(f.path)}>
+              <IconUndo size={13} />
+              丢弃此改动
+            </button>
+          </>
+        )}
+      </div>
+    )
+  }
 
   return (
     <section className={styles.panel} aria-label="提交">
@@ -136,22 +204,46 @@ export default function SubmitPanel(p: SubmitPanelProps): React.JSX.Element {
               <span>{p.error}</span>
             </div>
           </div>
+        ) : p.phase === 'running' ? (
+          <div className={cx(styles.group, styles.groupRunning)} role="group" aria-label="正在提交的文件">
+            <div className={styles.groupHead}>正在提交下面 {running.length} 个文件</div>
+            {running.map((f) => {
+              const mark = GIT_MARKS[f.status]
+              const { dir, name } = displayPath(f)
+              return (
+                <div key={f.path} className={styles.fileRow}>
+                  <span className={cx(styles.mark, styles[`mark_${mark.tone}`])} title={mark.label}>
+                    {mark.letter}
+                  </span>
+                  <span className={cx(styles.path, f.status === 'deleted' && styles.pathDeleted)} title={f.path}>
+                    <span className={styles.pathDir}>{dir}</span>
+                    {name}
+                  </span>
+                </div>
+              )
+            })}
+          </div>
         ) : p.files.length === 0 ? (
           <div className={styles.empty}>
             <span className={styles.emptyIcon}>
               <IconCheck size={22} strokeWidth={2.2} />
             </span>
             <span className={styles.emptyTitle}>没有需要提交的改动</span>
-            <span className={styles.emptyText}>在左边编辑或添加文件后，改动会出现在这里</span>
+            <span className={styles.emptyText}>{p.emptyText ?? '在左边编辑或添加文件后，改动会出现在这里'}</span>
+            {p.lastCommit && (
+              <span className={styles.lastCommit}>
+                {p.lastCommit.pushed ? <IconCloudCheck size={13} /> : <IconCloudOff size={13} />}
+                最近一次提交：{formatShortTime(p.lastCommit.date, p.now ?? new Date())} · {p.lastCommit.pushed ? '已推送' : '未推送'}
+              </span>
+            )}
           </div>
-        ) : (
+        ) : inside.length > 0 ? (
           <div className={styles.group} role="group" aria-label="改动的文件">
             <div className={styles.groupHead}>
               <Checkbox
                 checked={allChecked}
                 indeterminate={checkedCount > 0 && !allChecked}
                 onChange={(e) => p.onToggleAll(e.target.checked)}
-                disabled={p.phase === 'running'}
               >
                 全选
               </Checkbox>
@@ -160,76 +252,36 @@ export default function SubmitPanel(p: SubmitPanelProps): React.JSX.Element {
                 已选 {checkedCount} / {p.files.length}
               </span>
             </div>
-            {p.files.map((f) => {
-              const mark = GIT_MARKS[f.status]
-              const { dir, name } = splitPath(f.path, p.dir)
-              const old = f.oldPath ? splitPath(f.oldPath, p.dir) : null
-              const asking = confirming === f.path
-              return (
-                <div key={f.path} className={cx(styles.fileRow, asking && styles.fileRowAsking, !f.inAssignment && styles.outside)}>
-                  {asking ? (
-                    <>
-                      <span className={styles.askText}>
-                        丢弃「{name}」的改动？{DISCARD_HINT[f.status]}
-                      </span>
-                      <button type="button" className={styles.textBtn} onClick={() => setConfirming(null)}>
-                        取消
-                      </button>
-                      <button
-                        type="button"
-                        className={styles.dangerBtn}
-                        onClick={() => {
-                          setConfirming(null)
-                          p.onDiscard(f)
-                        }}
-                      >
-                        丢弃
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <Checkbox
-                        checked={selected.has(f.path)}
-                        onChange={(e) => p.onToggle(f.path, e.target.checked)}
-                        disabled={p.phase === 'running'}
-                        aria-label={`选择 ${f.path}`}
-                      />
-                      <span className={cx(styles.mark, styles[`mark_${mark.tone}`])} title={mark.label}>
-                        {mark.letter}
-                      </span>
-                      <span className={cx(styles.path, f.status === 'deleted' && styles.pathDeleted)} title={f.path}>
-                        {old && (
-                          <span className={styles.pathOld}>
-                            {old.dir}
-                            {old.name} →{' '}
-                          </span>
-                        )}
-                        <span className={styles.pathDir}>{dir}</span>
-                        {name}
-                      </span>
-                      <button
-                        type="button"
-                        className={styles.discard}
-                        title="丢弃此改动"
-                        disabled={p.phase === 'running'}
-                        onClick={() => setConfirming(f.path)}
-                      >
-                        <IconUndo size={13} />
-                        丢弃此改动
-                      </button>
-                    </>
-                  )}
-                </div>
-              )
-            })}
+            {inside.map(row)}
+          </div>
+        ) : null}
+
+        {p.phase !== 'running' && (
+          <label className={styles.outsideSwitch}>
+            <Switch size="small" checked={p.showOutside} onChange={p.onShowOutsideChange} />
+            显示作业文件夹外的改动{p.outsideCount ? `（${p.outsideCount}）` : ''}
+          </label>
+        )}
+        {p.phase !== 'running' && p.showOutside && !p.outsideCount && <span className={styles.outsideHint}>作业文件夹外没有改动</span>}
+        {p.phase !== 'running' && outside.length > 0 && (
+          <div className={styles.group} role="group" aria-label="作业文件夹外的改动">
+            <div className={cx(styles.groupHead, styles.groupHeadOutside)}>
+              <IconFolder size={14} />
+              <span className={styles.groupTitle}>作业文件夹外</span>
+              <span className={styles.grow} />
+              {!inside.length && (
+                <Checkbox
+                  checked={allChecked}
+                  indeterminate={checkedCount > 0 && !allChecked}
+                  onChange={(e) => p.onToggleAll(e.target.checked)}
+                  aria-label="全选"
+                />
+              )}
+              <span className={styles.count}>{outside.length} 个</span>
+            </div>
+            {outside.map(row)}
           </div>
         )}
-
-        <label className={styles.outsideSwitch}>
-          <Switch size="small" checked={p.showOutside} onChange={p.onShowOutsideChange} />
-          显示作业文件夹外的改动{p.outsideCount ? `（${p.outsideCount}）` : ''}
-        </label>
-        {p.showOutside && !p.outsideCount && <span className={styles.outsideHint}>作业文件夹外没有改动</span>}
       </div>
 
       <footer className={styles.composer}>

@@ -1,15 +1,23 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { Button, Result, Spin, Splitter, Tabs } from 'antd'
-import { toFileUrl } from '@shared/fileUrl'
+import { Button, Spin } from 'antd'
+import type { ChangedFile, CommitInfo, FileNode } from '@shared/types'
 import EditorTabs from '../components/workspace/EditorTabs'
 import FileHistoryModal from '../components/workspace/FileHistoryModal'
-import FileTree from '../components/workspace/FileTree'
-import HistoryTimeline from '../components/workspace/HistoryTimeline'
+import FileTree, { CollapsedFiles } from '../components/workspace/FileTree'
 import NewFileModal from '../components/workspace/NewFileModal'
-import SubmitPanel from '../components/workspace/SubmitPanel'
-import WorkspaceHeader from '../components/workspace/WorkspaceHeader'
+import ResizeHandle from '../components/workspace/ResizeHandle'
+import RevertConfirm from '../components/workspace/RevertConfirm'
+import SidePanel, { CollapsedSide, type SideTab } from '../components/workspace/SidePanel'
+import WorkspaceHeader, { ConflictBanner } from '../components/workspace/WorkspaceHeader'
 import { useWorkspace } from '../hooks/useWorkspace'
+import { openErrorDetail } from '../lib/feedback'
+import { useCourses } from '../store/courses'
+import { useSettings } from '../store/settings'
+import HistoryTimeline from '../ui/HistoryTimeline'
+import SubmitPanel, { type SubmitPhase } from '../ui/SubmitPanel'
+import { cx } from '../ui/format'
+import styles from '../components/workspace/WorkspaceLayout.module.css'
 
 // 路由 /assignment/:courseId/:dir（react-router 已对参数做过 URL 解码）
 export default function WorkspacePage(): React.JSX.Element {
@@ -18,60 +26,209 @@ export default function WorkspacePage(): React.JSX.Element {
   return <Workspace key={`${courseId}/${dir}`} courseId={courseId} dir={dir} />
 }
 
+/** 三栏的宽度和收起状态，记在本机（换作业、重启后保持） */
+interface Layout {
+  leftW: number
+  rightW: number
+  leftOpen: boolean
+  rightOpen: boolean
+}
+const LAYOUT_KEY = 'ss.workspace.layout'
+const DEFAULT_LAYOUT: Layout = { leftW: 244, rightW: 340, leftOpen: true, rightOpen: true }
+
+function loadLayout(): Layout {
+  try {
+    return { ...DEFAULT_LAYOUT, ...(JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? '{}') as Partial<Layout>) }
+  } catch {
+    return DEFAULT_LAYOUT
+  }
+}
+
+function findNode(root: FileNode | null, path: string): FileNode | undefined {
+  if (!root) return undefined
+  if (root.path === path) return root
+  for (const c of root.children ?? []) {
+    if (path === c.path || path.startsWith(c.path + '/')) return findNode(c, path)
+  }
+  return undefined
+}
+
+const REVERTS_RE = /This reverts commit ([0-9a-f]{7,40})/
+
 function Workspace({ courseId, dir }: { courseId: string; dir: string }): React.JSX.Element {
   const navigate = useNavigate()
   const ws = useWorkspace(courseId, dir)
-  const [side, setSide] = useState('submit')
   const { tree, tabs, submit, history, fileHistory } = ws
+  const status = useCourses((s) => s.statuses.find((x) => x.course.id === courseId))
+  const login = useSettings((s) => s.view?.github.login ?? null)
+  const [side, setSide] = useState<SideTab>('submit')
+  const [layout, setLayout] = useState<Layout>(loadLayout)
+  const [revertTarget, setRevertTarget] = useState<CommitInfo | null>(null)
+  // 提交中显示的文件（点「提交并推送」时的勾选）
+  const [runningFiles, setRunningFiles] = useState<ChangedFile[] | null>(null)
+  // 上次推送失败的原因（关掉结果卡片后，「还没推送」提示里继续显示）
+  const [lastPushError, setLastPushError] = useState<string | null>(null)
   const back = (): void => void navigate('/')
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout))
+    } catch {
+      // 存不了就算了，只影响下次打开时的栏宽
+    }
+  }, [layout])
+  const patchLayout = (p: Partial<Layout>): void => setLayout((l) => ({ ...l, ...p }))
+
+  const result = submit.result
+  useEffect(() => {
+    if (!result) return
+    if (result.pushed) setLastPushError(null)
+    else if (result.pushError) setLastPushError(result.pushError)
+  }, [result])
 
   if (!ws.info) {
     return ws.infoLoading ? (
-      <Spin style={{ display: 'block', marginTop: 80 }} />
+      <Spin className={styles.loading} />
     ) : (
-      <Result
-        status="404"
-        title="找不到这个作业"
-        subTitle="课程可能已被移除，或这个文件夹已不在课程库中。"
-        extra={<Button onClick={back}>返回看板</Button>}
-      />
+      <div className={styles.missing}>
+        <span className={styles.missingTitle}>找不到这个作业</span>
+        <span>课程可能已被移除，或这个文件夹已不在课程库中。</span>
+        <Button onClick={back}>返回看板</Button>
+      </div>
     )
   }
+  const info = ws.info
+
+  // ---- 提交面板 ----
+  const files = submit.items.map((i) => i.file)
+  const selected = submit.items.filter((i) => i.checked).map((i) => i.file.path)
+  const changeCount = submit.items.filter((i) => i.file.inAssignment).length
+  const phase: SubmitPhase = submit.submitting
+    ? 'running'
+    : result && !result.conflict && (result.committed || result.pushed || result.pushError)
+      ? result.pushed
+        ? 'success'
+        : 'failed'
+      : 'idle'
+  const unpushed = info.status === 'unpushed' || (status?.unpushedCommits ?? 0) > 0
+  const mine = history.commits.filter((c) => c.isMine && !c.isMerge)
+  const latestMine = mine[0]
+  // 「查看详情」：推送失败的原因 + 重试推送
+  const pushErr = phase === 'failed' ? (result?.pushError ?? null) : lastPushError
+  const showPushDetail = pushErr
+    ? () =>
+        openErrorDetail(new Error(`${pushErr}。改动已经提交在这台电脑上，不会丢，处理好之后重试推送就行。`), `推送失败：${pushErr}`, {
+          courseId,
+          courseName: info.courseName,
+          context: `${info.courseName} · ${dir}`,
+          retry: { label: '重试推送', onClick: submit.push }
+        })
+    : undefined
+
+  const submitPanel = (
+    <SubmitPanel
+      dir={dir}
+      files={files}
+      selected={selected}
+      outsideCount={submit.outsideCount}
+      showOutside={submit.showOutside}
+      message={submit.message}
+      messageHint={ws.inConflict ? '解决冲突后才能提交' : submit.messageAuto && selected.length ? '已根据改动自动填写，可以修改' : undefined}
+      repoLabel={status ? `${status.course.owner}/${status.course.repo}` : undefined}
+      loading={submit.loading}
+      error={submit.error}
+      inConflict={ws.inConflict}
+      unpushedCount={unpushed ? Math.max(status?.unpushedCommits ?? 0, 1) : 0}
+      lastPushError={lastPushError}
+      phase={phase}
+      step={submit.step}
+      resultSha={result?.commit?.slice(0, 7) ?? null}
+      pushError={result?.pushError ?? null}
+      pushing={submit.pushing}
+      runningFiles={runningFiles ?? undefined}
+      emptyText={unpushed || phase === 'failed' ? '改动已经提交在本地，等推送成功就会同步到作业库' : undefined}
+      lastCommit={!unpushed && latestMine ? { date: latestMine.date, pushed: latestMine.pushed } : null}
+      onToggle={submit.toggle}
+      onToggleAll={submit.toggleAll}
+      onShowOutsideChange={submit.setShowOutside}
+      onMessageChange={submit.setMessage}
+      onSubmit={() => {
+        setRunningFiles(submit.items.filter((i) => i.checked).map((i) => i.file))
+        void submit.submit()
+      }}
+      onPush={() => void submit.push()}
+      onDiscard={(f) => void submit.discard(f, { confirmed: true })}
+      onDismissResult={submit.clearResult}
+      onShowDetail={showPushDetail}
+    />
+  )
+
+  const revertedShas = history.commits.flatMap((c) => {
+    const m = REVERTS_RE.exec(c.body)
+    if (!m) return []
+    const target = history.commits.find((x) => x.sha.startsWith(m[1]))
+    return target ? [target.sha] : []
+  })
+  const historyPanel = (
+    <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+      <HistoryTimeline
+        commits={history.commits}
+        courseId={courseId}
+        myInitial={(login ?? '我').slice(0, 1).toUpperCase()}
+        uncommittedCount={changeCount}
+        onGoSubmit={() => setSide('submit')}
+        revertedShas={revertedShas}
+        reverting={history.reverting}
+        loading={history.loading}
+        error={history.error}
+        onRevert={setRevertTarget}
+      />
+    </div>
+  )
 
   const dialog = tree.dialog
   return (
-    <div style={{ height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-      <WorkspaceHeader
-        info={ws.info}
-        inConflict={ws.inConflict}
-        onBack={back}
-        onReveal={ws.reveal}
-        onRefresh={ws.refresh}
-        onGoConflict={ws.goConflict}
-      />
-      <Splitter style={{ flex: 1, minHeight: 0, borderTop: '1px solid #f0f0f0' }}>
-        <Splitter.Panel defaultSize={240} min={160} max="40%" collapsible>
-          <FileTree
-            root={tree.root}
-            loading={tree.loading}
-            error={tree.error}
-            selectedPath={tree.selected?.path ?? null}
-            expandedKeys={tree.expanded}
-            onExpand={tree.setExpanded}
-            onClick={ws.openFile}
-            onNewFile={() => tree.openCreate('file')}
-            onNewFolder={() => tree.openCreate('dir')}
-            onRefresh={() => void tree.reload()}
-            onRename={tree.openRename}
-            onDelete={(n) => void tree.trash(n)}
-            onHistory={(n) => fileHistory.open(n.path)}
-            onReveal={(n) => tree.reveal(n.path)}
-            onOpenExternal={(n) => tree.openExternal(n.path)}
-          />
-        </Splitter.Panel>
-        <Splitter.Panel min={320}>
+    <div className={styles.page}>
+      <WorkspaceHeader info={info} onBack={back} onReveal={ws.reveal} />
+      {ws.conflict && <ConflictBanner conflict={ws.conflict} courseId={courseId} onGoConflict={ws.goConflict} />}
+      <div className={styles.cols}>
+        {layout.leftOpen ? (
+          <>
+            <div className={styles.left} style={{ width: layout.leftW }}>
+              <FileTree
+                dir={dir}
+                root={tree.root}
+                loading={tree.loading}
+                error={tree.error}
+                selectedPath={tree.selected?.path ?? null}
+                activePath={tabs.active}
+                expandedKeys={tree.expanded}
+                onExpand={tree.setExpanded}
+                onClick={ws.openFile}
+                onNewFile={() => tree.openCreate('file')}
+                onNewFolder={() => tree.openCreate('dir')}
+                onRefresh={ws.refresh}
+                onCollapse={() => patchLayout({ leftOpen: false })}
+                onRename={tree.openRename}
+                onDelete={(n) => void tree.trash(n)}
+                onHistory={(n) => fileHistory.open(n.path)}
+                onReveal={(n) => tree.reveal(n.path)}
+                onOpenExternal={(n) => tree.openExternal(n.path)}
+              />
+            </div>
+            <ResizeHandle label="拖动调整文件栏宽度" side="left" value={layout.leftW} min={180} max={420} onChange={(w) => patchLayout({ leftW: w })} />
+          </>
+        ) : (
+          <div className={cx(styles.strip, styles.stripLeft)}>
+            <CollapsedFiles onOpen={() => patchLayout({ leftOpen: true })} />
+          </div>
+        )}
+
+        <div className={styles.center}>
           <EditorTabs
             courseId={courseId}
+            dir={dir}
+            info={info}
             tabs={tabs.tabs}
             active={tabs.active}
             onActivate={tabs.setActive}
@@ -80,67 +237,35 @@ function Workspace({ courseId, dir }: { courseId: string; dir: string }): React.
             onEdited={tabs.markEdited}
             onSave={() => void tabs.save()}
             onOpenExternal={tree.openExternal}
+            onReveal={tree.reveal}
             registerGetter={tabs.registerGetter}
             uploadImage={tabs.uploadImage}
+            sizeOf={(p) => findNode(tree.root, p)?.size}
           />
-        </Splitter.Panel>
-        <Splitter.Panel defaultSize={340} min={260} max="45%" collapsible>
-          <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
-            <Tabs
-              activeKey={side}
-              onChange={setSide}
-              centered
-              tabBarStyle={{ margin: 0 }}
-              items={[
-                { key: 'submit', label: '提交' },
-                { key: 'history', label: '历史' }
-              ]}
-            />
-            <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
-              {side === 'submit' ? (
-                <SubmitPanel
-                  dir={dir}
-                  items={submit.items}
-                  outsideCount={submit.outsideCount}
-                  loading={submit.loading}
-                  error={submit.error}
-                  showOutside={submit.showOutside}
-                  onShowOutsideChange={submit.setShowOutside}
-                  onToggle={submit.toggle}
-                  onToggleAll={submit.toggleAll}
-                  message={submit.message}
-                  onMessageChange={submit.setMessage}
-                  inConflict={ws.inConflict}
-                  unpushed={ws.info.status === 'unpushed'}
-                  submitting={submit.submitting}
-                  pushing={submit.pushing}
-                  result={submit.result}
-                  onClearResult={submit.clearResult}
-                  onSubmit={() => void submit.submit()}
-                  onPush={() => void submit.push()}
-                  onDiscard={(f) => void submit.discard(f)}
-                  onGoConflict={ws.goConflict}
-                />
-              ) : (
-                <HistoryTimeline
-                  commits={history.commits}
-                  loading={history.loading}
-                  error={history.error}
-                  reverting={history.reverting}
-                  onRevert={(c) => void history.revert(c)}
-                />
-              )}
+        </div>
+
+        {layout.rightOpen ? (
+          <>
+            <ResizeHandle label="拖动调整右栏宽度" side="right" value={layout.rightW} min={280} max={480} onChange={(w) => patchLayout({ rightW: w })} />
+            <div className={styles.right} style={{ width: layout.rightW }}>
+              <SidePanel tab={side} onTab={setSide} changeCount={changeCount} onCollapse={() => patchLayout({ rightOpen: false })}>
+                {side === 'submit' ? submitPanel : historyPanel}
+              </SidePanel>
             </div>
+          </>
+        ) : (
+          <div className={cx(styles.strip, styles.stripRight)}>
+            <CollapsedSide changeCount={changeCount} onOpen={() => patchLayout({ rightOpen: true })} />
           </div>
-        </Splitter.Panel>
-      </Splitter>
+        )}
+      </div>
 
       {dialog && (
         <NewFileModal
           title={dialog.mode === 'rename' ? '重命名' : dialog.mode === 'file' ? '新建文件' : '新建文件夹'}
           hint={dialog.mode === 'rename' ? undefined : `位置：${dialog.parent}/`}
           initialName={dialog.mode === 'rename' ? dialog.node.name : ''}
-          placeholder={dialog.mode === 'file' ? '例如 我的答案.md' : undefined}
+          placeholder={dialog.mode === 'file' ? '例如 我的答案.md' : dialog.mode === 'dir' ? '例如 assets' : undefined}
           busy={tree.dialogBusy}
           onOk={(name) => void tree.submitDialog(name)}
           onCancel={tree.closeDialog}
@@ -148,8 +273,9 @@ function Workspace({ courseId, dir }: { courseId: string; dir: string }): React.
       )}
       {fileHistory.path && (
         <FileHistoryModal
+          courseId={courseId}
+          dir={dir}
           path={fileHistory.path}
-          currentUrl={toFileUrl(courseId, fileHistory.path)}
           commits={fileHistory.commits}
           loading={fileHistory.loading}
           selected={fileHistory.selected}
@@ -158,10 +284,18 @@ function Workspace({ courseId, dir }: { courseId: string; dir: string }): React.
           uncommitted={fileHistory.uncommitted}
           version={fileHistory.version}
           restoring={fileHistory.restoring}
-          onRestore={() => void fileHistory.restore()}
+          onRestore={fileHistory.restore}
           onClose={fileHistory.close}
         />
       )}
+      <RevertConfirm
+        commit={revertTarget}
+        onCancel={() => setRevertTarget(null)}
+        onConfirm={(c) => {
+          setRevertTarget(null)
+          void history.revert(c, { confirmed: true })
+        }}
+      />
     </div>
   )
 }

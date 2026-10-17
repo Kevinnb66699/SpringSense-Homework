@@ -1,7 +1,13 @@
-import { Button, Card, Descriptions, Flex, Progress, Space, Tag, Typography } from 'antd'
-import { DeleteOutlined, EditOutlined, FolderOpenOutlined, LoadingOutlined, SyncOutlined } from '@ant-design/icons'
 import type { CourseStatus } from '@shared/types'
+import { parseRepoUrl } from '@shared/githubUrl'
 import { formatShortTime } from '../../lib/time'
+import { CourseTag } from '../../ui'
+import { cx } from '../../ui/format'
+import { IconAlertTriangle, IconArrowRight, IconCheckCircle, IconFolder, IconRefresh, IconSpinner, IconXCircle } from '../../ui/icons'
+import Btn from './Btn'
+import { repoWebUrl, shortPath } from './paths'
+import { IconEdit, IconTrash } from './icons'
+import styles from './CourseCard.module.css'
 
 interface Props {
   status: CourseStatus
@@ -14,50 +20,92 @@ interface Props {
   onRemove(): void
   onResolveConflict(): void
   onShowError(): void
+  /** 在浏览器里打开仓库页面 */
+  onOpenUrl(url: string): void
 }
 
-function SyncState({ status, onResolveConflict, onShowError }: Pick<Props, 'status' | 'onResolveConflict' | 'onShowError'>): React.JSX.Element {
+/** 卡片右上角：同步状态 */
+function SyncStatus({ status, syncing, onSync, onResolveConflict, onShowError }: Pick<Props, 'status' | 'syncing' | 'onSync' | 'onResolveConflict' | 'onShowError'>): React.JSX.Element | null {
   const { state } = status
+  if (state.kind === 'busy' && state.phase === 'clone') {
+    const pct = state.percent
+    return (
+      <div className={styles.download} role="status">
+        <div className={styles.downloadText}>
+          <span className={styles.downloadPct}>{pct === undefined ? '首次下载中…' : `首次下载中 ${pct}%`}</span>
+          <span className={styles.downloadDetail}>{state.message.replace(/\s*\d+%$/, '')}</span>
+        </div>
+        <div className={styles.bar} role="progressbar" aria-valuenow={pct ?? 0} aria-valuemin={0} aria-valuemax={100} aria-label="下载进度">
+          <div className={styles.barFill} style={{ width: `${pct ?? 4}%` }} />
+        </div>
+      </div>
+    )
+  }
+  if (state.kind === 'busy' || syncing) {
+    return (
+      <span className={cx(styles.status, styles.statusBusy)} role="status">
+        <IconSpinner size={15} className={styles.spin} />
+        {state.kind === 'busy' ? state.message : '正在同步…'}
+        {state.kind === 'busy' && state.percent !== undefined && !/%$/.test(state.message) && ` ${state.percent}%`}
+      </span>
+    )
+  }
   switch (state.kind) {
-    case 'not_cloned':
-      return <Typography.Text type="warning">尚未下载到本地，点击"立即同步"重新下载</Typography.Text>
-    case 'busy':
+    case 'conflict': {
+      const left = state.conflict.files.filter((f) => !f.resolved).length || state.conflict.files.length
       return (
-        <Flex vertical style={{ maxWidth: 360 }}>
-          <Typography.Text>
-            <LoadingOutlined /> {state.message}
-          </Typography.Text>
-          {state.percent !== undefined && <Progress percent={state.percent} size="small" />}
-        </Flex>
-      )
-    case 'conflict':
-      return (
-        <Space size={4}>
-          <Typography.Text type="warning">有文件冲突</Typography.Text>
-          <Button type="link" size="small" onClick={onResolveConflict}>
+        <>
+          <span className={styles.conflictPill}>
+            <IconAlertTriangle size={14} className={styles.warnIcon} />
+            有冲突 · {left} 个文件
+          </span>
+          <button type="button" className={styles.resolve} onClick={onResolveConflict}>
             去解决
-          </Button>
-        </Space>
+            <IconArrowRight size={14} />
+          </button>
+        </>
       )
+    }
     case 'error':
       return (
-        <Space size={4} wrap>
-          <Typography.Text type="danger">同步失败：{state.message}</Typography.Text>
+        <>
+          <span className={cx(styles.status, styles.statusError)} title={state.message}>
+            <IconXCircle size={16} className={styles.errorIcon} />
+            <span className={styles.ellipsis}>同步失败：{state.message}</span>
+          </span>
+          <Btn size="sm" variant="dangerText" className={styles.retry} onClick={onSync}>
+            重试
+          </Btn>
           {state.detail && (
-            <Button type="link" size="small" onClick={onShowError}>
+            <button type="button" className={styles.detail} onClick={onShowError}>
               查看详情
-            </Button>
+            </button>
           )}
-        </Space>
+        </>
+      )
+    case 'not_cloned':
+      return (
+        <span className={cx(styles.status, styles.statusWarn)}>
+          <IconAlertTriangle size={15} className={styles.warnIcon} />
+          尚未下载到本地
+        </span>
       )
     case 'ok':
+      if (status.behindUpstream > 0)
+        return (
+          <span className={cx(styles.status, styles.statusBehind)}>
+            <span className={styles.dot} aria-hidden="true" />
+            课程库有 {status.behindUpstream} 个新提交
+          </span>
+        )
       return (
-        <Space size={4} wrap>
-          <Typography.Text type="success">{status.lastSyncAt ? `已同步 · ${formatShortTime(status.lastSyncAt)}` : '已下载'}</Typography.Text>
-          {status.behindUpstream > 0 && <Typography.Text type="warning">· 课程库有 {status.behindUpstream} 个新提交</Typography.Text>}
-        </Space>
+        <span className={cx(styles.status, styles.statusOk)}>
+          <IconCheckCircle size={16} className={styles.okIcon} />
+          {status.lastSyncAt ? `已同步 · ${formatShortTime(status.lastSyncAt)}` : '已下载到本地'}
+        </span>
       )
   }
+  return null
 }
 
 export default function CourseCard({
@@ -70,101 +118,139 @@ export default function CourseCard({
   onEdit,
   onRemove,
   onResolveConflict,
-  onShowError
+  onShowError,
+  onOpenUrl
 }: Props): React.JSX.Element {
-  const { course } = status
-  const busy = syncing || status.state.kind === 'busy'
-  const local: string[] = []
-  if (status.unpushedCommits > 0) local.push(`${status.unpushedCommits} 个提交未推送`)
-  if (status.dirtyFiles > 0) local.push(`${status.dirtyFiles} 个文件未提交`)
-  if (status.stashPending) local.push('有被自动暂存、尚未恢复的修改')
+  const { course, state } = status
+  const cloning = state.kind === 'busy' && state.phase === 'clone'
+  const busy = syncing || state.kind === 'busy'
+  const notCloned = state.kind === 'not_cloned'
   // 冲突时先去解决冲突；同步中会临时暂存，不提供恢复
-  const canRestore = status.stashPending && !busy && (status.state.kind === 'ok' || status.state.kind === 'error')
+  const canRestore = status.stashPending && !busy && (state.kind === 'ok' || state.kind === 'error')
+
+  const local: string[] = []
+  if (status.unpushedCommits > 0) local.push(`${status.unpushedCommits} 个未推送的提交`)
+  if (status.dirtyFiles > 0) local.push(`${status.dirtyFiles} 个文件未提交`)
+  const info = cloning
+    ? '下载完会自动找出这门课的作业'
+    : notCloned
+      ? '点「立即同步」重新下载到本地'
+      : local.length > 0
+        ? `本地有 ${local.join('、')}`
+        : '本地没有未提交的改动'
+
+  const syncBlocked = state.kind === 'conflict' || cloning
+  const syncTitle =
+    state.kind === 'conflict' ? '先解决冲突，才能继续同步' : cloning ? '正在下载，完成后会自动同步' : '从课程库拉取最新内容'
+  const behind = state.kind === 'ok' && status.behindUpstream > 0 && !busy
+
+  const originWeb = repoWebUrl(course.originUrl)
+  const upstreamWeb = repoWebUrl(course.upstreamUrl)
+  const upstreamParsed = course.upstreamUrl ? parseRepoUrl(course.upstreamUrl) : null
 
   return (
-    <Card
-      size="small"
-      title={
-        <Space size={8}>
-          <span>{course.name}</span>
-          {course.name !== course.repo && <Typography.Text type="secondary">{course.repo}</Typography.Text>}
-        </Space>
-      }
-      extra={
-        <Space size={4}>
-          <Button size="small" icon={<SyncOutlined />} loading={busy} onClick={onSync}>
+    <article className={styles.card} aria-label={course.name}>
+      <div className={styles.head}>
+        <CourseTag courseId={course.id} courseName={course.name} className={styles.tag} />
+        <div className={styles.titles}>
+          <h2 className={styles.name}>{course.name}</h2>
+          {course.name !== course.repo && <span className={styles.repo}>{course.repo}</span>}
+        </div>
+        <span className={styles.grow} />
+        <div className={styles.state}>
+          <SyncStatus status={status} syncing={syncing} onSync={onSync} onResolveConflict={onResolveConflict} onShowError={onShowError} />
+        </div>
+      </div>
+
+      <div className={styles.links}>
+        <div className={styles.col}>
+          <span className={styles.label}>
+            我的作业库<span className={styles.proto}>{course.protocol === 'https' ? 'HTTPS' : 'SSH'}</span>
+          </span>
+          <a
+            href={originWeb ?? undefined}
+            className={styles.url}
+            title={course.originUrl}
+            onClick={(e) => {
+              e.preventDefault()
+              if (originWeb) onOpenUrl(originWeb)
+            }}
+          >
+            {course.originUrl}
+          </a>
+        </div>
+        <div className={styles.col}>
+          <span className={styles.label}>
+            课程库
+            {course.upstreamUrl && course.upstreamSource && (
+              <span className={cx(styles.source, course.upstreamSource === 'auto' && styles.sourceAuto)}>
+                {course.upstreamSource === 'auto' ? '自动识别（fork 来源）' : '手动填写'}
+              </span>
+            )}
+          </span>
+          {course.upstreamUrl ? (
+            <a
+              href={upstreamWeb ?? undefined}
+              className={styles.url}
+              title={course.upstreamUrl}
+              onClick={(e) => {
+                e.preventDefault()
+                if (upstreamWeb) onOpenUrl(upstreamWeb)
+              }}
+            >
+              {upstreamParsed ? `${upstreamParsed.owner}/${upstreamParsed.repo}` : course.upstreamUrl}
+            </a>
+          ) : (
+            <span className={styles.missing}>未设置，拿不到老师发布的作业（点「编辑」填写）</span>
+          )}
+        </div>
+        <div className={styles.col}>
+          <span className={styles.label}>本地位置</span>
+          <button type="button" className={styles.path} title={`${course.localPath} · 点击在 Finder 中打开`} disabled={notCloned} onClick={onReveal}>
+            <IconFolder size={13} />
+            <span className={styles.ellipsis}>{shortPath(course.localPath)}</span>
+          </button>
+        </div>
+      </div>
+
+      <div className={styles.foot}>
+        <span className={cx(styles.info, local.length > 0 && !cloning && !notCloned && styles.infoStrong)}>
+          {info}
+          {status.stashPending && !cloning && (
+            <>
+              ；还有被自动暂存、尚未恢复的修改
+              {canRestore && (
+                <Btn variant="link" size="sm" className={styles.restore} loading={restoring} onClick={onRestoreStash}>
+                  恢复暂存的修改
+                </Btn>
+              )}
+            </>
+          )}
+        </span>
+        <div className={styles.actions}>
+          <Btn
+            size="sm"
+            variant={behind ? 'soft' : 'default'}
+            className={cx(!behind && styles.quiet)}
+            icon={<IconRefresh size={13} strokeWidth={2.2} />}
+            loading={busy && !cloning}
+            disabled={syncBlocked}
+            title={syncTitle}
+            onClick={onSync}
+          >
             立即同步
-          </Button>
-          <Button size="small" icon={<FolderOpenOutlined />} disabled={status.state.kind === 'not_cloned'} onClick={onReveal}>
+          </Btn>
+          <Btn size="sm" className={styles.quiet} icon={<IconFolder size={13} className={styles.actIcon} />} disabled={notCloned} onClick={onReveal}>
             打开文件夹
-          </Button>
-          <Button size="small" icon={<EditOutlined />} disabled={busy} onClick={onEdit}>
+          </Btn>
+          <Btn size="sm" className={styles.quiet} icon={<IconEdit size={13} className={styles.actIcon} />} disabled={busy} onClick={onEdit}>
             编辑
-          </Button>
-          <Button size="small" danger icon={<DeleteOutlined />} disabled={busy} onClick={onRemove}>
+          </Btn>
+          <Btn size="sm" className={cx(styles.quiet, styles.remove)} icon={<IconTrash size={13} />} disabled={busy} onClick={onRemove}>
             移除
-          </Button>
-        </Space>
-      }
-    >
-      <Descriptions
-        size="small"
-        column={1}
-        items={[
-          {
-            key: 'origin',
-            label: '我的作业库',
-            children: (
-              <Space size={8}>
-                <Tag>{course.protocol === 'https' ? 'HTTPS' : 'SSH'}</Tag>
-                <Typography.Text copyable>{course.originUrl}</Typography.Text>
-              </Space>
-            )
-          },
-          {
-            key: 'upstream',
-            label: '课程库',
-            children: course.upstreamUrl ? (
-              <Space size={8}>
-                <Typography.Text copyable>{course.upstreamUrl}</Typography.Text>
-                {course.upstreamSource && (
-                  <Typography.Text type="secondary">{course.upstreamSource === 'auto' ? '自动识别（fork 来源）' : '手动填写'}</Typography.Text>
-                )}
-              </Space>
-            ) : (
-              <Typography.Text type="warning">未设置，无法获取老师发布的作业（点"编辑"填写）</Typography.Text>
-            )
-          },
-          {
-            key: 'local',
-            label: '本地位置',
-            children: (
-              <Typography.Link type="secondary" onClick={onReveal} disabled={status.state.kind === 'not_cloned'}>
-                {course.localPath}
-              </Typography.Link>
-            )
-          },
-          {
-            key: 'state',
-            label: '同步状态',
-            children: (
-              <Flex vertical>
-                <SyncState status={status} onResolveConflict={onResolveConflict} onShowError={onShowError} />
-                {local.length > 0 && (
-                  <Space size={4} wrap>
-                    <Typography.Text type="secondary">本地：{local.join('，')}</Typography.Text>
-                    {canRestore && (
-                      <Button type="link" size="small" loading={restoring} onClick={onRestoreStash}>
-                        恢复暂存的修改
-                      </Button>
-                    )}
-                  </Space>
-                )}
-              </Flex>
-            )
-          }
-        ]}
-      />
-    </Card>
+          </Btn>
+        </div>
+      </div>
+    </article>
   )
 }

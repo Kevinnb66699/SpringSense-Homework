@@ -52,6 +52,15 @@ export function formatShortTime(iso: string, now: Date): string {
   return d.format(d.year() === now.getFullYear() ? 'M月D日 HH:mm' : 'YYYY年M月D日 HH:mm')
 }
 
+/** 卡片上的短写法「北京 10/18 21:00」（本机不在北京时间时）；否则 null */
+export function beijingHintShort(deadline: string): string | null {
+  const d = new Date(deadline)
+  if (-d.getTimezoneOffset() === 480) return null
+  const bj = new Date(d.getTime() + 480 * 60e3)
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `北京 ${bj.getUTCMonth() + 1}/${bj.getUTCDate()} ${pad(bj.getUTCHours())}:${pad(bj.getUTCMinutes())}`
+}
+
 /** 本机不在北京时间（UTC+8）时，补一句「北京时间 10月18日 21:00」；否则 null */
 export function beijingHint(deadline: string): string | null {
   const d = new Date(deadline)

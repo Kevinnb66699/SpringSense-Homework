@@ -13,6 +13,17 @@ interface Options {
   onTrashed?(path: string): void
 }
 
+/** 里面有改动的文件夹（第一次打开时展开它们） */
+function changedDirs(n: FileNode, out: string[] = []): string[] {
+  for (const c of n.children ?? []) {
+    if (c.type !== 'dir') continue
+    const before = out.length
+    changedDirs(c, out)
+    if (out.length > before || c.children?.some((x) => !!x.gitStatus)) out.push(c.path)
+  }
+  return out
+}
+
 function validateName(name: string): string | null {
   if (!name) return '请输入名称'
   if (/[/\\]/.test(name)) return '名称里不能包含 / 或 \\'
@@ -32,11 +43,18 @@ export function useFileTree(courseId: string, dir: string, opts: Options = {}) {
   const [expanded, setExpanded] = useState<string[]>([])
   const [dialog, setDialog] = useState<NameDialog | null>(null)
   const [dialogBusy, setDialogBusy] = useState(false)
+  const firstLoad = useRef(true)
 
   const reload = useCallback(async () => {
     try {
-      setRoot(await api.files.tree(courseId, dir))
+      const tree = await api.files.tree(courseId, dir)
+      setRoot(tree)
       setError(null)
+      if (firstLoad.current) {
+        firstLoad.current = false
+        const open = changedDirs(tree)
+        if (open.length) setExpanded((keys) => [...new Set([...keys, ...open])])
+      }
     } catch (err) {
       setError(errorText(err))
     } finally {

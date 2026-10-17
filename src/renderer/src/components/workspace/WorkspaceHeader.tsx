@@ -1,55 +1,77 @@
-import { Alert, Button, Space, Typography } from 'antd'
-import { ArrowLeftOutlined, FolderOpenOutlined, ReloadOutlined } from '@ant-design/icons'
-import type { AssignmentInfo } from '@shared/types'
-import CourseTag from '../CourseTag'
-import DeadlineCountdown from '../DeadlineCountdown'
-import SubmissionStatusTag from '../SubmissionStatusTag'
+import type { AssignmentInfo, ConflictState } from '@shared/types'
+import { PageHeader } from '../AppLayout'
+import CourseTag from '../../ui/CourseTag'
+import DeadlineCountdown from '../../ui/DeadlineCountdown'
+import SubmissionStatusTag from '../../ui/SubmissionStatusTag'
+import { courseCode } from '../../ui/courseColors'
+import { IconAlertTriangle, IconArrowRight, IconFolder } from '../../ui/icons'
+import { IconChevronLeft } from './icons'
+import styles from './WorkspaceHeader.module.css'
 
 interface Props {
   info: AssignmentInfo
-  inConflict: boolean
   onBack(): void
   onReveal(): void
-  onRefresh(): void
-  onGoConflict(): void
 }
 
-/** 工作区顶部：返回、课程/标题/截止时间/提交状态、在 Finder 中打开、刷新；冲突时显示横幅 */
-export default function WorkspaceHeader({ info, inConflict, onBack, onReveal, onRefresh, onGoConflict }: Props): React.JSX.Element {
+/** 工作区顶栏（放进外壳的顶栏）：‹ 看板 | 课程 标题 倒计时 提交状态 …… 在 Finder 中打开 */
+export default function WorkspaceHeader({ info, onBack, onReveal }: Props): React.JSX.Element {
   return (
-    <div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '8px 12px', flexWrap: 'wrap' }}>
-        <Button type="text" icon={<ArrowLeftOutlined />} onClick={onBack}>
-          返回看板
-        </Button>
-        <CourseTag courseId={info.courseId} name={info.courseName} />
-        <Typography.Title level={5} style={{ margin: 0 }} ellipsis={{ tooltip: info.dir }}>
-          {info.title}
-        </Typography.Title>
-        <DeadlineCountdown deadline={info.deadline} />
-        <SubmissionStatusTag status={info.status} changedFiles={info.changedFiles} lastSubmittedAt={info.lastSubmittedAt} />
-        <Space style={{ marginInlineStart: 'auto' }}>
-          <Button icon={<FolderOpenOutlined />} onClick={onReveal}>
-            在 Finder 中打开
-          </Button>
-          <Button icon={<ReloadOutlined />} onClick={onRefresh}>
-            刷新
-          </Button>
-        </Space>
-      </div>
-      {inConflict && (
-        <Alert
-          type="warning"
-          showIcon
-          banner
-          title="拉取更新时有文件和你的修改冲突，解决之前不能提交"
-          action={
-            <Button size="small" onClick={onGoConflict}>
-              去解决
-            </Button>
-          }
-        />
-      )}
+    <PageHeader
+      title={
+        <div className={styles.bar}>
+          <button type="button" className={styles.back} aria-label="返回看板" onClick={onBack}>
+            <IconChevronLeft size={16} />
+            看板
+          </button>
+          <span className={styles.divider} aria-hidden="true" />
+          <CourseTag courseId={info.courseId} courseName={info.courseName} />
+          <h1 className={styles.title} title={`${info.title}（${info.dir}）`}>
+            {info.title}
+          </h1>
+          <DeadlineCountdown
+            variant="pill"
+            deadline={info.deadline}
+            deadlineText={info.deadlineText}
+            deadlineSource={info.deadlineSource}
+          />
+          <SubmissionStatusTag status={info.status} changedFiles={info.changedFiles} lastSubmittedAt={info.lastSubmittedAt} />
+        </div>
+      }
+      extra={
+        <button type="button" className={styles.btn} onClick={onReveal}>
+          <IconFolder size={16} />
+          在 Finder 中打开
+        </button>
+      }
+    />
+  )
+}
+
+/** 冲突来源的说明：拉取课程库 / 同步作业库 / 恢复暂存的修改 */
+function conflictText(conflict: ConflictState, courseId: string): React.ReactNode {
+  const open = conflict.files.filter((f) => !f.resolved).length || conflict.files.length
+  if (conflict.kind === 'stash') return <>恢复你之前未提交的修改时有 {open} 个文件冲突。</>
+  if (conflict.source === 'origin') return <>同步你的作业库时有 {open} 个文件冲突。</>
+  return (
+    <>
+      拉取 <strong className={styles.strong}>{courseCode(courseId)}</strong> 课程库更新时有 {open} 个文件冲突。
+    </>
+  )
+}
+
+/** 课程有未解决冲突时，顶栏下方的横幅 */
+export function ConflictBanner({ conflict, courseId, onGoConflict }: { conflict: ConflictState; courseId: string; onGoConflict(): void }): React.JSX.Element {
+  return (
+    <div role="alert" className={styles.banner}>
+      <IconAlertTriangle size={16} className={styles.bannerIcon} />
+      <span className={styles.bannerText}>
+        {conflictText(conflict, courseId)}先解决冲突才能提交，你的改动都还在。
+      </span>
+      <button type="button" className={styles.bannerBtn} onClick={onGoConflict}>
+        去解决
+        <IconArrowRight size={14} />
+      </button>
     </div>
   )
 }

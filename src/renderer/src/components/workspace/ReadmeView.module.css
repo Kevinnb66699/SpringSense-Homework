@@ -1,0 +1,91 @@
+.bar {
+  flex: 0 0 42px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px 0 16px;
+  border-bottom: 1px solid var(--ss-divider);
+}
+.barIcon {
+  flex: none;
+  color: var(--ss-text-3);
+}
+.barText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ss-text-2);
+}
+.grow {
+  flex: 1 1 auto;
+}
+.edit {
+  flex: none;
+  height: 28px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--ss-border-strong);
+  background: var(--ss-surface);
+  color: var(--ss-text);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 16px;
+  cursor: pointer;
+}
+.edit:hover {
+  border-color: var(--ss-border-hover);
+}
+.edit:focus-visible {
+  outline: none;
+  box-shadow: var(--ss-focus-ring);
+}
+
+.scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  background: var(--ss-surface);
+}
+
+.scroll :global(.vditor-reset) {
+  line-height: 27px;
+}
+
+.deadline {
+  padding: 2px 4px;
+  border-radius: 4px;
+  background: var(--ss-warning-tint);
+  color: inherit;
+  box-shadow: inset 0 -2px 0 var(--ss-warning-border);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.deadlineBlock {
+  border-radius: 4px;
+  background: var(--ss-warning-tint);
+}
+
+.deadlineHint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: -6px 0 20px !important;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-warning);
+}
+span.deadlineHint {
+  margin: 2px 0 0 !important;
+}
+.deadlineHint svg {
+  flex: none;
+  color: var(--ss-warning-icon);
+}

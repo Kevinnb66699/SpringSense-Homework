@@ -1,0 +1,140 @@
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+}
+
+/* 进行中 / 历史作业：轨道和选中样式来自主题（Segmented），这里只调高度和数字胶囊 */
+.segmented :global(.ant-segmented-item-label) {
+  min-height: 32px;
+  line-height: 32px;
+  padding: 0 12px 0 14px;
+  font-size: 14px;
+}
+.segmented :global(.ant-segmented-item-selected) {
+  box-shadow: 0 1px 2px rgba(60, 44, 20, 0.14);
+}
+.segmented :global(.ant-segmented-item-selected .ant-segmented-item-label) {
+  font-weight: 600;
+}
+/* 透明的 radio 铺满整项并接收点击：按 role=radio 定位（读屏、测试）时也能直接点 */
+.segmented :global(.ant-segmented-item-input) {
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  pointer-events: auto;
+  cursor: pointer;
+}
+.segLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.count {
+  min-width: 22px;
+  height: 20px;
+  box-sizing: border-box;
+  padding: 0 6px;
+  border-radius: 999px;
+  /* 和设计里未选中的数字底色一致（浅 #E1DBCF / 深 #3A3833） */
+  background: var(--ss-timeline-line);
+  color: var(--ss-text-2);
+  font-size: 12px;
+  line-height: 20px;
+  font-weight: 600;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.countOn {
+  background: var(--ss-primary-tint);
+  color: var(--ss-primary-text);
+}
+
+.right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+
+.chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chip {
+  height: 28px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--ss-rail-border);
+  background: var(--ss-surface);
+  color: var(--ss-text-2);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+}
+.chip:hover {
+  border-color: var(--ss-border-hover);
+}
+.chip:focus-visible {
+  outline: none;
+  box-shadow: var(--ss-focus-ring);
+}
+.chipAll {
+  padding: 0 12px;
+  letter-spacing: 0;
+}
+.allOn,
+.allOn:hover {
+  border-color: var(--ss-primary);
+  background: var(--ss-primary-tint);
+  color: var(--ss-primary-text);
+}
+.swatch {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+.divider {
+  width: 1px;
+  height: 20px;
+  background: var(--ss-border-strong);
+}
+
+.hiddenToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ss-text-2);
+  cursor: pointer;
+  user-select: none;
+}
+.hiddenCount {
+  min-width: 18px;
+  height: 18px;
+  box-sizing: border-box;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--ss-timeline-line);
+  color: var(--ss-text-2);
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 600;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
-import { launchApp, type LaunchedApp } from './app'
+import { addCourseViaUi, launchApp, nav, type LaunchedApp } from './app'
 
 const STUDENT_URL = 'https://github.com/e2e-student/2026-PREVIEW.git'
 const TEACHER_URL = 'https://github.com/e2e-teacher/2026-PREVIEW.git'
@@ -60,15 +60,8 @@ test.beforeAll(async () => {
   launched = await launchApp({ userData: join(root, 'userData'), env: { GIT_CONFIG_GLOBAL: gitconfig, SPRINGSENSE_NO_AUTO_REFRESH: '1' } })
   page = launched.page
   page.on('pageerror', (e) => console.log('[pageerror]', e.message))
-  await page.getByRole('menuitem', { name: '课程管理' }).click()
-  await page.getByRole('button', { name: '添加课程' }).first().click()
-  await page.getByPlaceholder(/github.com\/你的用户名/).fill(STUDENT_URL)
-  await page.getByRole('button', { name: '下一步' }).click()
-  await page.getByPlaceholder(/例如 https:\/\/github.com\/SpringSense/).fill(TEACHER_URL)
-  await page.getByRole('button', { name: '开始添加' }).click()
-  await expect(page.getByText(/已添加，发现 \d+ 个作业/)).toBeVisible({ timeout: 60_000 })
-  await page.getByRole('button', { name: '完成' }).click()
-  await page.getByRole('menuitem', { name: '作业看板' }).click()
+  await addCourseViaUi(page, STUDENT_URL, TEACHER_URL, false)
+  await nav(page, '作业看板').click()
   await page.getByText('assignment-01').first().click()
   await expect(page.getByText('文件', { exact: true })).toBeVisible()
 })
@@ -78,13 +71,14 @@ test.afterAll(async () => {
 })
 
 test('README 中的相对路径图片显示出来', async () => {
-  const img = page.locator('.vditor-ir img').filter({ visible: true }).first()
+  // 作业 README 默认以只读预览打开
+  const img = page.locator('.vditor-reset img').filter({ visible: true }).first()
   await expect(img).toBeVisible()
   expect(await img.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0)).toBe(true)
 })
 
 test('PDF 在内置阅读器中显示', async () => {
-  await page.locator('.ant-tree').getByText('讲义 1.pdf').click()
+  await page.getByRole('treeitem', { name: '讲义 1.pdf', exact: true }).click()
   const frame = page.locator('iframe[title="讲义 1.pdf"]')
   await expect(frame).toBeVisible()
   await page.waitForTimeout(2500)
@@ -93,7 +87,7 @@ test('PDF 在内置阅读器中显示', async () => {
 
 test('视频可以播放和拖动进度', async () => {
   test.skip(!hasVideo, '没有 ffmpeg，跳过')
-  await page.locator('.ant-tree').getByText('演示.mp4').click()
+  await page.getByRole('treeitem', { name: '演示.mp4', exact: true }).click()
   const video = page.locator('video').filter({ visible: true }).first()
   await expect(video).toBeVisible()
   await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThanOrEqual(1)
@@ -109,7 +103,7 @@ test('视频可以播放和拖动进度', async () => {
 })
 
 test('未保存的编辑内容在「提交并推送」时会先自动保存再提交', async () => {
-  await page.locator('button:has(.anticon-file-add)').click()
+  await page.getByRole('button', { name: '新建文件', exact: true }).click()
   await page.getByPlaceholder('例如 我的答案.md').fill('未保存就提交.md')
   await page.getByRole('button', { name: '确定' }).click()
   const editor = page.locator('.vditor-ir .vditor-reset').filter({ visible: true }).first()

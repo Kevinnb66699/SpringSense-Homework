@@ -1,13 +1,21 @@
-import { Button, Dropdown, Empty, Spin, Tooltip, Tree, Typography, type MenuProps, type TreeDataNode } from 'antd'
-import { DeleteOutlined, EditOutlined, FileAddOutlined, FolderAddOutlined, HistoryOutlined, ReloadOutlined } from '@ant-design/icons'
+import { useState } from 'react'
+import { Dropdown, type MenuProps } from 'antd'
 import type { FileNode } from '@shared/types'
-import GitStatusMark from './GitStatusMark'
+import FileTreeRow from '../../ui/FileTreeRow'
+import { IconChevronDown, IconExternal, IconFolder, IconFolderOpen, IconPencil, IconRefresh } from '../../ui/icons'
+import { IconFilePlus, IconFolderPlus, IconHistory, IconPanelLeftClose, IconPanelLeftOpen, IconTrash } from './icons'
+import IconButton from './IconButton'
+import styles from './FileTree.module.css'
 
 interface Props {
+  /** 作业文件夹名（树的根） */
+  dir: string
   root: FileNode | null
   loading: boolean
   error: string | null
   selectedPath: string | null
+  /** 当前编辑区打开的文件，在树里高亮 */
+  activePath: string | null
   expandedKeys: string[]
   onExpand(keys: string[]): void
   /** 点击节点（文件则打开） */
@@ -15,6 +23,7 @@ interface Props {
   onNewFile(): void
   onNewFolder(): void
   onRefresh(): void
+  onCollapse(): void
   onRename(node: FileNode): void
   onDelete(node: FileNode): void
   onHistory(node: FileNode): void
@@ -22,26 +31,48 @@ interface Props {
   onOpenExternal(node: FileNode): void
 }
 
+interface Row {
+  node: FileNode
+  depth: number
+  changed: boolean
+}
+
+/** 子孙里有没有改动（文件夹名后面的橙点） */
+function hasChanges(n: FileNode): boolean {
+  return !!n.children?.some((c) => !!c.gitStatus || hasChanges(c))
+}
+
+/** 按展开状态把树摊平成可见的行 */
+function visibleRows(nodes: FileNode[], expanded: Set<string>, depth: number, out: Row[]): Row[] {
+  for (const n of nodes) {
+    out.push({ node: n, depth, changed: n.type === 'dir' && hasChanges(n) })
+    if (n.type === 'dir' && expanded.has(n.path) && n.children) visibleRows(n.children, expanded, depth + 1, out)
+  }
+  return out
+}
+
 /** 左栏：作业文件夹的文件树，带改动标记、工具条和右键菜单 */
 export default function FileTree(props: Props): React.JSX.Element {
   const { root, loading, error } = props
-  const byPath = new Map<string, FileNode>()
-  const toData = (n: FileNode): TreeDataNode => {
-    byPath.set(n.path, n)
-    return { key: n.path, title: n.name, isLeaf: n.type === 'file', children: n.children?.map(toData) }
+  const [menuFor, setMenuFor] = useState<string | null>(null)
+  const expanded = new Set(props.expandedKeys)
+  const rows = root ? visibleRows(root.children ?? [], expanded, 1, []) : []
+
+  const toggle = (n: FileNode): void => {
+    const next = expanded.has(n.path) ? props.expandedKeys.filter((k) => k !== n.path) : [...props.expandedKeys, n.path]
+    props.onExpand(next)
   }
-  const data = root?.children?.map(toData) ?? []
 
   const menuOf = (n: FileNode): MenuProps => {
     const gone = n.gitStatus === 'deleted'
     const file = n.type === 'file'
     const items: MenuProps['items'] = [
-      { key: 'rename', label: '重命名', icon: <EditOutlined />, disabled: gone },
-      { key: 'delete', label: '删除（移到废纸篓）', icon: <DeleteOutlined />, disabled: gone, danger: true },
+      { key: 'rename', label: '重命名', icon: <IconPencil size={15} />, disabled: gone },
+      { key: 'delete', label: '删除（移到废纸篓）', icon: <IconTrash size={15} />, disabled: gone, danger: true },
+      ...(file ? [{ type: 'divider' as const }, { key: 'history', label: '查看版本历史', icon: <IconHistory size={15} /> }] : []),
       { type: 'divider' },
-      ...(file ? [{ key: 'history', label: '查看版本历史', icon: <HistoryOutlined /> }] : []),
-      { key: 'reveal', label: '在 Finder 中显示', disabled: gone },
-      ...(file ? [{ key: 'open', label: '用系统程序打开', disabled: gone }] : [])
+      { key: 'reveal', label: '在 Finder 中显示', icon: <IconFolder size={15} />, disabled: gone },
+      ...(file ? [{ key: 'open', label: '用系统程序打开', icon: <IconExternal size={15} />, disabled: gone }] : [])
     ]
     const actions: Record<string, (node: FileNode) => void> = {
       rename: props.onRename,
@@ -54,68 +85,115 @@ export default function FileTree(props: Props): React.JSX.Element {
       items,
       onClick: ({ key, domEvent }) => {
         domEvent.stopPropagation()
+        setMenuFor(null)
         actions[key]?.(n)
       }
     }
   }
 
-  const title = (d: TreeDataNode): React.ReactNode => {
-    const n = byPath.get(String(d.key))
-    if (!n) return null
-    return (
-      <Dropdown trigger={['contextMenu']} menu={menuOf(n)}>
-        <span>
-          {n.gitStatus && (
-            <span style={{ float: 'right', marginInline: 8 }}>
-              <GitStatusMark status={n.gitStatus} />
-            </span>
-          )}
-          <span style={{ textDecoration: n.gitStatus === 'deleted' ? 'line-through' : undefined }}>{n.name}</span>
-        </span>
-      </Dropdown>
+  // 方向键在行之间移动焦点；左右键收起/展开文件夹；Shift+F10 / 菜单键打开右键菜单
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>): void => {
+    const el = e.target as HTMLElement
+    if (el.getAttribute('role') !== 'treeitem') return
+    const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role="treeitem"]'))
+    const i = items.indexOf(el)
+    const row = rows[i]
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault()
+      items[Math.max(0, Math.min(items.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))]?.focus()
+    } else if (row?.node.type === 'dir' && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+      e.preventDefault()
+      if (expanded.has(row.node.path) !== (e.key === 'ArrowRight')) toggle(row.node)
+    } else if (row && (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) {
+      e.preventDefault()
+      setMenuFor(row.node.path)
+    }
+  }
+
+  let body: React.ReactNode
+  if (loading && !root) {
+    body = (
+      <div className={styles.skeleton} aria-busy="true">
+        {[60, 72, 48, 80, 56].map((w, i) => (
+          <span key={i} className={styles.sk} style={{ width: `${w}%`, marginLeft: i ? 24 : 4 }} />
+        ))}
+      </div>
+    )
+  } else if (error && !root) {
+    body = (
+      <p className={styles.error} role="alert">
+        读不出文件列表：{error}
+      </p>
+    )
+  } else {
+    body = (
+      <div role="tree" aria-label={`${props.dir} 的文件`} className={styles.tree} onKeyDown={onKeyDown}>
+        <div className={styles.rootRow}>
+          <IconChevronDown size={14} className={styles.rootChevron} />
+          <IconFolderOpen size={16} className={styles.rootFolder} />
+          <span className={styles.rootName}>{props.dir}</span>
+        </div>
+        {rows.map(({ node: n, depth, changed }) => (
+          <Dropdown
+            key={n.path}
+            trigger={['contextMenu']}
+            menu={menuOf(n)}
+            open={menuFor === n.path}
+            onOpenChange={(open) => setMenuFor(open ? n.path : null)}
+            autoFocus
+            classNames={{ root: styles.menu }}
+          >
+            <div className={styles.rowWrap}>
+              <FileTreeRow
+                node={n}
+                depth={depth}
+                expanded={expanded.has(n.path)}
+                selected={n.type === 'file' ? props.activePath === n.path : props.selectedPath === n.path}
+                active={menuFor === n.path}
+                hasChangesInside={changed}
+                onClick={(node) => {
+                  if (node.type === 'dir') toggle(node)
+                  props.onClick(node)
+                }}
+              />
+            </div>
+          </Dropdown>
+        ))}
+        {!rows.length && <p className={styles.empty}>文件夹是空的</p>}
+      </div>
     )
   }
 
   return (
-    <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
-      <div style={{ display: 'flex', alignItems: 'center', padding: '6px 8px 6px 12px' }}>
-        <Typography.Text strong style={{ flex: 1 }}>
-          文件
-        </Typography.Text>
-        <Tooltip title="新建文件">
-          <Button type="text" size="small" icon={<FileAddOutlined />} onClick={props.onNewFile} />
-        </Tooltip>
-        <Tooltip title="新建文件夹">
-          <Button type="text" size="small" icon={<FolderAddOutlined />} onClick={props.onNewFolder} />
-        </Tooltip>
-        <Tooltip title="刷新">
-          <Button type="text" size="small" icon={<ReloadOutlined />} onClick={props.onRefresh} />
-        </Tooltip>
+    <div className={styles.pane}>
+      <div className={styles.toolbar}>
+        <span className={styles.title}>文件</span>
+        <IconButton label="新建文件" onClick={props.onNewFile}>
+          <IconFilePlus size={16} />
+        </IconButton>
+        <IconButton label="新建文件夹" onClick={props.onNewFolder}>
+          <IconFolderPlus size={16} />
+        </IconButton>
+        <IconButton label="刷新文件列表" onClick={props.onRefresh}>
+          <IconRefresh size={15} />
+        </IconButton>
+        <IconButton label="收起文件栏" onClick={props.onCollapse}>
+          <IconPanelLeftClose size={16} />
+        </IconButton>
       </div>
-      <div style={{ flex: 1, minHeight: 0, overflow: 'auto', paddingBottom: 8 }}>
-        {loading && !root ? (
-          <Spin style={{ display: 'block', marginTop: 24 }} />
-        ) : error && !root ? (
-          <Typography.Text type="danger" style={{ display: 'block', padding: 12 }}>
-            {error}
-          </Typography.Text>
-        ) : !data.length ? (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="文件夹是空的" />
-        ) : (
-          <Tree.DirectoryTree
-            blockNode
-            treeData={data}
-            selectedKeys={props.selectedPath ? [props.selectedPath] : []}
-            expandedKeys={props.expandedKeys}
-            onExpand={(keys) => props.onExpand(keys.map(String))}
-            onSelect={(_keys, info) => {
-              const n = byPath.get(String(info.node.key))
-              if (n) props.onClick(n)
-            }}
-            titleRender={title}
-          />
-        )}
-      </div>
+      <div className={styles.scroll}>{body}</div>
+    </div>
+  )
+}
+
+/** 收起后的窄条 */
+export function CollapsedFiles({ onOpen }: { onOpen(): void }): React.JSX.Element {
+  return (
+    <div className={styles.strip}>
+      <IconButton label="展开文件栏" onClick={onOpen}>
+        <IconPanelLeftOpen size={16} />
+      </IconButton>
+      <span className={styles.stripLabel}>文件</span>
     </div>
   )
 }

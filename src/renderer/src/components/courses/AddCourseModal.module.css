@@ -1,0 +1,479 @@
+.title {
+  font-size: 17px;
+  line-height: 24px;
+  font-weight: 600;
+}
+
+/* ---- 步骤条 ---- */
+
+.steps {
+  margin: 0;
+  padding: 0 22px 14px;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-bottom: 1px solid var(--ss-divider);
+  font-family: var(--ss-font);
+}
+
+.step {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.stepNum {
+  width: 24px;
+  height: 24px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ss-surface);
+  border: 1.5px solid var(--ss-disabled-solid);
+  color: var(--ss-text-3);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 700;
+}
+
+.stepLabel {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+}
+
+.stepCurrent .stepNum {
+  background: var(--ss-primary);
+  border-color: var(--ss-primary);
+  color: var(--ss-on-solid);
+}
+.stepCurrent .stepLabel {
+  font-weight: 600;
+  color: var(--ss-text);
+}
+
+.stepDone .stepNum {
+  background: var(--ss-success-icon);
+  border-color: var(--ss-success-icon);
+  color: var(--ss-on-solid);
+}
+.stepDone .stepLabel {
+  color: var(--ss-success);
+}
+
+.stepLine {
+  flex: 1 1 auto;
+  min-width: 16px;
+  height: 1.5px;
+  background: var(--ss-timeline-line);
+}
+.stepLineDone {
+  background: var(--ss-success-icon);
+}
+
+/* ---- 内容区 ---- */
+
+.content {
+  max-height: calc(100vh - 300px);
+  min-height: 120px;
+  overflow: auto;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 22px 20px;
+  color: var(--ss-text);
+  font-family: var(--ss-font);
+}
+
+.intro {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.introTitle {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--ss-text);
+}
+.introText {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+}
+
+/* 第一步：逐行识别结果 */
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--ss-radius-control);
+  font-size: 13px;
+  line-height: 20px;
+}
+.row > svg {
+  flex: none;
+  margin-top: 2px;
+}
+.row strong {
+  font-weight: 600;
+}
+.rowOk {
+  background: color-mix(in srgb, var(--ss-success-tint) 50%, var(--ss-surface));
+}
+.rowSkip {
+  background: var(--ss-surface-sunken);
+}
+.rowBad {
+  background: color-mix(in srgb, var(--ss-danger-tint) 55%, var(--ss-surface));
+  color: var(--ss-danger-strong);
+}
+.rowProto {
+  flex: none;
+  height: 18px;
+  margin-top: 1px;
+  box-sizing: border-box;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--ss-surface);
+  border: 1px solid var(--ss-border-strong);
+  color: var(--ss-text-2);
+  font-family: var(--ss-font-mono);
+  font-size: 10px;
+  line-height: 16px;
+  font-weight: 700;
+}
+
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--ss-warning-tint);
+  border: 1px solid var(--ss-warning-border);
+}
+.notice > svg {
+  flex: none;
+  margin-top: 2px;
+}
+.noticeBody {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ss-warning-strong);
+}
+.noticeBody strong {
+  font-weight: 600;
+}
+.noticeText {
+  font-size: 12px;
+  line-height: 18px;
+}
+.notice .noticeBtn {
+  height: 30px;
+}
+
+/* 第二、三步：每门课一张卡片 */
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 10px;
+  border: 1px solid var(--ss-border);
+  background: var(--ss-surface);
+}
+.cardWarn {
+  border-color: var(--ss-warning-border);
+}
+
+.cardHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cardTitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+.headLink {
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  color: var(--ss-text-3);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+}
+.headLink:hover {
+  color: var(--ss-text);
+  text-decoration: underline;
+}
+.headLink:focus-visible {
+  outline: none;
+  box-shadow: var(--ss-focus-halo);
+}
+.grow {
+  flex: 1 1 auto;
+}
+
+.proto {
+  flex: none;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--ss-neutral-tint);
+  color: var(--ss-text-2);
+  font-family: var(--ss-font-mono);
+  font-size: 10px;
+  line-height: 18px;
+  font-weight: 700;
+}
+
+.line {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 20px;
+}
+.line > svg {
+  flex: none;
+  margin-top: 2px;
+}
+.lineText {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.muted {
+  color: var(--ss-text-3);
+}
+.okLine {
+  color: var(--ss-success-strong);
+}
+.warnLine {
+  color: var(--ss-warning-strong);
+}
+.badLine {
+  color: var(--ss-danger);
+}
+.repoRef {
+  font-family: var(--ss-font-mono);
+  font-size: 12px;
+  font-weight: 600;
+}
+.inlineLink {
+  font-size: 13px;
+  line-height: 20px;
+}
+.detailLink {
+  color: var(--ss-danger-strong);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.okIcon {
+  color: var(--ss-success-icon);
+}
+.warnIcon {
+  color: var(--ss-warning-icon);
+}
+.badIcon {
+  color: var(--ss-danger-icon);
+}
+.mutedIcon {
+  color: var(--ss-text-3);
+}
+
+.manual {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.label {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--ss-text-2);
+}
+.fieldError {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ss-danger);
+}
+
+/* 猜的课程库：虚线小按钮，点了才填进输入框 */
+.guess {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+}
+.guessBtn {
+  height: 24px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px dashed color-mix(in srgb, var(--ss-primary) 35%, var(--ss-primary-tint));
+  background: var(--ss-primary-soft);
+  color: var(--ss-primary-strong);
+  font-family: var(--ss-font-mono);
+  font-size: 12px;
+  line-height: 16px;
+  cursor: pointer;
+}
+.guessBtn:hover {
+  border-color: var(--ss-primary);
+}
+.guessBtn:focus-visible {
+  outline: none;
+  box-shadow: var(--ss-focus-halo);
+}
+.guessUse {
+  font-family: var(--ss-font);
+  font-weight: 600;
+}
+
+/* 第三步：进度 */
+.result {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.resultOk {
+  color: var(--ss-success);
+}
+.resultPct {
+  color: var(--ss-primary-strong);
+}
+.resultBad {
+  color: var(--ss-danger);
+}
+
+.bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--ss-segment-track);
+  overflow: hidden;
+}
+.barFill {
+  height: 100%;
+  border-radius: 3px;
+  background: var(--ss-primary);
+  transition: width 0.3s ease;
+}
+.barDone {
+  background: var(--ss-success-icon);
+}
+.barBad {
+  background: var(--ss-danger-icon);
+}
+
+.phases {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  line-height: 18px;
+}
+.phase {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ss-text-3);
+}
+.phaseDone {
+  color: var(--ss-success);
+}
+.phaseDone svg {
+  color: var(--ss-success-icon);
+}
+.phaseActive {
+  color: var(--ss-text);
+  font-weight: 600;
+}
+.phaseActive svg {
+  color: var(--ss-primary);
+}
+.arrow {
+  color: var(--ss-file-muted);
+}
+.phaseDetail {
+  color: var(--ss-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 页脚 ---- */
+
+.footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--ss-font);
+  text-align: start;
+}
+.hint {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+}
+.done {
+  padding: 0 18px;
+}
+
+.spin {
+  animation: spin 0.9s linear infinite;
+  transform-origin: 50% 50%;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+}

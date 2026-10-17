@@ -1,85 +1,127 @@
-import { Button, Flex, Popover, Typography } from 'antd'
-import { ExclamationCircleOutlined, InfoCircleOutlined, ReloadOutlined } from '@ant-design/icons'
-import type { RefreshState } from '@shared/types'
-import { formatShortTime } from '../lib/time'
+import { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import type { ConflictState, CourseStatus } from '@shared/types'
+import RefreshButton, { type RefreshProblem } from '../ui/RefreshButton'
+import { formatShortTime } from '../ui/format'
+import { ApiError } from '../lib/api'
+import { openErrorDetail, useFeedback } from '../lib/feedback'
+import { useCourses } from '../store/courses'
+import { useRefresh } from '../store/refresh'
 
-export interface RefreshFailure {
-  courseId: string
-  courseName: string
-  error: string
-  detail?: string
+/** 冲突的一句话说明（刷新弹层用） */
+export function conflictSummary(c: ConflictState): string {
+  const left = c.files.filter((f) => !f.resolved).length
+  if (left === 0) return '冲突文件都处理好了，还差最后一步完成合并'
+  if (c.kind === 'stash') return `恢复你未提交的修改时有冲突（${left} 个文件）`
+  if (c.source === 'origin') return `和远端作业库的提交冲突（${left} 个文件）`
+  return `课程库的更新和你的修改冲突（${left} 个文件）`
 }
 
-/** 同步成功但需要告诉用户的补充说明（SyncResult.notice） */
-export interface RefreshNotice {
-  courseId: string
-  courseName: string
-  notice: string
+function problemOf(s: CourseStatus): Pick<RefreshProblem, 'kind' | 'message'> | null {
+  if (s.state.kind === 'error') {
+    const m = s.state.message
+    return { kind: 'error', message: m.includes('失败') ? m : `同步失败：${m}` }
+  }
+  if (s.state.kind === 'conflict') return { kind: 'conflict', message: conflictSummary(s.state.conflict) }
+  return null
 }
 
-interface Props {
-  running: boolean
-  progress?: RefreshState['progress']
-  lastAt: string | null
-  /** 部分失败时的标题，如"2 门课同步失败" */
-  failureTitle?: string
-  failures: RefreshFailure[]
-  notices: RefreshNotice[]
-  onRefresh(): void
-}
+const add = (ids: string[], id: string): string[] => (ids.includes(id) ? ids : [...ids, id])
 
-/** 全局刷新：空闲显示上次刷新时间；运行中转圈并显示进度；有失败或提示时显示图标，点开列出详情 */
-export default function RefreshButton({ running, progress, lastAt, failureTitle, failures, notices, onRefresh }: Props): React.JSX.Element {
-  const hasFailures = failures.length > 0
-  const showPopover = !running && (hasFailures || notices.length > 0)
-  const runningText = progress && progress.done < progress.total ? `正在同步 ${progress.done}/${progress.total} 门课` : '正在刷新…'
+/**
+ * 顶栏右侧的全局刷新：数据来自课程状态（自动刷新、各处的同步都会更新它）和最近一次手动刷新的结果。
+ * 有失败或冲突的课时显示「N 门课需要处理」，弹层里可以重试、看详情、去解决。
+ */
+export default function GlobalRefresh(): React.JSX.Element {
+  const navigate = useNavigate()
+  const fb = useFeedback()
+  const statuses = useCourses((s) => s.statuses)
+  const state = useRefresh((s) => s.state)
+  const results = useRefresh((s) => s.results)
+  const [retrying, setRetrying] = useState<string[]>([])
+  const [recovered, setRecovered] = useState<string[]>([])
+
+  const names = new Map(statuses.map((s) => [s.course.id, s.course.name]))
+  const nameOf = (id: string): string => names.get(id) ?? id
+
+  const rows: RefreshProblem[] = statuses.flatMap((s) => {
+    const base = { courseId: s.course.id, courseName: s.course.name }
+    if (retrying.includes(s.course.id)) return [{ ...base, kind: 'error' as const, message: '', retrying: true }]
+    const p = problemOf(s)
+    if (p) return [{ ...base, ...p }]
+    if (recovered.includes(s.course.id)) return [{ ...base, kind: 'error' as const, message: '', recovered: true }]
+    return []
+  })
+  // 失败的排在冲突前面
+  rows.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'error' ? -1 : 1))
+  const active = rows.filter((r) => !r.recovered).length
+
+  // 问题都处理完后清掉「已同步 · 刚刚」，按钮回到空闲
+  useEffect(() => {
+    if (active === 0 && recovered.length > 0) setRecovered([])
+  }, [active, recovered.length])
+
+  const okIds = statuses.filter((s) => s.state.kind === 'ok' && !recovered.includes(s.course.id)).map((s) => s.course.id)
+  let okSummary: string | undefined
+  if (results) {
+    const ok = results.filter((r) => r.ok && okIds.includes(r.courseId))
+    const pulled = ok.filter((r) => r.newCommits > 0).map((r) => `${nameOf(r.courseId)} 拉取了 ${r.newCommits} 个更新`)
+    const latest = ok.filter((r) => r.newCommits === 0).map((r) => nameOf(r.courseId))
+    const parts = [...pulled, ...(latest.length ? [`${latest.join('、')} 已是最新`] : [])]
+    if (parts.length) okSummary = `${parts.join('；')}。`
+  }
+
+  const showNotice = (courseId: string, ok: boolean, notice: string): void =>
+    fb.warning(`${nameOf(courseId)}${ok ? ' 已同步。' : '：'}${notice}`, { duration: 10 })
+
+  const onRefresh = async (): Promise<void> => {
+    setRecovered([])
+    try {
+      const res = await useRefresh.getState().refreshAll()
+      if (res.every((r) => r.ok)) fb.success(res.length ? `${res.length} 门课都已同步到最新` : '刷新完成')
+      for (const r of res) if (r.notice) showNotice(r.courseId, r.ok, r.notice)
+    } catch (err) {
+      fb.error(err, '刷新失败')
+    }
+  }
+
+  const onRetry = async (courseId: string): Promise<void> => {
+    setRetrying((ids) => add(ids, courseId))
+    try {
+      const r = await useCourses.getState().sync(courseId)
+      if (r.ok) setRecovered((ids) => add(ids, courseId))
+      if (r.notice) showNotice(courseId, r.ok, r.notice)
+    } catch (err) {
+      fb.error(err, '同步失败', { courseId, courseName: nameOf(courseId) })
+    } finally {
+      setRetrying((ids) => ids.filter((x) => x !== courseId))
+    }
+  }
+
+  const onShowDetail = (courseId: string): void => {
+    const s = statuses.find((x) => x.course.id === courseId)
+    if (s?.state.kind !== 'error') return
+    openErrorDetail(new ApiError(s.state.message, s.state.detail), '同步失败', {
+      courseId,
+      courseName: s.course.name,
+      context: state.lastAt ? `${s.course.name} · ${formatShortTime(state.lastAt, new Date())} 刷新时` : s.course.name,
+      retry: { label: '重试同步', onClick: () => onRetry(courseId) }
+    })
+  }
+
   return (
-    <Flex align="center" gap={8}>
-      {showPopover && (
-        <Popover
-          trigger="click"
-          placement="bottomRight"
-          title={hasFailures ? (failureTitle ?? `${failures.length} 门课同步失败`) : '同步提示'}
-          content={
-            <Flex vertical gap={12} style={{ maxWidth: 420 }}>
-              {failures.map((f) => (
-                <div key={f.courseId}>
-                  <Typography.Text strong>{f.courseName}</Typography.Text>
-                  <Typography.Paragraph type="danger" style={{ marginBottom: 0 }}>
-                    {f.error}
-                  </Typography.Paragraph>
-                  {f.detail && (
-                    <details>
-                      <summary>技术详情</summary>
-                      <Typography.Paragraph copyable={{ text: f.detail }} style={{ marginBottom: 0 }}>
-                        <pre style={{ whiteSpace: 'pre-wrap', fontSize: 12, maxHeight: 200, overflow: 'auto' }}>{f.detail}</pre>
-                      </Typography.Paragraph>
-                    </details>
-                  )}
-                </div>
-              ))}
-              {notices.map((n) => (
-                <div key={`${n.courseId}-notice`}>
-                  <Typography.Text strong>{n.courseName}</Typography.Text>
-                  <Typography.Paragraph style={{ marginBottom: 0 }}>{n.notice}</Typography.Paragraph>
-                </div>
-              ))}
-            </Flex>
-          }
-        >
-          {hasFailures ? (
-            <Button type="text" danger icon={<ExclamationCircleOutlined />} aria-label="查看同步失败的课程" />
-          ) : (
-            <Button type="text" icon={<InfoCircleOutlined />} aria-label="查看同步提示" />
-          )}
-        </Popover>
-      )}
-      <Typography.Text type="secondary">
-        {running ? runningText : lastAt ? `上次刷新 ${formatShortTime(lastAt)}` : '尚未刷新'}
-      </Typography.Text>
-      <Button icon={<ReloadOutlined spin={running} />} disabled={running} onClick={onRefresh}>
-        刷新
-      </Button>
-    </Flex>
+    <RefreshButton
+      running={state.running}
+      progress={state.progress}
+      lastAt={state.lastAt}
+      problems={rows}
+      okCount={okIds.length}
+      okSummary={okSummary}
+      onRefresh={() => void onRefresh()}
+      onRetry={(id) => void onRetry(id)}
+      onShowDetail={onShowDetail}
+      onResolve={(id) => navigate(`/conflicts/${encodeURIComponent(id)}`)}
+      onManageCourses={() => navigate('/courses')}
+    />
   )
 }

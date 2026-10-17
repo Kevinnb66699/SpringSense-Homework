@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import type { CourseInspectResult, ParsedRepoUrl } from '@shared/types'
+import type { CourseInspectResult, CourseSyncPhase, ParsedRepoUrl } from '@shared/types'
 import { courseIdOf, parseRepoUrl } from '@shared/githubUrl'
 import { api, ApiError } from '../../lib/api'
 import { useAppEvent } from '../../lib/useAppEvent'
@@ -28,6 +28,8 @@ export interface AddProgress {
   state: 'waiting' | 'running' | 'done' | 'failed' | 'skipped'
   message?: string
   percent?: number
+  /** 当前阶段：clone 下载作业库 → fetch 关联课程库 → merge 拉取课程更新 */
+  phase?: CourseSyncPhase
   error?: string
   detail?: string
   /** 完成后发现的作业数 */
@@ -85,9 +87,9 @@ export function useAddCourses(existingIds: string[]): AddCoursesFlow {
   // 下载进度来自 course-status 事件
   useAppEvent(['course-status'], (e) => {
     if (e.type !== 'course-status' || e.status.state.kind !== 'busy') return
-    const { message, percent } = e.status.state
+    const { message, percent, phase } = e.status.state
     const id = e.status.course.id
-    setProgress((p) => (p[id]?.state === 'running' ? { ...p, [id]: { ...p[id], message, percent } } : p))
+    setProgress((p) => (p[id]?.state === 'running' ? { ...p, [id]: { ...p[id], message, percent, phase } } : p))
   })
 
   const rows = parseRows(text, existingIds)

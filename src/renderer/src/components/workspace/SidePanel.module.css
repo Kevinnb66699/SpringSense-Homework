@@ -1,0 +1,97 @@
+.side {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--ss-paper);
+}
+
+.head {
+  flex: 0 0 50px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 0 14px;
+}
+
+.tabs {
+  flex: 1 1 auto;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--ss-segment-track);
+}
+
+.tab {
+  flex: 1 1 0;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ss-text-2);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.tab:hover:not(.tabOn) {
+  color: var(--ss-text);
+}
+.tab:focus-visible {
+  outline: none;
+  box-shadow: var(--ss-focus-ring);
+}
+.tabOn {
+  background: var(--ss-surface);
+  color: var(--ss-text);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(60, 44, 20, 0.14);
+}
+
+.badge {
+  min-width: 18px;
+  height: 18px;
+  box-sizing: border-box;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--ss-primary-tint);
+  color: var(--ss-primary-text);
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.strip {
+  height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding-top: 11px;
+  background: var(--ss-paper);
+}
+.stripLabel {
+  writing-mode: vertical-rl;
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: 0.3em;
+  color: var(--ss-text-3);
+}

@@ -59,11 +59,20 @@ export function useSubmitPanel(courseId: string, dir: string, opts: Options = {}
   const [submitting, setSubmitting] = useState(false)
   const [pushing, setPushing] = useState(false)
   const [result, setResult] = useState<SubmitResult | null>(null)
+  // 提交进度（只用于显示）：0 保存/添加 → 1 提交 → 2 推送；提交是本地操作很快，开始调用约 0.8 秒后按推送显示
+  const [step, setStep] = useState<0 | 1 | 2>(0)
+  // 推送成功后剩下的改动（签名）；之后改动有变化（又编辑了文件）就收起"已提交"结果，重新显示提交按钮
+  const afterSuccess = useRef<string | null>(null)
 
   const reload = useCallback(async () => {
     try {
-      setChanges(await api.git.changes(courseId, dir))
+      const fresh = await api.git.changes(courseId, dir)
+      setChanges(fresh)
       setError(null)
+      if (afterSuccess.current !== null && changesSig(fresh) !== afterSuccess.current) {
+        afterSuccess.current = null
+        setResult((r) => (r && r.pushed && !r.conflict ? null : r))
+      }
     } catch (err) {
       setError(errorText(err))
     } finally {
@@ -79,7 +88,15 @@ export function useSubmitPanel(courseId: string, dir: string, opts: Options = {}
   const selected = items.filter((i) => i.checked).map((i) => i.file)
   const message = draft ?? buildCommitMessage(dir, selected)
 
-  const handleResult = (r: SubmitResult): void => {
+  const handleResult = async (r: SubmitResult): Promise<void> => {
+    afterSuccess.current = null
+    if (r.pushed && !r.conflict) {
+      const after = await api.git.changes(courseId, dir).catch(() => null)
+      if (after) {
+        setChanges(after)
+        afterSuccess.current = changesSig(after)
+      }
+    }
     setResult(r)
     // 推送前合并远端时的补充说明，如未提交的同名文件已改名
     if (r.notice) void toast.info({ content: r.notice, duration: 10 })
@@ -90,6 +107,8 @@ export function useSubmitPanel(courseId: string, dir: string, opts: Options = {}
   const submit = async (): Promise<void> => {
     setSubmitting(true)
     setResult(null)
+    setStep(0)
+    let stepTimer: ReturnType<typeof setTimeout> | undefined
     try {
       // 先保存编辑器里未保存的内容，提交的才是学生看到的内容
       const saved = (await optsRef.current.beforeSubmit?.()) ?? { ok: true, saved: 0 }
@@ -105,15 +124,18 @@ export function useSubmitPanel(courseId: string, dir: string, opts: Options = {}
       const text = (draft ?? buildCommitMessage(dir, files)).trim()
       if (!paths.length) return feedback.warning('请先勾选要提交的文件')
       if (!text) return feedback.warning('请填写提交说明')
+      setStep(1)
+      stepTimer = setTimeout(() => setStep(2), 800)
       const r = await api.git.submit(courseId, { paths, message: text })
       if (r.committed) {
         setDraft(null)
         setPicked({})
       }
-      handleResult(r)
+      await handleResult(r)
     } catch (err) {
       feedback.error(err, '提交失败')
     } finally {
+      clearTimeout(stepTimer)
       setSubmitting(false)
       void reload()
     }
@@ -122,7 +144,7 @@ export function useSubmitPanel(courseId: string, dir: string, opts: Options = {}
   const push = async (): Promise<void> => {
     setPushing(true)
     try {
-      handleResult(await api.git.push(courseId))
+      await handleResult(await api.git.push(courseId))
     } catch (err) {
       feedback.error(err, '推送失败')
     } finally {
@@ -130,9 +152,10 @@ export function useSubmitPanel(courseId: string, dir: string, opts: Options = {}
     }
   }
 
-  const discard = async (f: ChangedFile): Promise<void> => {
+  /** confirmed：界面已经在行内确认过，不再弹确认框 */
+  const discard = async (f: ChangedFile, opts: { confirmed?: boolean } = {}): Promise<void> => {
     const isNew = f.status === 'untracked' || f.status === 'added'
-    const ok = await feedback.confirm({
+    const ok = opts.confirmed || await feedback.confirm({
       title: `丢弃对「${baseName(f.path)}」的改动？`,
       content: isNew ? '这是新文件，丢弃后会被移到废纸篓。' : '文件会恢复到上次提交时的样子，这些改动将无法找回。',
       okText: '丢弃',
@@ -161,13 +184,27 @@ export function useSubmitPanel(courseId: string, dir: string, opts: Options = {}
     toggleAll: (checked: boolean) =>
       setPicked((p) => ({ ...p, ...Object.fromEntries(items.map((i) => [i.file.path, checked])) })),
     message,
+    /** 提交说明是自动生成的（用户还没改过） */
+    messageAuto: draft === null,
     setMessage: (value: string) => setDraft(value),
     submitting,
+    step,
     pushing,
     result,
-    clearResult: () => setResult(null),
+    clearResult: () => {
+      afterSuccess.current = null
+      setResult(null)
+    },
     submit,
     push,
     discard
   }
+}
+
+/** 改动列表的签名（路径 + 状态），用来判断提交之后是否又有了新的改动 */
+function changesSig(changes: ChangedFile[]): string {
+  return changes
+    .map((c) => `${c.status}:${c.path}`)
+    .sort()
+    .join('|')
 }

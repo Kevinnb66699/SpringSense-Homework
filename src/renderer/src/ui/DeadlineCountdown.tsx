@@ -1,6 +1,6 @@
 import { Tooltip } from 'antd'
 import type { AssignmentInfo } from './types'
-import { beijingHint, cx, formatCountdown, formatDeadline, formatDeadlineShort, urgencyOf } from './format'
+import { beijingHint, beijingHintShort, cx, formatCountdown, formatDeadline, formatDeadlineShort, urgencyOf } from './format'
 import { IconAlarm, IconCalendar, IconClock } from './icons'
 import { useNow } from './useNow'
 import styles from './DeadlineCountdown.module.css'
@@ -59,7 +59,11 @@ export default function DeadlineCountdown({
       </div>
       <div className={styles.meta}>
         <span>{deadline ? `${formatDeadline(deadline, now)} 截止` : 'README 里没有找到截止时间'}</span>
-        {hint && <span className={styles.hint}>{hint}</span>}
+        {hint && (
+          <span className={styles.hint} title={hint}>
+            {beijingHintShort(deadline!)}
+          </span>
+        )}
         {deadlineSource && (
           <Tooltip
             trigger={['hover', 'focus']}

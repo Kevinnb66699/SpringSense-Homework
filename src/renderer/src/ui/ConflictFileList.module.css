@@ -53,6 +53,15 @@
 .iconImage {
   color: var(--ss-file-image);
 }
+.iconTable {
+  color: var(--ss-file-table);
+}
+.iconCode {
+  color: var(--ss-file-code);
+}
+.iconOther {
+  color: var(--ss-file-other);
+}
 
 .main {
   flex: 1 1 auto;

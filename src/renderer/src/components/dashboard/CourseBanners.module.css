@@ -1,0 +1,127 @@
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 6px 8px 6px 14px;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 20px;
+}
+.banner strong {
+  font-weight: 600;
+}
+
+.warning {
+  background: var(--ss-warning-tint);
+  border: 1px solid var(--ss-warning-border);
+  color: var(--ss-warning-strong);
+}
+.warning .icon {
+  color: var(--ss-warning-icon);
+}
+
+.danger {
+  background: var(--ss-danger-tint);
+  border: 1px solid var(--ss-danger-border);
+  color: var(--ss-danger-strong);
+}
+.danger .icon {
+  color: var(--ss-danger-icon);
+}
+
+.icon {
+  flex: none;
+}
+
+.text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.btn {
+  flex: none;
+  height: 28px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--ss-danger-outline);
+  background: var(--ss-surface);
+  color: var(--ss-danger);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.btn:hover:not(:disabled) {
+  border-color: var(--ss-danger-icon);
+}
+.btn:disabled {
+  cursor: default;
+  opacity: 0.75;
+}
+.btn:focus-visible,
+.link:focus-visible {
+  outline: none;
+  box-shadow: var(--ss-focus-ring);
+}
+
+.resolve {
+  gap: 4px;
+  padding: 0 10px 0 12px;
+  border-color: var(--ss-warning-border);
+  color: var(--ss-warning);
+}
+.resolve:hover:not(:disabled) {
+  border-color: var(--ss-warning-icon);
+}
+
+.link {
+  flex: none;
+  height: 28px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--ss-danger);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.link:hover {
+  text-decoration: underline;
+}
+
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+}

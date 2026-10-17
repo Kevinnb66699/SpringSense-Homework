@@ -1,0 +1,182 @@
+/*
+ * Markdown 排版：编辑器（Vditor 即时渲染）和只读预览共用。
+ * 写成 .typo .vditor-reset …，比 Vditor 内容主题的 .vditor-reset … 优先级高。
+ */
+
+.typo :global(.vditor-reset) {
+  color: var(--ss-text);
+  font-family: var(--ss-font);
+  font-size: 15px;
+  line-height: 26px;
+  word-break: break-word;
+}
+
+.typo :global(.vditor-reset) > :first-child,
+.typo :global(.vditor-reset) > :first-child > :first-child {
+  margin-top: 0;
+}
+
+.typo :global(.vditor-reset) h1,
+.typo :global(.vditor-reset) h2,
+.typo :global(.vditor-reset) h3,
+.typo :global(.vditor-reset) h4,
+.typo :global(.vditor-reset) h5,
+.typo :global(.vditor-reset) h6 {
+  padding: 0;
+  border: 0;
+  color: var(--ss-text);
+  font-family: var(--ss-font);
+}
+.typo :global(.vditor-reset) h1 {
+  margin: 24px 0 18px;
+  font-size: 24px;
+  line-height: 32px;
+  font-weight: 700;
+}
+.typo :global(.vditor-reset) h2 {
+  margin: 22px 0 8px;
+  font-size: 18px;
+  line-height: 26px;
+  font-weight: 600;
+}
+.typo :global(.vditor-reset) h3 {
+  margin: 18px 0 6px;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+.typo :global(.vditor-reset) h4,
+.typo :global(.vditor-reset) h5,
+.typo :global(.vditor-reset) h6 {
+  margin: 16px 0 6px;
+  font-size: 15px;
+  line-height: 24px;
+  font-weight: 600;
+}
+
+.typo :global(.vditor-reset) p {
+  margin: 0 0 12px;
+}
+
+.typo :global(.vditor-reset) ul,
+.typo :global(.vditor-reset) ol {
+  margin: 0 0 14px;
+  padding-left: 22px;
+}
+.typo :global(.vditor-reset) li + li {
+  margin-top: 2px;
+}
+.typo :global(.vditor-reset) li > p {
+  margin: 0;
+}
+
+.typo :global(.vditor-reset) a {
+  color: var(--ss-primary-text);
+  text-decoration: none;
+}
+.typo :global(.vditor-reset) a:hover {
+  text-decoration: underline;
+}
+
+.typo :global(.vditor-reset) code:not(.hljs):not(.highlight-chroma) {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--ss-hover);
+  color: var(--ss-text);
+  font-family: var(--ss-font-mono);
+  font-size: 13px;
+}
+
+.typo :global(.vditor-reset) pre {
+  margin: 0 0 14px;
+}
+.typo :global(.vditor-reset) pre > code,
+.typo :global(.vditor-reset) pre > code:not(.hljs):not(.highlight-chroma) {
+  display: block;
+  padding: 12px 16px;
+  border-radius: 8px;
+  background: var(--ss-surface-muted);
+  border: 1px solid var(--ss-divider);
+  font-size: 13px;
+  line-height: 21px;
+  overflow-x: auto;
+}
+
+.typo :global(.vditor-reset) blockquote {
+  margin: 0 0 14px;
+  padding: 0 14px;
+  border-left: 3px solid var(--ss-border-strong);
+  color: var(--ss-text-3);
+}
+
+.typo :global(.vditor-reset) table {
+  display: table;
+  width: auto;
+  margin: 0 0 20px;
+  border-collapse: collapse;
+  font-size: 14px;
+  line-height: 22px;
+}
+.typo :global(.vditor-reset) table tr {
+  background: transparent;
+  border: 0;
+}
+.typo :global(.vditor-reset) table th,
+.typo :global(.vditor-reset) table td {
+  padding: 6px 16px;
+  border: 1px solid var(--ss-border);
+  text-align: left;
+}
+.typo :global(.vditor-reset) table th {
+  background: var(--ss-paper);
+  font-weight: 600;
+}
+
+.typo :global(.vditor-reset) img {
+  max-width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--ss-border);
+  border-radius: 8px;
+  background: transparent;
+}
+
+.typo :global(.vditor-reset) hr {
+  height: 1px;
+  margin: 20px 0;
+  border: 0;
+  background: var(--ss-border);
+}
+
+/* 块级公式 */
+.typo :global(.vditor-reset) div:global(.language-math),
+.typo :global(.vditor-reset) :global(.vditor-ir__preview) > :global(.language-math) {
+  margin: 0 0 14px;
+  padding: 12px 0;
+  border-radius: 8px;
+  background: var(--ss-surface-muted);
+  text-align: center;
+}
+
+/* 版本历史里的小号排版 */
+.compact :global(.vditor-reset) {
+  font-size: 14px;
+  line-height: 25px;
+}
+.compact :global(.vditor-reset) h1 {
+  margin: 20px 0 14px;
+  font-size: 22px;
+  line-height: 30px;
+}
+.compact :global(.vditor-reset) h2 {
+  margin: 18px 0 6px;
+  font-size: 16px;
+  line-height: 24px;
+}
+.compact :global(.vditor-reset) table {
+  font-size: 13px;
+  line-height: 20px;
+}
+.compact :global(.vditor-reset) table th,
+.compact :global(.vditor-reset) table td {
+  padding: 4px 14px;
+}

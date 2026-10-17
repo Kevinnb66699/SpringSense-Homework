@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { Alert, Button, Empty, Flex, Spin } from 'antd'
-import { PlusOutlined } from '@ant-design/icons'
+import { Alert, Button, Spin } from 'antd'
 import type { Course, CourseStatus } from '@shared/types'
 import AddCourseModal from '../components/courses/AddCourseModal'
+import Btn from '../components/courses/Btn'
 import CourseCard from '../components/courses/CourseCard'
 import EditCourseModal from '../components/courses/EditCourseModal'
+import { IconPlus } from '../components/courses/icons'
 import RemoveCourseModal from '../components/courses/RemoveCourseModal'
 import { useAddCourses } from '../components/courses/useAddCourses'
 import { useRestoreStash, useSyncCourse } from '../components/courses/useSyncCourse'
@@ -13,6 +14,8 @@ import { api, ApiError } from '../lib/api'
 import { useFeedback } from '../lib/feedback'
 import { useCourses } from '../store/courses'
 import { useSettings } from '../store/settings'
+import { IconLibrary } from '../ui/icons'
+import styles from '../components/courses/CoursesPage.module.css'
 
 export default function CoursesPage(): React.JSX.Element {
   const navigate = useNavigate()
@@ -37,33 +40,48 @@ export default function CoursesPage(): React.JSX.Element {
   const reveal = (id: string): void => {
     api.courses.reveal(id).catch((err) => fb.error(err))
   }
+  const openUrl = (url: string): void => {
+    api.app.openExternal(url).catch((err) => fb.error(err))
+  }
+
+  const addButton = (
+    <Btn variant="primary" size="lg" className={styles.addBtn} icon={<IconPlus size={16} />} onClick={add.openModal}>
+      添加课程
+    </Btn>
+  )
 
   return (
-    <>
-      <Flex justify="flex-end" style={{ marginBottom: 16 }}>
-        <Button type="primary" icon={<PlusOutlined />} onClick={add.openModal}>
-          添加课程
-        </Button>
-      </Flex>
+    <div className={styles.page}>
       {error && (
         <Alert
           type="error"
           showIcon
           title={`读取课程列表失败：${error}`}
           action={<Button size="small" onClick={() => void load()}>重试</Button>}
-          style={{ marginBottom: 16 }}
         />
       )}
       {!loaded ? (
-        <Spin style={{ display: 'block', margin: '80px auto' }} />
+        <div className={styles.loading}>
+          <Spin />
+        </div>
       ) : statuses.length === 0 ? (
-        <Empty style={{ marginTop: 80 }} description="还没有添加课程">
-          <Button type="primary" onClick={add.openModal}>
-            添加课程
-          </Button>
-        </Empty>
+        <div className={styles.empty}>
+          <span className={styles.emptyArt} aria-hidden="true">
+            <IconLibrary size={28} />
+          </span>
+          <span className={styles.emptyTitle}>还没有课程</span>
+          <span className={styles.emptyText}>每门课 = 你 fork 的作业库 + 老师的课程库。粘贴作业库链接就能开始。</span>
+          {addButton}
+        </div>
       ) : (
-        <Flex vertical gap={16}>
+        <>
+          <div className={styles.bar}>
+            <div className={styles.count}>
+              <span className={styles.countMain}>{statuses.length} 门课</span>
+              <span className={styles.countSub}>每门课 = 你 fork 的作业库 + 老师的课程库</span>
+            </div>
+            {addButton}
+          </div>
           {statuses.map((s) => (
             <CourseCard
               key={s.course.id}
@@ -79,15 +97,17 @@ export default function CoursesPage(): React.JSX.Element {
               onShowError={() => {
                 if (s.state.kind === 'error') fb.error(new ApiError(s.state.message, s.state.detail), '同步失败')
               }}
+              onOpenUrl={openUrl}
             />
           ))}
-        </Flex>
+        </>
       )}
 
       <AddCourseModal
         flow={add}
         hasToken={!!view?.github.hasToken}
         sshConfigured={!!view && view.ssh.mode !== 'default'}
+        knownUpstreams={statuses.map((s) => s.course.upstreamUrl)}
         onGoSettings={() => {
           add.close()
           navigate('/settings')
@@ -96,6 +116,7 @@ export default function CoursesPage(): React.JSX.Element {
       {editing && (
         <EditCourseModal
           course={editing}
+          onReveal={() => reveal(editing.id)}
           onCancel={() => setEditing(null)}
           onOk={async (patch) => {
             try {
@@ -123,6 +144,6 @@ export default function CoursesPage(): React.JSX.Element {
           }}
         />
       )}
-    </>
+    </div>
   )
 }

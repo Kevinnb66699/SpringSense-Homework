@@ -1,0 +1,180 @@
+/* 编辑课程 / 移除课程弹窗；弹窗本身的内边距用 Modal 的 styles 覆盖（见 modalStyles.ts） */
+
+.title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+
+.fields {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  color: var(--ss-text);
+  font-family: var(--ss-font);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--ss-text-2);
+}
+
+.proto {
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--ss-neutral-tint);
+  color: var(--ss-text-2);
+  font-family: var(--ss-font-mono);
+  font-size: 10px;
+  line-height: 16px;
+  font-weight: 700;
+}
+
+.hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ss-text-3);
+}
+.error {
+  color: var(--ss-danger);
+}
+
+.readonly {
+  min-height: 34px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  padding: 6px 11px;
+  border-radius: var(--ss-radius-control);
+  background: var(--ss-surface-sunken);
+  border: 1px solid var(--ss-divider);
+  font-family: var(--ss-font-mono);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-2);
+  word-break: break-all;
+  user-select: text;
+}
+
+.pathRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+}
+.pathText {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--ss-font-mono);
+}
+
+.footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.save {
+  padding: 0 18px;
+}
+
+/* ---- 移除 ---- */
+
+.dangerIcon {
+  position: absolute;
+  top: 22px;
+  left: 24px;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--ss-danger-tint);
+  color: var(--ss-danger-icon);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.removeTitle {
+  display: block;
+  margin-top: 6px;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+
+.removeBody {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  color: var(--ss-text);
+  font-family: var(--ss-font);
+}
+
+.text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 21px;
+  color: var(--ss-text-2);
+}
+
+.warnBox {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: var(--ss-radius-control);
+  background: var(--ss-warning-tint);
+  color: var(--ss-warning-strong);
+  font-size: 12px;
+  line-height: 18px;
+}
+.warnBox svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--ss-warning-icon);
+}
+
+/* 勾选框和第一行文字对齐（antd 默认垂直居中） */
+.removeBody .trashCheck {
+  align-items: flex-start;
+}
+.removeBody .trashCheck :global(.ant-checkbox) {
+  align-self: flex-start;
+  margin-top: 3px;
+}
+
+.check {
+  display: flex;
+  flex-direction: column;
+  font-size: 13px;
+  line-height: 20px;
+}
+.checkPath {
+  font-family: var(--ss-font-mono);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+}

@@ -1,0 +1,11 @@
+.article {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 30px 40px 56px;
+  box-sizing: content-box;
+  overflow: visible;
+}
+.compact {
+  max-width: 620px;
+  padding: 22px 32px 40px;
+}

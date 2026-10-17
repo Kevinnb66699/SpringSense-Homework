@@ -3,6 +3,8 @@ import { App } from 'antd'
 import type { ConflictChoice, ConflictState, FileContent, SyncResult } from '@shared/types'
 import { api, ApiError } from '../lib/api'
 import { useFeedback } from '../lib/feedback'
+import { countHunks } from '../components/conflict/conflictMarkers'
+import { conflictLabels } from '../components/conflict/labels'
 import { trackAutosave, useUnsavedGuard } from './useUnsavedGuard'
 
 export interface ConflictVersions {
@@ -12,6 +14,9 @@ export interface ConflictVersions {
 }
 
 type Busy = 'resolve' | 'save' | 'complete' | 'abort' | null
+
+/** 已解决的文件是怎么解决的（本次打开页面期间选的；之前就解决了的不知道） */
+export type ConflictResolution = ConflictChoice | 'manual'
 
 /** 解决冲突页：冲突状态、逐个文件选择版本/手动编辑、完成或放弃合并。onDone 在完成或放弃后调用 */
 export function useConflictResolver(courseId: string, onDone: () => void) {
@@ -28,6 +33,9 @@ export function useConflictResolver(courseId: string, onDone: () => void) {
   // 开始编辑时的内容：draft 与它不同 = 有未保存的手动编辑
   const [editBase, setEditBase] = useState('')
   const [busy, setBusy] = useState<Busy>(null)
+  const [resolutions, setResolutions] = useState<Record<string, ConflictResolution>>({})
+  // 每个文件里的冲突块数（看过的文件才知道）
+  const [hunkCounts, setHunkCounts] = useState<Record<string, number>>({})
   const request = useRef(0)
   // 正在手动编辑的文件（供卸载、关闭窗口时同步读取；完成/放弃/确认丢弃后置空）
   const edit = useRef<{ path: string; draft: string; base: string } | null>(null)
@@ -46,6 +54,10 @@ export function useConflictResolver(courseId: string, onDone: () => void) {
       try {
         const v = await api.conflicts.versions(courseId, path)
         if (id === request.current) setVersions(v)
+        if (v.mine && v.incoming && v.working?.kind === 'text') {
+          const n = countHunks(v.working.content)
+          setHunkCounts((m) => (m[path] === n ? m : { ...m, [path]: n }))
+        }
       } catch (err) {
         if (id === request.current) {
           setVersions(null)
@@ -104,10 +116,15 @@ export function useConflictResolver(courseId: string, onDone: () => void) {
     }
   }
 
+  const remember = (path: string, how: ConflictResolution): void => setResolutions((m) => ({ ...m, [path]: how }))
+
   const resolve = (choice: ConflictChoice): Promise<void> =>
     run('resolve', async () => {
       if (!selected) return
-      apply(await api.conflicts.resolve(courseId, selected, choice), true)
+      const path = selected
+      const next = await api.conflicts.resolve(courseId, path, choice)
+      remember(path, choice)
+      apply(next, true)
     })
 
   const startEdit = (): void => {
@@ -124,6 +141,7 @@ export function useConflictResolver(courseId: string, onDone: () => void) {
       title: '放弃手动编辑的内容？',
       content: '你对这个文件的手动编辑还没有保存，离开后会丢失。',
       okText: '放弃编辑',
+      cancelText: '继续编辑',
       danger: true
     })
     if (ok) endEdit()
@@ -162,10 +180,12 @@ export function useConflictResolver(courseId: string, onDone: () => void) {
   const saveEdit = (): Promise<void> =>
     run('save', async () => {
       if (!selected) return
-      await api.files.write(courseId, selected, draft)
+      const path = selected
+      await api.files.write(courseId, path, draft)
       setEditBase(draft)
-      const next = await api.conflicts.markResolved(courseId, selected)
+      const next = await api.conflicts.markResolved(courseId, path)
       setEditing(false)
+      remember(path, 'manual')
       apply(next, true)
     })
 
@@ -193,10 +213,17 @@ export function useConflictResolver(courseId: string, onDone: () => void) {
     })
 
   const abort = async (): Promise<void> => {
+    const labels = conflictLabels(state ?? { kind: 'merge', source: 'upstream' })
+    const files = state?.files ?? []
     const ok = await feedback.confirm({
       title: '放弃这次合并？',
-      content: '文件会回到合并之前的样子，你的修改都会保留。下次同步时会再次尝试合并。',
+      subject: {
+        title: `${courseName} · ${labels.abortWhat}`,
+        meta: `${files.length} 个冲突文件 · 已处理 ${files.filter((f) => f.resolved).length} 个`
+      },
+      content: labels.abortConsequence,
       okText: '放弃合并',
+      cancelText: '继续处理',
       danger: true
     })
     if (!ok) return
@@ -225,12 +252,17 @@ export function useConflictResolver(courseId: string, onDone: () => void) {
     draft,
     setDraft,
     startEdit,
-    cancelEdit: () => setEditing(false),
+    /** 回到对比：有未保存的手动编辑时先确认 */
+    cancelEdit: async () => {
+      if (await confirmDropEdit()) setEditing(false)
+    },
     saveEdit,
     resolve,
     complete,
     abort,
     busy,
+    resolutions,
+    hunkCounts,
     allResolved: !!state && state.files.every((f) => f.resolved)
   }
 }

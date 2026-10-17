@@ -1,0 +1,244 @@
+.editor {
+  height: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--ss-surface);
+}
+
+/* ---- 标签栏 ---- */
+
+.tabs {
+  flex: 0 0 40px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  padding: 0 8px;
+  background: var(--ss-paper);
+  /* 底线画在里面：标签多了可以横向滚动，当前标签的白底盖住这条线 */
+  box-shadow: inset 0 -1px 0 var(--ss-border);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.tab {
+  position: relative;
+  flex: 0 1 auto;
+  min-width: 96px;
+  max-width: 220px;
+  height: 34px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+}
+.tab:not(.tabOn):hover {
+  background: var(--ss-hover-soft);
+}
+.tabOn {
+  background: var(--ss-surface);
+  border-color: var(--ss-border);
+}
+
+.tabBtn {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px 0 11px;
+  border: 0;
+  background: transparent;
+  color: var(--ss-text-2);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  cursor: pointer;
+}
+.tabOn .tabBtn {
+  color: var(--ss-text);
+  font-weight: 600;
+}
+.tabBtn:focus-visible,
+.close:focus-visible,
+.unsaved:focus-visible {
+  outline: none;
+  box-shadow: var(--ss-focus-ring);
+  border-radius: 6px;
+}
+.tabName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tabIcon {
+  flex: none;
+  color: var(--ss-file-other);
+}
+.kind_markdown {
+  color: var(--ss-file-md);
+}
+.kind_table {
+  color: var(--ss-file-table);
+}
+.kind_image {
+  color: var(--ss-file-image);
+}
+.kind_code {
+  color: var(--ss-file-code);
+}
+.kind_pdf {
+  color: var(--ss-file-pdf);
+}
+.kind_media {
+  color: var(--ss-file-media);
+}
+
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin: 0 11px 0 4px;
+  border-radius: 50%;
+  background: var(--ss-warning-icon);
+}
+
+.close {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0 6px 0 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ss-text-3);
+  opacity: 0.6;
+  cursor: pointer;
+}
+.close:hover {
+  opacity: 1;
+  background: var(--ss-rail);
+}
+
+/* 未保存的标签：平时显示橙点，悬停或聚焦时换成关闭按钮 */
+.tabDirty .close {
+  display: none;
+}
+.tabDirty:hover .close,
+.tabDirty:focus-within .close {
+  display: flex;
+}
+.tabDirty:hover .dot,
+.tabDirty:focus-within .dot {
+  display: none;
+}
+
+/* ---- 编辑区 ---- */
+
+.body {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.pane {
+  position: absolute;
+  inset: 0;
+  flex-direction: column;
+}
+
+.center,
+.none {
+  flex: 1 1 auto;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  box-sizing: border-box;
+  color: var(--ss-text-3);
+  font-size: 13px;
+  line-height: 20px;
+  text-align: center;
+}
+.noneIcon {
+  color: var(--ss-text-4);
+}
+.errorIcon {
+  color: var(--ss-warning-icon);
+}
+.centerTitle {
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--ss-text);
+}
+.centerText {
+  max-width: 420px;
+  font-size: 12px;
+  line-height: 18px;
+  word-break: break-word;
+}
+
+/* ---- 状态栏 ---- */
+
+.status {
+  flex: 0 0 28px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+  border-top: 1px solid var(--ss-divider);
+  background: var(--ss-surface-muted);
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ss-text-3);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.grow {
+  flex: 1 1 auto;
+}
+.unsaved {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ss-warning);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 16px;
+  cursor: pointer;
+}
+.unsavedDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ss-warning-icon);
+}
+.saved {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.savedIcon {
+  color: var(--ss-success-icon);
+}

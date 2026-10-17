@@ -1,13 +1,21 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Vditor from 'vditor'
 import 'vditor/dist/index.css'
-import { api } from '../../lib/api'
+import { useDarkMode } from '../../hooks/useDarkMode'
+import { cx } from '../../ui/format'
+import { IconCheckCircle, IconChevronDown, IconTable } from '../../ui/icons'
+import { IconBold, IconHeading, IconImagePlus, IconList, IconSigma } from './icons'
+import { openLink } from './openLink'
+import md from './markdown.module.css'
+import styles from './MarkdownEditor.module.css'
 
 interface Props {
   /** 初始内容；之后外部内容变化时由父组件更换 key 重建编辑器 */
   value: string
   /** 相对路径（图片等）的前缀：md 所在目录的 hwfile URL，以 / 结尾 */
   linkBase: string
+  /** 图片保存的位置，如 assignment-03/assets/（拖入图片时的提示） */
+  assetsDir: string
   onChange(value: string): void
   /** 编辑器里刚有输入（onChange 有约 800ms 延迟，先据此标记为未保存） */
   onEdited(): void
@@ -17,27 +25,45 @@ interface Props {
   registerGetter(getter: (() => string) | null): void
 }
 
-const MATH_ICON =
-  '<svg viewBox="0 0 32 32"><text x="16" y="25" text-anchor="middle" font-size="24" font-family="serif" fill="currentColor">∑</text></svg>'
-
-/** 只把 https 链接交给系统浏览器打开，应用窗口本身从不跳转 */
-function openLink(url: string | null | undefined): void {
-  const u = url?.trim()
-  if (u && /^https:\/\//i.test(u)) api.app.openExternal(u).catch((err) => console.error('[link]', err))
-}
-
 /** 会修改内容的按键（方向键、单独的修饰键、⌘C 等不算） */
 function isEditKey(e: KeyboardEvent): boolean {
   if (e.metaKey || e.ctrlKey) return false
   return e.key.length === 1 || e.key === 'Enter' || e.key === 'Backspace' || e.key === 'Delete' || e.key === 'Tab'
 }
 
-/** Typora 式 Markdown 编辑器（Vditor 即时渲染模式），资源从本地 ./vditor 加载 */
+const hasFiles = (e: React.DragEvent): boolean => Array.from(e.dataTransfer?.types ?? []).includes('Files')
+
+const HEADINGS = [
+  { level: 1, label: '一级标题' },
+  { level: 2, label: '二级标题' },
+  { level: 3, label: '三级标题' }
+]
+const LISTS = [
+  { type: 'list', label: '无序列表' },
+  { type: 'ordered-list', label: '有序列表' },
+  { type: 'check', label: '任务列表' }
+]
+
+/**
+ * Typora 式 Markdown 编辑器（Vditor 即时渲染模式），资源从本地 ./vditor 加载。
+ * 工具条是自己画的（标题 / 加粗 / 列表 / 公式 / 表格 / 图片），点击时转给隐藏起来的 Vditor 原生工具条执行；
+ * 原生工具条保留完整，快捷键（⌘B、⌘I…）照常可用。
+ */
 export default function MarkdownEditor(props: Props): React.JSX.Element {
   const hostRef = useRef<HTMLDivElement>(null)
+  const vditorRef = useRef<Vditor | null>(null)
   const latest = useRef(props)
   latest.current = props
   const { linkBase } = props
+  const dark = useDarkMode()
+  const darkRef = useRef(dark)
+  darkRef.current = dark
+  const [ready, setReady] = useState(false)
+  const [menu, setMenu] = useState<'heading' | 'list' | null>(null)
+  const [dragging, setDragging] = useState(false)
+  const dragDepth = useRef(0)
+  const [saved, setSaved] = useState<string | null>(null)
+  const savedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
   useEffect(() => {
     const host = hostRef.current
@@ -48,7 +74,7 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
     const initial = latest.current.value
     let baseline: string | null = null // 打开时 Vditor 规范化后的内容
     let disposed = false
-    let ready = false
+    let isReady = false
     let timer: ReturnType<typeof setTimeout> | undefined
 
     // 内容回到打开时的样子 → 报告原始文本，避免 Vditor 的格式规范化被当成修改
@@ -63,7 +89,9 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
       lang: 'zh_CN',
       height: '100%',
       value: initial,
+      theme: darkRef.current ? 'dark' : 'classic',
       cache: { enable: false },
+      // 原生工具条隐藏起来，由上面自己画的工具条驱动；保留完整的按钮让快捷键继续有效
       toolbar: [
         'headings',
         'bold',
@@ -79,14 +107,13 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
         'code',
         'inline-code',
         'table',
-        { name: 'math', tip: '公式', icon: MATH_ICON, click: () => vditor.insertMD('$$\n\n$$') },
         'upload',
         '|',
         'undo',
         'redo'
       ],
       // 代码块（echarts / mermaid 等）只显示代码、不渲染：这些渲染器会执行文件里的脚本。公式仍用 KaTeX 渲染
-      preview: { math: { engine: 'KaTeX' }, markdown: { linkBase, codeBlockPreview: false } },
+      preview: { maxWidth: 580, math: { engine: 'KaTeX' }, markdown: { linkBase, codeBlockPreview: false } },
       link: { isOpen: false, click: (bom) => openLink(bom?.textContent) },
       upload: {
         accept: 'image/*',
@@ -96,7 +123,12 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
           if (!images.length) vditor.tip('只能插入图片', 3000)
           for (const file of images) {
             const rel = await latest.current.uploadImage(file)
-            if (rel && !disposed) vditor.insertValue(`![](${rel})`)
+            if (rel && !disposed) {
+              vditor.insertValue(`![](${rel})`)
+              clearTimeout(savedTimer.current)
+              setSaved(decodeURI(rel))
+              savedTimer.current = setTimeout(() => setSaved(null), 3000)
+            }
           }
           return null
         }
@@ -107,7 +139,9 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
           vditor.destroy()
           return
         }
-        ready = true
+        isReady = true
+        vditorRef.current = vditor
+        setReady(true)
         baseline = vditor.getValue()
         latest.current.registerGetter(current)
       }
@@ -115,7 +149,7 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
 
     // 原始输入立即标记为未保存；停顿后再报告一次实际内容（有的按键并没有改动内容，Vditor 也不会回调）
     const onRaw = (e: Event): void => {
-      if (!ready || disposed || !(e.target instanceof Element) || !e.target.closest('.vditor-reset')) return
+      if (!isReady || disposed || !(e.target instanceof Element) || !e.target.closest('.vditor-reset')) return
       if (e instanceof KeyboardEvent && !isEditKey(e)) return
       latest.current.onEdited()
       clearTimeout(timer)
@@ -137,11 +171,164 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
     return () => {
       disposed = true
       clearTimeout(timer)
+      clearTimeout(savedTimer.current)
+      vditorRef.current = null
+      setReady(false)
       latest.current.registerGetter(null)
-      if (ready) vditor.destroy()
+      if (isReady) vditor.destroy()
       el.remove()
     }
   }, [linkBase])
 
-  return <div ref={hostRef} style={{ flex: 1, minHeight: 0, height: '100%' }} />
+  // 跟随系统深浅色
+  useEffect(() => {
+    if (ready) vditorRef.current?.setTheme(dark ? 'dark' : 'classic')
+  }, [dark, ready])
+
+  // 点菜单外面或按 Esc 关闭格式菜单
+  useEffect(() => {
+    if (!menu) return
+    const close = (e: Event): void => {
+      if (e instanceof KeyboardEvent && e.key !== 'Escape') return
+      if (e instanceof MouseEvent && e.target instanceof Element && e.target.closest(`.${styles.menuWrap}`)) return
+      setMenu(null)
+    }
+    document.addEventListener('mousedown', close, true)
+    document.addEventListener('keydown', close, true)
+    return () => {
+      document.removeEventListener('mousedown', close, true)
+      document.removeEventListener('keydown', close, true)
+    }
+  }, [menu])
+
+  /** 触发隐藏的原生工具条按钮 */
+  const native = (selector: string): void => {
+    const target = hostRef.current?.querySelector<HTMLElement>(`.vditor-toolbar ${selector}`)
+    target?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    setMenu(null)
+  }
+  const heading = (level: number | null): void => {
+    if (level) return native(`[data-type="headings"] + .vditor-hint [data-tag="h${level}"]`)
+    // 正文：当前是标题时，再点一次「标题」按钮就会去掉
+    const btn = hostRef.current?.querySelector<HTMLElement>('.vditor-toolbar [data-type="headings"]')
+    if (btn?.classList.contains('vditor-menu--current')) native('[data-type="headings"]')
+    setMenu(null)
+  }
+  const insertMath = (): void => vditorRef.current?.insertMD('$$\n\n$$')
+  const pickImage = (): void => hostRef.current?.querySelector<HTMLInputElement>('.vditor-toolbar [data-type="upload"] input')?.click()
+
+  // 工具条按钮不抢编辑器的焦点和选区
+  const keep = (e: React.MouseEvent): void => e.preventDefault()
+
+  return (
+    <div
+      className={styles.wrap}
+      onDragEnter={(e) => {
+        if (!hasFiles(e)) return
+        dragDepth.current++
+        setDragging(true)
+      }}
+      onDragLeave={(e) => {
+        if (!hasFiles(e)) return
+        dragDepth.current = Math.max(0, dragDepth.current - 1)
+        if (!dragDepth.current) setDragging(false)
+      }}
+      onDropCapture={() => {
+        dragDepth.current = 0
+        setDragging(false)
+      }}
+    >
+      <div role="toolbar" aria-label="格式" className={styles.toolbar}>
+        <div className={styles.menuWrap}>
+          <button
+            type="button"
+            className={styles.tool}
+            aria-haspopup="menu"
+            aria-expanded={menu === 'heading'}
+            disabled={!ready}
+            onMouseDown={keep}
+            onClick={() => setMenu(menu === 'heading' ? null : 'heading')}
+          >
+            <IconHeading size={15} />
+            标题
+            <IconChevronDown size={12} className={styles.caret} />
+          </button>
+          {menu === 'heading' && (
+            <div role="menu" aria-label="标题" className={styles.menu}>
+              {HEADINGS.map((h) => (
+                <button key={h.level} type="button" role="menuitem" className={cx(styles.menuItem, styles[`h${h.level}`])} onMouseDown={keep} onClick={() => heading(h.level)}>
+                  {h.label}
+                  <span className={styles.menuKey}>⌥⌘{h.level}</span>
+                </button>
+              ))}
+              <button type="button" role="menuitem" className={styles.menuItem} onMouseDown={keep} onClick={() => heading(null)}>
+                正文
+              </button>
+            </div>
+          )}
+        </div>
+        <button type="button" className={styles.tool} disabled={!ready} onMouseDown={keep} onClick={() => native('[data-type="bold"]')}>
+          <IconBold size={14} />
+          加粗
+        </button>
+        <div className={styles.menuWrap}>
+          <button
+            type="button"
+            className={styles.tool}
+            aria-haspopup="menu"
+            aria-expanded={menu === 'list'}
+            disabled={!ready}
+            onMouseDown={keep}
+            onClick={() => setMenu(menu === 'list' ? null : 'list')}
+          >
+            <IconList size={15} />
+            列表
+            <IconChevronDown size={12} className={styles.caret} />
+          </button>
+          {menu === 'list' && (
+            <div role="menu" aria-label="列表" className={styles.menu}>
+              {LISTS.map((l) => (
+                <button key={l.type} type="button" role="menuitem" className={styles.menuItem} onMouseDown={keep} onClick={() => native(`[data-type="${l.type}"]`)}>
+                  {l.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <span className={styles.divider} aria-hidden="true" />
+        <button type="button" className={styles.tool} disabled={!ready} onMouseDown={keep} onClick={insertMath}>
+          <IconSigma size={14} />
+          公式
+        </button>
+        <button type="button" className={styles.tool} disabled={!ready} onMouseDown={keep} onClick={() => native('[data-type="table"]')}>
+          <IconTable size={15} />
+          表格
+        </button>
+        <button type="button" className={styles.tool} disabled={!ready} onMouseDown={keep} onClick={pickImage}>
+          <IconImagePlus size={15} />
+          图片
+        </button>
+        <span className={styles.grow} />
+        <span className={styles.hint}>粘贴或拖入的图片会存到 assets/</span>
+      </div>
+
+      <div ref={hostRef} className={cx(styles.host, md.typo)} />
+
+      {dragging && (
+        <div className={styles.drop} aria-hidden="true">
+          <span className={styles.dropIcon}>
+            <IconImagePlus size={24} />
+          </span>
+          <span className={styles.dropTitle}>松开鼠标，插入图片</span>
+          <span className={styles.dropText}>会保存到 {props.assetsDir}，并插入到光标位置</span>
+        </div>
+      )}
+      {saved && (
+        <div className={styles.saved} role="status">
+          <IconCheckCircle size={14} className={styles.savedIcon} />
+          图片已保存到 <code className={styles.savedPath}>{saved}</code>
+        </div>
+      )}
+    </div>
+  )
 }
