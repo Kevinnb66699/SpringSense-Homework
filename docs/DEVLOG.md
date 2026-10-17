@@ -198,3 +198,24 @@
 - 检查命令：`cd design/handoff && ../../node_modules/.bin/tsc -p tsconfig.json`；`TZ=Asia/Shanghai npx vitest run --config design/handoff/vitest.config.mts`（Node 20，24 个渲染用例）。这两个配置只管 `design/handoff`，不进程序的 typecheck / test。
 
 **接下来**：把 `design/handoff` 接入 `src/renderer`——换掉现有展示组件、挂上主题和 tokens.css、按 G 的设计改 `useFeedback.error` 和刷新结果弹层。
+
+---
+
+## 2026-10-17 · 接入 Claude Design 的 UI
+
+**来源**：用户在 Claude Design 画布上完成 A–G 各页面 + 状态表 + 深色画板（`design/project/*.dc.html`），交付物在 `design/handoff/`（antd 6 主题 light/dark、`tokens.css`、11 个展示组件 + 试渲染测试）。
+
+**做法**：
+- 先由主控打地基：交付组件拷进 `src/renderer/src/ui/`（类型换成 `@shared/types`，24 个试渲染测试移到 `tests/ui/`），主题拷进 `src/renderer/src/theme/`，`ThemeRoot` 跟随 macOS 外观切换浅色/深色（antd ThemeConfig + `<html data-theme>`）。
+- 画布文件需要设计编辑器的运行时才能显示，内置浏览器没登录 claude.ai → 写了一个极简本地渲染器 `design/tools/dc-render/`（只实现 `{{}}`/`sc-for`/`sc-if` + 逻辑类），把 39 个画板渲染成 `design/renders/*.png`（不入库）作为对照基准：`npx playwright test -c design/tools/dc-render`。
+- 用 workflow 让 4 个 agent 按文件所有权并行改展示层（外壳+看板、工作区、冲突、课程+设置），每个 agent 用本地夹具（裸仓库 + `url.insteadOf`）启动应用截图、与画板逐张对照，浅色深色都看。逻辑层（hooks/store/主进程）不动。工作区 agent 中途撞到用量上限，带"继续上次的半成品"说明重跑后完成。
+- 主控收尾：删掉旧组件、E2E 改用角色选择器（左侧导航 `nav()`、添加课程 `addCourseViaUi()` 两个辅助函数）、单元测试 361 个、E2E 21 个在开发版和打包版上全过。
+
+**程序关键点 / 坑**：
+- **提交后再编辑看不到"提交并推送"**：新设计里成功结果卡片替换了提交按钮区域，之前要点"知道了"才回来。改为记录成功后剩余改动的签名，改动列表一变就自动收起结果（只提交了一部分时结果保留）；有回归测试。
+- 截止时间在卡片上用短写法"北京 10/18 21:00"（悬停看全文），避免本机不在北京时间时卡片多出一行。
+- 错误带 git 原始输出时不再直接弹窗：先轻提示，"查看详情"打开设计里的错误详情对话框。
+- Markdown 工具栏是设计里的文字按钮，驱动隐藏的 Vditor 原生工具栏（保留 IR、KaTeX、粘贴图片、快捷键）；作业 README 默认只读预览，点"编辑"才进编辑器。
+- 一些 E2E 相关的文案变化：添加课程"开始添加"→"开始下载"、"下一步"→"下一步 · N 门课"；暂存冲突按钮"保留我的 / 采用更新后的"；撤回确认按钮"撤回此次提交"；版本历史恢复后按钮变"完成"。
+
+**对照页**：设计 vs 应用逐页截图（浅色/深色）发布为私有 Artifact：https://claude.ai/artifact/WFd7BWzgiFVBRUnDtM2c9c
