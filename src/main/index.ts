@@ -293,6 +293,7 @@ function start(): void {
     hotRoot: join(app.getPath('userData'), 'hot'),
     shellOut: process.env.SPRINGSENSE_SHELL_OUT ?? null,
     base: updateBaseFromEnv(),
+    fetch: (url, init) => net.fetch(url, init),
     relaunch() {
       relaunchOnQuit = true
       app.quit()

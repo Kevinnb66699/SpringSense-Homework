@@ -18,7 +18,7 @@ import {
   watchBoot,
   type ShellInfo
 } from '../src/boot/hot'
-import { createUpdater, updateBaseFromEnv, type UpdaterDeps } from '../src/main/core/updater'
+import { createUpdater, updateBaseFromEnv, updateErrorMessage, type UpdaterDeps } from '../src/main/core/updater'
 import { collectFiles, packBundle, unknownRequires, type BundleSourceFile } from '../scripts/hot-bundle.mjs'
 import { makeTempDir, removeDir, testContext, type TestContext } from './helpers/fixtures'
 
@@ -248,6 +248,32 @@ describe('updater', () => {
     const dev = h.make({ shell: null, current: { code: '0.2.0', shell: '0.2.0', source: 'dev' } })
     expect(dev.getState().status).toBe('disabled')
     expect((await dev.check()).status).toBe('disabled')
+  })
+
+  it('uses the fetch it is given (the app passes Electron net.fetch, which honours the system proxy)', async () => {
+    const h = await harness()
+    publish('0.2.1')
+    const seen: string[] = []
+    const updater = h.make({
+      fetch: (url, init) => {
+        seen.push(url)
+        return fetch(url, init)
+      }
+    })
+    expect((await updater.check()).status).toBe('ready')
+    expect(seen.map((u) => u.replace(/^.*\/updates\//, ''))).toEqual(['latest.json', 'bundles/0.2.1.ssb'])
+  })
+
+  it('network errors are shown in Chinese', () => {
+    const undici = Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } })
+    expect(updateErrorMessage(undici)).toBe('连不上更新服务，请检查网络后重试（ENOTFOUND）')
+    expect(updateErrorMessage(new Error('net::ERR_INTERNET_DISCONNECTED'))).toBe('连不上更新服务，请检查网络后重试（ERR_INTERNET_DISCONNECTED）')
+    expect(updateErrorMessage(new DOMException('The operation was aborted due to timeout', 'TimeoutError'))).toBe('连接更新服务超时，请检查网络后重试')
+    expect(updateErrorMessage(new Error('net::ERR_CONNECTION_TIMED_OUT'))).toBe('连接更新服务超时，请检查网络后重试')
+    expect(updateErrorMessage(new Error('net::ERR_CERT_AUTHORITY_INVALID'))).toContain('证书校验失败')
+    expect(updateErrorMessage(Object.assign(new TypeError('fetch failed'), { cause: { code: 'CERT_HAS_EXPIRED' } }))).toContain('证书校验失败')
+    expect(updateErrorMessage(new SyntaxError('Unexpected token < in JSON'))).toBe('更新信息的格式不对，已忽略')
+    expect(updateErrorMessage(new Error('更新服务返回 404'))).toBe('更新服务返回 404')
   })
 
   it('update server address: https by default, http only on this machine, off disables', () => {

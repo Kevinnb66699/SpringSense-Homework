@@ -277,3 +277,15 @@ UI 接入时各区域 agent 报告的四个小遗留，每项都有单元测试�
 - 打包版的 dugite 从 `app.asar/node_modules` 通过 `NODE_PATH` 加载，在热更新版本里实测可用（设置页显示内置 Git 2.53.0）。
 
 **结果**：typecheck 干净；单元测试 397 个全过（新增热更新 20 个）；开发版离线 E2E 10 个、真实 GitHub E2E 16 个（含只用 SSH 的 4 个）全过；打包版（0.2.0 dmg）离线 E2E 10 个 + 热更新 E2E（本地更新服务器：检查 → 下载 → 重启后运行 0.2.1 → 已是最新）全过。
+
+---
+
+## 2026-10-18 · 更新服务器上线 HTTPS，发布 0.2.0 基线
+
+- 用户加好了 DNS A 记录 `homework.jiling.chat → 124.221.78.13`。`sudo certbot --nginx -d homework.jiling.chat --non-interactive --redirect`：证书到 2027-01-16，certbot.timer 自动续期；HTTP 301 到 HTTPS。申请前后对比了 `/etc/nginx/sites-available` 里其他 15 个文件的 sha256，没有变化（certbot 只改了 `springsense-homework`）。
+- 发布了 **0.2.0 基线**（`npm run release:hot -- --version 0.2.0 --notes "首个支持在线更新的版本"`）：版本号和已安装的 0.2.0 相同，不会触发更新；目的是让 `latest.json` 存在——否则还没发过热更新时，每台装了 0.2.0 的电脑检查更新都会显示"检查更新失败（更新服务返回 404）"。以后的热更新从 0.2.1 开始。
+- DNS：申请证书时阿里 DNS 还没同步，十几分钟后阿里、DNSPod、114、百度、Cloudflare、Google 都解析到 124.221.78.13。
+- **独立验证**（3 个只读验证代理，44 项检查全过）：证书链、TLS 1.2/1.3（1.0/1.1 拒绝）、HTTP 301、`latest.json` 的 `Cache-Control: no-cache`、Ed25519 验签、更新包大小 / sha256 / 逐文件哈希、指纹与安装包一致；服务器 `nginx -t`、其他站点都正常响应且配置未变、`certbot renew --dry-run` 成功（第一次 dry-run 遇到 Let's Encrypt 侧的 `serverInternal`，重试通过，正式续期有 certbot.timer 多次重试）、目录不列出、路径穿越 404；打包版 0.2.0 不设 `SPRINGSENSE_UPDATE_URL`（用内置默认地址）检查更新 → 「已是最新版本」，没有下载任何东西。
+- **验证后改的三处**：① 检查更新的网络错误原来直接显示英文（`fetch failed`、`The operation was aborted due to timeout`），`updateErrorMessage` 换成中文（连不上 / 超时 / 证书校验失败，附错误码）。② 更新程序原来用 Node 的 fetch，不走系统代理设置（只开系统代理、不开 TUN 的网络连不上）；`UpdaterDeps.fetch` 由入口传 Electron 的 `net.fetch`（Chromium 网络栈，走系统代理 / PAC），服务器日志里的 UA 从 `node` 变成 `… Electron/44.8.0`。GitHub API、DeepSeek 仍用 Node fetch，没动。③ 发布脚本上传更新包也先传 `.tmp` 再改名。
+- 第一次发布的 0.2.0 基线和当时的安装包差一句界面文案（安装包在那次文案修改之前打的）。改完上面三处后从同一份 `out/` 重新打了 0.2.0 安装包，并用 `--no-build --force` 重发基线，**现在 `release/SpringSense Homework-0.2.0-arm64.dmg` 和线上 0.2.0 是同一份代码**。复测：单元测试 399 个、打包版 E2E 11 个（热更新这次走 net.fetch）全过，新安装包对线上地址检查更新 → 「已是最新版本」。
+- 坑：`tests/foundation.test.ts` 的「慢速传输不被误杀」在整套并行跑、机器负载高时偶发失败（3 秒就被当成无响应杀掉），单独跑和重跑都通过，和这次改动无关。

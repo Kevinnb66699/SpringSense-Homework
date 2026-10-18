@@ -102,8 +102,9 @@ if (remote && !values.force) {
 }
 ssh(`mkdir -p ${REMOTE_ROOT}/updates/bundles ${REMOTE_ROOT}/downloads`)
 if (values.installer) scp(values.installer, `${REMOTE_ROOT}/downloads/${installerName}`)
-scp(join(out, bundlePath), `${REMOTE_ROOT}/updates/${bundlePath}`)
-// 先传更新包，最后原子地换掉 latest.json：客户端不会看到指向不存在的更新包的 latest.json
+// 都先传到 .tmp 再改名（不会读到传了一半的文件）；先放好更新包，最后才换 latest.json：客户端不会看到指向不存在的更新包的 latest.json
+scp(join(out, bundlePath), `${REMOTE_ROOT}/updates/${bundlePath}.tmp`)
+ssh(`mv ${REMOTE_ROOT}/updates/${bundlePath}.tmp ${REMOTE_ROOT}/updates/${bundlePath}`)
 scp(join(out, 'latest.json'), `${REMOTE_ROOT}/updates/latest.json.tmp`)
 ssh(`mv ${REMOTE_ROOT}/updates/latest.json.tmp ${REMOTE_ROOT}/updates/latest.json`)
 console.log(`已发布 ${version}：${PUBLIC_BASE}/updates/latest.json${installer ? `\n安装包：${installer.url}` : ''}`)

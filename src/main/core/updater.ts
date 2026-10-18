@@ -37,6 +37,8 @@ export interface UpdaterDeps {
   /** 更新服务地址；null = 关闭 */
   base: string | null
   publicKey?: string
+  /** 检查和下载更新用的 fetch（默认 ctx.fetch）。应用里传 Electron 的 net.fetch：走系统代理设置，需要代理才能上网的网络也能更新 */
+  fetch?: (url: string, init?: RequestInit) => Promise<Response>
   /** 重启应用（走正常退出流程：未保存的修改会先询问，用户可以取消） */
   relaunch(): void
 }
@@ -67,8 +69,22 @@ export function updateBaseFromEnv(env: NodeJS.ProcessEnv = process.env): string 
   return u.href.endsWith('/') ? u.href : `${u.href}/`
 }
 
+/** 网络层的报错（Node 的 "fetch failed"、Electron 的 net::ERR_…、超时）换成中文；更新程序自己的中文提示原样显示 */
+export function updateErrorMessage(err: unknown): string {
+  const e = (err ?? {}) as { name?: string; message?: string; cause?: { code?: string } }
+  const message = String(e.message ?? err)
+  const code = e.cause?.code ?? /^net::(ERR_\w+)/.exec(message)?.[1] ?? ''
+  if (e.name === 'TimeoutError' || e.name === 'AbortError' || /TIMED_OUT|ETIMEDOUT/.test(code))
+    return '连接更新服务超时，请检查网络后重试'
+  if (/CERT|SSL|TLS/.test(code)) return `更新服务的安全证书校验失败（网络可能被拦截），请换个网络再试（${code}）`
+  if (e.name === 'SyntaxError') return '更新信息的格式不对，已忽略'
+  if (message === 'fetch failed' || message.startsWith('net::')) return `连不上更新服务，请检查网络后重试${code ? `（${code}）` : ''}`
+  return message
+}
+
 export function createUpdater(deps: UpdaterDeps): Updater {
   const { ctx, current, shell, hotRoot } = deps
+  const fetchUpdate = deps.fetch ?? ((url: string, init?: RequestInit) => ctx.fetch(url, init))
   let state: UpdateState = { status: shell && deps.base ? 'idle' : 'disabled', current, checkedAt: null }
   let running: Promise<UpdateState> | null = null
 
@@ -84,7 +100,7 @@ export function createUpdater(deps: UpdaterDeps): Updater {
     set({ status: 'checking', version: state.version, notes: state.notes })
     const checkedAt = ctx.now().toISOString()
     try {
-      const res = await ctx.fetch(`${deps.base}latest.json`, { headers: { 'cache-control': 'no-cache' }, signal: AbortSignal.timeout(20_000) })
+      const res = await fetchUpdate(`${deps.base}latest.json`, { headers: { 'cache-control': 'no-cache' }, signal: AbortSignal.timeout(20_000) })
       if (!res.ok) throw new Error(`更新服务返回 ${res.status}`)
       const signed = (await res.json()) as unknown
       const m = verifySigned(signed, deps.publicKey)
@@ -111,12 +127,12 @@ export function createUpdater(deps: UpdaterDeps): Updater {
     } catch (err) {
       // 已经下载好的新版本（或需要新安装包的提示）不因为这次没查成而消失
       if (prev.status === 'ready' || prev.status === 'installer-required') return set({ ...prev, checkedAt })
-      return set({ status: 'error', message: err instanceof Error ? err.message : String(err), checkedAt })
+      return set({ status: 'error', message: updateErrorMessage(err), checkedAt })
     }
   }
 
   async function download(url: string, size: number, onProgress: (percent: number) => void): Promise<Buffer> {
-    const res = await ctx.fetch(url, { signal: AbortSignal.timeout(10 * 60_000) })
+    const res = await fetchUpdate(url, { signal: AbortSignal.timeout(10 * 60_000) })
     if (!res.ok || !res.body) throw new Error(`下载更新包失败（${res.status}）`)
     const chunks: Buffer[] = []
     let received = 0
