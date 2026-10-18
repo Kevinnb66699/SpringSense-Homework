@@ -94,6 +94,13 @@ describe('inspectCourseUrl', () => {
     const solo = await inspectCourseUrl(ctx, 'https://github.com/Kevin/solo')
     expect(solo).toMatchObject({ exists: true, isFork: false, upstreamUrl: null, warning: '这个仓库不是 fork，请手动填写课程库链接' })
 
+    // 没有 Token：API 看不到私有仓库，404 不代表不存在
+    const unknown = await inspectCourseUrl(ctx, 'https://github.com/Kevin/missing')
+    expect(unknown).toMatchObject({ exists: null, isFork: null, upstreamUrl: null, upstreamFrom: null })
+    expect(unknown.warning).toContain('没有连接 GitHub Token')
+    ctx.config.update((c) => {
+      c.github.tokenEnc = ctx.secrets.encrypt('ghp_test')
+    })
     const missing = await inspectCourseUrl(ctx, 'https://github.com/Kevin/missing')
     expect(missing).toMatchObject({ exists: false, isFork: null, upstreamUrl: null })
     expect(missing.warning).toContain('找不到这个仓库')
@@ -107,6 +114,99 @@ describe('inspectCourseUrl', () => {
     expect(r.exists).toBeNull()
     expect(r.isFork).toBeNull()
     expect(r.warning).toBeTruthy()
+  })
+
+  it('without a token, finds the same-name course repo under the teacher org of other courses, verified with git', async () => {
+    const fx = await createCourseFixture(root)
+    const restore = redirectGithubToFixture(fx)
+    try {
+      const ctx = testContext(root, { fetch: githubFetch({}) })
+      // 已经添加过的另一门课，课程库在 teacher 组织下（夹具里 teacher/upstream.git 存在）
+      ctx.config.update((c) => {
+        c.courses.push({
+          id: 'student__other',
+          name: 'other',
+          originUrl: 'https://github.com/student/other.git',
+          protocol: 'https',
+          owner: 'student',
+          repo: 'other',
+          upstreamUrl: 'https://github.com/teacher/other.git',
+          upstreamSource: 'manual',
+          branch: 'main',
+          upstreamBranch: 'main',
+          localPath: join(root, 'nowhere'),
+          addedAt: '2026-10-01T00:00:00.000Z'
+        })
+      })
+      const found = await inspectCourseUrl(ctx, 'https://github.com/student/upstream')
+      expect(found).toMatchObject({ upstreamUrl: 'https://github.com/teacher/upstream.git', upstreamBranch: 'main', upstreamFrom: 'same-name', exists: null })
+      expect(found.warning).toBeUndefined()
+      // 老师组织下没有同名仓库：照常提示手动填写
+      const none = await inspectCourseUrl(ctx, 'https://github.com/student/nothing')
+      expect(none).toMatchObject({ upstreamUrl: null, upstreamFrom: null })
+      expect(none.warning).toContain('没有连接 GitHub Token')
+      // 有 Token 时以 GitHub 的回答为准，不猜
+      ctx.config.update((c) => {
+        c.github.tokenEnc = ctx.secrets.encrypt('ghp_test')
+      })
+      const withToken = await inspectCourseUrl(ctx, 'https://github.com/student/upstream')
+      expect(withToken).toMatchObject({ exists: false, upstreamUrl: null, upstreamFrom: null })
+      expect(withToken.warning).toContain('找不到这个仓库')
+      ctx.config.update((c) => {
+        c.github.tokenEnc = null
+      })
+      // 添加时：界面确认过的同名课程库照传并记下来源；不传课程库时不再猜
+      const course = await addCourse(ctx, {
+        originUrl: 'https://github.com/student/upstream',
+        upstreamUrl: 'https://github.com/teacher/upstream',
+        upstreamFrom: 'same-name'
+      })
+      expect(course).toMatchObject({ upstreamUrl: 'https://github.com/teacher/upstream.git', upstreamSource: 'same-name', upstreamBranch: 'main' })
+      expect(await getCourseStatus(ctx, course.id)).toMatchObject({ state: { kind: 'ok' } })
+      await removeCourse(ctx, course.id, { deleteLocal: true })
+      const blank = await addCourse(ctx, { originUrl: 'https://github.com/student/upstream', upstreamUrl: null })
+      expect(blank).toMatchObject({ upstreamUrl: null, upstreamSource: null })
+    } finally {
+      restore()
+    }
+  })
+
+  it('drops a same-name course repo that shares no history with the homework repo', async () => {
+    const fx = await createCourseFixture(root)
+    // 老师组织下的同名仓库是个无关的仓库
+    const teacherDir = join(root, 'teacher')
+    const work = join(root, 'unrelated-work')
+    mkdirSync(work, { recursive: true })
+    await git(work, ['init', '-b', 'main'])
+    writeFileSync(join(work, 'a.md'), 'x\n')
+    await git(work, ['add', '-A'])
+    await git(work, ['commit', '-m', 'unrelated'])
+    await git(root, ['clone', '--bare', work, join(teacherDir, 'origin.git')])
+    const file = join(root, 'gitconfig-unrelated')
+    writeFileSync(file, `[url "${join(fx.root, 'remote')}/"]\n\tinsteadOf = https://github.com/student/\n[url "${teacherDir}/"]\n\tinsteadOf = https://github.com/teacher/\n`)
+    const prev = process.env.GIT_CONFIG_GLOBAL
+    process.env.GIT_CONFIG_GLOBAL = file
+    try {
+      const ctx = testContext(root, { fetch: githubFetch({}) })
+      const course = await addCourse(ctx, {
+        originUrl: 'https://github.com/student/origin',
+        upstreamUrl: 'https://github.com/teacher/origin',
+        upstreamFrom: 'same-name'
+      })
+      expect(course).toMatchObject({ upstreamUrl: null, upstreamSource: null })
+      expect(await gitOut(course.localPath, ['remote'])).toBe('origin')
+      const status = await getCourseStatus(ctx, course.id)
+      expect(status.state).toMatchObject({ kind: 'error' })
+      expect(status.state.kind === 'error' && status.state.message).toContain('没有共同的历史')
+    } finally {
+      if (prev === undefined) delete process.env.GIT_CONFIG_GLOBAL
+      else process.env.GIT_CONFIG_GLOBAL = prev
+    }
+  })
+
+  it('fork source from GitHub is reported as such', async () => {
+    const ctx = testContext(root, { fetch: githubFetch({ 'Kevin/2026-PHY1': repoJson('Kevin', '2026-PHY1', { owner: 'SpringSense', name: '2026-PHY1', branch: 'main' }) }) })
+    expect((await inspectCourseUrl(ctx, 'git@github.com:Kevin/2026-PHY1')).upstreamFrom).toBe('fork')
   })
 
   it('reports already added courses', async () => {

@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createSshApi } from '../src/main/api/ssh'
 import { UserError } from '../src/main/core/errors'
 import { GITHUB_HOST_KEYS } from '../src/main/core/gitRunner'
-import { listSshKeys, parseSshTestOutput } from '../src/main/core/ssh'
+import { settingsView } from '../src/main/core/settings'
+import { listSshKeys, parseSshTestOutput, verifySshInBackground } from '../src/main/core/ssh'
 import { makeTempDir, removeDir, testContext } from './helpers/fixtures'
 
 const posixOnly = process.platform !== 'win32'
@@ -81,11 +82,11 @@ describe('ssh api', () => {
     const app = writeKeyPair(ctx.paths.ssh, 'id_ed25519', 'ssh-ed25519 BBBB app\n')
 
     let view = await api.useKey(existing)
-    expect(view.ssh).toEqual({ mode: 'existing', keyPath: existing, publicKey: 'ssh-ed25519 AAAA me@mac' })
+    expect(view.ssh).toEqual({ mode: 'existing', keyPath: existing, publicKey: 'ssh-ed25519 AAAA me@mac', verifiedLogin: null })
     view = await api.useKey(app)
     expect(view.ssh.mode).toBe('generated')
     view = await api.useKey(null)
-    expect(view.ssh).toEqual({ mode: 'default', keyPath: null, publicKey: null })
+    expect(view.ssh).toEqual({ mode: 'default', keyPath: null, publicKey: null, verifiedLogin: null })
     await expect(api.useKey(join(root, 'nope'))).rejects.toThrow('找不到这个密钥文件')
   })
 
@@ -156,11 +157,81 @@ describe('ssh api', () => {
   })
 })
 
+describe.runIf(posixOnly)('SSH counts as connected once a test passes', () => {
+  const OK = `echo "Hi tester! You've successfully authenticated, but GitHub does not provide shell access." >&2\nexit 1`
+  function fakeSsh(body: string): string {
+    const bin = join(root, 'bin')
+    mkdirSync(bin, { recursive: true })
+    const count = join(root, 'ssh-count')
+    writeFileSync(join(bin, 'ssh'), `#!/bin/sh\necho x >> '${count}'\n${body}\n`)
+    chmodSync(join(bin, 'ssh'), 0o755)
+    process.env.PATH = `${bin}${delimiter}${originalPath}`
+    return count
+  }
+
+  it('a passing test records the login; network errors keep it; a rejected key or a new key clears it', async () => {
+    const ctx = testContext(root)
+    const api = createSshApi(ctx)
+    const k1 = writeKeyPair(join(ctx.paths.home, '.ssh'), 'id_ed25519', 'ssh-ed25519 AAAA me@mac\n')
+    const k2 = writeKeyPair(join(ctx.paths.home, '.ssh'), 'id_other', 'ssh-ed25519 BBBB me@mac\n')
+    await api.useKey(k1)
+    expect((await settingsView(ctx)).ssh.verifiedLogin).toBeNull()
+
+    fakeSsh(OK)
+    expect((await api.test()).ok).toBe(true)
+    expect((await settingsView(ctx)).ssh.verifiedLogin).toBe('tester')
+    expect(ctx.events).toContainEqual({ type: 'settings-changed' })
+
+    fakeSsh('echo "ssh: connect to host github.com port 22: Operation timed out" >&2\nexit 255')
+    expect((await api.test()).ok).toBe(false)
+    expect((await settingsView(ctx)).ssh.verifiedLogin).toBe('tester')
+
+    fakeSsh('echo "git@github.com: Permission denied (publickey)." >&2\nexit 255')
+    expect((await api.test()).ok).toBe(false)
+    expect((await settingsView(ctx)).ssh.verifiedLogin).toBeNull()
+
+    fakeSsh(OK)
+    await api.test()
+    await api.useKey(k1) // 同一把密钥：不清
+    expect((await settingsView(ctx)).ssh.verifiedLogin).toBe('tester')
+    await api.useKey(k2) // 换了密钥：要重新测
+    expect((await settingsView(ctx)).ssh.verifiedLogin).toBeNull()
+  })
+
+  it('background check runs only when SSH is in use and not yet verified', async () => {
+    const ctx = testContext(root)
+    const count = fakeSsh(OK)
+    await verifySshInBackground(ctx) // 默认模式、没有 SSH 课程：不测
+    expect(existsSync(count)).toBe(false)
+    await createSshApi(ctx).useKey(writeKeyPair(join(ctx.paths.home, '.ssh'), 'id_ed25519', 'ssh-ed25519 AAAA me@mac\n'))
+    await verifySshInBackground(ctx)
+    expect((await settingsView(ctx)).ssh.verifiedLogin).toBe('tester')
+    await verifySshInBackground(ctx) // 这次运行已经测通：不再测
+    expect(readFileSync(count, 'utf8').trim().split('\n')).toHaveLength(1)
+
+    // 下次启动（新的 ctx）再测一次：密钥已经从 GitHub 删掉了 → 不再算已连接
+    const next = testContext(root)
+    fakeSsh('echo "git@github.com: Permission denied (publickey)." >&2\nexit 255')
+    await verifySshInBackground(next)
+    expect((await settingsView(next)).ssh.verifiedLogin).toBeNull()
+    expect(readFileSync(count, 'utf8').trim().split('\n')).toHaveLength(2)
+  })
+
+  it('a deploy key (GitHub answers "Hi owner/repo!") does not count as a connected account', async () => {
+    const ctx = testContext(root)
+    fakeSsh(`echo "Hi me/homework! You've successfully authenticated, but GitHub does not provide shell access." >&2\nexit 1`)
+    const api = createSshApi(ctx)
+    await api.useKey(writeKeyPair(join(ctx.paths.home, '.ssh'), 'id_ed25519', 'ssh-ed25519 AAAA me@mac\n'))
+    expect((await api.test()).ok).toBe(true)
+    expect((await settingsView(ctx)).ssh.verifiedLogin).toBeNull()
+  })
+})
+
 describe('parseSshTestOutput', () => {
   it('success with login', () => {
     const out =
       "Warning: Permanently added 'github.com' (ED25519) to the list of known hosts.\r\nHi Kevinnb66699! You've successfully authenticated, but GitHub does not provide shell access.\n"
-    expect(parseSshTestOutput(out)).toEqual({ ok: true, message: '✓ 已以 Kevinnb66699 身份连接 GitHub' })
+    expect(parseSshTestOutput(out)).toEqual({ ok: true, message: '✓ 已以 Kevinnb66699 身份连接 GitHub', login: 'Kevinnb66699' })
   })
 
   it('permission denied', () => {

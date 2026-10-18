@@ -49,7 +49,9 @@ export default function EditCourseModal({ course, onOk, onCancel, onReveal }: Pr
       ? '还没有课程库，拿不到老师发布的作业'
       : course.upstreamSource === 'auto'
         ? '来源：自动识别（fork 来源）'
-        : '来源：手动填写'
+        : course.upstreamSource === 'same-name'
+          ? '来源：自动识别（老师组织下的同名仓库）'
+          : '来源：手动填写'
 
   return (
     <Modal

@@ -1,9 +1,9 @@
 {
   "name": "springsense-homework",
   "productName": "SpringSense Homework",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "用图形界面完成 fork 课程库作业的拉取、编辑与提交",
-  "main": "out/main/index.js",
+  "main": "out/main/boot.js",
   "private": true,
   "scripts": {
     "dev": "electron-vite dev",
@@ -13,7 +13,9 @@
     "test": "vitest run",
     "dist:mac": "electron-vite build && electron-builder --mac dmg --arm64",
     "postinstall": "install-electron && node scripts/copy-vditor.mjs",
-    "test:e2e": "electron-vite build && playwright test"
+    "test:e2e": "electron-vite build && playwright test",
+    "release:keygen": "node scripts/release-keygen.mjs",
+    "release:hot": "node scripts/release-hot.mjs"
   },
   "dependencies": {
     "dugite": "3.2.3"

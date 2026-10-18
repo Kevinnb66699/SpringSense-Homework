@@ -1,3 +1,4 @@
+import { githubConnection } from '../lib/connection'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Alert, Button, Spin } from 'antd'
@@ -10,10 +11,12 @@ import GithubSection, { type Outcome } from '../components/settings/GithubSectio
 import IdentitySection from '../components/settings/IdentitySection'
 import SshSection from '../components/settings/SshSection'
 import StorageSection from '../components/settings/StorageSection'
+import UpdateSection from '../components/settings/UpdateSection'
 import { api } from '../lib/api'
 import { useFeedback } from '../lib/feedback'
 import { useCourses } from '../store/courses'
 import { useSettings } from '../store/settings'
+import { useUpdate } from '../store/update'
 import { courseCode } from '../ui'
 import { cx } from '../ui/format'
 import { IconArrowRight, IconCheckCircle } from '../ui/icons'
@@ -21,6 +24,7 @@ import styles from '../components/settings/Settings.module.css'
 
 export default function SettingsPage(): React.JSX.Element {
   const fb = useFeedback()
+  const update = useUpdate((s) => s.state)
   const navigate = useNavigate()
   const { view, error, load, setView } = useSettings()
   const courses = useCourses((s) => s.statuses)
@@ -28,7 +32,7 @@ export default function SettingsPage(): React.JSX.Element {
   const [keys, setKeys] = useState<SshKeyInfo[]>([])
   // 进入页面时还没连接 GitHub：连接成功后提示去添加课程
   const firstRun = useRef<boolean | null>(null)
-  if (view && firstRun.current === null) firstRun.current = !view.github.hasToken
+  if (view && firstRun.current === null) firstRun.current = !githubConnection(view).via
 
   const loadKeys = (): void => {
     api.ssh.listKeys().then(setKeys, (err) => fb.error(err, '读取 SSH 密钥失败'))
@@ -79,7 +83,8 @@ export default function SettingsPage(): React.JSX.Element {
     )
   }
 
-  const connected = view.github.hasToken
+  const conn = githubConnection(view)
+  const connected = !!conn.via
   const noCourses = coursesLoaded && courses.length === 0
   const fresh = !connected && noCourses
   const justConnected = !!firstRun.current && connected && noCourses
@@ -93,11 +98,11 @@ export default function SettingsPage(): React.JSX.Element {
           <span className={styles.bannerText}>
             {justConnected ? (
               <>
-                <strong>GitHub 已连接。</strong>现在可以去添加课程了，SSH 密钥和 DeepSeek 以后再配也行。
+                <strong>GitHub 已连接{conn.via === 'ssh' ? '（SSH 密钥）' : ''}。</strong>现在可以去添加课程了，DeepSeek 以后再配也行。
               </>
             ) : (
               <>
-                <strong>第一次使用：</strong>先连接 GitHub 账号就能开始。SSH 密钥和 DeepSeek 都可以以后再配。
+                <strong>第一次使用：</strong>连接 GitHub 就能开始，两种方式任选一种：设置 Token（HTTPS 链接），或者选好 SSH 密钥并测通（SSH 链接）。DeepSeek 可以以后再配。
               </>
             )}
           </span>
@@ -115,6 +120,7 @@ export default function SettingsPage(): React.JSX.Element {
         <div className={styles.col}>
           <GithubSection
             github={view.github}
+            sshLogin={view.ssh.verifiedLogin}
             onSaveToken={(token) => applyInline(() => api.github.setToken(token))}
             onImportGh={() => applyInline(() => api.github.importFromGh())}
             onDisconnect={async () => {
@@ -157,6 +163,13 @@ export default function SettingsPage(): React.JSX.Element {
             reposRoot={view.reposRoot}
             courseCount={courses.length}
             onReveal={() => void api.app.revealReposRoot().catch((err) => fb.error(err))}
+          />
+          <UpdateSection
+            state={update}
+            now={new Date()}
+            onCheck={() => void api.app.checkForUpdates().catch((err) => fb.error(err))}
+            onRestart={() => void api.app.restartToUpdate().catch((err) => fb.error(err))}
+            onOpenUrl={openUrl}
           />
         </div>
       </div>

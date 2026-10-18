@@ -1,3 +1,4 @@
+import type { GithubConnection } from '../../lib/connection'
 import { Button } from 'antd'
 import { cx } from '../../ui/format'
 import { IconCheck } from '../../ui/icons'
@@ -5,7 +6,7 @@ import { IconPlus } from './icons'
 import styles from './OnboardingChecklist.module.css'
 
 interface Props {
-  githubLogin: string | null
+  github: GithubConnection
   hasCourses: boolean
   deepseekConfigured: boolean
   onConnectGithub(): void
@@ -33,7 +34,7 @@ function Illustration(): React.JSX.Element {
 
 /** 首次使用引导：连接 GitHub → 添加课程 → 配置 DeepSeek（可选） */
 export default function OnboardingChecklist({
-  githubLogin,
+  github,
   hasCourses,
   deepseekConfigured,
   onConnectGithub,
@@ -43,9 +44,11 @@ export default function OnboardingChecklist({
   const steps = [
     {
       title: '连接 GitHub',
-      desc: githubLogin ? `已连接 @${githubLogin}` : 'HTTPS 链接的课程需要 GitHub Token；SSH 链接的课程需要 SSH 密钥。',
-      done: !!githubLogin,
-      action: githubLogin ? '管理' : '去连接',
+      desc: github.via
+        ? `已连接 @${github.login}（${github.via === 'ssh' ? 'SSH 密钥' : 'Token'}）`
+        : 'Token 和 SSH 密钥任选一种：HTTPS 链接的课程用 Token，SSH 链接的课程用 SSH 密钥（在设置里测通就算连上）。',
+      done: !!github.via,
+      action: github.via ? '管理' : '去连接',
       onClick: onConnectGithub
     },
     {

@@ -1,3 +1,4 @@
+import { githubConnection } from '../lib/connection'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useLocation, useNavigate } from 'react-router-dom'
@@ -5,7 +6,9 @@ import UiAppLayout, { type NavKey } from '../ui/AppLayout'
 import { connectStores } from '../store/events'
 import { useRefresh } from '../store/refresh'
 import { useSettings } from '../store/settings'
+import { api } from '../lib/api'
 import GlobalRefresh from './RefreshButton'
+import UpdateNotice from './UpdateNotice'
 
 function pageOf(pathname: string): { title: string; navKey: NavKey | null; fullBleed: boolean } {
   if (pathname.startsWith('/assignment/')) return { title: '作业工作区', navKey: '/', fullBleed: true }
@@ -46,13 +49,17 @@ export function PageHeader({ title, extra }: { title?: React.ReactNode; extra?: 
 export default function AppLayout({ children }: { children: React.ReactNode }): React.JSX.Element {
   const navigate = useNavigate()
   const { pathname } = useLocation()
-  const login = useSettings((s) => s.view?.github.login ?? null)
+  const conn = githubConnection(useSettings((s) => s.view))
   const refresh = useRefresh((s) => s.state)
   const [main, setMain] = useState<HTMLDivElement | null>(null)
   const [extra, setExtra] = useState<HTMLDivElement | null>(null)
   const [claims, setClaims] = useState(0)
 
   useEffect(() => connectStores(), [])
+  // 界面已经正常显示：告诉主进程这个版本启动成功（热更新的新版本据此确认可用，否则会退回旧版本）
+  useEffect(() => {
+    api.app.reportReady().catch((err) => console.error('reportReady failed', err))
+  }, [])
 
   const claim = useCallback(() => {
     setClaims((n) => n + 1)
@@ -68,13 +75,18 @@ export default function AppLayout({ children }: { children: React.ReactNode }): 
       <UiAppLayout
         navKey={page.navKey}
         title={page.title}
-        github={login ? { login } : null}
+        github={conn.login ? { login: conn.login, via: conn.via ?? undefined } : null}
         progress={progress}
         fullBleed={page.fullBleed}
         customHeader={claims > 0}
         headerSlotRef={setMain}
         headerExtraSlotRef={setExtra}
-        headerExtra={<GlobalRefresh />}
+        headerExtra={
+          <>
+            <UpdateNotice />
+            <GlobalRefresh />
+          </>
+        }
         onNavigate={(key) => navigate(key)}
       >
         {children}

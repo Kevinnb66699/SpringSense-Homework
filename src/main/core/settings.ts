@@ -1,7 +1,7 @@
 // 设置：外部命令查找、git 来源、GitHub Token、提交身份、DeepSeek，以及给渲染进程的设置视图。
 // 密钥只以 ctx.secrets 加密后的形式写入配置。
 import { execFile } from 'node:child_process'
-import { accessSync, constants, statSync } from 'node:fs'
+import { accessSync, constants, mkdirSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
@@ -110,11 +110,28 @@ export async function settingsView(ctx: AppContext): Promise<SettingsView> {
   return {
     git: { source: c.git.source, bundledVersion, systemPath: systemGit.path, systemVersion: systemGit.version },
     github: { hasToken: getGithubToken(ctx) !== null, login: c.github.login, scopes: [...c.github.scopes], tokenSource: c.github.tokenSource },
-    ssh: { mode: c.ssh.mode, keyPath: c.ssh.keyPath, publicKey },
+    ssh: { mode: c.ssh.mode, keyPath: c.ssh.keyPath, publicKey, verifiedLogin: c.ssh.verifiedLogin ?? null },
     deepseek: { hasKey: getDeepseekKey(ctx) !== null, model: c.deepseek.model, baseUrl: c.deepseek.baseUrl },
-    identity: { name: c.identity.name, email: c.identity.email },
+    identity: await identityView(ctx),
     reposRoot: ctx.paths.repos
   }
+}
+
+/**
+ * 提交身份：应用里设置了姓名和邮箱就用它（提交时通过 identityArgs 传给 git）；
+ * 没设置时 git 会用电脑上的配置（全局、系统配置及其 include 的文件），这里把它显示出来。
+ */
+async function identityView(ctx: AppContext): Promise<SettingsView['identity']> {
+  const { name, email } = ctx.config.get().identity
+  if (name && email) return { name, email, source: 'app' }
+  mkdirSync(ctx.paths.userData, { recursive: true })
+  const read = async (key: string): Promise<string | null> => {
+    const r = await ctx.git.run(['config', '--includes', '--get', key], { cwd: ctx.paths.userData }).catch(() => null)
+    return r && r.exitCode === 0 ? r.stdout.trim() || null : null
+  }
+  const [gitName, gitEmail] = await Promise.all([read('user.name'), read('user.email')])
+  if (gitName && gitEmail) return { name: gitName, email: gitEmail, source: 'git' }
+  return { name, email, source: null }
 }
 
 export async function updateGitSource(ctx: AppContext, source: GitSource): Promise<void> {
@@ -155,14 +172,16 @@ export function updateDeepseek(ctx: AppContext, opts: { apiKey?: string | null; 
   if (apiKeyEnc !== undefined) ctx.emit({ type: 'assignments-changed' })
 }
 
-/** 用 GET /user 校验 Token 后加密保存；提交身份为空时用 GitHub 资料补上 */
+/** 用 GET /user 校验 Token 后加密保存；应用里和电脑的 git 配置里都没有提交身份时，用 GitHub 资料补上 */
 export async function saveGithubToken(ctx: AppContext, token: string, source: 'manual' | 'gh'): Promise<void> {
   const t = token.trim()
   if (!t) throw new UserError('请填写 GitHub Token')
   const user = await getAuthenticatedUser(ctx, t)
   const tokenEnc = ctx.secrets.encrypt(t)
+  const fillIdentity = (await identityView(ctx)).source === null
   ctx.config.update((c) => {
     c.github = { tokenEnc, tokenSource: source, login: user.login, scopes: user.scopes }
+    if (!fillIdentity) return
     if (!c.identity.name) c.identity.name = user.name || user.login
     if (!c.identity.email) c.identity.email = user.email || `${user.id}+${user.login}@users.noreply.github.com`
   })

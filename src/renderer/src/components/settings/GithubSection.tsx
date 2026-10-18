@@ -20,6 +20,8 @@ const TOKEN_URL = 'https://github.com/settings/tokens/new?scopes=repo,read:org,a
 
 interface Props {
   github: SettingsView['github']
+  /** 没有 Token 但 SSH 密钥已测通时，GitHub 认出的用户名 */
+  sshLogin: string | null
   onSaveToken(token: string): Promise<Outcome>
   onImportGh(): Promise<Outcome>
   onDisconnect(): Promise<boolean>
@@ -28,7 +30,7 @@ interface Props {
   onShowError(err: unknown, title: string): void
 }
 
-export default function GithubSection({ github, onSaveToken, onImportGh, onDisconnect, onOpenUrl, onShowError }: Props): React.JSX.Element {
+export default function GithubSection({ github, sshLogin, onSaveToken, onImportGh, onDisconnect, onOpenUrl, onShowError }: Props): React.JSX.Element {
   const [token, setToken] = useState('')
   const [busy, run] = useBusy()
   const [error, setError] = useState<{ err: unknown; title: string } | null>(null)
@@ -53,13 +55,20 @@ export default function GithubSection({ github, onSaveToken, onImportGh, onDisco
     ? { text: '验证中…', tone: 'busy' as const }
     : connected
       ? { text: '已连接', tone: 'ok' as const }
-      : { text: '未连接', tone: 'warn' as const }
+      : sshLogin
+        ? { text: '未设置 Token', tone: 'neutral' as const }
+        : { text: '未连接', tone: 'warn' as const }
   const errMsg = error ? (error.err instanceof Error ? error.err.message : String(error.err)) : ''
   // 没装 gh / 没登录：换成设计里的人话说明（主进程的提示是「没有找到已登录的 GitHub CLI（gh）」）
   const ghMissing = error?.title === GH_FAILED && /没有找到/.test(errMsg)
 
   return (
-    <Section icon={<IconGithub size={18} />} title="GitHub 账号" desc="HTTPS 链接的课程用它拉取和推送；Token 加密保存在本机。" badge={badge}>
+    <Section
+      icon={<IconGithub size={18} />}
+      title="GitHub 账号"
+      desc="Token 用于 HTTPS 链接的课程、自动识别课程库和一键上传公钥；只用 SSH 链接可以不设置。Token 加密保存在本机。"
+      badge={badge}
+    >
       {connected ? (
         <div className={styles.account}>
           <span className={styles.avatar} aria-hidden="true">
@@ -86,15 +95,27 @@ export default function GithubSection({ github, onSaveToken, onImportGh, onDisco
           </Btn>
         </div>
       ) : (
-        <div className={cx(styles.account, styles.accountMissing)}>
-          <span className={styles.avatarMissing} aria-hidden="true">
-            <IconUser size={18} />
-          </span>
-          <div className={styles.accountText}>
-            <span className={styles.accountName}>还没连接 GitHub</span>
-            <span className={styles.missingText}>连接后才能下载 HTTPS 链接的课程、提交作业。</span>
+        sshLogin ? (
+          <div className={styles.account}>
+            <span className={styles.avatar} aria-hidden="true">
+              {sshLogin.slice(0, 1).toUpperCase()}
+            </span>
+            <div className={styles.accountText}>
+              <span className={styles.accountName}>已通过 SSH 密钥连接 @{sshLogin}</span>
+              <span className={styles.scopes}>SSH 链接的课程不需要 Token。需要下载 HTTPS 链接的课程，或想自动识别第一门课的课程库时，再设置 Token。</span>
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className={cx(styles.account, styles.accountMissing)}>
+            <span className={styles.avatarMissing} aria-hidden="true">
+              <IconUser size={18} />
+            </span>
+            <div className={styles.accountText}>
+              <span className={styles.accountName}>还没连接 GitHub</span>
+              <span className={styles.missingText}>设置 Token，或在下面选好 SSH 密钥并测通，任选一种。</span>
+            </div>
+          </div>
+        )
       )}
 
       <div className={styles.field} style={{ gap: 8 }}>

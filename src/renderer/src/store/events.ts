@@ -3,6 +3,7 @@ import { useAssignments } from './assignments'
 import { useCourses } from './courses'
 import { useRefresh } from './refresh'
 import { useSettings } from './settings'
+import { useUpdate } from './update'
 
 /** 首次加载各 store 并订阅主进程事件；返回取消订阅函数。由 AppLayout 挂载时调用一次。 */
 export function connectStores(): () => void {
@@ -10,6 +11,7 @@ export function connectStores(): () => void {
   void useCourses.getState().load()
   void useSettings.getState().load()
   void useRefresh.getState().load()
+  void useUpdate.getState().load()
   return onAppEvent((e) => {
     switch (e.type) {
       case 'assignments-changed':
@@ -23,6 +25,12 @@ export function connectStores(): () => void {
         break
       case 'refresh-state':
         useRefresh.getState().setState(e.state)
+        break
+      case 'settings-changed':
+        void useSettings.getState().load()
+        break
+      case 'update-state':
+        useUpdate.getState().setState(e.state)
         break
     }
   })

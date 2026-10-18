@@ -9,6 +9,7 @@ export { default as SubmitPanel, type SubmitPanelProps, type SubmitPhase } from 
 export { default as HistoryTimeline, type HistoryTimelineProps } from './HistoryTimeline'
 export { default as ConflictFileList, type ConflictFileListProps, type ConflictResolution } from './ConflictFileList'
 export { default as ErrorDetailDialog, type ErrorDetailDialogProps } from './ErrorDetailDialog'
+export { default as UpdatePill, type UpdatePillProps } from './UpdatePill'
 export { courseCode, courseColorVars } from './courseColors'
 export { GIT_MARKS, fileKindOf } from './gitStatus'
 export * from './format'

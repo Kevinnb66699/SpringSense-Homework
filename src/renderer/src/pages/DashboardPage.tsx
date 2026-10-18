@@ -1,3 +1,4 @@
+import { githubConnection } from '../lib/connection'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import type { AssignmentInfo, AssignmentOverride } from '@shared/types'
@@ -34,7 +35,7 @@ export default function DashboardPage(): React.JSX.Element {
   if (coursesLoaded && !coursesError && statuses.length === 0) {
     return (
       <OnboardingChecklist
-        githubLogin={view?.github.login ?? null}
+        github={githubConnection(view)}
         hasCourses={false}
         deepseekConfigured={!!view?.deepseek.hasKey}
         onConnectGithub={() => navigate('/settings')}

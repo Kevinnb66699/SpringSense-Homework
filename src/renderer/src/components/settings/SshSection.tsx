@@ -43,6 +43,10 @@ export default function SshSection({ ssh, keys, sshCourses, onUseKey, onGenerate
   const [busy, run] = useBusy()
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => setMode(ssh.mode), [ssh.mode])
+  // 后台验证测通了（如刷新时）：之前失败的结果已经过时
+  useEffect(() => {
+    if (ssh.verifiedLogin) setTest((t) => (t && !t.ok ? null : t))
+  }, [ssh.verifiedLogin])
   useEffect(() => () => void (timer.current && clearTimeout(timer.current)), [])
 
   const reset = (): void => {
@@ -57,6 +61,13 @@ export default function SshSection({ ssh, keys, sshCourses, onUseKey, onGenerate
     if (m === 'existing') return
     const ok = await run('mode', () => (m === 'default' ? onUseKey(null) : onGenerate()))
     if (!ok) setMode(ssh.mode)
+    // 新生成的密钥还没添加到 GitHub，上传成功后再测
+    else if (m === 'default') autoTest()
+  }
+
+  /** 换了密钥（或上传了公钥）后自动测一次：测通后界面上就算"已连接 GitHub" */
+  const autoTest = (): void => {
+    void run('test', onTest).then(setTest)
   }
 
   const copy = (): void => {
@@ -74,12 +85,20 @@ export default function SshSection({ ssh, keys, sshCourses, onUseKey, onGenerate
         ? test.ok
           ? { text: '可用', tone: 'ok' as const }
           : { text: '连不上', tone: 'bad' as const }
-        : { text: '未测试', tone: 'neutral' as const }
+        : ssh.verifiedLogin && mode === ssh.mode
+          ? { text: '可用', tone: 'ok' as const }
+          : { text: '未测试', tone: 'neutral' as const }
   const uploaded = !!upload?.ok
   // 界面上选的模式还没保存时（如刚点「使用已有密钥」），不显示旧模式的公钥
   const showPub = !!ssh.publicKey && mode === ssh.mode
   // 成功的结果在按钮旁边一行显示；失败的单独成框
-  const okLine = test?.ok ? test.message : upload?.ok && !test ? upload.message : null
+  const okLine = test?.ok
+    ? test.message
+    : upload?.ok && !test
+      ? upload.message
+      : !test && ssh.verifiedLogin && mode === ssh.mode
+        ? `已以 ${ssh.verifiedLogin} 身份连接 GitHub`
+        : null
 
   return (
     <Section
@@ -119,7 +138,7 @@ export default function SshSection({ ssh, keys, sshCourses, onUseKey, onGenerate
             style={{ fontFamily: 'var(--ss-font-mono)', fontSize: 12 }}
             onChange={(path: string) => {
               reset()
-              void run('mode', () => onUseKey(path))
+              void run('mode', () => onUseKey(path)).then((ok) => ok && autoTest())
             }}
             options={keys.map((k) => ({
               value: k.privatePath,
@@ -160,7 +179,10 @@ export default function SshSection({ ssh, keys, sshCourses, onUseKey, onGenerate
             loading={busy === 'upload'}
             onClick={() => {
               setTest(null)
-              void run('upload', onUpload).then(setUpload)
+              void run('upload', onUpload).then((r) => {
+                setUpload(r)
+                if (r?.ok) autoTest()
+              })
             }}
           >
             {busy === 'upload' ? '上传中…' : uploaded ? '已添加到 GitHub' : '上传到 GitHub'}

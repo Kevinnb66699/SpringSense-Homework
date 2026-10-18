@@ -5,7 +5,7 @@ import { readdir, readFile } from 'node:fs/promises'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import type { SshKeyInfo } from '@shared/types'
+import type { SshKeyInfo, SshMode } from '@shared/types'
 import type { AppContext } from './context'
 import { UserError } from './errors'
 import { uploadSshKey, type UploadKeyResult } from './githubApi'
@@ -76,9 +76,18 @@ export async function generateSshKey(ctx: AppContext): Promise<void> {
       throw new UserError('生成 SSH 密钥失败', typeof stderr === 'string' && stderr.trim() ? stderr.trim() : String(err))
     }
   }
+  setSshKey(ctx, 'generated', keyPath)
+}
+
+/** 换了密钥（或模式）就要重新测通，清掉上次的验证结果 */
+function setSshKey(ctx: AppContext, mode: SshMode, keyPath: string | null): void {
+  const prev = ctx.config.get().ssh
+  const changed = prev.mode !== mode || prev.keyPath !== keyPath
   ctx.config.update((c) => {
-    c.ssh = { mode: 'generated', keyPath }
+    c.ssh = { mode, keyPath, verifiedLogin: changed ? null : (prev.verifiedLogin ?? null) }
   })
+  if (changed) verifiedThisRun.delete(ctx)
+  if (changed && prev.verifiedLogin) ctx.emit({ type: 'settings-changed' })
 }
 
 /** null = 使用系统默认 ssh 行为；否则只接受 listSshKeys 列出的密钥或应用专用密钥 */
@@ -87,10 +96,8 @@ export async function selectSshKey(ctx: AppContext, privatePath: string | null):
     const listed = (await listSshKeys(ctx)).some((k) => k.privatePath === privatePath)
     if (!listed && !(privatePath === appKeyPath(ctx) && isFile(privatePath))) throw new UserError('找不到这个密钥文件')
   }
-  ctx.config.update((c) => {
-    if (privatePath === null) c.ssh = { mode: 'default', keyPath: null }
-    else c.ssh = { mode: privatePath === appKeyPath(ctx) ? 'generated' : 'existing', keyPath: privatePath }
-  })
+  if (privatePath === null) setSshKey(ctx, 'default', null)
+  else setSshKey(ctx, privatePath === appKeyPath(ctx) ? 'generated' : 'existing', privatePath)
 }
 
 /** 把当前选用密钥的公钥上传到 GitHub（用已保存的 Token） */
@@ -103,10 +110,10 @@ export async function uploadCurrentSshKey(ctx: AppContext): Promise<UploadKeyRes
 }
 
 /** 解析 `ssh -T git@github.com` 的输出 */
-export function parseSshTestOutput(output: string, timedOut = false): { ok: boolean; message: string } {
+export function parseSshTestOutput(output: string, timedOut = false): { ok: boolean; message: string; login?: string } {
   if (/successfully authenticated/i.test(output)) {
     const login = /Hi ([^!\s]+)!/.exec(output)?.[1]
-    return { ok: true, message: login ? `✓ 已以 ${login} 身份连接 GitHub` : '✓ 已连接 GitHub' }
+    return { ok: true, message: login ? `✓ 已以 ${login} 身份连接 GitHub` : '✓ 已连接 GitHub', login }
   }
   if (/permission denied/i.test(output)) return { ok: false, message: 'GitHub 不认这把密钥，请先把公钥添加到 GitHub' }
   if (timedOut) return { ok: false, message: '连接 GitHub 超时，请检查网络' }
@@ -139,5 +146,40 @@ export async function testSsh(ctx: AppContext): Promise<{ ok: boolean; message: 
   if (!bin) throw new UserError('没有找到 ssh 命令')
   await ensureKnownHosts(knownHostsPath)
   const { output, timedOut } = await runCapture(bin, [...args, '-T', 'git@github.com'], 20000)
-  return parseSshTestOutput(output, timedOut)
+  const r = parseSshTestOutput(output, timedOut)
+  recordSshTest(ctx, mode, keyPath, r)
+  return { ok: r.ok, message: r.message }
+}
+
+/** 本次运行里已经有过明确测试结果的 ctx（测通或被拒绝；超时、网络错误不算） */
+const verifiedThisRun = new WeakSet<AppContext>()
+
+/**
+ * 记下测试结果：测通 = GitHub 认出了这把密钥，界面上就算"已连接 GitHub"（不需要 Token）；GitHub 明确拒绝时清掉。
+ * 部署密钥（GitHub 回 "Hi owner/repo!"）只能访问一个仓库，不算连上账号。
+ * 超时、网络错误不改变已有结果（离线时不该把已经能用的 SSH 显示成没连上）。测试期间换了密钥则丢弃这次结果。
+ */
+function recordSshTest(ctx: AppContext, mode: SshMode, keyPath: string | null, r: { ok: boolean; login?: string; message: string }): void {
+  const cur = ctx.config.get().ssh
+  if (cur.mode !== mode || cur.keyPath !== keyPath) return
+  const definite = r.ok || /不认这把密钥/.test(r.message)
+  if (definite) verifiedThisRun.add(ctx)
+  const account = r.ok && r.login && !r.login.includes('/') ? r.login : null
+  const next = definite ? account : (cur.verifiedLogin ?? null)
+  if (next === (cur.verifiedLogin ?? null)) return
+  ctx.config.update((c) => {
+    c.ssh = { ...c.ssh, verifiedLogin: next }
+  })
+  ctx.emit({ type: 'settings-changed' })
+}
+
+/**
+ * 在用 SSH（选了密钥，或有 SSH 链接的课程）时在后台测一次；失败不报错。
+ * 已经测通的每次启动也再测一次：密钥可能已从 GitHub 删除、重启后 ssh-agent 里没有密钥了。
+ */
+export async function verifySshInBackground(ctx: AppContext): Promise<void> {
+  const c = ctx.config.get()
+  if (verifiedThisRun.has(ctx)) return
+  if (!c.ssh.verifiedLogin && c.ssh.mode === 'default' && !c.courses.some((x) => x.protocol === 'ssh')) return
+  await testSsh(ctx).catch(() => {})
 }

@@ -238,3 +238,42 @@ UI 接入时各区域 agent 报告的四个小遗留，每项都有单元测试�
 **待用户确认**：只有 notice 时也显示「N 门课需要处理」按钮并在弹层里列一行，而设计稿里 notice 只用轻提示。如果觉得打扰，可以改成只有失败/冲突时才显示按钮（notice 仍附在那几行下面）。
 
 **结果**：typecheck 干净；单元测试 361 → 367 全过；离线 E2E（smoke / preview / conflict-flow）10 个全过。这次没跑真实 GitHub 的 github-flow / ssh-flow，也没在打包版上跑。
+
+---
+
+## 2026-10-18 · 只配 SSH 也算连上 GitHub + 审查修复
+
+**用户的 4 点**：① SSH 测通就算"已连接 GitHub"（不必再设 Token）；② 没有 Token 时，用 SSH 确认老师组织下的同名课程库并自动识别；③ 提交身份取电脑的 git 设置；④ 修正相关提示文案。
+
+**做法**：
+- `config.ssh.verifiedLogin`：测试连接成功时记下 GitHub 用户名，GitHub 明确拒绝时清掉，超时、网络错误不改。换密钥或模式时清掉。界面用 `lib/connection.ts` 的 `githubConnection(view)` 统一判断"通过 Token / SSH 连接了谁"（侧栏、引导、设置、添加课程）。
+- 刷新时 `verifySshInBackground` 每次启动测一次（已测通的也测：密钥可能已从 GitHub 删除，重启后 ssh-agent 里可能没有密钥了），每次运行只测一次。部署密钥（GitHub 回 `Hi owner/repo!`）不算连上账号。
+- 同名课程库：只在**没有 Token** 时猜（有 Token 以 GitHub 的回答为准）。候选组织 = 已有课程的课程库 owner，排除任何作业库的 owner（自己或同学），用 `git ls-remote` 确认能访问，最多试 3 个。界面确认过的结果连同来源一起传给 `addCourse`（`upstreamFrom`），主进程不再重新猜；记为新的 `upstreamSource: 'same-name'`，显示「自动识别（同名课程库）」。clone 后先 `git merge-base` 确认和作业库有共同历史，没有就取消关联并提示手动填写（防止合并进无关或同学的仓库）。
+- 提交身份：应用里没填时显示 `git config --includes --get user.name/email` 的结果（含系统配置和 include 的文件，和提交时 git 实际用的一致），标「取自电脑的 git 设置」。连接 Token 时只在应用和电脑上都没有身份时才用 GitHub 资料补上（之前会悄悄换掉电脑上的身份）。
+- 错误提示：`Permission to x denied to y` → 说明密钥属于哪个账号；SSH 连接中途断开（`Connection closed/reset` + `Could not read from remote repository`）→「连接被中断了，请稍后重试」。
+
+**审查**（两个视角 + 逐条对抗验证，19 条，全部为中低）后修掉的：有 Token 时猜测会盖掉"不是 fork / 找不到"的警告；添加时重新猜导致界面确认过的课程库丢失、或没见过的课程库被加上；同名课程库被标成"fork 来源"；`verifiedLogin` 一旦写入就不再复核；部署密钥被当成账号；`--global` 读不到 include 的身份；连接 Token 时覆盖电脑的提交身份；没有 Token 时 404 被说成"私有仓库"（也可能是链接写错）；添加课程弹窗的"你还没连接 GitHub"与侧栏矛盾；SSH 区块的旧失败结果在后台测通后不消失；生成新密钥后立即自动测试必然报红（改为上传公钥成功后再测）；设置的 `load()` 后发先至覆盖新结果（加序号）。
+
+---
+
+## 2026-10-18 · 热更新 + 测试时不再弹窗
+
+**用户的选择**：代码热更新 + 大版本提示下载新安装包；下载好后提示「重启以更新」；新子域名 homework.jiling.chat + HTTPS；私钥签名、应用验签。
+
+**结构**：
+- **启动器** `src/boot/`（`package.json` 的 main 指向 `out/main/boot.js`，随安装包发布，**不参与热更新**）：决定启动安装包自带的 `out/main/index.js`，还是 `userData/hot/<版本>/main/index.js`。只启动签名正确、兼容指纹和本安装包相同、文件哈希全对的版本。新版本 `require` 时报错 → 记为坏版本、`app.relaunch()` 回旧版本；90 秒内界面没报告就绪（`watchBoot`）→ 同样退回；同一版本连续 2 次没报告就绪也放弃。比安装包版本旧的热更新版本不再使用（装了新安装包之后）。热更新的代码通过 `NODE_PATH` 找到安装包里的 `node_modules`（内置 git）。
+- **公共逻辑** `src/boot/hot.ts`（启动器和更新程序共用，只用 Node 内置模块）：`verifySigned`（Ed25519）、`verifyInstalled`、`chooseBundle`、`confirmBoot`、`markBad`、`watchBoot`，状态在 `userData/hot/state.json`（active / pending / bad / booting）。
+- **更新程序** `src/main/core/updater.ts`（可被热更新）：启动 15 秒后、之后每 6 小时取 `https://homework.jiling.chat/updates/latest.json`（`SPRINGSENSE_UPDATE_URL` 可改，`off` 关闭，http 只允许本机），验签 → 版本更新 → 指纹相同则下载更新包、校验大小和 sha256、解包并逐个文件校验、从安装包复制编辑器资源（`renderer/vditor`，23MB，不进更新包）、写 `manifest.signed.json`、改名为 `hot/<版本>`、记为 pending；指纹不同则 `installer-required`（只接受 https 下载地址）。启动失败过的版本不再安装。检查失败时保留已下载好的提示。
+- **界面**：顶栏「新版本 x · 重启以更新」（`ui/UpdatePill` + `components/UpdateNotice`）；设置页「关于与更新」显示当前版本和来源（安装包自带 / 在线更新 / 开发版）、检查更新、重启、下载新安装包。`AppLayout` 挂载后调 `app.reportReady()`。「重启以更新」走正常退出流程，有未保存的修改会先询问；用户取消就不重启（`will-quit` 时才 `app.relaunch()`）。
+- **兼容指纹** `scripts/shell-fingerprint.mjs`：`SHELL_API`（启动器与应用代码的约定，改了要 +1）+ Electron + vditor + `dependencies` 里每个运行时依赖的版本；构建时写进 `out/main/shell.json`。
+- **发布** `scripts/release-hot.mjs`（`npm run release:hot -- --version x --notes …`）：构建 → 检查指纹 → 检查应用代码 require 的外部模块都在安装包里 → 打包（`main/`（除 boot.js、shell.json）、`preload/`、`renderer/`（除 vditor）按路径排序拼接后 gzip）→ 私钥签名 → scp 到服务器，最后原子替换 `latest.json`。版本号必须比服务器上的大。`--installer <dmg>` 同时上传新安装包（大版本）。私钥 `~/.springsense-homework/update-signing.pem`（只在本机，需备份），公钥 `src/boot/updateKey.ts`。
+- **服务器**：124.221.78.13 新增 nginx 站点 `/etc/nginx/sites-available/springsense-homework`（只新增，没动其他站点），根目录 `/var/www/springsense-homework/{updates,downloads}`（属主 ubuntu），`latest.json` 不缓存。**DNS 还没有 homework 的 A 记录**，等用户添加后再 `sudo certbot --nginx -d homework.jiling.chat` 上 HTTPS；在此之前应用检查更新会失败（设置页显示"检查更新失败"，不影响其他功能）。
+
+**测试时不弹窗**：E2E 设 `SPRINGSENSE_HIDE_WINDOW=1`：窗口不显示、不占 Dock、不抢焦点、`backgroundThrottling` 关闭，截图和操作照常；`E2E_SHOW=1` 可以看着跑。设计画板渲染器（dc-render）也隐藏 Dock。
+
+**坑**：
+- electron-vite 两个入口（index、boot）共用的 `hot.ts` 被拆成 `out/main/chunks/hot-*.js`，热更新包要带上 chunks。
+- 0.1.0 没有启动器和更新程序：已经装了 0.1.0 的电脑要手动装一次 0.2.0 的安装包，之后才能在线更新。
+- 打包版的 dugite 从 `app.asar/node_modules` 通过 `NODE_PATH` 加载，在热更新版本里实测可用（设置页显示内置 Git 2.53.0）。
+
+**结果**：typecheck 干净；单元测试 397 个全过（新增热更新 20 个）；开发版离线 E2E 10 个、真实 GitHub E2E 16 个（含只用 SSH 的 4 个）全过；打包版（0.2.0 dmg）离线 E2E 10 个 + 热更新 E2E（本地更新服务器：检查 → 下载 → 重启后运行 0.2.1 → 已是最新）全过。

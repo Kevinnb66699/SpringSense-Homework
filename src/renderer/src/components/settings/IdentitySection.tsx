@@ -39,7 +39,12 @@ export default function IdentitySection({ identity, onSave }: Props): React.JSX.
   }
 
   return (
-    <Section icon={<IconUser size={18} />} title="提交身份" desc="每次提交都会带上这个名字和邮箱，老师能看到。默认取自 GitHub 账号。">
+    <Section
+      icon={<IconUser size={18} />}
+      title="提交身份"
+      desc="每次提交都会带上这个名字和邮箱，老师能看到。"
+      badge={identity.source === 'git' ? { text: '取自电脑的 git 设置', tone: 'neutral' } : undefined}
+    >
       <div className={cx(styles.pair, styles.pair23)}>
         <div className={styles.field}>
           <label htmlFor="id-name" className={styles.label}>
@@ -49,7 +54,7 @@ export default function IdentitySection({ identity, onSave }: Props): React.JSX.
             id="id-name"
             value={name}
             status={incomplete && !name.trim() ? 'error' : undefined}
-            placeholder="连接 GitHub 后自动填写"
+            placeholder="例如 张三"
             onChange={(e) => setName(e.target.value)}
             onBlur={(e) => e.relatedTarget?.id !== 'id-email' && void save()}
             onPressEnter={() => void save()}
@@ -65,7 +70,7 @@ export default function IdentitySection({ identity, onSave }: Props): React.JSX.
             spellCheck={false}
             value={email}
             status={incomplete && !email.trim() ? 'error' : undefined}
-            placeholder="连接 GitHub 后自动填写"
+            placeholder="例如 zhangsan@example.com"
             style={{ fontSize: 13 }}
             onChange={(e) => setEmail(e.target.value)}
             onBlur={(e) => e.relatedTarget?.id !== 'id-name' && void save()}
@@ -78,7 +83,13 @@ export default function IdentitySection({ identity, onSave }: Props): React.JSX.
           姓名和邮箱都填好才会保存。
         </span>
       ) : (
-        <span className={styles.small}>没公开邮箱时默认用 GitHub 的隐私邮箱（noreply），不会公开你的真实邮箱。</span>
+        <span className={styles.small}>
+          {identity.source === 'git'
+            ? '现在用的是电脑上 git 设置的姓名和邮箱（git config）。在这里修改只对本应用生效。'
+            : identity.source === 'app'
+              ? '设置 GitHub Token 时会自动填写；没公开邮箱时用 GitHub 的隐私邮箱（noreply），不会公开你的真实邮箱。'
+              : '还没有设置。提交前需要填写姓名和邮箱；设置 GitHub Token 时会自动填写。'}
+        </span>
       )}
     </Section>
   )

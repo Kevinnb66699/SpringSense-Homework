@@ -17,7 +17,8 @@ export interface Course {
   owner: string
   repo: string
   upstreamUrl: string | null // 课程库
-  upstreamSource: 'auto' | 'manual' | null
+  /** auto = GitHub 记录的 fork 来源；same-name = 老师组织下的同名仓库（没有 Token 时自动识别）；manual = 手动填写 */
+  upstreamSource: 'auto' | 'same-name' | 'manual' | null
   branch: string // 作业库分支（origin 默认分支）
   upstreamBranch: string // 课程库默认分支
   localPath: string // 本地 clone 的绝对路径
@@ -180,7 +181,18 @@ export interface CourseInspectResult {
   upstreamBranch: string | null
   defaultBranch: string | null
   alreadyAdded: boolean
+  /** 课程库是怎么找到的：fork = GitHub 记录的 fork 来源；same-name = 其他课程的老师组织下的同名仓库（已用 git 确认能访问） */
+  upstreamFrom: 'fork' | 'same-name' | null
   warning?: string
+}
+
+export interface AddCourseInput {
+  originUrl: string
+  /** null = 按 fork 来源自动识别 */
+  upstreamUrl: string | null
+  /** upstreamUrl 是界面上确认过的自动识别结果时，它的来源（用来记录 upstreamSource） */
+  upstreamFrom?: CourseInspectResult['upstreamFrom']
+  name?: string
 }
 
 export type GitSource = 'bundled' | 'system'
@@ -189,9 +201,11 @@ export type SshMode = 'default' | 'existing' | 'generated'
 export interface SettingsView {
   git: { source: GitSource; bundledVersion: string | null; systemPath: string | null; systemVersion: string | null }
   github: { hasToken: boolean; login: string | null; scopes: string[]; tokenSource: 'manual' | 'gh' | null }
-  ssh: { mode: SshMode; keyPath: string | null; publicKey: string | null }
+  /** verifiedLogin：上次测通 SSH 时 GitHub 认出的用户名（换了密钥就清空）；null = 还没测通 */
+  ssh: { mode: SshMode; keyPath: string | null; publicKey: string | null; verifiedLogin: string | null }
   deepseek: { hasKey: boolean; model: string; baseUrl: string }
-  identity: { name: string | null; email: string | null }
+  /** source：app = 在应用里设置的；git = 没设置时取自电脑上的 git 全局配置（提交时 git 本来就会用它）；null = 都没有 */
+  identity: { name: string | null; email: string | null; source: 'app' | 'git' | null }
   reposRoot: string
 }
 
@@ -205,8 +219,33 @@ export interface RefreshState {
   results?: SyncResult[]
 }
 
+/** 当前运行的版本：code = 应用代码版本；shell = 安装包版本；source：builtin = 安装包自带的代码，hot = 热更新下载的代码，dev = 开发/测试运行 */
+export interface AppVersionInfo {
+  code: string
+  shell: string
+  source: 'builtin' | 'hot' | 'dev'
+}
+
+export type UpdateStatus = 'disabled' | 'idle' | 'checking' | 'downloading' | 'up-to-date' | 'ready' | 'installer-required' | 'error'
+
+export interface UpdateState {
+  status: UpdateStatus
+  current: AppVersionInfo
+  /** 发现的新版本（downloading / ready / installer-required） */
+  version?: string
+  notes?: string | null
+  /** installer-required：新安装包的下载地址（https） */
+  installerUrl?: string | null
+  percent?: number
+  /** error：给用户看的原因 */
+  message?: string
+  checkedAt: string | null
+}
+
 export type AppEvent =
   | { type: 'course-status'; status: CourseStatus }
   | { type: 'courses-changed' }
   | { type: 'assignments-changed' }
   | { type: 'refresh-state'; state: RefreshState }
+  | { type: 'settings-changed' }
+  | { type: 'update-state'; state: UpdateState }

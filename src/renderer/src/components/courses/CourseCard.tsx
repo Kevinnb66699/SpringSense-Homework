@@ -183,8 +183,8 @@ export default function CourseCard({
           <span className={styles.label}>
             课程库
             {course.upstreamUrl && course.upstreamSource && (
-              <span className={cx(styles.source, course.upstreamSource === 'auto' && styles.sourceAuto)}>
-                {course.upstreamSource === 'auto' ? '自动识别（fork 来源）' : '手动填写'}
+              <span className={cx(styles.source, course.upstreamSource !== 'manual' && styles.sourceAuto)}>
+                {course.upstreamSource === 'auto' ? '自动识别（fork 来源）' : course.upstreamSource === 'same-name' ? '自动识别（同名课程库）' : '手动填写'}
               </span>
             )}
           </span>

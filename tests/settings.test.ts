@@ -5,7 +5,7 @@ import { createGithubApi } from '../src/main/api/github'
 import { createSettingsApi } from '../src/main/api/settings'
 import { getDeepseekKey, getGithubToken } from '../src/main/core/context'
 import { explainGitError, GitError, UserError } from '../src/main/core/errors'
-import { detectSystemGit, findExecutable } from '../src/main/core/settings'
+import { detectSystemGit, findExecutable, settingsView } from '../src/main/core/settings'
 import { makeTempDir, removeDir, testContext } from './helpers/fixtures'
 
 const posixOnly = process.platform !== 'win32'
@@ -39,6 +39,20 @@ afterEach(() => {
   removeDir(root)
 })
 
+/** 临时把 git 全局配置换成 content（不读开发者电脑上的 ~/.gitconfig） */
+async function withGitConfig<T>(content: string, fn: () => Promise<T>): Promise<T> {
+  const file = join(root, `gitconfig-${Math.random().toString(36).slice(2)}`)
+  writeFileSync(file, content)
+  const prev = process.env.GIT_CONFIG_GLOBAL
+  process.env.GIT_CONFIG_GLOBAL = file
+  try {
+    return await fn()
+  } finally {
+    if (prev === undefined) delete process.env.GIT_CONFIG_GLOBAL
+    else process.env.GIT_CONFIG_GLOBAL = prev
+  }
+}
+
 describe('github token', () => {
   const USER = { login: 'octo', id: 42, name: null, email: null }
 
@@ -48,10 +62,10 @@ describe('github token', () => {
     ctx.config.update((c) => {
       c.identity = { name: null, email: null }
     })
-    const view = await createGithubApi(ctx).setToken('  ghp_good \n')
+    const view = await withGitConfig('', () => createGithubApi(ctx).setToken('  ghp_good \n'))
     expect(ff.auth).toEqual(['Bearer ghp_good'])
     expect(view.github).toEqual({ hasToken: true, login: 'octo', scopes: ['repo', 'read:org'], tokenSource: 'manual' })
-    expect(view.identity).toEqual({ name: 'octo', email: '42+octo@users.noreply.github.com' })
+    expect(view.identity).toEqual({ name: 'octo', email: '42+octo@users.noreply.github.com', source: 'app' })
     expect(getGithubToken(ctx)).toBe('ghp_good')
     expect(readFileSync(join(root, 'userData', 'config.json'), 'utf8')).not.toContain('ghp_good')
   })
@@ -60,12 +74,26 @@ describe('github token', () => {
     const ctx = testContext(root, { fetch: userFetch({ login: 'octo', id: 42, name: 'Octo Cat', email: 'octo@example.com' }).fetch })
     const before = ctx.config.get().identity
     const view = await createGithubApi(ctx).setToken('ghp_good')
-    expect(view.identity).toEqual(before)
+    expect(view.identity).toEqual({ ...before, source: 'app' })
 
     ctx.config.update((c) => {
       c.identity = { name: null, email: null }
     })
-    expect((await createGithubApi(ctx).setToken('ghp_good')).identity).toEqual({ name: 'Octo Cat', email: 'octo@example.com' })
+    expect((await withGitConfig('', () => createGithubApi(ctx).setToken('ghp_good'))).identity).toEqual({
+      name: 'Octo Cat',
+      email: 'octo@example.com',
+      source: 'app'
+    })
+  })
+
+  it('setToken keeps using the computer git identity when there is one', async () => {
+    const ctx = testContext(root, { fetch: userFetch(USER).fetch })
+    ctx.config.update((c) => {
+      c.identity = { name: null, email: null }
+    })
+    const view = await withGitConfig('[user]\n\tname = 张三\n\temail = zs@example.com\n', () => createGithubApi(ctx).setToken('ghp_good'))
+    expect(view.identity).toEqual({ name: '张三', email: 'zs@example.com', source: 'git' })
+    expect(ctx.config.get().identity).toEqual({ name: null, email: null })
   })
 
   it('invalid token is rejected and nothing is saved', async () => {
@@ -113,7 +141,7 @@ describe('settings api', () => {
     const view = await createSettingsApi(ctx).get()
     expect(view.git.source).toBe('bundled')
     expect(view.git.bundledVersion).toMatch(/^\d+\.\d+/)
-    expect(view.ssh).toEqual({ mode: 'default', keyPath: null, publicKey: null })
+    expect(view.ssh).toEqual({ mode: 'default', keyPath: null, publicKey: null, verifiedLogin: null })
     expect(view.deepseek).toEqual({ hasKey: false, model: 'deepseek-chat', baseUrl: 'https://api.deepseek.com' })
     expect(view.reposRoot).toBe(join(root, 'userData', 'repos'))
   })
@@ -122,7 +150,7 @@ describe('settings api', () => {
     const api = createSettingsApi(testContext(root))
     await expect(api.setIdentity({ name: 'A', email: 'not-an-email' })).rejects.toThrow('邮箱格式不正确')
     await expect(api.setIdentity({ name: '  ', email: 'a@b.co' })).rejects.toBeInstanceOf(UserError)
-    expect((await api.setIdentity({ name: ' 张三 ', email: ' zs@example.com ' })).identity).toEqual({ name: '张三', email: 'zs@example.com' })
+    expect((await api.setIdentity({ name: ' 张三 ', email: ' zs@example.com ' })).identity).toEqual({ name: '张三', email: 'zs@example.com', source: 'app' })
   })
 
   it('setDeepseek: string saves encrypted, undefined/empty keeps, null clears', async () => {
@@ -163,6 +191,28 @@ describe('settings api', () => {
   })
 })
 
+describe('commit identity', () => {
+  it('falls back to the computer git config when not set in the app', async () => {
+    const ctx = testContext(root)
+    ctx.config.update((c) => {
+      c.identity = { name: null, email: null }
+    })
+    await withGitConfig('[user]\n\tname = 张三\n\temail = zs@example.com\n', async () => {
+      expect((await settingsView(ctx)).identity).toEqual({ name: '张三', email: 'zs@example.com', source: 'git' })
+    })
+    // include 的文件里设置的身份 git 提交时也会用
+    writeFileSync(join(root, 'included'), '[user]\n\tname = 王五\n\temail = ww@example.com\n')
+    await withGitConfig(`[include]\n\tpath = ${join(root, 'included')}\n`, async () => {
+      expect((await settingsView(ctx)).identity).toEqual({ name: '王五', email: 'ww@example.com', source: 'git' })
+    })
+    await withGitConfig('', async () => {
+      expect((await settingsView(ctx)).identity).toEqual({ name: null, email: null, source: null })
+      await createSettingsApi(ctx).setIdentity({ name: '李四', email: 'ls@example.com' })
+      expect((await settingsView(ctx)).identity).toEqual({ name: '李四', email: 'ls@example.com', source: 'app' })
+    })
+  })
+})
+
 describe.runIf(posixOnly)('findExecutable', () => {
   it('searches PATH and ignores non-executable files', async () => {
     const bin = join(root, 'bin')
@@ -181,6 +231,15 @@ describe.runIf(posixOnly)('findExecutable', () => {
 })
 
 describe('explainGitError', () => {
+  it('SSH connection failures get a readable message instead of the last line of git output', () => {
+    const out = 'Connection closed by 140.82.112.4 port 22\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.'
+    expect(explainGitError(out)).toMatch(/^SSH 连接 GitHub 时连接被中断了/)
+    expect(explainGitError('ERROR: Repository not found.\nfatal: Could not read from remote repository.')).toBe('仓库不存在，或当前账号没有访问权限')
+    // 密钥属于别的账号：说清楚是谁，而不是让人重试
+    expect(explainGitError('ERROR: Permission to me/repo.git denied to old-account.\nfatal: Could not read from remote repository.')).toContain('「old-account」')
+    expect(explainGitError('ERROR: Permission to me/repo.git denied to deploy key\nfatal: Could not read from remote repository.')).toContain('「deploy key」')
+  })
+
   it.each([
     ['remote: Repository not found.\nfatal: repository \'https://github.com/a/b.git/\' not found', '仓库不存在'],
     ["fatal: 'upstream' does not appear to be a git repository", '仓库不存在'],

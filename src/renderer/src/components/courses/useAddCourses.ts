@@ -123,11 +123,16 @@ export function useAddCourses(existingIds: string[]): AddCoursesFlow {
     const added: string[] = []
     for (const c of todo) {
       setProgress((p) => ({ ...p, [c.id]: { state: 'running', message: '正在准备' } }))
-      // 与自动识别结果相同（或留空）时传 null，让主进程按 fork 来源自动设置（记为"自动识别"）
+      // 与自动识别结果相同时连同来源一起传（记为"自动识别"，主进程不再重新识别）；留空 = 只按 fork 来源识别
       const upstream = c.upstreamUrl.trim()
-      const upstreamUrl = !upstream || upstream === c.inspect?.upstreamUrl ? null : upstream
+      const detected = !!upstream && upstream === c.inspect?.upstreamUrl ? c.inspect.upstreamFrom : null
       try {
-        await api.courses.add({ originUrl: c.inspect?.normalizedUrl ?? c.url, upstreamUrl, name: c.name.trim() || undefined })
+        await api.courses.add({
+          originUrl: c.inspect?.normalizedUrl ?? c.url,
+          upstreamUrl: upstream || null,
+          upstreamFrom: detected ?? undefined,
+          name: c.name.trim() || undefined
+        })
         added.push(c.id)
         setProgress((p) => ({ ...p, [c.id]: { state: 'done' } }))
       } catch (err) {

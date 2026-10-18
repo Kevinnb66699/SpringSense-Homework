@@ -1,5 +1,6 @@
 import type { Api } from '@shared/api'
 import type { AppContext } from '../core/context'
+import type { Updater } from '../core/updater'
 import { createAppApi } from './app'
 import { createAssignmentsApi } from './assignments'
 import { createConflictsApi } from './conflicts'
@@ -10,9 +11,9 @@ import { createGithubApi } from './github'
 import { createSettingsApi } from './settings'
 import { createSshApi } from './ssh'
 
-export function createApi(ctx: AppContext): Api {
+export function createApi(ctx: AppContext, updater: Updater): Api {
   return {
-    app: createAppApi(ctx),
+    app: createAppApi(ctx, updater),
     settings: createSettingsApi(ctx),
     github: createGithubApi(ctx),
     ssh: createSshApi(ctx),

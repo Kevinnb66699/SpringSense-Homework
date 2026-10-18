@@ -1,0 +1,40 @@
+.pill {
+  height: 32px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border-radius: var(--ss-radius-control);
+  border: 1px solid var(--ss-primary-tint);
+  background: var(--ss-primary-soft);
+  color: var(--ss-primary-text);
+  font-family: var(--ss-font);
+  font-size: 13px;
+  line-height: 20px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.pill:hover {
+  border-color: var(--ss-primary);
+}
+.pill:focus-visible {
+  outline: none;
+  box-shadow: var(--ss-focus-halo);
+}
+.icon {
+  flex: none;
+  color: var(--ss-primary);
+}
+.version {
+  color: var(--ss-text-2);
+  font-variant-numeric: tabular-nums;
+}
+.sep {
+  width: 1px;
+  height: 14px;
+  background: var(--ss-primary-tint);
+}
+.action {
+  font-weight: 600;
+}

@@ -2,10 +2,10 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { buildRepoUrl, courseIdOf, parseRepoUrl } from '@shared/githubUrl'
-import type { Course, CourseInspectResult, CourseStatus, ParsedRepoUrl } from '@shared/types'
+import type { AddCourseInput, Course, CourseInspectResult, CourseStatus, ParsedRepoUrl } from '@shared/types'
 import type { CourseRuntimeState } from './config'
 import { getConflictState } from './conflicts'
-import { getBusy, requireCourse, setBusy, withWorktreeLock, type AppContext, type BusyHandle, type BusyInfo } from './context'
+import { getBusy, getGithubToken, requireCourse, setBusy, withWorktreeLock, type AppContext, type BusyHandle, type BusyInfo } from './context'
 import { errorDetail, UserError } from './errors'
 import { getRepo } from './githubApi'
 import { countCommits, currentBranch, isRepo, statusEntries } from './repo'
@@ -51,8 +51,11 @@ function normalizeRepoUrl(url: string | null | undefined, error: string): string
   return buildRepoUrl(p, p.protocol)
 }
 
-/** 解析链接 + 调 GitHub API 判断是否 fork、找到课程库（同协议）、默认分支 */
-export async function inspectCourseUrl(ctx: AppContext, originUrl: string): Promise<CourseInspectResult> {
+/**
+ * 解析链接 + 调 GitHub API 判断是否 fork、找到课程库（同协议）、默认分支。
+ * 没有 Token 时 API 看不到私有仓库，guess 为 true 时改试老师组织下的同名仓库（见 guessUpstream）。
+ */
+export async function inspectCourseUrl(ctx: AppContext, originUrl: string, opts: { guess?: boolean } = {}): Promise<CourseInspectResult> {
   const parsed = parseRepoUrl(originUrl)
   if (!parsed) throw new UserError(BAD_ORIGIN_URL)
   const result: CourseInspectResult = {
@@ -63,26 +66,75 @@ export async function inspectCourseUrl(ctx: AppContext, originUrl: string): Prom
     upstreamUrl: null,
     upstreamBranch: null,
     defaultBranch: null,
-    alreadyAdded: !!ctx.config.course(courseIdOf(parsed))
+    alreadyAdded: !!ctx.config.course(courseIdOf(parsed)),
+    upstreamFrom: null
   }
   if (parsed.host !== 'github.com') return { ...result, warning: '不是 GitHub 仓库，无法自动识别课程库，请手动填写课程库链接' }
   try {
     const repo = await getRepo(ctx, parsed.owner, parsed.repo)
-    if (!repo) return { ...result, exists: false, warning: '找不到这个仓库：链接可能有误，或 GitHub Token 没有访问权限' }
-    result.exists = true
-    result.defaultBranch = repo.defaultBranch
-    if (repo.fork && repo.parent) {
-      result.isFork = true
-      result.upstreamUrl = buildRepoUrl({ host: parsed.host, owner: repo.parent.owner, repo: repo.parent.repo }, parsed.protocol)
-      result.upstreamBranch = repo.parent.defaultBranch
+    if (!repo) {
+      // 没有 Token 时 GitHub API 看不到私有仓库，404 不代表仓库不存在
+      result.exists = getGithubToken(ctx) ? false : null
+      result.warning = getGithubToken(ctx)
+        ? '找不到这个仓库：链接可能有误，或 GitHub Token 没有访问权限'
+        : '没有连接 GitHub Token，无法确认这个仓库是从哪个课程库 fork 来的（可能是私有仓库，也可能链接有误）。请检查链接，并手动填写课程库链接（之后同一个老师组织下的同名课程会自动识别）'
     } else {
-      result.isFork = false
-      result.warning = '这个仓库不是 fork，请手动填写课程库链接'
+      result.exists = true
+      result.defaultBranch = repo.defaultBranch
+      if (repo.fork && repo.parent) {
+        result.isFork = true
+        result.upstreamUrl = buildRepoUrl({ host: parsed.host, owner: repo.parent.owner, repo: repo.parent.repo }, parsed.protocol)
+        result.upstreamBranch = repo.parent.defaultBranch
+        result.upstreamFrom = 'fork'
+      } else {
+        result.isFork = false
+        result.warning = '这个仓库不是 fork，请手动填写课程库链接'
+      }
     }
   } catch (err) {
     result.warning = err instanceof Error ? err.message : String(err)
   }
+  // 有 Token 时以 GitHub 的回答为准（不是 fork、找不到、Token 失效），不猜
+  if (!result.upstreamUrl && opts.guess !== false && !getGithubToken(ctx)) {
+    const guess = await guessUpstream(ctx, parsed)
+    if (guess) {
+      result.upstreamUrl = guess.url
+      result.upstreamBranch = guess.branch
+      result.upstreamFrom = 'same-name'
+      delete result.warning
+    }
+  }
   return result
+}
+
+/** 已添加课程的课程库所在的组织（老师组织），按出现次数排序；不含任何作业库的 owner（自己或同学的账号） */
+function teacherOwners(ctx: AppContext, parsed: ParsedRepoUrl): string[] {
+  const courses = ctx.config.get().courses
+  const students = new Set([parsed.owner, ...courses.map((c) => c.owner)].map((o) => o.toLowerCase()))
+  const count = new Map<string, number>()
+  for (const c of courses) {
+    const up = c.upstreamUrl ? parseRepoUrl(c.upstreamUrl) : null
+    if (!up || up.host !== parsed.host || students.has(up.owner.toLowerCase())) continue
+    count.set(up.owner, (count.get(up.owner) ?? 0) + 1)
+  }
+  return [...count.entries()].sort((a, b) => b[1] - a[1]).map(([owner]) => owner)
+}
+
+/**
+ * 没有 Token、认不出 fork 来源时：试试其他课程的老师组织下的同名仓库，
+ * 用 git ls-remote 确认能访问（走 SSH 密钥，和下载时一样），最多试 3 个组织。
+ * 猜中的只是"能访问的同名仓库"，添加时还要确认和作业库有共同历史（见 mergeUpstreamAfterClone）。
+ */
+async function guessUpstream(ctx: AppContext, parsed: ParsedRepoUrl): Promise<{ url: string; branch: string | null } | null> {
+  const owners = teacherOwners(ctx, parsed).slice(0, 3)
+  if (!owners.length) return null
+  mkdirSync(ctx.paths.userData, { recursive: true })
+  for (const owner of owners) {
+    const url = buildRepoUrl({ host: parsed.host, owner, repo: parsed.repo }, parsed.protocol)
+    const r = await ctx.git.run(['ls-remote', '--symref', url, 'HEAD'], { cwd: ctx.paths.userData, network: true }).catch(() => null)
+    if (r?.exitCode === 0) return { url, branch: /^ref: refs\/heads\/(\S+)\s+HEAD$/m.exec(r.stdout)?.[1] ?? null }
+  }
+  return null
 }
 
 async function sameOrigin(ctx: AppContext, cwd: string, parsed: ParsedRepoUrl): Promise<boolean> {
@@ -93,20 +145,29 @@ async function sameOrigin(ctx: AppContext, cwd: string, parsed: ParsedRepoUrl): 
   return !!p && p.host === parsed.host && same(p.owner, parsed.owner) && same(p.repo, parsed.repo)
 }
 
-/** 校验 GitHub 链接、生成 Course、写入配置、clone（见 cloneCourse），返回 Course */
-export async function addCourse(ctx: AppContext, input: { originUrl: string; upstreamUrl: string | null; name?: string }): Promise<Course> {
+/**
+ * 校验 GitHub 链接、生成 Course、写入配置、clone（见 cloneCourse），返回 Course。
+ * upstreamFrom：界面上确认过的自动识别结果的来源（课程库链接照传）；upstreamUrl 为 null 时只按 fork 来源识别，不再猜同名仓库。
+ */
+export async function addCourse(ctx: AppContext, input: AddCourseInput): Promise<Course> {
   const parsed = parseRepoUrl(input.originUrl)
   if (!parsed) throw new UserError(BAD_ORIGIN_URL)
   let upstreamUrl = normalizeRepoUrl(input.upstreamUrl, BAD_UPSTREAM_URL)
   const id = courseIdOf(parsed)
   if (ctx.config.course(id)) throw new UserError('这门课已经添加过了')
 
-  let upstreamSource: Course['upstreamSource'] = upstreamUrl ? 'manual' : null
+  let upstreamSource: Course['upstreamSource'] = !upstreamUrl
+    ? null
+    : input.upstreamFrom === 'fork'
+      ? 'auto'
+      : input.upstreamFrom === 'same-name'
+        ? 'same-name'
+        : 'manual'
   // 分支为空串表示未知，clone 后探测
   let branch = ''
   let upstreamBranch = ''
   if (!upstreamUrl) {
-    const info = await inspectCourseUrl(ctx, input.originUrl)
+    const info = await inspectCourseUrl(ctx, input.originUrl, { guess: false })
     branch = info.defaultBranch ?? ''
     if (info.upstreamUrl) {
       upstreamUrl = info.upstreamUrl
@@ -176,6 +237,21 @@ async function mergeUpstreamAfterClone(ctx: AppContext, courseId: string): Promi
   if (!course.upstreamUrl) return
   const busy = setBusy(ctx, courseId, { phase: 'merge', message: '正在合并课程更新' })
   try {
+    // 猜出来的同名课程库要和作业库有共同历史才算数（防止合并进无关或同学的仓库）
+    if (course.upstreamSource === 'same-name') {
+      const base = await ctx.git.run(['merge-base', 'HEAD', `upstream/${course.upstreamBranch}`], { cwd: course.localPath })
+      if (base.exitCode !== 0) {
+        await setUpstreamRemote(ctx, course.localPath, null)
+        ctx.config.update((c) => {
+          const x = c.courses.find((x) => x.id === courseId)
+          if (x) Object.assign(x, { upstreamUrl: null, upstreamSource: null })
+        })
+        updateCourseState(ctx, courseId, (s) => {
+          s.lastError = { message: `自动找到的同名课程库 ${course.upstreamUrl} 和你的作业库没有共同的历史，已取消关联。请在课程设置里手动填写课程库链接` }
+        })
+        return
+      }
+    }
     const r = await mergeIncoming(ctx, course, 'upstream')
     updateCourseState(ctx, courseId, (s) => {
       if (r.ok) {

@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { AssignmentInfo, Course, SyncResult } from '@shared/types'
 import { createAppApi } from '../src/main/api/app'
+import { createUpdater } from '../src/main/core/updater'
 import {
   extractionFailures,
   getAssignment,
@@ -26,6 +27,12 @@ import {
   writeLocal,
   type TestContext
 } from './helpers/fixtures'
+
+/** 不带热更新的 app 接口（测试里没有启动器） */
+function appApi(ctx: AppContext): ReturnType<typeof createAppApi> {
+  const current = { code: '0.0.0', shell: '0.0.0', source: 'dev' as const }
+  return createAppApi(ctx, createUpdater({ ctx, current, shell: null, hotRoot: join(ctx.paths.userData, 'hot'), shellOut: null, base: null, relaunch: () => {} }))
+}
 
 const ID = 'student__2026-TEST'
 const fixedNow = (iso: string) => (): Date => new Date(iso)
@@ -482,7 +489,7 @@ describe('refreshAll', () => {
     // 结束事件带上每门课的结果（启动时的自动刷新没有调用方，渲染进程靠它显示 notice / 冲突 / 失败）
     const last = ctx.events.filter((e) => e.type === 'refresh-state').at(-1)
     expect(last?.type === 'refresh-state' && last.state.results).toEqual(results)
-    expect(await createAppApi(ctx).getRefreshState()).toMatchObject({ running: false, results })
+    expect(await appApi(ctx).getRefreshState()).toMatchObject({ running: false, results })
     expect(ctx.events.filter((e) => e.type === 'assignments-changed').length).toBeGreaterThanOrEqual(3)
     const progress = ctx.events.flatMap((e) => (e.type === 'refresh-state' ? [e.state.progress ?? null] : []))
     expect(progress).toEqual([{ done: 0, total: 3 }, { done: 1, total: 3 }, { done: 2, total: 3 }, { done: 3, total: 3 }, null])
@@ -538,7 +545,7 @@ describe('app api', () => {
       opened.push(p)
     }
     expect(existsSync(ctx.paths.repos)).toBe(false)
-    await createAppApi(ctx).revealReposRoot()
+    await appApi(ctx).revealReposRoot()
     expect(existsSync(ctx.paths.repos)).toBe(true)
     expect(opened).toEqual([ctx.paths.repos])
   })
@@ -550,7 +557,7 @@ describe('app api', () => {
     ctx.shell.openExternal = async (url) => {
       opened.push(url)
     }
-    const api = createAppApi(ctx)
+    const api = appApi(ctx)
     await expect(api.openExternal('http://example.com')).rejects.toThrow('只能打开 https 链接')
     await expect(api.openExternal('file:///etc/passwd')).rejects.toThrow('只能打开 https 链接')
     await api.openExternal('https://github.com/settings/tokens')

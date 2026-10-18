@@ -11,19 +11,25 @@ interface SettingsStore {
   setView(view: SettingsView): void
 }
 
+/** 每次 load / setView 加一；load 返回时已经有更新的结果就丢弃（后发先至时不能用旧的覆盖新的） */
+let seq = 0
+
 export const useSettings = create<SettingsStore>()((set) => ({
   view: null,
   loading: false,
   error: null,
   async load() {
+    const my = ++seq
     set({ loading: true })
     try {
-      set({ view: await api.settings.get(), loading: false, error: null })
+      const view = await api.settings.get()
+      if (my === seq) set({ view, loading: false, error: null })
     } catch (err) {
-      set({ loading: false, error: err instanceof Error ? err.message : String(err) })
+      if (my === seq) set({ loading: false, error: err instanceof Error ? err.message : String(err) })
     }
   },
   setView(view) {
-    set({ view })
+    seq++
+    set({ view, loading: false })
   }
 }))

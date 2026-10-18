@@ -3,6 +3,7 @@ import type { RefreshState, SyncResult } from '@shared/types'
 import { extractionFailures, scheduleExtraction } from './assignments'
 import { getDeepseekKey, type AppContext } from './context'
 import { errorDetail } from './errors'
+import { verifySshInBackground } from './ssh'
 import { syncCourse } from './sync'
 
 const inflight = new WeakMap<AppContext, Promise<SyncResult[]>>()
@@ -26,6 +27,8 @@ async function runRefresh(ctx: AppContext, sync: typeof syncCourse): Promise<Syn
   const courses = ctx.config.get().courses
   const lastAt = ctx.runtime.refresh.lastAt
   setRefreshState(ctx, { running: true, progress: { done: 0, total: courses.length }, lastAt })
+  // 用 SSH 但还没测通过时顺便测一次，测通后界面就显示"已连接 GitHub"（不用等用户去设置里点测试）
+  void verifySshInBackground(ctx)
   const results: SyncResult[] = []
   try {
     // 串行同步，避免同时打满网络

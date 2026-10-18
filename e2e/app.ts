@@ -21,6 +21,10 @@ export async function launchApp(opts: { userData?: string; env?: Record<string, 
       ...process.env,
       SPRINGSENSE_USER_DATA: userData,
       SPRINGSENSE_PLAIN_SECRETS: '1',
+      // 打包版默认会检查热更新：测试时关掉（热更新测试自己指定本地更新服务）
+      SPRINGSENSE_UPDATE_URL: 'off',
+      // 测试时不弹出窗口；要看着它跑就设 E2E_SHOW=1
+      ...(process.env.E2E_SHOW ? {} : { SPRINGSENSE_HIDE_WINDOW: '1' }),
       ...opts.env
     } as Record<string, string>
   })

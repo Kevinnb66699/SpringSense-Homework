@@ -62,6 +62,13 @@ export function explainGitError(output: string): string | null {
   if (o.includes('refusing to merge unrelated histories')) return '作业库和课程库没有共同的历史，无法合并：请确认填写的课程库就是作业库 fork 的来源'
   if (o.includes('untracked working tree files would be overwritten')) return '有未提交的新文件挡住了要合并进来的文件，请把它们改名或移走后重试'
   if (o.includes('index.lock')) return '仓库正被其他操作占用，请稍后重试'
+  // SSH 密钥属于别的账号（或是只读的部署密钥）：GitHub 认得这把密钥，但它没有这个仓库的权限
+  const deniedTo = /permission to \S+ denied to (.+?)\.?\s*$/im.exec(output)
+  if (deniedTo)
+    return `GitHub 拒绝了这次操作：当前 SSH 密钥对应的是「${deniedTo[1]}」，没有这个仓库的写入权限。请到设置里换成添加在自己账号上的密钥`
+  // SSH 连接中途断开（GitHub 偶尔会这样）时 git 只说"Could not read from remote repository"
+  if (o.includes('could not read from remote repository') && /connection (closed|reset)|kex_exchange_identification|broken pipe/.test(o))
+    return 'SSH 连接 GitHub 时连接被中断了。请稍后重试；一直失败的话，到设置里测试 SSH 连接'
   return null
 }
 

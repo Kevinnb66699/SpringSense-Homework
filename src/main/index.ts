@@ -5,9 +5,11 @@ import { pathToFileURL } from 'node:url'
 import { app, BrowserWindow, dialog, ipcMain, net, protocol, safeStorage, session, shell, type WebContents } from 'electron'
 import type { Api } from '@shared/api'
 import { FILE_SCHEME, fromFileUrl } from '@shared/fileUrl'
-import type { AppEvent } from '@shared/types'
+import type { AppEvent, AppVersionInfo } from '@shared/types'
+import type { ShellInfo } from '../boot/hot'
 import { createApi } from './api'
 import { createContext, type AppContext, type SecretCodec } from './core/context'
+import { createUpdater, updateBaseFromEnv } from './core/updater'
 import { registerApi } from './ipc'
 
 app.setName('SpringSense Homework')
@@ -26,6 +28,13 @@ const saveRequests = new Map<number, { wcId: number; done: (ok: boolean) => void
 let saveSeq = 0
 /** 正在退出（⌘Q 等）：关闭窗口的询问结束后要继续退出 */
 let quitting = false
+/** 这次退出是"重启以更新"：真正退出时再重启（用户在未保存询问里取消就不重启） */
+let relaunchOnQuit = false
+
+function cancelQuit(): void {
+  quitting = false
+  relaunchOnQuit = false
+}
 
 const secrets: SecretCodec = {
   encrypt(plain) {
@@ -103,6 +112,9 @@ function registerUnsavedTracking(): void {
   app.on('before-quit', () => {
     quitting = true
   })
+  app.on('will-quit', () => {
+    if (relaunchOnQuit) app.relaunch()
+  })
 }
 
 /**
@@ -131,13 +143,13 @@ function guardUnsaved(win: BrowserWindow): void {
         noLink: true
       })
       if (response === 2) {
-        quitting = false
+        cancelQuit()
         return
       }
       const saved = response === 0 ? await requestSaveAll(wc) : 'ok'
       if (saved !== 'ok') {
         // 保存失败或超时都不关闭窗口，编辑器里的内容保持原样
-        quitting = false
+        cancelQuit()
         await dialog.showMessageBox(
           win,
           saved === 'timeout'
@@ -187,6 +199,9 @@ function guardUnsaved(win: BrowserWindow): void {
   win.on('closed', () => unsavedContents.delete(wcId))
 }
 
+// 自动化测试用：窗口不显示、不占 Dock、不抢焦点（页面照常渲染，截图和操作都不受影响）
+const HIDE_WINDOW = process.env.SPRINGSENSE_HIDE_WINDOW === '1'
+
 function createWindow(api: Api): void {
   mainWindow = new BrowserWindow({
     width: 1280,
@@ -198,11 +213,15 @@ function createWindow(api: Api): void {
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: true,
-      contextIsolation: true
+      contextIsolation: true,
+      // 隐藏窗口时也不降低定时器和渲染频率
+      backgroundThrottling: !HIDE_WINDOW
     }
   })
   const win = mainWindow
-  win.on('ready-to-show', () => win.show())
+  win.on('ready-to-show', () => {
+    if (!HIDE_WINDOW) win.show()
+  })
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('https://')) void shell.openExternal(url)
     return { action: 'deny' }
@@ -223,7 +242,26 @@ function createWindow(api: Api): void {
   else void win.loadFile(join(__dirname, '../renderer/index.html'))
 }
 
+/**
+ * 当前运行的代码版本。经过启动器（src/boot）的打包版才有热更新：启动器通过环境变量告诉应用代码安装包信息和代码来源；
+ * 开发运行、直接运行 out/main/index.js 的测试都算 dev，不检查更新。
+ */
+function versionInfo(): { current: AppVersionInfo; shell: ShellInfo | null } {
+  const env = process.env
+  const shellVersion = env.SPRINGSENSE_SHELL_VERSION
+  const fingerprint = env.SPRINGSENSE_SHELL_FINGERPRINT
+  if (!app.isPackaged || !shellVersion || !fingerprint) {
+    const v = app.getVersion()
+    return { current: { code: v, shell: v, source: 'dev' }, shell: null }
+  }
+  return {
+    current: { code: env.SPRINGSENSE_CODE_VERSION || shellVersion, shell: shellVersion, source: env.SPRINGSENSE_CODE_SOURCE === 'hot' ? 'hot' : 'builtin' },
+    shell: { version: shellVersion, fingerprint }
+  }
+}
+
 function start(): void {
+  if (HIDE_WINDOW) app.dock?.hide()
   const ctx = createContext({
     userData: app.getPath('userData'),
     home: homedir(),
@@ -247,9 +285,23 @@ function start(): void {
   denyPermissions()
   registerFileProtocol(ctx)
   registerUnsavedTracking()
-  const api = createApi(ctx)
+  const { current, shell: shellInfo } = versionInfo()
+  const updater = createUpdater({
+    ctx,
+    current,
+    shell: shellInfo,
+    hotRoot: join(app.getPath('userData'), 'hot'),
+    shellOut: process.env.SPRINGSENSE_SHELL_OUT ?? null,
+    base: updateBaseFromEnv(),
+    relaunch() {
+      relaunchOnQuit = true
+      app.quit()
+    }
+  })
+  const api = createApi(ctx, updater)
   registerApi(api)
   createWindow(api)
+  updater.start()
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow(api)
@@ -258,6 +310,7 @@ function start(): void {
   app.on('second-instance', () => {
     const win = BrowserWindow.getAllWindows()[0]
     if (!win) return createWindow(api)
+    if (HIDE_WINDOW) return
     if (win.isMinimized()) win.restore()
     win.show()
     win.focus()

@@ -15,7 +15,7 @@ import styles from './AddCourseModal.module.css'
 interface Props {
   flow: AddCoursesFlow
   hasToken: boolean
-  /** SSH 是否已选定密钥（mode 不是 default） */
+  /** SSH 连接是否已测通（GitHub 认出了密钥） */
   sshConfigured: boolean
   /** 已添加课程的课程库链接，用来猜没识别出来的课程库 */
   knownUpstreams: (string | null)[]
@@ -67,7 +67,8 @@ function InspectCard({ c, owners, onChange }: { c: Candidate; owners: string[]; 
   const [editing, setEditing] = useState(false)
   const [renaming, setRenaming] = useState(!!c.name)
   const upstreamInvalid = !!c.upstreamUrl.trim() && !parseRepoUrl(c.upstreamUrl)
-  const detected = c.inspect?.isFork && c.inspect.upstreamUrl ? parseRepoUrl(c.inspect.upstreamUrl) : null
+  const detected = c.inspect?.upstreamFrom && c.inspect.upstreamUrl ? parseRepoUrl(c.inspect.upstreamUrl) : null
+  const sameName = c.inspect?.upstreamFrom === 'same-name'
   const auto = !!detected && !editing && c.upstreamUrl === c.inspect?.upstreamUrl
   const ready = !c.inspecting && !c.inspect?.alreadyAdded
   const manual = ready && !auto
@@ -105,7 +106,15 @@ function InspectCard({ c, owners, onChange }: { c: Candidate; owners: string[]; 
         <div className={cx(styles.line, styles.okLine)}>
           <IconCheckCircle size={16} className={styles.okIcon} />
           <span className={styles.lineText}>
-            这是从 <strong className={styles.repoRef}>{`${detected.owner}/${detected.repo}`}</strong> fork 来的，已自动设为课程库
+            {sameName ? (
+              <>
+                找到了老师组织下的同名课程库 <strong className={styles.repoRef}>{`${detected.owner}/${detected.repo}`}</strong>（已确认能访问），已自动设为课程库
+              </>
+            ) : (
+              <>
+                这是从 <strong className={styles.repoRef}>{`${detected.owner}/${detected.repo}`}</strong> fork 来的，已自动设为课程库
+              </>
+            )}
           </span>
           <Btn variant="link" size="sm" className={styles.inlineLink} onClick={() => setEditing(true)}>
             修改
@@ -125,7 +134,7 @@ function InspectCard({ c, owners, onChange }: { c: Candidate; owners: string[]; 
               <span className={cx(styles.line, styles.warnLine)}>
                 <IconAlertCircle size={16} className={styles.warnIcon} />
                 <span className={styles.lineText}>
-                  {c.inspect?.warning ?? '检测不到它是从哪个课程库 fork 来的（可能不是 fork，或者还没连接 GitHub Token）。请手动填写课程库链接：'}
+                  {c.inspect?.warning ?? '检测不到课程库。请手动填写课程库链接（之后同一个老师组织下的同名课程会自动识别）：'}
                 </span>
               </span>
             )
@@ -401,9 +410,9 @@ export default function AddCourseModal({ flow, hasToken, sshConfigured, knownUps
             <div className={styles.notice} role="alert">
               <IconKey size={16} className={styles.warnIcon} />
               <div className={styles.noticeBody}>
-                <strong>你还没在应用里设置 SSH 密钥</strong>
+                <strong>SSH 连接还没测通</strong>
                 <span className={styles.noticeText}>
-                  {sshLines}是 SSH 链接，会用电脑上默认的 SSH 配置下载；如果下载失败，先到设置里选择或生成密钥，也可以把它换成 HTTPS 链接。
+                  {sshLines}是 SSH 链接，还没确认能用 SSH 连上 GitHub，下载可能会失败。可以先到设置里点「测试连接」（系统默认配置能用的话不用选密钥），也可以换成 HTTPS 链接。
                 </span>
               </div>
               <Btn variant="warn" size="md" className={styles.noticeBtn} onClick={onGoSettings}>
@@ -415,8 +424,8 @@ export default function AddCourseModal({ flow, hasToken, sshConfigured, knownUps
             <div className={styles.notice} role="alert">
               <IconGithub size={16} className={styles.warnIcon} />
               <div className={styles.noticeBody}>
-                <strong>你还没连接 GitHub</strong>
-                <span className={styles.noticeText}>{httpsLines}是 HTTPS 链接，下载私有仓库需要先在设置里连接 GitHub（Token）；也可以换成 SSH 链接。</span>
+                <strong>还没设置 GitHub Token</strong>
+                <span className={styles.noticeText}>{httpsLines}是 HTTPS 链接，下载私有仓库需要先在设置里填写 GitHub Token；也可以换成 SSH 链接。</span>
               </div>
               <Btn variant="warn" size="md" className={styles.noticeBtn} onClick={onGoSettings}>
                 去设置

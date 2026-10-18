@@ -1,0 +1,21 @@
+import { describe, expect, it } from 'vitest'
+import type { SettingsView } from '@shared/types'
+import { githubConnection } from '../../src/renderer/src/lib/connection'
+
+const view = (hasToken: boolean, login: string | null, verifiedLogin: string | null): SettingsView => ({
+  git: { source: 'bundled', bundledVersion: null, systemPath: null, systemVersion: null },
+  github: { hasToken, login, scopes: [], tokenSource: hasToken ? 'manual' : null },
+  ssh: { mode: 'existing', keyPath: '/k', publicKey: null, verifiedLogin },
+  deepseek: { hasKey: false, model: 'deepseek-chat', baseUrl: 'https://api.deepseek.com' },
+  identity: { name: null, email: null, source: null },
+  reposRoot: '/r'
+})
+
+describe('githubConnection', () => {
+  it('Token 优先，其次是测通的 SSH 密钥，都没有就是未连接', () => {
+    expect(githubConnection(null)).toEqual({ via: null, login: null })
+    expect(githubConnection(view(true, 'octo', 'octo'))).toEqual({ via: 'token', login: 'octo' })
+    expect(githubConnection(view(false, null, 'Kevinnb66699'))).toEqual({ via: 'ssh', login: 'Kevinnb66699' })
+    expect(githubConnection(view(false, null, null))).toEqual({ via: null, login: null })
+  })
+})

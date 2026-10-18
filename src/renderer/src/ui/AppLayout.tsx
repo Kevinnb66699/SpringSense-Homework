@@ -17,7 +17,8 @@ export interface AppLayoutProps {
   /** 顶栏标题 */
   title: React.ReactNode
   /** 已连接的 GitHub 账号；null = 未连接（头像位置显示虚线圈，点了去设置） */
-  github: { login: string; avatarUrl?: string | null } | null
+  /** via：通过 Token 还是 SSH 密钥连接（只影响悬停说明） */
+  github: { login: string; avatarUrl?: string | null; via?: 'token' | 'ssh' } | null
   /** 顶栏右侧，一般放 <RefreshButton /> */
   headerExtra?: React.ReactNode
   /** 0–1：全局刷新进行中时，在顶栏底部画一条细进度线；不刷新时传 null */
@@ -72,7 +73,7 @@ export default function AppLayout({
         <button
           type="button"
           className={cx(styles.account, !github && styles.accountMissing)}
-          title={github ? github.login : '未连接 GitHub，去设置'}
+          title={github ? `${github.login}${github.via === 'ssh' ? ' · 通过 SSH 密钥连接' : ''}` : '未连接 GitHub，去设置'}
           aria-label={github ? `GitHub 账号 ${github.login}` : '未连接 GitHub'}
           onClick={() => onNavigate('/settings')}
         >

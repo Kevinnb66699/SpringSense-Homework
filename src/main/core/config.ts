@@ -18,7 +18,7 @@ export interface AppConfig {
   courses: Course[]
   git: { source: GitSource; systemPath: string | null }
   github: { tokenEnc: string | null; tokenSource: 'manual' | 'gh' | null; login: string | null; scopes: string[] }
-  ssh: { mode: SshMode; keyPath: string | null }
+  ssh: { mode: SshMode; keyPath: string | null; verifiedLogin?: string | null }
   deepseek: { apiKeyEnc: string | null; model: string; baseUrl: string }
   identity: { name: string | null; email: string | null }
   /** key = `${courseId}/${dir}` */

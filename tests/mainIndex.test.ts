@@ -83,6 +83,9 @@ function makeElectron(userData: string, lock: boolean) {
     getPath: () => userData,
     requestSingleInstanceLock: vi.fn(() => lock),
     whenReady: vi.fn(() => Promise.resolve()),
+    getVersion: () => '0.0.0-test',
+    relaunch: vi.fn(),
+    exit: vi.fn(),
     quit: vi.fn()
   })
   // 与 Electron 一致：先 before-quit，再逐个关闭窗口，有窗口拒绝关闭就取消退出

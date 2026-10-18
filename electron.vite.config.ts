@@ -1,12 +1,31 @@
 import { resolve } from 'node:path'
 import { defineConfig } from 'electron-vite'
+import type { Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
+import { shellFingerprint } from './scripts/shell-fingerprint.mjs'
 
 const shared = resolve(__dirname, 'src/shared')
 
+/** 把安装包兼容指纹写进 out/main/shell.json（启动器读取；热更新包不带它） */
+function shellJson(): Plugin {
+  return {
+    name: 'shell-json',
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'shell.json', source: JSON.stringify(shellFingerprint(__dirname), null, 2) })
+    }
+  }
+}
+
 export default defineConfig({
   main: {
-    resolve: { alias: { '@shared': shared } }
+    resolve: { alias: { '@shared': shared } },
+    plugins: [shellJson()],
+    build: {
+      rollupOptions: {
+        // index = 应用代码（可热更新）；boot = 启动器（随安装包发布，package.json 的 main 指向它）
+        input: { index: resolve(__dirname, 'src/main/index.ts'), boot: resolve(__dirname, 'src/boot/index.ts') }
+      }
+    }
   },
   preload: {
     resolve: { alias: { '@shared': shared } }

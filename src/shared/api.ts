@@ -1,6 +1,7 @@
 // 渲染进程可调用的全部主进程接口。IPC 通道名 = `${namespace}.${method}`。
 // 主进程中每个 namespace 由 src/main/api/<namespace>.ts 实现。
 import type {
+  AddCourseInput,
   AppEvent,
   AssignmentInfo,
   AssignmentOverride,
@@ -17,7 +18,8 @@ import type {
   SettingsView,
   SshKeyInfo,
   SubmitResult,
-  SyncResult
+  SyncResult,
+  UpdateState
 } from './types'
 
 export interface Api {
@@ -29,6 +31,14 @@ export interface Api {
     openExternal(url: string): Promise<void>
     /** 在 Finder 中打开课程仓库根目录 */
     revealReposRoot(): Promise<void>
+    /** 热更新：当前状态 */
+    getUpdateState(): Promise<UpdateState>
+    /** 热更新：立即检查（有新版本就在后台下载并校验） */
+    checkForUpdates(): Promise<UpdateState>
+    /** 重启以使用下载好的新版本（有未保存的修改时会先询问） */
+    restartToUpdate(): Promise<void>
+    /** 界面已正常显示：这个版本算启动成功（启动器据此决定是否回退） */
+    reportReady(): Promise<void>
   }
   settings: {
     get(): Promise<SettingsView>
@@ -56,7 +66,7 @@ export interface Api {
   courses: {
     list(): Promise<CourseStatus[]>
     inspect(originUrl: string): Promise<CourseInspectResult>
-    add(input: { originUrl: string; upstreamUrl: string | null; name?: string }): Promise<CourseStatus>
+    add(input: AddCourseInput): Promise<CourseStatus>
     update(id: string, patch: { name?: string; upstreamUrl?: string | null }): Promise<CourseStatus>
     remove(id: string, opts: { deleteLocal: boolean }): Promise<void>
     sync(id: string): Promise<SyncResult>
