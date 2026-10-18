@@ -289,3 +289,13 @@ UI 接入时各区域 agent 报告的四个小遗留，每项都有单元测试�
 - **验证后改的三处**：① 检查更新的网络错误原来直接显示英文（`fetch failed`、`The operation was aborted due to timeout`），`updateErrorMessage` 换成中文（连不上 / 超时 / 证书校验失败，附错误码）。② 更新程序原来用 Node 的 fetch，不走系统代理设置（只开系统代理、不开 TUN 的网络连不上）；`UpdaterDeps.fetch` 由入口传 Electron 的 `net.fetch`（Chromium 网络栈，走系统代理 / PAC），服务器日志里的 UA 从 `node` 变成 `… Electron/44.8.0`。GitHub API、DeepSeek 仍用 Node fetch，没动。③ 发布脚本上传更新包也先传 `.tmp` 再改名。
 - 第一次发布的 0.2.0 基线和当时的安装包差一句界面文案（安装包在那次文案修改之前打的）。改完上面三处后从同一份 `out/` 重新打了 0.2.0 安装包，并用 `--no-build --force` 重发基线，**现在 `release/SpringSense Homework-0.2.0-arm64.dmg` 和线上 0.2.0 是同一份代码**。复测：单元测试 399 个、打包版 E2E 11 个（热更新这次走 net.fetch）全过，新安装包对线上地址检查更新 → 「已是最新版本」。
 - 坑：`tests/foundation.test.ts` 的「慢速传输不被误杀」在整套并行跑、机器负载高时偶发失败（3 秒就被当成无响应杀掉），单独跑和重跑都通过，和这次改动无关。
+
+---
+
+## 2026-10-18 · 修复「慢速传输不被误杀」测试的偶发失败
+
+- **根因**（不是 runner 的 bug）：macOS 第一次执行一个新建的可执行文件时，要排队等 XProtect 扫描；扫过之后再执行只要 5–7ms。测试每次都新写一个 ssh 桩脚本，而 runner 从 spawn 起就开始无响应计时，于是 git → sh → 桩脚本这一路还没开始输出，3 秒的无响应超时就到了。整套测试并行时多个测试文件同时新建脚本，扫描排队，再加上机器负载高，等待就到了秒级。
+- **实测**（负载约 100，18 核）：12 个新脚本首次执行 0.7–1.2s，第二次起 5–7ms；10 个并发的冷桩首次输出要等 8–14.5s（全部会在 3s 被杀），先空跑过一次的桩 16–22ms；runner 每次收到输出的间隔都约 0.51s，事件循环最大延迟约 14ms，说明输出到了就会重置计时，没有被缓冲或漏掉。用一个不断新建并执行脚本的并发循环把扫描队列占满，旧测试 3/3 必现原症状（`expected 3006 to be greater than 6500`），修复后 3/3 通过。
+- **修复**：`tests/foundation.test.ts` 的 `writeScript` 在脚本开头加 `[ "$1" = --warm-up ] && exit 0`，写好后先用 `--warm-up` 空跑一次，再交给 runner。runner 不改：从 spawn 起计时是对的（git/ssh 一直没有任何输出也要能被杀掉），生产环境的超时是 5 分钟，不受这几秒影响。同类风险的「被杀后等 git 退出」测试（5s 超时）也用这个 helper，一并受益。
+- **未改**：worktree 里没有 `.env.local` 时，`tests/live/deepseek.live.test.ts` 在收集阶段就报错（`encrypt(undefined)`），套件显示 1 个文件失败；主 checkout 有 `.env.local`，不受影响。验证时设了占位的 `DEEPSEEK_API_KEY` 让它照常跳过。
+- **结果**：整套单元测试连续 10 次全过（机器同时被其他项目的压测占满 CPU），typecheck 干净。

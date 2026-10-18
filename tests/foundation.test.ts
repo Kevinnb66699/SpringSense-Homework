@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -52,10 +53,15 @@ describe('buildAuthEnv', () => {
 
 const posixOnly = process.platform !== 'win32'
 
+/**
+ * 写入桩脚本并先空跑一次（--warm-up 直接退出）：macOS 首次执行新文件要排队等 XProtect 扫描，
+ * 整套测试并行时可达数秒，会被 runner 当成"没有输出"而按无响应超时杀掉；扫过一次后再执行只要几毫秒
+ */
 function writeScript(path: string, body: string): void {
   mkdirSync(dirname(path), { recursive: true })
-  writeFileSync(path, `#!/bin/sh\n${body}\n`)
+  writeFileSync(path, `#!/bin/sh\n[ "$1" = --warm-up ] && exit 0\n${body}\n`)
   chmodSync(path, 0o755)
+  execFileSync(path, ['--warm-up'])
 }
 
 describe.runIf(posixOnly)('git runner network handling (stubs, no network)', () => {
