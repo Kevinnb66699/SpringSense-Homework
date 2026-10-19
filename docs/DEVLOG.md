@@ -330,4 +330,19 @@ UI 接入时各区域 agent 报告的四个小遗留，每项都有单元测试�
   2. 解密失败的原因：Token 是 0.1.0 用 `safeStorage`（macOS 钥匙串里的「SpringSense Homework Safe Storage」，10-17 创建）加密的；我们没有开发者证书，**每次打包的 ad-hoc 签名都不同**，新装的 0.2.0 读不到旧的钥匙串密钥（除非用户在系统弹窗里点了「允许」）。以后每装一次新安装包都会再遇到；热更新不改应用本体的签名，不受影响。
   3. 没有可用 Token 时，作业库是私有 fork，未登录的接口本来就看不到 fork 来源；第一门课也没有已知的老师组织可以猜同名仓库，所以怎样都识别不出来。
 - **临时办法**：设置 → GitHub →「从 GitHub CLI (gh) 一键导入」重新保存 Token（用新版本重新加密），或者在「课程库链接」里手动填 `git@github.com:SpringSense-Innovation-Institute/<课程>.git`。
-- 待定的修复（等用户选）：解密失败时明确提示「Token 读不出来，请重新导入」而不是当成没设置；没有可用 Token 时限流不再挡住识别、提示说清楚；同名识别内置默认老师组织 SpringSense-Innovation-Institute（第一门课也能用 SSH 自动识别）；打包改用本机自签名证书，让签名在各个版本之间保持不变，换安装包后也能读钥匙串。
+- 修复方案见下一条（用户选了前三项；自签名证书先不动）。
+
+---
+
+## 2026-10-19 · 0.2.2：GitHub 接口用不了时改用 SSH 读课程库；Token 读不出来时明确提示
+
+用户确认的三项 + 用户追加的「能不能通过 SSH 读课程库」（就是同一件事）。源码 f7c1bc8，热更新 0.2.2。
+
+- **Token 读不出来**：`githubTokenUnreadable(ctx)`（有密文但解不开）→ `SettingsView.github.tokenUnreadable`。设置页 GitHub 一栏显示「之前保存的 Token 读不出来了」（徽标「Token 需重新导入」，带「清除」按钮，只用 SSH 的人可以直接清掉）；这时不显示「第一次使用」横幅；添加课程的 HTTPS 提示、识别课程库的提示、SSH「上传到 GitHub」都改说「读不出来，请重新导入」。原因文案不写死 macOS（Windows 的 DPAPI 是别的原因）。
+- **只信 GitHub 的明确回答**（`inspectCourseUrl`）：200（是 / 不是 fork）是明确的；HTTPS 链接带 Token 的 404 / 401 也算（下载时用的就是这个 Token）。其余——没有可用 Token、限流、网络错误，以及 **SSH 链接**带 Token 的 404 / 401（SSH 下载走密钥，Token 看不到或失效不说明什么）——都改用 `git ls-remote` 直接读老师组织下的同名课程库（SSH 链接走 SSH 密钥，不需要 Token，也不受接口限流）。Token 失效时即使读到了课程库，提示也保留。没有 Token 时：限流等接口错误不提，只说缺 Token；连不上网照实说「无法连接 GitHub」。
+- **默认老师组织** `ctx.teacherOrgs = ['SpringSense-Innovation-Institute']`：第一门课没有别的课程可参考也能识别；已有课程的老师组织最多试 3 个，默认组织一定会试。单元测试的 `testContext` 默认传 `[]`（不访问网络），需要的用例显式打开；离线 E2E 用 `url.insteadOf` 把这个组织指到一个不存在的本地目录。
+- **同名课程库的核对补全**：`verifySameNameUpstream` 从添加课程挪出来，每次同步合并课程库前也检查（添加时如果在下载中途退出，下次同步才会走到合并）；只在 `git merge-base` 退出码为 1（确实没有共同祖先）时取消关联，分支不存在等其它错误不误判。
+- **审查**：3 个维度（识别逻辑 / 安全与离线 / 界面一致性）+ 每条单独反驳验证，11 条全部确认（都是低风险），全修了，见上面各项。
+- **测试**：单元测试 410 个；离线 E2E 11 个（新增 token-unreadable：提示、HTTPS 提示、清除）；真实 GitHub E2E 16 个（github-flow 第一次推送遇到一次网络抖动，重跑通过）。
+- **发布流程**照 0.2.1：`--dry-run` 本地生成 → 打包版 0.2.0 在本地更新到 0.2.2，并复现用户场景（配置里放一个解不开的 Token + 只配 SSH 密钥，添加真实的 `Kevinnb66699/2026-Math1`，只到识别这一步）：6 秒认出 `SpringSense-Innovation-Institute/2026-Math1` → `--no-build` 发布（与实测的包逐字节相同）→ 线上用内置默认地址再走一遍，同样通过。
+- 用户自己的 0.2.0（/Applications）：手动「检查更新」→「重启以更新」后，设置页会提示 Token 读不出来，重新导入（或清除）即可；添加课程会用 SSH 自动识别课程库。
