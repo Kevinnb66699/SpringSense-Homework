@@ -86,8 +86,7 @@ describe('scanCourseAssignments', () => {
     await cloneFixtureCourse(ctx, fx, ID)
 
     const list = await listAssignments(ctx)
-    // 进行中按截止时间升序（无截止时间排最后），然后是历史
-    expect(list.map((a) => a.dir)).toEqual(['assignment-01', 'CODE', 'assignment-02'])
+    expect(list.map((a) => a.dir)).toEqual(['assignment-02', 'assignment-01', 'CODE'])
     const a = byDir(list)
     expect(a['assignment-01']).toMatchObject({
       key: `${ID}/assignment-01`,
@@ -112,7 +111,7 @@ describe('scanCourseAssignments', () => {
       deadline: '2026-09-20T21:00:00+08:00',
       deadlineText: '截止时间：本周日 21:00',
       requirements: ['提交单个 Markdown 文件，命名 assignment-02.md'],
-      category: 'history'
+      category: 'ongoing'
     })
     expect(a.CODE).toMatchObject({ isAssignment: false, hidden: true, deadline: null, deadlineSource: null, category: 'ongoing' })
   })
@@ -151,15 +150,15 @@ describe('scanCourseAssignments', () => {
     const course = await cloneFixtureCourse(ctx, fx, ID)
     const status = async (dir: string): Promise<AssignmentInfo | null> => getAssignment(ctx, `${ID}/${dir}`)
 
-    expect((await status('assignment-01'))?.status).toBe('not_submitted')
+    expect(await status('assignment-01')).toMatchObject({ status: 'not_submitted', category: 'ongoing' })
     writeLocal(course, { 'assignment-01/答案 1.md': '# 答案' })
-    expect(await status('assignment-01')).toMatchObject({ status: 'editing', changedFiles: 1 })
+    expect(await status('assignment-01')).toMatchObject({ status: 'editing', changedFiles: 1, category: 'ongoing' })
     await commitLocal(course, '提交 assignment-01', '2026-09-23T20:41:00+08:00')
-    expect(await status('assignment-01')).toMatchObject({ status: 'unpushed', changedFiles: 0 })
+    expect(await status('assignment-01')).toMatchObject({ status: 'unpushed', changedFiles: 0, category: 'ongoing' })
     await git(course.localPath, ['push', 'origin', 'HEAD:main'])
-    expect(await status('assignment-01')).toMatchObject({ status: 'submitted', lastSubmittedAt: '2026-09-23T20:41:00+08:00' })
+    expect(await status('assignment-01')).toMatchObject({ status: 'submitted', lastSubmittedAt: '2026-09-23T20:41:00+08:00', category: 'history' })
     writeLocal(course, { 'assignment-01/答案 1.md': '# 答案（修改）' })
-    expect(await status('assignment-01')).toMatchObject({ status: 'modified_after_submit', changedFiles: 1 })
+    expect(await status('assignment-01')).toMatchObject({ status: 'modified_after_submit', changedFiles: 1, category: 'ongoing' })
     expect((await status('assignment-02'))?.status).toBe('not_submitted')
 
     // 老师发布新作业，本地合并后尚未推送：新作业不应显示为"待推送"
@@ -264,10 +263,10 @@ describe('scanCourseAssignments', () => {
 
     let a3 = await scan('assignment-03')
     expect(a3.input.deadlineWrittenAt).toBe('2026-10-05T09:00:00+08:00')
-    expect(a3.info).toMatchObject({ deadline: '2026-10-11T21:00:00+08:00', updatedAt: '2026-10-13T09:00:00+08:00', category: 'history' })
+    expect(a3.info).toMatchObject({ deadline: '2026-10-11T21:00:00+08:00', updatedAt: '2026-10-13T09:00:00+08:00', category: 'ongoing' })
     const a4 = await scan('assignment-04')
     expect(a4.input.deadlineWrittenAt).toBe('2026-09-20T10:00:00+08:00')
-    expect(a4.info).toMatchObject({ deadline: '2026-10-16T21:00:00+08:00', category: 'history' })
+    expect(a4.info).toMatchObject({ deadline: '2026-10-16T21:00:00+08:00', category: 'ongoing' })
     // 没有写截止时间的行：退回 README 最后修改时间
     expect((await scan('assignment-05')).input.deadlineWrittenAt).toBe('2026-09-20T10:00:00+08:00')
 

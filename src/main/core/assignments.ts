@@ -270,6 +270,7 @@ export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: stri
     const sub = studentCommits?.dirs.get(dir)
     const submitted = submittedDirs ? submittedDirs.has(dir) : !!sub
     const changedFiles = changed.get(dir) ?? 0
+    const status = submissionStatus(unpushed.dirs.has(dir), submitted, changedFiles)
     const info: AssignmentInfo = {
       key,
       courseId: course.id,
@@ -286,10 +287,10 @@ export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: stri
       archived,
       publishedAt: pub?.first ?? null,
       updatedAt: pub?.last ?? null,
-      status: submissionStatus(unpushed.dirs.has(dir), submitted, changedFiles),
+      status,
       lastSubmittedAt: submitted ? (sub?.last ?? null) : null,
       changedFiles,
-      category: archived || (deadline !== null && Date.parse(deadline) < now.getTime()) ? 'history' : 'ongoing',
+      category: archived || status === 'submitted' ? 'history' : 'ongoing',
       extraction,
       override: { ...ov }
     }
