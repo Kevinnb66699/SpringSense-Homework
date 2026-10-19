@@ -19,7 +19,7 @@ export interface AppConfig {
   git: { source: GitSource; systemPath: string | null }
   github: { tokenEnc: string | null; tokenSource: 'manual' | 'gh' | null; login: string | null; scopes: string[] }
   ssh: { mode: SshMode; keyPath: string | null; verifiedLogin?: string | null }
-  deepseek: { apiKeyEnc: string | null; model: string; baseUrl: string }
+  deepseek: { apiKeyEnc: string | null; model: string; baseUrl: string; providerId?: string; providers?: { id: string; name: string; baseUrl: string; model: string; apiKeyEnc: string | null; jsonMode?: boolean }[] }
   identity: { name: string | null; email: string | null }
   /** key = `${courseId}/${dir}` */
   overrides: Record<string, AssignmentOverride>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Input } from 'antd'
+import { Input, Select } from 'antd'
 import type { SettingsView } from '@shared/types'
 import { cx } from '../../ui/format'
 import { IconCheckCircle, IconExternal, IconXCircle } from '../../ui/icons'
@@ -15,21 +15,27 @@ const MONO: React.CSSProperties = { fontFamily: 'var(--ss-font-mono)', fontSize:
 interface Props {
   deepseek: SettingsView['deepseek']
   /** apiKey: undefined = 不变，null = 清除 */
-  onSave(opts: { apiKey?: string | null; model?: string }): Promise<boolean>
+  onSave(opts: { apiKey?: string | null; model?: string; baseUrl?: string; name?: string; providerId?: string; createProvider?: boolean }): Promise<boolean>
+  onListModels(opts?: { providerId?: string; apiKey?: string; baseUrl?: string }): Promise<{ ok: boolean; models: string[]; message: string } | null>
   /** 失败（抛错）时返回 null */
   onTest(): Promise<{ ok: boolean; message: string } | null>
   onOpenUrl(url: string): void
 }
 
 /** DeepSeek：Key 和模型离开输入框（或回车）时自动保存 */
-export default function DeepseekSection({ deepseek, onSave, onTest, onOpenUrl }: Props): React.JSX.Element {
+export default function DeepseekSection({ deepseek, onSave, onTest, onListModels, onOpenUrl }: Props): React.JSX.Element {
   const [apiKey, setApiKey] = useState('')
   const [model, setModel] = useState(deepseek.model)
+  const [baseUrl, setBaseUrl] = useState(deepseek.baseUrl)
+  const [providerName, setProviderName] = useState('')
+  const [models, setModels] = useState<string[]>([])
+  const [listMessage, setListMessage] = useState('')
+  const provider = deepseek.providers.find((p) => p.id === deepseek.providerId)
   const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null)
   const [busy, run] = useBusy()
   // 回车保存后紧接着的失焦不要再存一次
   const saving = useRef(false)
-  useEffect(() => setModel(deepseek.model), [deepseek.model])
+  useEffect(() => { setModel(deepseek.model); setBaseUrl(deepseek.baseUrl); setProviderName(provider?.name ?? ''); setModels([]) }, [deepseek.model, deepseek.baseUrl, deepseek.providerId])
 
   const save = async (key: 'key' | 'model', opts: { apiKey?: string; model?: string }): Promise<boolean> => {
     if (saving.current) return false
@@ -63,7 +69,18 @@ export default function DeepseekSection({ deepseek, onSave, onTest, onOpenUrl }:
       desc="用 AI 从作业说明里找出截止时间。未配置时用规则识别，准确度较低。"
       badge={deepseek.hasKey ? { text: '已配置', tone: 'ok' } : { text: '未配置', tone: 'neutral' }}
     >
-      <div className={cx(styles.pair, styles.pair32)}>
+      <div className={styles.field} style={{ marginBottom: 12 }}>
+        <label className={styles.label} htmlFor="ds-provider">供应商</label>
+        <div className={styles.row}>
+          <Select id="ds-provider" value={deepseek.providerId} className={styles.providerSelect} style={{ minWidth: 220, flex: 1 }} options={deepseek.providers.map((p) => ({ value: p.id, label: p.name }))} popupClassName={styles.providerDropdown} onChange={(providerId: string) => void onSave({ providerId })} />
+          <Btn variant="link" onClick={() => void onSave({ createProvider: true })}>添加供应商</Btn>
+        </div>
+      </div>
+      {provider?.id !== 'official' && <div className={styles.pair} style={{ marginBottom: 12 }}>
+        <div className={styles.field}><label className={styles.label}>供应商名称</label><Input value={providerName} placeholder="例如：中转站" onChange={(e) => setProviderName(e.target.value)} onBlur={() => { if (providerName && providerName !== provider?.name) void onSave({ name: providerName }) }} /></div>
+        <div className={styles.field}><label className={styles.label}>API 地址</label><Input value={baseUrl} placeholder="https://api.example.com/v1" onChange={(e) => setBaseUrl(e.target.value)} onBlur={() => { if (baseUrl !== deepseek.baseUrl) void onSave({ baseUrl }) }} /></div>
+      </div>}
+      <div className={cx(styles.pair, styles.pair32)} >
         <div className={styles.field}>
           <label htmlFor="ds-key" className={styles.label}>
             API Key
@@ -97,6 +114,7 @@ export default function DeepseekSection({ deepseek, onSave, onTest, onOpenUrl }:
             onBlur={() => void saveModel()}
             onPressEnter={() => void saveModel()}
           />
+          {models.length > 0 && <Select showSearch className={styles.providerSelect} popupClassName={styles.providerDropdown} style={{ width: '100%', marginTop: 6 }} placeholder="选择已拉取的模型" value={models.includes(model) ? model : undefined} options={models.map((m) => ({ value: m, label: m }))} onChange={(m: string) => { setModel(m); void onSave({ model: m }) }} />}
           <span id="ds-model-hint" className={styles.tiny}>
             默认 deepseek-chat
           </span>
@@ -104,6 +122,8 @@ export default function DeepseekSection({ deepseek, onSave, onTest, onOpenUrl }:
       </div>
 
       <div className={styles.row} style={{ gap: 10 }}>
+        <Btn disabled={!!busy} onClick={() => { setListMessage('正在拉取模型…'); void onListModels({ providerId: deepseek.providerId, apiKey: apiKey || undefined, baseUrl }).then((r) => { if (r) { setModels(r.models); setListMessage(r.message) } }) }}>拉取模型列表</Btn>
+        {listMessage && <span className={styles.tiny} role="status">{listMessage}</span>}
         <Btn
           disabled={!deepseek.hasKey || (!!busy && busy !== 'test')}
           loading={busy === 'test'}

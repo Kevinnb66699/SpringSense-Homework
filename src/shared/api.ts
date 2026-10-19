@@ -45,8 +45,9 @@ export interface Api {
     setGitSource(source: GitSource): Promise<SettingsView>
     setIdentity(identity: { name: string; email: string }): Promise<SettingsView>
     /** apiKey: undefined = 不变，null = 清除 */
-    setDeepseek(opts: { apiKey?: string | null; model?: string }): Promise<SettingsView>
+    setDeepseek(opts: { apiKey?: string | null; model?: string; baseUrl?: string; name?: string; providerId?: string; createProvider?: boolean; removeProvider?: string; jsonMode?: boolean }): Promise<SettingsView>
     testDeepseek(): Promise<{ ok: boolean; message: string }>
+    listDeepseekModels(opts?: { providerId?: string; apiKey?: string; baseUrl?: string }): Promise<{ ok: boolean; models: string[]; message: string }>
   }
   github: {
     /** 校验 Token（GET /user）后加密保存；无效则抛错 */

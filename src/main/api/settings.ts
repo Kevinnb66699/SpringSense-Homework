@@ -1,6 +1,6 @@
 import type { Api } from '@shared/api'
 import type { AppContext } from '../core/context'
-import { testDeepseek } from '../core/extractor'
+import { listDeepseekModels, testDeepseek } from '../core/extractor'
 import { settingsView, updateDeepseek, updateGitSource, updateIdentity } from '../core/settings'
 
 export function createSettingsApi(ctx: AppContext): Api['settings'] {
@@ -18,6 +18,7 @@ export function createSettingsApi(ctx: AppContext): Api['settings'] {
       updateDeepseek(ctx, opts)
       return settingsView(ctx)
     },
-    testDeepseek: () => testDeepseek(ctx)
+    testDeepseek: () => testDeepseek(ctx),
+    listDeepseekModels: (opts) => listDeepseekModels(ctx, opts)
   }
 }

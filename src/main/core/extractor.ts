@@ -117,7 +117,8 @@ function httpErrorMessage(status: number): string {
 }
 
 async function chat(ctx: AppContext, apiKey: string, body: Record<string, unknown>): Promise<unknown> {
-  const baseUrl = ctx.config.get().deepseek.baseUrl.replace(/\/+$/, '')
+  const d = ctx.config.get().deepseek
+  const baseUrl = (d.providers?.find((x) => x.id === d.providerId)?.baseUrl ?? d.baseUrl).replace(/\/+$/, '')
   let res: Response
   try {
     res = await ctx.fetch(`${baseUrl}/chat/completions`, {
@@ -236,7 +237,7 @@ export async function extractAssignment(ctx: AppContext, input: ExtractInput, op
   const data = (await chat(ctx, apiKey, {
     model: ctx.config.get().deepseek.model,
     temperature: 0,
-    response_format: { type: 'json_object' },
+    ...(ctx.config.get().deepseek.providers?.find((x) => x.id === ctx.config.get().deepseek.providerId)?.jsonMode === false ? {} : { response_format: { type: 'json_object' } }),
     messages: [
       { role: 'system', content: SYSTEM_PROMPT },
       { role: 'user', content: buildUserMessage(input) }
@@ -259,4 +260,12 @@ export async function testDeepseek(ctx: AppContext): Promise<{ ok: boolean; mess
   } catch (err) {
     return { ok: false, message: err instanceof Error ? err.message : String(err) }
   }
+}
+
+/** 通过兼容 OpenAI 的 /models 接口读取当前或未保存供应商的模型。 */
+export async function listDeepseekModels(ctx: AppContext, opts: { providerId?: string; apiKey?: string; baseUrl?: string } = {}): Promise<{ ok: boolean; models: string[]; message: string }> {
+  const d = ctx.config.get().deepseek; const p = d.providers?.find((x) => x.id === (opts.providerId ?? d.providerId));
+  const key = opts.apiKey?.trim() || getDeepseekKey(ctx); if (!key) return { ok: false, models: [], message: '请先填写 API Key' };
+  const base = (opts.baseUrl ?? p?.baseUrl ?? d.baseUrl).replace(/\/+$/, '');
+  try { const res = await ctx.fetch(`${base}/models`, { headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' }, signal: AbortSignal.timeout(20000) }); if (!res.ok) return { ok: false, models: [], message: `拉取失败（HTTP ${res.status}），请检查接口地址和 API Key` }; const body = await res.json() as { data?: { id?: unknown }[] }; const models = [...new Set((body.data ?? []).flatMap((x) => typeof x.id === 'string' && x.id.trim() ? [x.id.trim()] : []))]; return { ok: true, models, message: `已拉取 ${models.length} 个模型` }; } catch { return { ok: false, models: [], message: '无法拉取模型列表，请检查网络和接口地址' }; }
 }

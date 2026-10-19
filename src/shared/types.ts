@@ -204,7 +204,7 @@ export interface SettingsView {
   github: { hasToken: boolean; tokenUnreadable: boolean; login: string | null; scopes: string[]; tokenSource: 'manual' | 'gh' | null }
   /** verifiedLogin：上次测通 SSH 时 GitHub 认出的用户名（换了密钥就清空）；null = 还没测通 */
   ssh: { mode: SshMode; keyPath: string | null; publicKey: string | null; verifiedLogin: string | null }
-  deepseek: { hasKey: boolean; model: string; baseUrl: string }
+  deepseek: { hasKey: boolean; model: string; baseUrl: string; providerId: string; providerName: string; providers: { id: string; name: string; baseUrl: string; model: string; hasKey: boolean; jsonMode: boolean }[] }
   /** source：app = 在应用里设置的；git = 没设置时取自电脑上的 git 全局配置（提交时 git 本来就会用它）；null = 都没有 */
   identity: { name: string | null; email: string | null; source: 'app' | 'git' | null }
   reposRoot: string

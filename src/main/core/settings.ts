@@ -117,7 +117,7 @@ export async function settingsView(ctx: AppContext): Promise<SettingsView> {
       tokenSource: c.github.tokenSource
     },
     ssh: { mode: c.ssh.mode, keyPath: c.ssh.keyPath, publicKey, verifiedLogin: c.ssh.verifiedLogin ?? null },
-    deepseek: { hasKey: getDeepseekKey(ctx) !== null, model: c.deepseek.model, baseUrl: c.deepseek.baseUrl },
+    deepseek: (() => { const d = c.deepseek; const providers = d.providers?.length ? d.providers : [{ id: 'official', name: 'DeepSeek 官方', baseUrl: d.baseUrl, model: d.model, apiKeyEnc: d.apiKeyEnc, jsonMode: true }]; const active = providers.find((p) => p.id === d.providerId) ?? providers[0]; return { hasKey: getDeepseekKey(ctx) !== null, model: active.model, baseUrl: active.baseUrl, providerId: active.id, providerName: active.name, providers: providers.map((p) => ({ id: p.id, name: p.name, baseUrl: p.baseUrl, model: p.model, hasKey: !!p.apiKeyEnc, jsonMode: p.jsonMode !== false })) } })(),
     identity: await identityView(ctx),
     reposRoot: ctx.paths.repos
   }
@@ -164,18 +164,23 @@ export function updateIdentity(ctx: AppContext, identity: { name: string; email:
   })
 }
 
-/** apiKey: undefined 或空串 = 不变，null = 清除；model 传了就不能为空 */
-export function updateDeepseek(ctx: AppContext, opts: { apiKey?: string | null; model?: string }): void {
-  const model = opts.model?.trim()
-  if (opts.model !== undefined && !model) throw new UserError('模型名称不能为空')
-  const key = opts.apiKey?.trim()
-  const apiKeyEnc = opts.apiKey === null ? null : key ? ctx.secrets.encrypt(key) : undefined
-  ctx.config.update((c) => {
-    if (apiKeyEnc !== undefined) c.deepseek.apiKeyEnc = apiKeyEnc
-    if (model) c.deepseek.model = model
-  })
-  // 有无 Key 决定作业的提取状态（skipped / pending）
-  if (apiKeyEnc !== undefined) ctx.emit({ type: 'assignments-changed' })
+/** 设置当前 AI 供应商；旧版单供应商配置会自动迁移为 DeepSeek 官方项。 */
+export function updateDeepseek(ctx: AppContext, opts: { apiKey?: string | null; model?: string; baseUrl?: string; name?: string; providerId?: string; createProvider?: boolean; removeProvider?: string; jsonMode?: boolean }): void {
+  const c = ctx.config.get();
+  const providers = c.deepseek.providers?.length ? structuredClone(c.deepseek.providers) : [{ id: 'official', name: 'DeepSeek 官方', baseUrl: c.deepseek.baseUrl, model: c.deepseek.model, apiKeyEnc: c.deepseek.apiKeyEnc, jsonMode: true }];
+  let id = c.deepseek.providerId ?? providers[0].id;
+  if (opts.createProvider) { id = `custom-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`; providers.push({ id, name: '自定义供应商', baseUrl: '', model: 'deepseek-chat', apiKeyEnc: null, jsonMode: true }); }
+  if (opts.providerId) { if (!providers.some((p) => p.id === opts.providerId)) throw new UserError('找不到该供应商'); id = opts.providerId; }
+  if (opts.removeProvider) { if (opts.removeProvider === 'official') throw new UserError('官方供应商不能删除'); const i = providers.findIndex((p) => p.id === opts.removeProvider); if (i < 0) throw new UserError('找不到该供应商'); providers.splice(i, 1); if (id === opts.removeProvider) id = 'official'; }
+  const p = providers.find((x) => x.id === id); if (!p) throw new UserError('找不到当前供应商');
+  if (opts.name !== undefined) { if (!opts.name.trim()) throw new UserError('供应商名称不能为空'); p.name = p.id === 'official' ? 'DeepSeek 官方' : opts.name.trim(); }
+  if (opts.baseUrl !== undefined) { try { const u = new URL(opts.baseUrl.trim()); if (!['https:', 'http:'].includes(u.protocol) || u.username || u.password || u.search || u.hash) throw Error(); p.baseUrl = u.href.replace(/\/+$/, '').replace(/\/chat\/completions$/i, ''); } catch { throw new UserError('API 地址无效，请填写完整的 HTTP/HTTPS 地址'); } }
+  if (opts.model !== undefined) { if (!opts.model.trim()) throw new UserError('模型名称不能为空'); p.model = opts.model.trim(); }
+  if (opts.jsonMode !== undefined) p.jsonMode = opts.jsonMode;
+  if (opts.apiKey === null) p.apiKeyEnc = null; else if (opts.apiKey?.trim()) p.apiKeyEnc = ctx.secrets.encrypt(opts.apiKey.trim());
+  if (id !== 'official' && (!p.name.trim() || (!p.baseUrl && !opts.createProvider))) throw new UserError('请填写供应商名称和 API 地址');
+  ctx.config.update((draft) => { draft.deepseek.providers = providers; draft.deepseek.providerId = id; draft.deepseek.model = p.model; draft.deepseek.baseUrl = p.baseUrl; draft.deepseek.apiKeyEnc = p.apiKeyEnc; });
+  if (opts.apiKey !== undefined) ctx.emit({ type: 'assignments-changed' });
 }
 
 /** 用 GET /user 校验 Token 后加密保存；应用里和电脑的 git 配置里都没有提交身份时，用 GitHub 资料补上 */

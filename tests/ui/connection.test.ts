@@ -6,7 +6,7 @@ const view = (hasToken: boolean, login: string | null, verifiedLogin: string | n
   git: { source: 'bundled', bundledVersion: null, systemPath: null, systemVersion: null },
   github: { hasToken, tokenUnreadable: false, login, scopes: [], tokenSource: hasToken ? 'manual' : null },
   ssh: { mode: 'existing', keyPath: '/k', publicKey: null, verifiedLogin },
-  deepseek: { hasKey: false, model: 'deepseek-chat', baseUrl: 'https://api.deepseek.com' },
+  deepseek: { hasKey: false, model: 'deepseek-chat', baseUrl: 'https://api.deepseek.com', providerId: 'official', providerName: 'DeepSeek 官方', providers: [{ id: 'official', name: 'DeepSeek 官方', model: 'deepseek-chat', baseUrl: 'https://api.deepseek.com', hasKey: false, jsonMode: true }] },
   identity: { name: null, email: null, source: null },
   reposRoot: '/r'
 })

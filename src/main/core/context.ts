@@ -139,7 +139,9 @@ export function githubTokenUnreadable(ctx: AppContext): boolean {
 }
 
 export function getDeepseekKey(ctx: AppContext): string | null {
-  const enc = ctx.config.get().deepseek.apiKeyEnc
+  const d = ctx.config.get().deepseek
+  const active = d.providers?.find((p) => p.id === d.providerId)
+  const enc = active ? active.apiKeyEnc : d.apiKeyEnc
   if (!enc) return null
   try {
     return ctx.secrets.decrypt(enc)
