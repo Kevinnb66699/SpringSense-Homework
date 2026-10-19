@@ -198,13 +198,25 @@ export interface AddCourseInput {
 export type GitSource = 'bundled' | 'system'
 export type SshMode = 'default' | 'existing' | 'generated'
 
+export interface AiProviderView {
+  id: string
+  name: string
+  baseUrl: string
+  model: string
+  hasKey: boolean
+  /** 是否发送 response_format: json_object（DeepSeek 官方总是发送） */
+  jsonMode: boolean
+  official: boolean
+}
+
 export interface SettingsView {
   git: { source: GitSource; bundledVersion: string | null; systemPath: string | null; systemVersion: string | null }
   /** tokenUnreadable：保存过 Token 但读不出来（常见于安装了新版本后系统不再允许读取），要重新导入或清除；这时 hasToken 为 false */
   github: { hasToken: boolean; tokenUnreadable: boolean; login: string | null; scopes: string[]; tokenSource: 'manual' | 'gh' | null }
   /** verifiedLogin：上次测通 SSH 时 GitHub 认出的用户名（换了密钥就清空）；null = 还没测通 */
   ssh: { mode: SshMode; keyPath: string | null; publicKey: string | null; verifiedLogin: string | null }
-  deepseek: { hasKey: boolean; model: string; baseUrl: string }
+  /** AI 识别截止时间：当前供应商（official = DeepSeek 官方）的设置；providers 是全部供应商，官方在第一个 */
+  deepseek: AiProviderView & { providerId: string; providerName: string; providers: AiProviderView[] }
   /** source：app = 在应用里设置的；git = 没设置时取自电脑上的 git 全局配置（提交时 git 本来就会用它）；null = 都没有 */
   identity: { name: string | null; email: string | null; source: 'app' | 'git' | null }
   reposRoot: string

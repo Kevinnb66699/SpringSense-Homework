@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import type { AppEvent, Course, CourseSyncPhase, RefreshState } from '@shared/types'
+import { activeAiProvider, decryptProviderKey, repairAiConfig } from './aiProvider'
 import { ConfigStore } from './config'
 import { UserError } from './errors'
 import { createGitRunner, type GitRunner } from './gitRunner'
@@ -86,6 +87,7 @@ export function createContext(opts: CreateContextOptions): AppContext {
     home: opts.home
   }
   const config = new ConfigStore(join(opts.userData, 'config.json'))
+  repairAiConfig(config)
   const locks = new Map<string, Promise<unknown>>()
 
   const ctx: AppContext = {
@@ -138,14 +140,9 @@ export function githubTokenUnreadable(ctx: AppContext): boolean {
   return !!ctx.config.get().github.tokenEnc && getGithubToken(ctx) === null
 }
 
+/** 当前 AI 供应商（DeepSeek 官方或自定义供应商，见 aiProvider.ts）的 API Key；没有或读不出来返回 null */
 export function getDeepseekKey(ctx: AppContext): string | null {
-  const enc = ctx.config.get().deepseek.apiKeyEnc
-  if (!enc) return null
-  try {
-    return ctx.secrets.decrypt(enc)
-  } catch {
-    return null
-  }
+  return decryptProviderKey(ctx, activeAiProvider(ctx))
 }
 
 export function requireCourse(ctx: AppContext, courseId: string): Course {

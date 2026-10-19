@@ -6,7 +6,10 @@ import { readFile } from 'node:fs/promises'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
 import type { GitSource, SettingsView } from '@shared/types'
-import { getDeepseekKey, getGithubToken, githubTokenUnreadable, type AppContext } from './context'
+import { randomUUID } from 'node:crypto'
+import { activeAiProvider, aiFingerprint, aiProviders, decryptProviderKey, normalizeAiBaseUrl, OFFICIAL_ID } from './aiProvider'
+import type { AppConfig } from './config'
+import { getGithubToken, githubTokenUnreadable, type AppContext } from './context'
 import { UserError } from './errors'
 import { getAuthenticatedUser } from './githubApi'
 import { createGitRunner } from './gitRunner'
@@ -117,7 +120,7 @@ export async function settingsView(ctx: AppContext): Promise<SettingsView> {
       tokenSource: c.github.tokenSource
     },
     ssh: { mode: c.ssh.mode, keyPath: c.ssh.keyPath, publicKey, verifiedLogin: c.ssh.verifiedLogin ?? null },
-    deepseek: { hasKey: getDeepseekKey(ctx) !== null, model: c.deepseek.model, baseUrl: c.deepseek.baseUrl },
+    deepseek: deepseekView(ctx),
     identity: await identityView(ctx),
     reposRoot: ctx.paths.repos
   }
@@ -164,18 +167,118 @@ export function updateIdentity(ctx: AppContext, identity: { name: string; email:
   })
 }
 
-/** apiKey: undefined 或空串 = 不变，null = 清除；model 传了就不能为空 */
-export function updateDeepseek(ctx: AppContext, opts: { apiKey?: string | null; model?: string }): void {
-  const model = opts.model?.trim()
-  if (opts.model !== undefined && !model) throw new UserError('模型名称不能为空')
+const OFFICIAL_LABEL = 'DeepSeek 官方'
+
+function deepseekView(ctx: AppContext): SettingsView['deepseek'] {
+  const active = activeAiProvider(ctx)
+  const providers = aiProviders(ctx).map((p) => ({
+    id: p.id,
+    name: p.id === OFFICIAL_ID ? OFFICIAL_LABEL : p.name,
+    baseUrl: p.baseUrl,
+    model: p.model,
+    hasKey: decryptProviderKey(ctx, p) !== null,
+    jsonMode: p.jsonMode,
+    official: p.id === OFFICIAL_ID
+  }))
+  const view = providers.find((p) => p.id === active.id) ?? providers[0]
+  return { ...view, providerId: view.id, providerName: view.name, providers }
+}
+
+/**
+ * 改动 AI 设置：当前供应商（或它的地址、模型、Key、JSON 模式）变了就让作业列表重新加载，
+ * 有 Key 时重新提取，之前的提取失败记录也随之作废（见 extractionFailures）。
+ */
+function changeAi(ctx: AppContext, mutate: (d: AppConfig['deepseek']) => void): void {
+  const before = aiFingerprint(ctx)
+  ctx.config.update((c) => mutate(c.deepseek))
+  if (aiFingerprint(ctx) !== before) ctx.emit({ type: 'assignments-changed' })
+}
+
+/** 新地址是否还是原来那台服务器：协议、主机、端口都相同，或者只是同一主机的 http 改成 https（默认端口）；旧地址无法解析时视为不同 */
+function sameHost(next: string, prev: string): boolean {
+  try {
+    const a = new URL(next)
+    const b = new URL(prev)
+    if (a.origin === b.origin) return true
+    return b.protocol === 'http:' && a.protocol === 'https:' && a.hostname === b.hostname && a.port === '' && b.port === ''
+  } catch {
+    return false
+  }
+}
+
+function requiredText(value: string | undefined, error: string): string | undefined {
+  if (value === undefined) return undefined
+  const v = value.trim()
+  if (!v) throw new UserError(error)
+  return v
+}
+
+/**
+ * 修改当前 AI 供应商。apiKey：undefined 或空串 = 不变，null = 清除；其它字段传了就不能为空。
+ * DeepSeek 官方只能改 Key 和模型（名称和地址固定）。
+ */
+export function updateDeepseek(
+  ctx: AppContext,
+  opts: { apiKey?: string | null; model?: string; name?: string; baseUrl?: string; jsonMode?: boolean }
+): void {
+  const p = activeAiProvider(ctx)
+  const official = p.id === OFFICIAL_ID
+  if (official && (opts.name !== undefined || opts.baseUrl !== undefined || opts.jsonMode !== undefined))
+    throw new UserError('DeepSeek 官方的名称、接口地址和 JSON 模式不能修改')
+  const model = requiredText(opts.model, '模型名称不能为空')
+  const name = requiredText(opts.name, '供应商名称不能为空')
+  const baseUrl = opts.baseUrl === undefined ? undefined : normalizeAiBaseUrl(opts.baseUrl)
   const key = opts.apiKey?.trim()
   const apiKeyEnc = opts.apiKey === null ? null : key ? ctx.secrets.encrypt(key) : undefined
-  ctx.config.update((c) => {
-    if (apiKeyEnc !== undefined) c.deepseek.apiKeyEnc = apiKeyEnc
-    if (model) c.deepseek.model = model
+  changeAi(ctx, (d) => {
+    if (official) {
+      if (apiKeyEnc !== undefined) d.apiKeyEnc = apiKeyEnc
+      if (model) d.model = model
+      return
+    }
+    const x = d.providers?.find((x) => x.id === p.id)
+    if (!x) return
+    // 换了主机：之前的 Key 是给原来那家的，不能自动发给新地址，要重新填写
+    if (baseUrl && apiKeyEnc === undefined && !sameHost(baseUrl, x.baseUrl)) x.apiKeyEnc = null
+    if (apiKeyEnc !== undefined) x.apiKeyEnc = apiKeyEnc
+    if (model) x.model = model
+    if (name) x.name = name
+    if (baseUrl) x.baseUrl = baseUrl
+    if (opts.jsonMode !== undefined) x.jsonMode = opts.jsonMode
   })
-  // 有无 Key 决定作业的提取状态（skipped / pending）
-  if (apiKeyEnc !== undefined) ctx.emit({ type: 'assignments-changed' })
+}
+
+/** 添加兼容 OpenAI 接口的供应商（如中转站）并切换过去；填齐、校验通过才保存，不会留下半成品 */
+export function addAiProvider(ctx: AppContext, input: { name: string; baseUrl: string; apiKey?: string; model: string; jsonMode?: boolean }): void {
+  const name = requiredText(input.name, '请填写供应商名称')!
+  const baseUrl = normalizeAiBaseUrl(input.baseUrl)
+  const model = requiredText(input.model, '请填写模型名称')!
+  const key = input.apiKey?.trim()
+  const id = `custom-${randomUUID().slice(0, 8)}`
+  changeAi(ctx, (d) => {
+    const providers = (d.providers ?? []).filter((p) => p.id !== OFFICIAL_ID)
+    providers.push({ id, name, baseUrl, model, apiKeyEnc: key ? ctx.secrets.encrypt(key) : null, jsonMode: input.jsonMode ?? true })
+    d.providers = providers
+    d.providerId = id
+  })
+}
+
+/** 切换当前 AI 供应商 */
+export function selectAiProvider(ctx: AppContext, id: string): void {
+  if (!aiProviders(ctx).some((p) => p.id === id)) throw new UserError('找不到这个供应商')
+  changeAi(ctx, (d) => {
+    d.providerId = id
+  })
+}
+
+/** 删除自定义供应商（连同它的 Key）；删的是当前的就切回 DeepSeek 官方 */
+export function removeAiProvider(ctx: AppContext, id: string): void {
+  if (id === OFFICIAL_ID) throw new UserError('DeepSeek 官方不能删除')
+  if (!aiProviders(ctx).some((p) => p.id === id)) throw new UserError('找不到这个供应商')
+  changeAi(ctx, (d) => {
+    d.providers = (d.providers ?? []).filter((p) => p.id !== id)
+    if (d.providerId === id) d.providerId = OFFICIAL_ID
+  })
 }
 
 /** 用 GET /user 校验 Token 后加密保存；应用里和电脑的 git 配置里都没有提交身份时，用 GitHub 资料补上 */

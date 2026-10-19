@@ -2,7 +2,8 @@
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { getDeepseekKey, type AppContext } from './context'
+import { activeAiProvider, aiProviders, decryptProviderKey, normalizeAiBaseUrl, OFFICIAL_ID, requestBaseUrl, type AiProvider } from './aiProvider'
+import type { AppContext } from './context'
 import { beijingDate, beijingParts, toBeijingIso } from './deadlineRules'
 import { UserError } from './errors'
 
@@ -109,15 +110,20 @@ export function cachedExtraction(ctx: AppContext, input: ExtractInput): Extracte
   return loadCache(ctx)[extractionCacheKey(input)] ?? null
 }
 
-function httpErrorMessage(status: number): string {
-  if (status === 401) return 'DeepSeek API Key 无效'
-  if (status === 402) return 'DeepSeek 账户余额不足'
-  if (status === 429) return 'DeepSeek 请求过于频繁'
-  return `DeepSeek 请求失败（${status}）`
+function httpErrorMessage(name: string, status: number): string {
+  if (status === 401) return `${name} API Key 无效`
+  if (status === 402) return `${name} 账户余额不足`
+  if (status === 429) return `${name} 请求过于频繁`
+  return `${name} 请求失败（${status}）`
 }
 
-async function chat(ctx: AppContext, apiKey: string, body: Record<string, unknown>): Promise<unknown> {
-  const baseUrl = ctx.config.get().deepseek.baseUrl.replace(/\/+$/, '')
+/** 请求体里和供应商有关的部分：提取和「测试」都用它，测试才能测出提取时会不会失败 */
+function providerOptions(p: AiProvider): Record<string, unknown> {
+  return { model: p.model, ...(p.jsonMode ? { response_format: { type: 'json_object' } } : {}) }
+}
+
+async function chat(ctx: AppContext, p: AiProvider, apiKey: string, body: Record<string, unknown>): Promise<unknown> {
+  const baseUrl = requestBaseUrl(p)
   let res: Response
   try {
     res = await ctx.fetch(`${baseUrl}/chat/completions`, {
@@ -128,11 +134,11 @@ async function chat(ctx: AppContext, apiKey: string, body: Record<string, unknow
     })
   } catch (err) {
     const timeout = err instanceof Error && err.name === 'TimeoutError'
-    throw new UserError(timeout ? 'DeepSeek 请求超时' : '无法连接 DeepSeek，请检查网络后重试', err instanceof Error ? err.message : String(err))
+    throw new UserError(timeout ? `${p.name} 请求超时` : `无法连接 ${p.name}，请检查网络后重试`, err instanceof Error ? err.message : String(err))
   }
   if (!res.ok) {
     const detail = await res.text().catch(() => '')
-    throw new UserError(httpErrorMessage(res.status), detail || undefined)
+    throw new UserError(httpErrorMessage(p.name, res.status), detail || undefined)
   }
   return res.json().catch(() => null)
 }
@@ -198,8 +204,8 @@ function normalizeDeadline(value: string | null): string | null {
   return toBeijingIso(new Date(date.getTime() + (8 * 60 - offsetMin) * 60e3))
 }
 
-function parseContent(content: unknown): Record<string, unknown> {
-  if (typeof content !== 'string' || !content.trim()) throw new UserError('DeepSeek 没有返回内容')
+function parseContent(content: unknown, name: string): Record<string, unknown> {
+  if (typeof content !== 'string' || !content.trim()) throw new UserError(`${name} 没有返回内容`)
   const tryParse = (s: string): unknown => {
     try {
       return JSON.parse(s)
@@ -209,7 +215,7 @@ function parseContent(content: unknown): Record<string, unknown> {
   }
   // json_object 模式下应当是纯 JSON；以防万一去掉 ```json 包裹
   const raw = tryParse(content) ?? tryParse(content.slice(content.indexOf('{'), content.lastIndexOf('}') + 1))
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new UserError('DeepSeek 返回的内容无法解析', content.slice(0, 2000))
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new UserError(`${name} 返回的内容无法解析`, content.slice(0, 2000))
   return raw as Record<string, unknown>
 }
 
@@ -231,32 +237,94 @@ export async function extractAssignment(ctx: AppContext, input: ExtractInput, op
   const cache = loadCache(ctx)
   const cacheKey = extractionCacheKey(input)
   if (!opts.force && cache[cacheKey]) return cache[cacheKey]
-  const apiKey = getDeepseekKey(ctx)
-  if (!apiKey) throw new UserError('请先在设置里填写 DeepSeek API Key')
-  const data = (await chat(ctx, apiKey, {
-    model: ctx.config.get().deepseek.model,
+  const p = activeAiProvider(ctx)
+  const apiKey = decryptProviderKey(ctx, p)
+  if (!apiKey) throw new UserError(`请先在设置里填写 ${p.name} API Key`)
+  const data = (await chat(ctx, p, apiKey, {
+    ...providerOptions(p),
     temperature: 0,
-    response_format: { type: 'json_object' },
     messages: [
       { role: 'system', content: SYSTEM_PROMPT },
       { role: 'user', content: buildUserMessage(input) }
     ]
   })) as { choices?: { message?: { content?: unknown } }[] } | null
-  const result = normalize(parseContent(data?.choices?.[0]?.message?.content), input)
+  const result = normalize(parseContent(data?.choices?.[0]?.message?.content, p.name), input)
   cache[cacheKey] = result
   saveCache(ctx, cache)
   return result
 }
 
-/** 用当前配置的 DeepSeek Key 发一个极小的请求，验证 Key 与模型可用 */
+/** 用当前供应商发一个极小的请求（和提取时的请求方式一样，包括 JSON 模式），验证 Key、模型和接口可用 */
 export async function testDeepseek(ctx: AppContext): Promise<{ ok: boolean; message: string }> {
-  const apiKey = getDeepseekKey(ctx)
+  const p = activeAiProvider(ctx)
+  const apiKey = decryptProviderKey(ctx, p)
   if (!apiKey) return { ok: false, message: '尚未填写 API Key' }
-  const { model } = ctx.config.get().deepseek
   try {
-    await chat(ctx, apiKey, { model, max_tokens: 5, messages: [{ role: 'user', content: 'ping' }] })
-    return { ok: true, message: `连接成功（${model}）` }
+    // JSON 模式要求提示词里出现 json
+    await chat(ctx, p, apiKey, { ...providerOptions(p), max_tokens: 20, messages: [{ role: 'user', content: '只回复 json：{"ok":true}' }] })
+    return { ok: true, message: `连接成功（${p.model}）` }
   } catch (err) {
-    return { ok: false, message: err instanceof Error ? err.message : String(err) }
+    const message = err instanceof Error ? err.message : String(err)
+    // 附上接口返回的错误说明（如 Model Not Exist）
+    const reason = providerErrorText(err)
+    // 有的中转站不支持 response_format（DeepSeek 官方支持，也不能关）
+    const hint = p.id !== OFFICIAL_ID && p.jsonMode && /请求失败（(400|415|422)）/.test(message) ? '。如果这个供应商不支持 JSON 模式，关掉「JSON 模式」再试' : ''
+    return { ok: false, message: message + (reason ? `：${reason}` : '') + hint }
   }
+}
+
+function savedBaseUrl(p: AiProvider): string | null {
+  try {
+    return normalizeAiBaseUrl(p.baseUrl)
+  } catch {
+    return null
+  }
+}
+
+/** 接口返回的错误说明：OpenAI 格式的 {"error":{"message"}}，或纯文本；最多 120 字 */
+function providerErrorText(err: unknown): string | null {
+  const detail = err instanceof UserError ? err.detail?.trim() : undefined
+  if (!detail) return null
+  // 网关的 HTML 错误页：只取标题
+  if (/^</.test(detail) || /<html/i.test(detail)) return /<title[^>]*>([^<]*)<\/title>/i.exec(detail)?.[1]?.trim() || null
+  let text = detail
+  try {
+    const j = JSON.parse(detail) as { error?: { message?: unknown } | string; message?: unknown }
+    const m = typeof j.error === 'string' ? j.error : (j.error?.message ?? j.message)
+    if (typeof m === 'string' && m.trim()) text = m.trim()
+  } catch {
+    // 不是 JSON：用原文
+  }
+  text = text.replace(/\s+/g, ' ')
+  return text.length > 120 ? `${text.slice(0, 120)}…` : text
+}
+
+/**
+ * 通过兼容 OpenAI 的 /models 接口列出可用模型。
+ * 不传 baseUrl：用供应商（providerId，默认当前的）保存的地址；apiKey 不传就用它保存的 Key。
+ * 传了 baseUrl（还没保存的新供应商）：地址要合法，而且必须同时传 apiKey——保存的 Key 只发给它自己保存的地址。
+ */
+export async function listAiModels(
+  ctx: AppContext,
+  opts: { providerId?: string; baseUrl?: string; apiKey?: string } = {}
+): Promise<{ ok: boolean; models: string[]; message: string }> {
+  const p = opts.providerId === undefined ? activeAiProvider(ctx) : aiProviders(ctx).find((x) => x.id === opts.providerId)
+  if (!p) throw new UserError('找不到这个供应商')
+  const typed = opts.apiKey?.trim() || null
+  const baseUrl = opts.baseUrl === undefined ? requestBaseUrl(p) : normalizeAiBaseUrl(opts.baseUrl)
+  // 保存的 Key 只发给它自己保存的地址（两边都规范化后比较）
+  const usesSaved = opts.baseUrl === undefined || baseUrl === savedBaseUrl(p)
+  const key = typed ?? (usesSaved ? decryptProviderKey(ctx, p) : null)
+  if (!key) return { ok: false, models: [], message: '请先填写 API Key' }
+  let res: Response
+  try {
+    res = await ctx.fetch(`${baseUrl}/models`, { headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' }, signal: AbortSignal.timeout(20000) })
+  } catch {
+    return { ok: false, models: [], message: '无法拉取模型列表，请检查网络和接口地址' }
+  }
+  if (!res.ok) return { ok: false, models: [], message: `拉取失败（HTTP ${res.status}），请检查接口地址和 API Key` }
+  const body = (await res.json().catch(() => null)) as { data?: { id?: unknown }[] } | null
+  if (!body || !Array.isArray(body.data)) return { ok: false, models: [], message: '这个接口没有返回模型列表，可以直接填写模型名' }
+  const models = [...new Set(body.data.flatMap((x) => (typeof x?.id === 'string' && x.id.trim() ? [x.id.trim()] : [])))].sort()
+  return { ok: true, models, message: models.length ? `已拉取 ${models.length} 个模型` : '这个接口没有列出模型，可以直接填写模型名' }
 }
