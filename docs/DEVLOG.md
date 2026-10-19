@@ -299,3 +299,13 @@ UI 接入时各区域 agent 报告的四个小遗留，每项都有单元测试�
 - **修复**：`tests/foundation.test.ts` 的 `writeScript` 在脚本开头加 `[ "$1" = --warm-up ] && exit 0`，写好后先用 `--warm-up` 空跑一次，再交给 runner。runner 不改：从 spawn 起计时是对的（git/ssh 一直没有任何输出也要能被杀掉），生产环境的超时是 5 分钟，不受这几秒影响。同类风险的「被杀后等 git 退出」测试（5s 超时）也用这个 helper，一并受益。
 - **未改**：worktree 里没有 `.env.local` 时，`tests/live/deepseek.live.test.ts` 在收集阶段就报错（`encrypt(undefined)`），套件显示 1 个文件失败；主 checkout 有 `.env.local`，不受影响。验证时设了占位的 `DEEPSEEK_API_KEY` 让它照常跳过。
 - **结果**：整套单元测试连续 10 次全过（机器同时被其他项目的压测占满 CPU），typecheck 干净。
+
+---
+
+## 2026-10-18 · 添加课程的示例链接跟着连接方式走
+
+- **用户反馈**：添加课程输入框的示例是 HTTPS 链接，可是没设 Token 时照着填 HTTPS 链接，下面马上提示「还没设置 GitHub Token」。
+- **改法**：示例链接按能直接用的方式显示——设置了 Token 显示 `https://github.com/你的用户名/2026-PHY1`，没有 Token 显示 `git@github.com:你的用户名/2026-PHY1.git`（没有 Token 时 HTTPS 链接一定会提示，SSH 链接测通了就能直接下载）。第二步「课程库链接」的示例跟作业库用同一种链接（下载课程库也用同样的方式连 GitHub，自动猜的课程库也是这样）。
+- E2E：输入框改用标签「粘贴你的作业库链接」定位（之前按示例文字找，示例变了就找不到）；离线的 conflict-flow 断言没有 Token 时示例是 SSH 链接，github-flow 断言有 Token 时是 HTTPS 链接，ssh-only 也断言 SSH 示例。
+- **坑**：github-flow「看板显示作业」原来写死在「进行中」里找 assignment-04；测试仓库的这个作业今天截止后进了「历史作业」，测试就失败了。改成两个标签都找。
+- 只改了界面代码，可以作为热更新（0.2.1）发布给已安装 0.2.0 的电脑；还没发布，等用户确认。

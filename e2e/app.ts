@@ -42,7 +42,7 @@ export function nav(page: Page, name: '作业看板' | '课程管理' | '设置'
 export async function addCourseViaUi(page: Page, originUrl: string, upstreamUrl: string | null, expectNotFork: boolean | RegExp = true): Promise<void> {
   await nav(page, '课程管理').click()
   await page.getByRole('button', { name: '添加课程' }).first().click()
-  await page.getByPlaceholder(/github.com\/你的用户名/).fill(originUrl)
+  await page.getByLabel('粘贴你的作业库链接').fill(originUrl)
   await page.getByRole('button', { name: /^下一步/ }).click()
   if (expectNotFork) await page.getByText(expectNotFork === true ? /不是 fork|手动填写课程库/ : expectNotFork).first().waitFor()
   if (upstreamUrl) await page.getByLabel('课程库链接').fill(upstreamUrl)

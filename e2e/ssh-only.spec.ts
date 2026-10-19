@@ -51,7 +51,9 @@ test('用 SSH 链接添加第一门课（手动填写课程库）', async () => 
 test('第二门课：没有 Token 也能识别出老师组织下的同名课程库', async () => {
   await nav(page, '课程管理').click()
   await page.getByRole('button', { name: '添加课程' }).first().click()
-  await page.getByPlaceholder(/github.com\/你的用户名/).fill(REAL_FORK)
+  // 没有 Token：示例是 SSH 链接
+  await expect(page.getByLabel('粘贴你的作业库链接')).toHaveAttribute('placeholder', /^git@github\.com:你的用户名\//)
+  await page.getByLabel('粘贴你的作业库链接').fill(REAL_FORK)
   await page.getByRole('button', { name: /^下一步/ }).click()
   await expect(page.getByText(/找到了老师组织下的同名课程库/)).toBeVisible({ timeout: 30_000 })
   await expect(page.getByText('SpringSense-Innovation-Institute/2026-Math1')).toBeVisible()

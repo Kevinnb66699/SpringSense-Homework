@@ -146,7 +146,8 @@ function InspectCard({ c, owners, onChange }: { c: Candidate; owners: string[]; 
             id={inputId}
             value={c.upstreamUrl}
             status={upstreamInvalid ? 'error' : undefined}
-            placeholder="https://github.com/老师的组织/课程仓库"
+            // 和作业库同一种链接（下载时用同一种方式连接 GitHub）
+            placeholder={c.parsed.protocol === 'ssh' ? 'git@github.com:老师的组织/课程仓库.git' : 'https://github.com/老师的组织/课程仓库'}
             spellCheck={false}
             style={{ ...MONO, fontSize: 12 }}
             onChange={(e) => onChange(c.id, { upstreamUrl: e.target.value })}
@@ -376,7 +377,8 @@ export default function AddCourseModal({ flow, hasToken, sshConfigured, knownUps
             value={flow.text}
             autoSize={{ minRows: 4, maxRows: 8 }}
             spellCheck={false}
-            placeholder="https://github.com/你的用户名/2026-PHY1"
+            // 示例用能直接下载的链接：HTTPS 链接要先设置 Token，没有 Token 时给 SSH 链接的写法
+            placeholder={hasToken ? 'https://github.com/你的用户名/2026-PHY1' : 'git@github.com:你的用户名/2026-PHY1.git'}
             style={{ ...MONO, fontSize: 13, lineHeight: '22px', padding: '10px 12px' }}
             onChange={(e) => flow.setText(e.target.value)}
           />

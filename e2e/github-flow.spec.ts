@@ -58,13 +58,23 @@ test('连接 GitHub（从 gh CLI 导入）', async () => {
 })
 
 test('添加课程：HTTPS 测试仓库 + 手动填写课程库', async () => {
+  // 设置了 Token：示例是 HTTPS 链接
+  await nav(page, '课程管理').click()
+  await page.getByRole('button', { name: '添加课程' }).first().click()
+  await expect(page.getByLabel('粘贴你的作业库链接')).toHaveAttribute('placeholder', /^https:\/\/github\.com\/你的用户名\//)
+  await page.getByRole('dialog').getByRole('button', { name: /^(关闭|Close)$/ }).click()
   await addCourseViaUi(page, TEST_REPO, UPSTREAM, true)
   await shot('04-courses')
 })
 
 test('看板显示作业', async () => {
   await nav(page, '作业看板').click()
-  await expect(page.getByText(/assignment-04|万有引力/).first()).toBeVisible()
+  // 截止之后作业在「历史作业」里（测试仓库的 assignment-04 已于 2026-10-18 截止）
+  const card = page.getByText(/assignment-04|万有引力/).first()
+  await expect(async () => {
+    if (!(await card.isVisible())) await page.getByRole('radio', { name: /历史作业/ }).click()
+    await expect(card).toBeVisible({ timeout: 2000 })
+  }).toPass({ timeout: 20_000 })
   await shot('05-dashboard')
 })
 

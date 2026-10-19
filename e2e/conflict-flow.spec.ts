@@ -87,6 +87,11 @@ test.afterAll(async () => {
 
 test('添加课程（连不上 GitHub API，手动填写课程库）', async () => {
   // 识别结果说明请求发到了不可达的地址（真实 GitHub 上会是"找不到这个仓库"）
+  // 没有 Token 时示例是 SSH 链接（HTTPS 链接要先设置 Token）
+  await nav(page, '课程管理').click()
+  await page.getByRole('button', { name: '添加课程' }).first().click()
+  await expect(page.getByLabel('粘贴你的作业库链接')).toHaveAttribute('placeholder', /^git@github\.com:你的用户名\//)
+  await page.getByRole('dialog').getByRole('button', { name: /^(关闭|Close)$/ }).click()
   await addCourseViaUi(page, STUDENT_URL, TEACHER_URL, /无法连接 GitHub/)
 })
 
