@@ -56,7 +56,7 @@ export default function DeepseekSection({ deepseek, onSave, onTest, onListModels
   const save = (): void => { void run('save', async () => {
     if (isNew) creatingFrom.current = deepseek.providers.map(p => p.id)
     const ok = await onSave({ providerId: isNew ? undefined : editingId, createProvider: isNew,
-      name: draft.name, baseUrl: draft.baseUrl, model: draft.model, jsonMode: draft.jsonMode,
+      ...(editingId === 'official' ? {} : { name: draft.name, baseUrl: draft.baseUrl, jsonMode: draft.jsonMode }), model: draft.model,
       apiKey: draft.apiKey.trim() || undefined })
     if (ok) { discard(editingId); setResult(null) }
     else creatingFrom.current = null
@@ -91,7 +91,7 @@ export default function DeepseekSection({ deepseek, onSave, onTest, onListModels
         </div>
       </div>
       <div className={styles.row} style={{ marginBottom: 16 }}>
-        <Switch aria-label="JSON 模式" checked={draft.jsonMode} disabled={!!busy} onChange={v => edit('jsonMode', v)} />
+        <Switch aria-label="JSON 模式" checked={draft.jsonMode} disabled={!!busy || editingId === 'official'} onChange={v => edit('jsonMode', v)} />
         <span>JSON 模式</span><span className={styles.tiny}>请求结构化输出；供应商不支持时可关闭，仍会解析返回的 JSON。</span>
       </div>
       <div className={styles.row} style={{ gap: 10, flexWrap: 'wrap' }}>

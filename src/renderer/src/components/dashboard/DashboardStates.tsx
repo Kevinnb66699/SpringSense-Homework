@@ -39,11 +39,11 @@ export function EmptyAssignments({ tab, filtered, onShowAll }: EmptyProps): Reac
       ? [
           <IconFilter size={22} strokeWidth={1.9} />,
           tab === 'ongoing' ? `${who} 现在没有进行中的作业` : `${who} 还没有历史作业`,
-          tab === 'ongoing' ? '可能都已经截止，或者老师还没发布新作业。' : '已经截止、或者你手动归档的作业会出现在这里。'
+          tab === 'ongoing' ? '可能都已经提交，或者老师还没发布新作业。' : '已经提交、或者你手动归档的作业会出现在这里。'
         ]
       : tab === 'ongoing'
-        ? [<IconCheckCircle size={22} strokeWidth={1.9} />, '现在没有进行中的作业', '可能都已经截止，或者老师还没发布新作业。']
-        : [<IconArchive size={22} strokeWidth={1.9} />, '还没有历史作业', '已经截止、或者你手动归档的作业会出现在这里。']
+        ? [<IconCheckCircle size={22} strokeWidth={1.9} />, '现在没有进行中的作业', '可能都已经提交，或者老师还没发布新作业。']
+        : [<IconArchive size={22} strokeWidth={1.9} />, '还没有历史作业', '已经提交、或者你手动归档的作业会出现在这里。']
   return (
     <div className={styles.empty}>
       <span className={styles.emptyIcon}>{icon}</span>

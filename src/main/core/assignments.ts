@@ -1,6 +1,7 @@
 // 作业看板：扫描课程库的顶层文件夹，结合提交记录、未提交改动、AI/规则提取结果和手动设置生成 AssignmentInfo
 import { topDirOf } from '@shared/fileUrl'
 import type { AssignmentInfo, AssignmentOverride, Course, SubmissionStatus } from '@shared/types'
+import { aiFingerprint } from './aiProvider'
 import { getDeepseekKey, type AppContext } from './context'
 import { deadlineLine, extractByRules, looksLikeAssignmentDir } from './deadlineRules'
 import { GitError, UserError } from './errors'
@@ -22,16 +23,16 @@ export interface ScannedAssignment {
   input: ExtractInput
 }
 
-const failures = new WeakMap<AppContext, { keyEnc: string | null; errors: Map<string, string> }>()
+const failures = new WeakMap<AppContext, { provider: string; errors: Map<string, string> }>()
 
 /**
  * AI 提取失败的作业：key → 错误信息（列表里显示为 failed，不会自动反复重试）。
- * refresh 开始提取前清空（即下次 refresh 重试）；重新填写 DeepSeek Key 后自动作废。
+ * refresh 开始提取前清空（即下次 refresh 重试）；换了 AI 供应商、Key、模型、接口地址或 JSON 模式后自动作废。
  */
 export function extractionFailures(ctx: AppContext): Map<string, string> {
-  const keyEnc = ctx.config.get().deepseek.apiKeyEnc
+  const provider = aiFingerprint(ctx)
   let f = failures.get(ctx)
-  if (!f || f.keyEnc !== keyEnc) failures.set(ctx, (f = { keyEnc, errors: new Map() }))
+  if (!f || f.provider !== provider) failures.set(ctx, (f = { provider, errors: new Map() }))
   return f.errors
 }
 
@@ -270,6 +271,7 @@ export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: stri
     const sub = studentCommits?.dirs.get(dir)
     const submitted = submittedDirs ? submittedDirs.has(dir) : !!sub
     const changedFiles = changed.get(dir) ?? 0
+    const status = submissionStatus(unpushed.dirs.has(dir), submitted, changedFiles)
     const info: AssignmentInfo = {
       key,
       courseId: course.id,
@@ -286,10 +288,10 @@ export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: stri
       archived,
       publishedAt: pub?.first ?? null,
       updatedAt: pub?.last ?? null,
-      status: submissionStatus(unpushed.dirs.has(dir), submitted, changedFiles),
+      status,
       lastSubmittedAt: submitted ? (sub?.last ?? null) : null,
       changedFiles,
-      category: archived || (deadline !== null && Date.parse(deadline) < now.getTime()) ? 'history' : 'ongoing',
+      category: archived || status === 'submitted' ? 'history' : 'ongoing',
       extraction,
       override: { ...ov }
     }

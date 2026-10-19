@@ -157,7 +157,7 @@ export default function SettingsPage(): React.JSX.Element {
             deepseek={view.deepseek}
             onSave={(opts) => apply(() => api.settings.setDeepseek(opts), opts.apiKey === null ? '已清除 API Key' : '已保存')}
             onTest={() => check(() => api.settings.testDeepseek())}
-            onListModels={(opts) => check(() => api.settings.listDeepseekModels(opts))}
+            onListModels={(opts) => check(() => api.settings.listAiModels(opts))}
             onOpenUrl={openUrl}
           />
           <IdentitySection identity={view.identity} onSave={(identity) => apply(() => api.settings.setIdentity(identity), '已保存')} />
