@@ -17,6 +17,13 @@ body {
   height: 100%;
 }
 
+.app-shell {
+  position: relative;
+  z-index: 1;
+  height: 100%;
+  min-height: 0;
+}
+
 /* ---- 轻提示（lib/feedback.tsx）：白底细线卡片，左边浅底圆形图标，警告/错误带关闭按钮 ---- */
 
 .ant-message .ant-message-notice-content:has(.ss-toast) {

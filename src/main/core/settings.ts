@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto'
+import type { AIProviderUpdate } from '../../shared/aiProvider'
+import { normalizeProviderUrl } from './providerUrl'
 // 设置：外部命令查找、git 来源、GitHub Token、提交身份、DeepSeek，以及给渲染进程的设置视图。
 // 密钥只以 ctx.secrets 加密后的形式写入配置。
 import { execFile } from 'node:child_process'
@@ -164,23 +167,58 @@ export function updateIdentity(ctx: AppContext, identity: { name: string; email:
   })
 }
 
-/** 设置当前 AI 供应商；旧版单供应商配置会自动迁移为 DeepSeek 官方项。 */
-export function updateDeepseek(ctx: AppContext, opts: { apiKey?: string | null; model?: string; baseUrl?: string; name?: string; providerId?: string; createProvider?: boolean; removeProvider?: string; jsonMode?: boolean }): void {
-  const c = ctx.config.get();
-  const providers = c.deepseek.providers?.length ? structuredClone(c.deepseek.providers) : [{ id: 'official', name: 'DeepSeek 官方', baseUrl: c.deepseek.baseUrl, model: c.deepseek.model, apiKeyEnc: c.deepseek.apiKeyEnc, jsonMode: true }];
-  let id = c.deepseek.providerId ?? providers[0].id;
-  if (opts.createProvider) { id = `custom-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`; providers.push({ id, name: '自定义供应商', baseUrl: '', model: 'deepseek-chat', apiKeyEnc: null, jsonMode: true }); }
-  if (opts.providerId) { if (!providers.some((p) => p.id === opts.providerId)) throw new UserError('找不到该供应商'); id = opts.providerId; }
-  if (opts.removeProvider) { if (opts.removeProvider === 'official') throw new UserError('官方供应商不能删除'); const i = providers.findIndex((p) => p.id === opts.removeProvider); if (i < 0) throw new UserError('找不到该供应商'); providers.splice(i, 1); if (id === opts.removeProvider) id = 'official'; }
-  const p = providers.find((x) => x.id === id); if (!p) throw new UserError('找不到当前供应商');
-  if (opts.name !== undefined) { if (!opts.name.trim()) throw new UserError('供应商名称不能为空'); p.name = p.id === 'official' ? 'DeepSeek 官方' : opts.name.trim(); }
-  if (opts.baseUrl !== undefined) { try { const u = new URL(opts.baseUrl.trim()); if (!['https:', 'http:'].includes(u.protocol) || u.username || u.password || u.search || u.hash) throw Error(); p.baseUrl = u.href.replace(/\/+$/, '').replace(/\/chat\/completions$/i, ''); } catch { throw new UserError('API 地址无效，请填写完整的 HTTP/HTTPS 地址'); } }
-  if (opts.model !== undefined) { if (!opts.model.trim()) throw new UserError('模型名称不能为空'); p.model = opts.model.trim(); }
-  if (opts.jsonMode !== undefined) p.jsonMode = opts.jsonMode;
-  if (opts.apiKey === null) p.apiKeyEnc = null; else if (opts.apiKey?.trim()) p.apiKeyEnc = ctx.secrets.encrypt(opts.apiKey.trim());
-  if (id !== 'official' && (!p.name.trim() || (!p.baseUrl && !opts.createProvider))) throw new UserError('请填写供应商名称和 API 地址');
-  ctx.config.update((draft) => { draft.deepseek.providers = providers; draft.deepseek.providerId = id; draft.deepseek.model = p.model; draft.deepseek.baseUrl = p.baseUrl; draft.deepseek.apiKeyEnc = p.apiKeyEnc; });
-  if (opts.apiKey !== undefined) ctx.emit({ type: 'assignments-changed' });
+/** Edit a provider atomically; drafts never replace the working AI configuration. */
+export function updateDeepseek(ctx: AppContext, opts: AIProviderUpdate): void {
+  const c = ctx.config.get()
+  const providers = c.deepseek.providers?.length ? structuredClone(c.deepseek.providers) : [{ id: 'official', name: 'DeepSeek 官方', baseUrl: c.deepseek.baseUrl, model: c.deepseek.model, apiKeyEnc: c.deepseek.apiKeyEnc, jsonMode: true }]
+  let activeId = c.deepseek.providerId ?? providers[0].id
+  if (!providers.some(p => p.id === activeId)) activeId = providers[0].id
+  if (opts.removeProvider) {
+    if (opts.removeProvider === 'official') throw new UserError('官方供应商不能删除')
+    const index = providers.findIndex(p => p.id === opts.removeProvider)
+    if (index < 0) throw new UserError('找不到该供应商')
+    providers.splice(index, 1)
+    if (activeId === opts.removeProvider) activeId = providers.find(p => p.id === 'official')?.id ?? providers[0].id
+  } else {
+    const id = opts.createProvider ? `custom-${randomUUID()}` : opts.providerId ?? activeId
+    if (opts.createProvider) providers.push({ id, name: '自定义供应商', baseUrl: '', model: 'deepseek-chat', apiKeyEnc: null, jsonMode: true })
+    const p = providers.find(p => p.id === id)
+    if (!p) throw new UserError('找不到该供应商')
+    if (opts.name !== undefined) {
+      if (!opts.name.trim()) throw new UserError('供应商名称不能为空')
+      p.name = p.id === 'official' ? 'DeepSeek 官方' : opts.name.trim().slice(0, 100)
+    }
+    if (opts.baseUrl !== undefined) {
+      const url = normalizeProviderUrl(opts.baseUrl)
+      if (p.id === 'official' && url !== 'https://api.deepseek.com') throw new UserError('官方地址固定；请添加自定义供应商')
+      // Saved credentials belong to this endpoint. Changing it requires a new key.
+      if (p.baseUrl && url !== p.baseUrl && !opts.apiKey?.trim()) p.apiKeyEnc = null
+      p.baseUrl = url
+    }
+    if (opts.model !== undefined) {
+      if (!opts.model.trim()) throw new UserError('模型名称不能为空')
+      p.model = opts.model.trim().slice(0, 200)
+    }
+    if (opts.jsonMode !== undefined) p.jsonMode = opts.jsonMode
+    if (opts.apiKey === null) p.apiKeyEnc = null
+    else if (opts.apiKey?.trim()) p.apiKeyEnc = ctx.secrets.encrypt(opts.apiKey.trim())
+  }
+  if (opts.activateProvider) {
+    const target = providers.find(p => p.id === opts.activateProvider)
+    if (!target) throw new UserError('找不到该供应商')
+    if (!target.baseUrl || !target.model || !target.apiKeyEnc) throw new UserError('请先保存该供应商的 API 地址、Key 和模型')
+    normalizeProviderUrl(target.baseUrl)
+    activeId = target.id
+  }
+  const active = providers.find(p => p.id === activeId)!
+  ctx.config.update(draft => {
+    draft.deepseek.providers = providers
+    draft.deepseek.providerId = active.id
+    draft.deepseek.model = active.model
+    draft.deepseek.baseUrl = active.baseUrl
+    draft.deepseek.apiKeyEnc = active.apiKeyEnc
+  })
+  if (opts.apiKey !== undefined || opts.activateProvider || opts.removeProvider) ctx.emit({ type: 'assignments-changed' })
 }
 
 /** 用 GET /user 校验 Token 后加密保存；应用里和电脑的 git 配置里都没有提交身份时，用 GitHub 资料补上 */

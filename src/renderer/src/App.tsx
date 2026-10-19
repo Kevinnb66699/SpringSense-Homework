@@ -4,6 +4,7 @@ import { FeedbackHost } from './lib/feedback'
 import ConflictPage from './pages/ConflictPage'
 import CoursesPage from './pages/CoursesPage'
 import DashboardPage from './pages/DashboardPage'
+import AppearancePage from './pages/AppearancePage'
 import SettingsPage from './pages/SettingsPage'
 import WorkspacePage from './pages/WorkspacePage'
 
@@ -20,6 +21,7 @@ export default function App(): React.JSX.Element {
         <Route path="/" element={<DashboardPage />} />
         <Route path="/assignment/:courseId/:dir" element={<WorkspacePage />} />
         <Route path="/courses" element={<CoursesPage />} />
+        <Route path="/appearance" element={<AppearancePage />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="/conflicts/:courseId" element={<ConflictPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />

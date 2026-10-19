@@ -6,7 +6,13 @@ directories:
 files:
   - out/**
   - package.json
+  - third-party/**
   - node_modules/dugite/**
+extraResources:
+  - from: resources/builtin-wallpapers
+    to: builtin-wallpapers
+    filter:
+      - '**/*'
 asarUnpack:
   - node_modules/dugite/git/**
 mac:

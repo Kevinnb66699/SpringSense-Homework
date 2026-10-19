@@ -13,6 +13,6 @@ export function shellFingerprint(root) {
   const ver = (name) => JSON.parse(readFileSync(join(root, 'node_modules', name, 'package.json'), 'utf8')).version
   // 运行时依赖装在安装包的 node_modules 里，热更新的代码从那里加载（见 src/boot/index.ts 的 NODE_PATH）
   const deps = Object.keys(JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).dependencies ?? {}).sort()
-  const parts = [`api=${SHELL_API}`, `electron=${ver('electron')}`, `vditor=${ver('vditor')}`, ...deps.map((d) => `${d}=${ver(d)}`)]
+  const parts = [`api=${SHELL_API}`, `electron=${ver('electron')}`, `vditor=${ver('vditor')}`, 'builtin-wallpapers=shorekeeper-butterfly-v1', ...deps.map((d) => `${d}=${ver(d)}`)]
   return { fingerprint: createHash('sha256').update(parts.join('|')).digest('hex').slice(0, 16), parts }
 }

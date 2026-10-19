@@ -1,0 +1,31 @@
+.wallpaper-layer { position:fixed; inset:0; overflow:hidden; pointer-events:none; z-index:0; background:#171a23; }
+.wallpaper-picture,.wallpaper-media,.wallpaper-scrim { position:absolute; inset:0; }
+.wallpaper-picture { transition:filter .2s,opacity .2s,transform .15s ease-out; }
+.wallpaper-media { overflow:hidden; }
+.wallpaper-media iframe { display:block; }
+.wallpaper-notice { position:fixed; bottom:14px; left:90px; right:24px; z-index:1100; padding:12px 16px; border-radius:12px; background:var(--ss-paper); color:var(--ss-text); box-shadow:0 4px 24px #0004; }
+.wallpaper-notice button { margin-left:16px; }
+.wallpaper-mascot { position:fixed; transform:translate(-50%,-50%); object-fit:contain; max-height:60vh; pointer-events:none; z-index:5; }
+/* Above the app shell and glass; below dialogs and menus (1000+). */
+.wallpaper-fx { position:fixed; inset:0; pointer-events:none; z-index:900; overflow:hidden; -webkit-app-region:initial !important; }
+.wallpaper-fx canvas { display:block; width:100%;height:100%; }
+.wall-transition-fade,.wall-transition-zoom { opacity:0; transition:opacity var(--wall-duration),transform var(--wall-duration); }
+.wall-transition-zoom { transform:scale(1.15); }.wall-transition-push { transform:translate(var(--wall-push-x),var(--wall-push-y)); transition:transform var(--wall-duration); }
+.wall-transition-wipe { clip-path:inset(0 100% 0 0);transition:clip-path var(--wall-duration); }
+.wall-transition-iris { clip-path:circle(0% at 50% 50%);transition:clip-path var(--wall-duration); }
+.wall-transition-bands { clip-path:polygon(0 0,0 0,0 20%,0 20%,0 40%,0 40%,0 60%,0 60%,0 80%,0 80%,0 100%,0 100%); transition:clip-path var(--wall-duration); }
+.wall-entered { opacity:1;transform:none; }.wall-entered.wall-transition-wipe { clip-path:inset(0); }.wall-entered.wall-transition-iris { clip-path:circle(75% at 50% 50%); }
+.wall-entered.wall-transition-bands {clip-path:polygon(0 0,100% 0,100% 20%,0 20%,0 40%,100% 40%,100% 60%,0 60%,0 80%,100% 80%,100% 100%,0 100%);}
+html[data-wallpaper=true] [data-wallpaper-shell] { background:transparent; }
+html[data-wallpaper=true] [data-glass] { backdrop-filter:blur(var(--glass-blur)); border-color:var(--glass-border) !important; border-radius:var(--glass-radius); }
+html[data-wallpaper=true] [data-glass=rail] { background:var(--glass-rail-bg) !important; backdrop-filter:blur(var(--glass-rail-blur)); border-color:var(--glass-rail-border) !important; border-radius:var(--glass-rail-radius); }
+html[data-wallpaper=true] [data-glass=header] { background:var(--glass-header-bg) !important; backdrop-filter:blur(var(--glass-header-blur)); border-color:var(--glass-header-border) !important; border-radius:var(--glass-header-radius); }
+html[data-wallpaper=true] [data-glass=content] { background:var(--glass-content-bg) !important; backdrop-filter:blur(var(--glass-content-blur)); border-color:var(--glass-content-border) !important; border-radius:var(--glass-content-radius); }
+html[data-wallpaper=true] [data-glass=cards], html[data-wallpaper=true] [data-glass=content] :is(.ant-card,.ant-collapse,.ant-table) { background:var(--cards-bg) !important; backdrop-filter:blur(var(--cards-blur)); border-color:var(--cards-border) !important; border-radius:var(--cards-radius); }
+html[data-wallpaper=true] [data-glass=editor], html[data-wallpaper=true] [data-glass=content] :is(.cm-editor,.vditor) { background:var(--editor-bg) !important; backdrop-filter:blur(var(--glass-editor-blur)); border-color:var(--glass-editor-border) !important; border-radius:var(--glass-editor-radius); }
+/* Paint each widget once; inner surfaces must not add another tint or blur. */
+html[data-wallpaper=true] [data-glass=content] :is(.ant-table-container,.cm-scroller,.vditor-content,.vditor-ir,.vditor-wysiwyg,.vditor-sv) { background:transparent !important; backdrop-filter:none; }
+html[data-custom-font=true] [data-glass=content] { font-family:var(--custom-font);font-size:var(--custom-size);font-weight:var(--custom-weight);line-height:var(--custom-line);color:var(--custom-text); }
+html[data-custom-font=true] :is(.cm-content,.vditor-sv,pre,code) { font-family:var(--custom-code-font);font-size:var(--custom-code-size);caret-color:var(--custom-caret); }
+@media(prefers-reduced-motion:reduce) { .wallpaper-media { transition:none; } }
+html[data-custom-font=true] :is(input,textarea,[contenteditable=true]) { caret-color:var(--custom-caret); }

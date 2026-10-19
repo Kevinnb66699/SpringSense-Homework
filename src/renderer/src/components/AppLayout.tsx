@@ -9,11 +9,13 @@ import { useSettings } from '../store/settings'
 import { api } from '../lib/api'
 import GlobalRefresh from './RefreshButton'
 import UpdateNotice from './UpdateNotice'
+import WallpaperLayer from './wallpaper/WallpaperLayer'
 
 function pageOf(pathname: string): { title: string; navKey: NavKey | null; fullBleed: boolean } {
   if (pathname.startsWith('/assignment/')) return { title: '作业工作区', navKey: '/', fullBleed: true }
   if (pathname.startsWith('/conflicts/')) return { title: '解决冲突', navKey: null, fullBleed: true }
   if (pathname === '/courses') return { title: '课程管理', navKey: '/courses', fullBleed: false }
+  if (pathname === '/appearance') return { title: '外观与壁纸', navKey: '/appearance', fullBleed: false }
   if (pathname === '/settings') return { title: '设置', navKey: '/settings', fullBleed: false }
   return { title: '作业看板', navKey: '/', fullBleed: false }
 }
@@ -72,25 +74,28 @@ export default function AppLayout({ children }: { children: React.ReactNode }): 
   const progress = refresh.running ? (p && p.total > 0 ? p.done / p.total : 0) : null
   return (
     <HeaderSlotContext.Provider value={slots}>
-      <UiAppLayout
-        navKey={page.navKey}
-        title={page.title}
-        github={conn.login ? { login: conn.login, via: conn.via ?? undefined } : null}
-        progress={progress}
-        fullBleed={page.fullBleed}
-        customHeader={claims > 0}
-        headerSlotRef={setMain}
-        headerExtraSlotRef={setExtra}
-        headerExtra={
-          <>
-            <UpdateNotice />
-            <GlobalRefresh />
-          </>
-        }
-        onNavigate={(key) => navigate(key)}
-      >
-        {children}
-      </UiAppLayout>
+      <WallpaperLayer />
+      <div className="app-shell">
+        <UiAppLayout
+          navKey={page.navKey}
+          title={page.title}
+          github={conn.login ? { login: conn.login, via: conn.via ?? undefined } : null}
+          progress={progress}
+          fullBleed={page.fullBleed}
+          customHeader={claims > 0}
+          headerSlotRef={setMain}
+          headerExtraSlotRef={setExtra}
+          headerExtra={
+            <>
+              <UpdateNotice />
+              <GlobalRefresh />
+            </>
+          }
+          onNavigate={(key) => navigate(key)}
+        >
+          {children}
+        </UiAppLayout>
+      </div>
     </HeaderSlotContext.Provider>
   )
 }

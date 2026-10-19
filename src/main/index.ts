@@ -1,3 +1,7 @@
+import { WallpaperLibrary, loadBuiltinWallpapers } from './core/wallpaper'
+import { createWallpaperApi, registerWallpaperProtocol } from './wallpaper'
+import { isWallpaperBlobNavigation } from './wallpaper/navigation'
+import { WALLPAPER_SCHEME } from '@shared/wallpaper'
 import { realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
@@ -17,6 +21,7 @@ app.setName('SpringSense Homework')
 if (process.env.SPRINGSENSE_USER_DATA) app.setPath('userData', process.env.SPRINGSENSE_USER_DATA)
 
 protocol.registerSchemesAsPrivileged([
+  { scheme: WALLPAPER_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
   { scheme: FILE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }
 ])
 
@@ -222,7 +227,12 @@ function createWindow(api: Api): void {
   win.on('ready-to-show', () => {
     if (!HIDE_WINDOW) win.show()
   })
-  win.webContents.setWindowOpenHandler(({ url }) => {
+  win.webContents.on('will-frame-navigate', (event) => {
+    const wallpaperBlob = isWallpaperBlobNavigation(event.url, event.frame?.parent?.url)
+    if (!event.isMainFrame && event.url !== 'about:blank' && !event.url.startsWith('sswallpaper:') && !event.url.startsWith('hwfile:') && !wallpaperBlob) event.preventDefault()
+  })
+  win.webContents.setWindowOpenHandler(({ url, referrer }) => {
+    if (referrer.url.startsWith('sswallpaper:') || referrer.url.startsWith('blob:sswallpaper:')) return { action: 'deny' }
     if (url.startsWith('https://')) void shell.openExternal(url)
     return { action: 'deny' }
   })
@@ -260,7 +270,7 @@ function versionInfo(): { current: AppVersionInfo; shell: ShellInfo | null } {
   }
 }
 
-function start(): void {
+async function start(): Promise<void> {
   if (HIDE_WINDOW) app.dock?.hide()
   const ctx = createContext({
     userData: app.getPath('userData'),
@@ -299,7 +309,12 @@ function start(): void {
       app.quit()
     }
   })
-  const api = createApi(ctx, updater)
+  const builtinRoot = app.isPackaged ? join(process.resourcesPath, 'builtin-wallpapers') : join(__dirname, '../../resources/builtin-wallpapers')
+  let builtins: Awaited<ReturnType<typeof loadBuiltinWallpapers>> = []
+  try { builtins = await loadBuiltinWallpapers(builtinRoot) } catch (error) { console.error('[wallpaper] 内置场景无法加载:', error) }
+  const library = new WallpaperLibrary(app.getPath('userData'), builtins)
+  registerWallpaperProtocol(library)
+  const api = createApi(ctx, updater, createWallpaperApi(library))
   registerApi(api)
   createWindow(api)
   updater.start()

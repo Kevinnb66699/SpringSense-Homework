@@ -1,174 +1,116 @@
 import { useEffect, useRef, useState } from 'react'
-import { Input, Select } from 'antd'
+import { Input, Popconfirm, Select, Switch } from 'antd'
 import type { SettingsView } from '@shared/types'
+import type { AIProviderUpdate } from '@shared/aiProvider'
 import { cx } from '../../ui/format'
 import { IconCheckCircle, IconExternal, IconXCircle } from '../../ui/icons'
 import Btn from '../courses/Btn'
-import { IconInfo, IconSparkle } from '../courses/icons'
+import { IconSparkle } from '../courses/icons'
 import Section from './Section'
-import { useBusy } from './useBusy'
 import styles from './Settings.module.css'
 
 const KEY_URL = 'https://platform.deepseek.com/api_keys'
 const MONO: React.CSSProperties = { fontFamily: 'var(--ss-font-mono)', fontSize: 13 }
-
+type Provider = SettingsView['deepseek']['providers'][number]
+interface Draft { name: string; baseUrl: string; model: string; apiKey: string; jsonMode: boolean }
+const fromProvider = (p?: Provider): Draft => ({ name: p?.name ?? '', baseUrl: p?.baseUrl ?? '', model: p?.model ?? '', apiKey: '', jsonMode: p?.jsonMode ?? true })
 interface Props {
   deepseek: SettingsView['deepseek']
-  /** apiKey: undefined = 不变，null = 清除 */
-  onSave(opts: { apiKey?: string | null; model?: string; baseUrl?: string; name?: string; providerId?: string; createProvider?: boolean }): Promise<boolean>
+  onSave(opts: AIProviderUpdate): Promise<boolean>
   onListModels(opts?: { providerId?: string; apiKey?: string; baseUrl?: string }): Promise<{ ok: boolean; models: string[]; message: string } | null>
-  /** 失败（抛错）时返回 null */
   onTest(): Promise<{ ok: boolean; message: string } | null>
   onOpenUrl(url: string): void
 }
 
-/** DeepSeek：Key 和模型离开输入框（或回车）时自动保存 */
+/** Keep drafts separate from the active provider; credentials never cross draft boundaries. */
 export default function DeepseekSection({ deepseek, onSave, onTest, onListModels, onOpenUrl }: Props): React.JSX.Element {
-  const [apiKey, setApiKey] = useState('')
-  const [model, setModel] = useState(deepseek.model)
-  const [baseUrl, setBaseUrl] = useState(deepseek.baseUrl)
-  const [providerName, setProviderName] = useState('')
+  const [editingId, setEditingId] = useState(deepseek.providerId)
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const [models, setModels] = useState<string[]>([])
   const [listMessage, setListMessage] = useState('')
-  const provider = deepseek.providers.find((p) => p.id === deepseek.providerId)
   const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null)
-  const [busy, run] = useBusy()
-  // 回车保存后紧接着的失焦不要再存一次
-  const saving = useRef(false)
-  useEffect(() => { setModel(deepseek.model); setBaseUrl(deepseek.baseUrl); setProviderName(provider?.name ?? ''); setModels([]) }, [deepseek.model, deepseek.baseUrl, deepseek.providerId])
-
-  const save = async (key: 'key' | 'model', opts: { apiKey?: string; model?: string }): Promise<boolean> => {
-    if (saving.current) return false
-    saving.current = true
+  const [busy, setBusy] = useState('')
+  const inFlight = useRef(false), generation = useRef(0), creatingFrom = useRef<string[] | null>(null)
+  const provider = deepseek.providers.find(p => p.id === editingId)
+  const draft = drafts[editingId] ?? fromProvider(provider)
+  const isNew = editingId === 'new'
+  const dirty = isNew || !!drafts[editingId]
+  useEffect(() => {
+    if (!creatingFrom.current) return
+    const added = deepseek.providers.find(p => !creatingFrom.current!.includes(p.id))
+    if (added) { creatingFrom.current = null; setEditingId(added.id); setModels([]); setListMessage('') }
+  }, [deepseek.providers])
+  const select = (id: string): void => { generation.current++; setEditingId(id); setModels([]); setListMessage(''); setResult(null) }
+  const edit = <K extends keyof Draft>(key: K, value: Draft[K]): void => {
+    generation.current++
+    setDrafts(all => ({ ...all, [editingId]: { ...draft, [key]: value } }))
     setResult(null)
-    try {
-      return await run(key, () => onSave(opts))
-    } finally {
-      saving.current = false
-    }
+    if (key === 'apiKey' || key === 'baseUrl') { setModels([]); setListMessage('') }
   }
-  const saveKey = async (): Promise<void> => {
-    const k = apiKey.trim()
-    if (k && (await save('key', { apiKey: k }))) setApiKey('')
+  const run = async (name: string, action: () => Promise<void>): Promise<void> => {
+    if (inFlight.current) return
+    inFlight.current = true; setBusy(name)
+    try { await action() } finally { inFlight.current = false; setBusy('') }
   }
-  const saveModel = async (): Promise<void> => {
-    const m = model.trim()
-    if (saving.current) return
-    if (!m) return setModel(deepseek.model)
-    if (m !== deepseek.model && !(await save('model', { model: m }))) setModel(deepseek.model)
-  }
-
-  return (
-    <Section
-      icon={<IconSparkle size={18} />}
-      title={
-        <>
-          DeepSeek <span className={styles.h2Sub}>· 识别截止时间</span>
-        </>
-      }
-      desc="用 AI 从作业说明里找出截止时间。未配置时用规则识别，准确度较低。"
-      badge={deepseek.hasKey ? { text: '已配置', tone: 'ok' } : { text: '未配置', tone: 'neutral' }}
-    >
+  const discard = (id: string): void => setDrafts(all => { const next = { ...all }; delete next[id]; return next })
+  const save = (): void => { void run('save', async () => {
+    if (isNew) creatingFrom.current = deepseek.providers.map(p => p.id)
+    const ok = await onSave({ providerId: isNew ? undefined : editingId, createProvider: isNew,
+      name: draft.name, baseUrl: draft.baseUrl, model: draft.model, jsonMode: draft.jsonMode,
+      apiKey: draft.apiKey.trim() || undefined })
+    if (ok) { discard(editingId); setResult(null) }
+    else creatingFrom.current = null
+  }) }
+  return <Section icon={<IconSparkle size={18} />} title={<>AI 供应商 <span className={styles.h2Sub}>· 识别截止时间</span></>}
+    desc={`兼容 OpenAI 接口。当前使用：${deepseek.providerName} · ${deepseek.model}。修改后点击保存配置。`}
+    badge={deepseek.hasKey ? { text: '已配置', tone: 'ok' } : { text: '未配置', tone: 'neutral' }}>
+    <fieldset disabled={!!busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
       <div className={styles.field} style={{ marginBottom: 12 }}>
-        <label className={styles.label} htmlFor="ds-provider">供应商</label>
+        <label className={styles.label} htmlFor="ds-provider">编辑供应商</label>
         <div className={styles.row}>
-          <Select id="ds-provider" value={deepseek.providerId} className={styles.providerSelect} style={{ minWidth: 220, flex: 1 }} options={deepseek.providers.map((p) => ({ value: p.id, label: p.name }))} popupClassName={styles.providerDropdown} onChange={(providerId: string) => void onSave({ providerId })} />
-          <Btn variant="link" onClick={() => void onSave({ createProvider: true })}>添加供应商</Btn>
+          <Select id="ds-provider" aria-label="编辑供应商" disabled={!!busy} value={editingId} className={styles.providerSelect}
+            style={{ minWidth: 220, flex: 1 }} popupClassName={styles.providerDropdown}
+            options={[...deepseek.providers.map(p => ({ value: p.id, label: `${p.name}${p.id === deepseek.providerId ? ' · 当前使用' : ''}${!p.baseUrl ? ' · 待配置' : ''}` })), ...(isNew ? [{ value: 'new', label: '新供应商 · 未保存' }] : [])]} onChange={select} />
+          <Btn variant="link" disabled={!!busy} onClick={() => select('new')}>添加供应商</Btn>
         </div>
       </div>
-      {provider?.id !== 'official' && <div className={styles.pair} style={{ marginBottom: 12 }}>
-        <div className={styles.field}><label className={styles.label}>供应商名称</label><Input value={providerName} placeholder="例如：中转站" onChange={(e) => setProviderName(e.target.value)} onBlur={() => { if (providerName && providerName !== provider?.name) void onSave({ name: providerName }) }} /></div>
-        <div className={styles.field}><label className={styles.label}>API 地址</label><Input value={baseUrl} placeholder="https://api.example.com/v1" onChange={(e) => setBaseUrl(e.target.value)} onBlur={() => { if (baseUrl !== deepseek.baseUrl) void onSave({ baseUrl }) }} /></div>
+      {editingId !== 'official' && <div className={styles.pair} style={{ marginBottom: 12 }}>
+        <div className={styles.field}><label htmlFor="ds-name" className={styles.label}>供应商名称</label><Input id="ds-name" value={draft.name} maxLength={100} placeholder="例如：我的中转站" onChange={e => edit('name', e.target.value)} /></div>
+        <div className={styles.field}><label htmlFor="ds-url" className={styles.label}>API 地址</label><Input id="ds-url" value={draft.baseUrl} placeholder="https://api.example.com/v1" onChange={e => edit('baseUrl', e.target.value)} /><span className={styles.tiny}>填写 HTTPS 地址；本机服务支持 HTTP。修改地址后需重新填写 Key。</span></div>
       </div>}
-      <div className={cx(styles.pair, styles.pair32)} >
-        <div className={styles.field}>
-          <label htmlFor="ds-key" className={styles.label}>
-            API Key
-          </label>
-          <Input
-            id="ds-key"
-            type="password"
-            autoComplete="off"
-            spellCheck={false}
-            value={apiKey}
-            title={deepseek.hasKey ? '已保存；粘贴新的 Key 会替换' : undefined}
-            placeholder={deepseek.hasKey ? '•'.repeat(22) : '粘贴 API Key（sk- 开头）'}
-            style={MONO}
-            onChange={(e) => setApiKey(e.target.value)}
-            onBlur={() => void saveKey()}
-            onPressEnter={() => void saveKey()}
-          />
+      <div className={cx(styles.pair, styles.pair32)}>
+        <div className={styles.field}><label htmlFor="ds-key" className={styles.label}>API Key</label>
+          <Input id="ds-key" type="password" autoComplete="off" spellCheck={false} value={draft.apiKey} style={MONO}
+            placeholder={provider?.hasKey ? '已保存；留空保留原 Key' : '粘贴此供应商的 API Key'} onChange={e => edit('apiKey', e.target.value)} />
         </div>
-        <div className={styles.field}>
-          <label htmlFor="ds-model" className={styles.label}>
-            模型
-          </label>
-          <Input
-            id="ds-model"
-            spellCheck={false}
-            value={model}
-            placeholder="deepseek-chat"
-            aria-describedby="ds-model-hint"
-            style={MONO}
-            onChange={(e) => setModel(e.target.value)}
-            onBlur={() => void saveModel()}
-            onPressEnter={() => void saveModel()}
-          />
-          {models.length > 0 && <Select showSearch className={styles.providerSelect} popupClassName={styles.providerDropdown} style={{ width: '100%', marginTop: 6 }} placeholder="选择已拉取的模型" value={models.includes(model) ? model : undefined} options={models.map((m) => ({ value: m, label: m }))} onChange={(m: string) => { setModel(m); void onSave({ model: m }) }} />}
-          <span id="ds-model-hint" className={styles.tiny}>
-            默认 deepseek-chat
-          </span>
+        <div className={styles.field}><label htmlFor="ds-model" className={styles.label}>模型</label>
+          <Input id="ds-model" value={draft.model} maxLength={200} spellCheck={false} style={MONO} placeholder="输入模型 ID，或从拉取结果中选择" onChange={e => edit('model', e.target.value)} />
+          {models.length > 0 && <Select aria-label="选择已拉取的模型" showSearch disabled={!!busy} className={styles.providerSelect} popupClassName={styles.providerDropdown}
+            style={{ width: '100%', marginTop: 6 }} placeholder="选择已拉取的模型" value={models.includes(draft.model) ? draft.model : undefined}
+            options={models.map(m => ({ value: m, label: m }))} onChange={m => edit('model', m)} />}
         </div>
       </div>
-
-      <div className={styles.row} style={{ gap: 10 }}>
-        <Btn disabled={!!busy} onClick={() => { setListMessage('正在拉取模型…'); void onListModels({ providerId: deepseek.providerId, apiKey: apiKey || undefined, baseUrl }).then((r) => { if (r) { setModels(r.models); setListMessage(r.message) } }) }}>拉取模型列表</Btn>
-        {listMessage && <span className={styles.tiny} role="status">{listMessage}</span>}
-        <Btn
-          disabled={!deepseek.hasKey || (!!busy && busy !== 'test')}
-          loading={busy === 'test'}
-          onClick={() => {
-            setResult(null)
-            void run('test', onTest).then(setResult)
-          }}
-        >
-          {busy === 'test' ? '测试中…' : '测试'}
-        </Btn>
-        {deepseek.hasKey && (
-          <Btn
-            variant="link"
-            size="sm"
-            className={styles.dangerLink}
-            disabled={!!busy && busy !== 'clear'}
-            loading={busy === 'clear'}
-            onClick={() => {
-              setResult(null)
-              void run('clear', () => onSave({ apiKey: null }))
-            }}
-          >
-            清除 Key
-          </Btn>
-        )}
-        {result && (
-          <span className={cx(styles.status, result.ok ? styles.statusOk : styles.statusBad)} role={result.ok ? 'status' : 'alert'}>
-            {result.ok ? <IconCheckCircle size={15} /> : <IconXCircle size={15} />}
-            {result.message}
-          </span>
-        )}
+      <div className={styles.row} style={{ marginBottom: 16 }}>
+        <Switch aria-label="JSON 模式" checked={draft.jsonMode} disabled={!!busy} onChange={v => edit('jsonMode', v)} />
+        <span>JSON 模式</span><span className={styles.tiny}>请求结构化输出；供应商不支持时可关闭，仍会解析返回的 JSON。</span>
       </div>
-
-      {!deepseek.hasKey && (
-        <div className={cx(styles.box, styles.boxMuted)}>
-          <IconInfo size={16} />
-          <div className={styles.boxBody}>
-            <span>现在用规则识别截止时间，准确度较低。配好之后，像「下周三晚上 11 点前交」这样的写法也能认出来。</span>
-            <button type="button" className={cx(styles.extLink, styles.extStrong)} onClick={() => onOpenUrl(KEY_URL)}>
-              去 DeepSeek 开放平台申请 API Key
-              <IconExternal size={12} />
-            </button>
-          </div>
-        </div>
-      )}
-    </Section>
-  )
+      <div className={styles.row} style={{ gap: 10, flexWrap: 'wrap' }}>
+        <Btn disabled={!!busy} loading={busy === 'save'} onClick={save}>保存配置</Btn>
+        <Btn disabled={!!busy} loading={busy === 'models'} onClick={() => { void run('models', async () => {
+          const token = generation.current
+          setModels([]); setListMessage('正在拉取模型…')
+          const value = await onListModels({ providerId: isNew ? 'new' : editingId, apiKey: draft.apiKey.trim() || undefined, baseUrl: draft.baseUrl })
+          if (token === generation.current) { setModels(value?.models ?? []); setListMessage(value?.message ?? '拉取失败，请检查设置') }
+        }) }}>拉取模型列表</Btn>
+        {!isNew && editingId !== deepseek.providerId && <Btn disabled={!!busy || dirty || !provider?.hasKey || !provider.baseUrl} onClick={() => { void run('activate', async () => { await onSave({ activateProvider: editingId }) }) }}>设为当前供应商</Btn>}
+        {!isNew && editingId === deepseek.providerId && <Btn disabled={!!busy || dirty || !deepseek.hasKey} loading={busy === 'test'} onClick={() => { void run('test', async () => { setResult(await onTest()) }) }}>测试连接</Btn>}
+        {provider?.hasKey && <Popconfirm title="清除此供应商保存的 Key？" onConfirm={() => run('clear', async () => { if (await onSave({ providerId: editingId, apiKey: null })) discard(editingId) })}><Btn variant="link" className={styles.dangerLink} disabled={!!busy || dirty}>清除 Key</Btn></Popconfirm>}
+        {!isNew && editingId !== 'official' && <Popconfirm title="删除此供应商？" description={editingId === deepseek.providerId ? '删除后切回 DeepSeek 官方。' : '其他供应商不受影响。'} onConfirm={() => run('delete', async () => { if (await onSave({ removeProvider: editingId })) { discard(editingId); select('official') } })}><Btn variant="link" className={styles.dangerLink} disabled={!!busy}>删除供应商</Btn></Popconfirm>}
+        {dirty && <Btn variant="link" disabled={!!busy} onClick={() => { discard(editingId); setModels([]); setListMessage(''); if (isNew) select(deepseek.providerId) }}>放弃修改</Btn>}
+      </div>
+    </fieldset>
+    {listMessage && <p className={styles.tiny} role="status">{listMessage}</p>}
+    {result && <p className={cx(styles.status, result.ok ? styles.statusOk : styles.statusBad)} role={result.ok ? 'status' : 'alert'}>{result.ok ? <IconCheckCircle size={15} /> : <IconXCircle size={15} />}{result.message}</p>}
+    {editingId === 'official' && <button type="button" className={styles.extLink} onClick={() => onOpenUrl(KEY_URL)}>去 DeepSeek 开放平台申请 API Key <IconExternal size={12} /></button>}
+  </Section>
 }

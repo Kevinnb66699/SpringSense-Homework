@@ -19,12 +19,12 @@ function csp(): Map<string, string[]> {
 describe('CSP', () => {
   it('允许 README 里的远程图片（https:），只放开图片', () => {
     const p = csp()
-    expect(p.get('img-src')).toEqual(["'self'", 'data:', 'blob:', 'hwfile:', 'https:'])
+    expect(p.get('img-src')).toEqual(["'self'", 'data:', 'blob:', 'hwfile:', 'sswallpaper:', 'https:'])
     // 其余仍然严格：不能执行仓库里的脚本、不能嵌入远程页面、不能联网
     expect(p.get('default-src')).toEqual(["'self'"])
     expect(p.get('script-src')?.filter((v) => !v.startsWith("'sha256-"))).toEqual(["'self'"])
-    expect(p.get('media-src')).toEqual(["'self'", 'blob:', 'hwfile:'])
-    expect(p.get('frame-src')).toEqual(['hwfile:'])
+    expect(p.get('media-src')).toEqual(["'self'", 'blob:', 'hwfile:', 'sswallpaper:'])
+    expect(p.get('frame-src')).toEqual(['hwfile:', 'sswallpaper:'])
     expect(p.get('connect-src')).toEqual(["'self'", 'hwfile:'])
     expect(p.get('object-src')).toEqual(["'none'"])
   })

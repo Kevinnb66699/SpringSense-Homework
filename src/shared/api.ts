@@ -1,3 +1,5 @@
+import type { AIProviderUpdate } from './aiProvider'
+import type { AppearanceSettings, AuthorValue, WallpaperState, WallpaperImportResult, WallpaperRuntime } from './wallpaper'
 // 渲染进程可调用的全部主进程接口。IPC 通道名 = `${namespace}.${method}`。
 // 主进程中每个 namespace 由 src/main/api/<namespace>.ts 实现。
 import type {
@@ -23,6 +25,16 @@ import type {
 } from './types'
 
 export interface Api {
+  wallpaper: {
+    get(): Promise<WallpaperState>
+    save(settings: AppearanceSettings): Promise<WallpaperState>
+    edit(id: string, patch: {name?: string; hidden?: boolean; favorite?: boolean; values?: Record<string, AuthorValue>}): Promise<WallpaperState>
+    remove(id: string): Promise<WallpaperState>
+    import(folder: boolean): Promise<WallpaperImportResult>
+    exportPreset(): Promise<boolean>
+    importPreset(): Promise<WallpaperState>
+    runtime(): Promise<WallpaperRuntime>
+  }
   app: {
     /** 同步所有课程（fetch + merge 课程库），然后为新的/变化的作业调用 DeepSeek 提取信息 */
     refreshAll(): Promise<SyncResult[]>
@@ -45,7 +57,7 @@ export interface Api {
     setGitSource(source: GitSource): Promise<SettingsView>
     setIdentity(identity: { name: string; email: string }): Promise<SettingsView>
     /** apiKey: undefined = 不变，null = 清除 */
-    setDeepseek(opts: { apiKey?: string | null; model?: string; baseUrl?: string; name?: string; providerId?: string; createProvider?: boolean; removeProvider?: string; jsonMode?: boolean }): Promise<SettingsView>
+    setDeepseek(opts: AIProviderUpdate): Promise<SettingsView>
     testDeepseek(): Promise<{ ok: boolean; message: string }>
     listDeepseekModels(opts?: { providerId?: string; apiKey?: string; baseUrl?: string }): Promise<{ ok: boolean; models: string[]; message: string }>
   }

@@ -5,7 +5,7 @@
 //     [{ course, dir, readme, files, publishedAt, readmeUpdatedAt }]
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { extractAssignment, type ExtractInput } from '../../src/main/core/extractor'
 import { makeTempDir, removeDir, testContext } from '../helpers/fixtures'
 
@@ -38,13 +38,16 @@ const EXPECT: Record<string, { deadline?: string | null; isAssignment?: boolean 
 }
 
 describe.runIf(enabled)('DeepSeek live extraction on real course READMEs', () => {
-  const root = makeTempDir('ds-live-')
-  afterAll(() => removeDir(root))
-  const ctx = testContext(root)
-  ctx.config.update((c) => {
-    c.deepseek.apiKeyEnc = ctx.secrets.encrypt(key!)
+  let root: string, ctx: ReturnType<typeof testContext>, data: LiveCourse[]
+  beforeAll(() => {
+    root = makeTempDir('ds-live-')
+    ctx = testContext(root)
+    ctx.config.update((c) => {
+      c.deepseek.apiKeyEnc = ctx.secrets.encrypt(key!)
+    })
+    data = JSON.parse(readFileSync(dataPath!, 'utf8')) as LiveCourse[]
   })
-  const data = enabled ? (JSON.parse(readFileSync(dataPath!, 'utf8')) as LiveCourse[]) : []
+  afterAll(() => { if (root) removeDir(root) })
 
   it('extracts every folder, with known deadlines exactly right', { timeout: 300_000 }, async () => {
     const rows: string[] = []

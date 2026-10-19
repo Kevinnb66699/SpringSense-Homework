@@ -596,8 +596,22 @@
   }
 }
 
-.providerSelect :global(.ant-select-selector) { background: var(--ss-surface) !important; color: var(--ss-text) !important; border-color: var(--ss-border) !important; }
-.providerSelect :global(.ant-select-selection-item), .providerSelect :global(.ant-select-selection-placeholder) { color: var(--ss-text) !important; }
+/* Ant Design 6 paints the Select root; retain the selector rule for older markup. */
+.providerSelect,
+.providerSelect :global(.ant-select-selector) {
+  background: var(--ss-surface) !important;
+  color: var(--ss-text) !important;
+  border-color: var(--ss-border) !important;
+}
+.providerSelect:hover,
+.providerSelect:hover :global(.ant-select-selector) { border-color: var(--ss-border-hover) !important; }
+.providerSelect:global(.ant-select-focused),
+.providerSelect:global(.ant-select-focused) :global(.ant-select-selector) { border-color: var(--ss-primary) !important; box-shadow: var(--ss-focus-halo) !important; }
+.providerSelect :global(.ant-select-selection-item),
+.providerSelect :global(.ant-select-selection-placeholder),
+.providerSelect :global(.ant-select-content),
+.providerSelect :global(.ant-select-suffix) { color: var(--ss-text) !important; }
 .providerDropdown { background: var(--ss-surface) !important; color: var(--ss-text) !important; }
 .providerDropdown :global(.ant-select-item) { color: var(--ss-text) !important; }
-.providerDropdown :global(.ant-select-item-option-active), .providerDropdown :global(.ant-select-item-option-selected) { background: var(--ss-hover-soft) !important; }
+.providerDropdown :global(.ant-select-item-option-active) { background: var(--ss-hover-soft) !important; }
+.providerDropdown :global(.ant-select-item-option-selected) { background: var(--ss-primary-tint) !important; color: var(--ss-primary-text) !important; }

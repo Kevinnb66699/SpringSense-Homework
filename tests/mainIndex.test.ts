@@ -151,6 +151,11 @@ async function loadMain(opts: { lock?: boolean } = {}): Promise<Electron> {
       return { app: { refreshAll } }
     }
   }))
+  // Startup resource IO is covered by wallpaper.test; keep these window/IPC tests deterministic.
+  vi.doMock('../src/main/core/wallpaper', async (importOriginal) => ({
+    ...await importOriginal<typeof import('../src/main/core/wallpaper')>(),
+    loadBuiltinWallpapers: vi.fn(async () => [])
+  }))
   await import('../src/main/index')
   await flush()
   return e
@@ -185,6 +190,7 @@ afterEach(() => {
   vi.unstubAllEnvs()
   vi.doUnmock('electron')
   vi.doUnmock('../src/main/api')
+  vi.doUnmock('../src/main/core/wallpaper')
   removeDir(root)
 })
 

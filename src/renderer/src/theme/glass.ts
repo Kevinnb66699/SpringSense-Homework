@@ -1,0 +1,35 @@
+// Adapted from dsh-wallpaper-engine effects.js (MIT; third-party/).
+import type { GlassStyle } from '@shared/wallpaper'
+
+/** Original dsh tint clamp, including its fidelity interpolation. */
+export function glassTint(hex: string, dark: boolean, fidelity: number): string {
+  const rgb = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16))
+  const linear = (v: number): number => { const c = v / 255; return c <= .03928 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4 }
+  const luminance = (c: number[]): number => .2126 * linear(c[0]) + .7152 * linear(c[1]) + .0722 * linear(c[2])
+  const floor = dark ? .59 : .45, minAlpha = floor + .1 * (dark ? .4 : 1) * (1 - floor)
+  const passes = (c: number[]): boolean => {
+    const composite = c.map(v => v * minAlpha + (dark ? 255 : 0) * (1 - minAlpha))
+    return (dark ? 1.05 / (luminance(composite) + .05) : (luminance(composite) + .05) / .05) >= 4.6
+  }
+  let clamped = rgb
+  if (!passes(rgb)) {
+    let lo = 0, hi = 1
+    const target = dark ? 0 : 255
+    for (let i = 0; i < 12; i++) {
+      const t = (lo + hi) / 2
+      if (passes(rgb.map(v => v * (1 - t) + target * t))) hi = t
+      else lo = t
+    }
+    clamped = rgb.map(v => v * (1 - hi) + target * hi)
+  }
+  const f = Math.min(1, Math.max(0, fidelity / 100))
+  return '#' + clamped.map((v, i) => Math.round(v * f + rgb[i] * (1 - f)).toString(16).padStart(2, '0')).join('')
+}
+export function glassBackground(glass: GlassStyle, dark: boolean): string {
+  const fidelity = glass.fidelity ?? 0
+  const tint = glassTint(glass.color, dark, fidelity)
+  const floor = (dark ? .59 : .45) * fidelity / 100
+  const frost = glass.opacity / 100 * (fidelity ? (dark ? .4 : 1) : 1)
+  const alpha = Math.min(1, Math.max(0, floor + frost * (1 - floor)))
+  return `rgba(${[1, 3, 5].map(i => parseInt(tint.slice(i, i + 2), 16)).join(', ')}, ${alpha.toFixed(4)})`
+}

@@ -1,13 +1,14 @@
 import { cx } from './format'
-import { IconBoard, IconGithub, IconLibrary, IconSettings, IconSprout } from './icons'
+import { IconBoard, IconGithub, IconLibrary, IconSettings, IconSprout, IconPicture } from './icons'
 import styles from './AppLayout.module.css'
 
 /** 和程序的路由一致：/ 作业看板、/courses 课程管理、/settings 设置 */
-export type NavKey = '/' | '/courses' | '/settings'
+export type NavKey = '/' | '/courses' | '/appearance' | '/settings'
 
 const NAV: { key: NavKey; label: string; icon: React.ReactNode }[] = [
   { key: '/', label: '作业看板', icon: <IconBoard size={20} /> },
   { key: '/courses', label: '课程管理', icon: <IconLibrary size={20} /> },
+  { key: '/appearance', label: '外观壁纸', icon: <IconPicture size={20} /> },
   { key: '/settings', label: '设置', icon: <IconSettings size={20} /> }
 ]
 
@@ -49,8 +50,8 @@ export default function AppLayout({
   children
 }: AppLayoutProps): React.JSX.Element {
   return (
-    <div className={styles.app}>
-      <nav className={styles.rail} aria-label="主导航">
+    <div className={styles.app} data-wallpaper-shell>
+      <nav className={styles.rail} data-glass="rail" aria-label="主导航">
         <div className={styles.logo} role="img" aria-label="SpringSense Homework">
           <IconSprout size={20} />
         </div>
@@ -95,7 +96,7 @@ export default function AppLayout({
       </nav>
 
       <div className={styles.main}>
-        <header className={styles.header}>
+        <header className={styles.header} data-glass="header">
           {!customHeader && <h1 className={styles.title}>{title}</h1>}
           <div ref={headerSlotRef} className={cx(styles.headerSlot, !customHeader && styles.slotEmpty)} />
           <div className={styles.headerExtra}>
@@ -106,7 +107,7 @@ export default function AppLayout({
             <span className={styles.progress} style={{ width: `${Math.max(6, Math.min(100, progress * 100))}%` }} aria-hidden="true" />
           )}
         </header>
-        <main className={cx(styles.content, fullBleed && styles.fullBleed)}>{children}</main>
+        <main className={cx(styles.content, fullBleed && styles.fullBleed)} data-glass="content">{children}</main>
       </div>
     </div>
   )

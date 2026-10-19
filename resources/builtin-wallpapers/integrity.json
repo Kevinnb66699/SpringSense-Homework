@@ -1,0 +1,65 @@
+{
+  "scene": "shorekeeper-butterfly",
+  "files": [
+    {
+      "path": "preview.gif",
+      "bytes": 1031226,
+      "sha256": "a379b42165edfdad2b2b9aa25eeeb6915c1a9cf1a61ea9b32c50f5a6f49c6d67"
+    },
+    {
+      "path": "project.json",
+      "bytes": 1902,
+      "sha256": "4047a37a8ed63668235c705d5f81f766e1a32d1843a35a4e469101dda040f3f3"
+    },
+    {
+      "path": "scene.pkg",
+      "bytes": 90416578,
+      "sha256": "587e37ab2365c9208fdec0131e3c7b659426de58c05873e26b73bbe3dcc72a66"
+    },
+    {
+      "path": "shaders/blobsSM40/1dc5105bf33d03db9a19d4fb542ad5c4c1dc4367.dxs",
+      "bytes": 1610,
+      "sha256": "2f8d0999fe568f1e91e0dd17910bf38b995925d444bdd725685220dd66978b70"
+    },
+    {
+      "path": "shaders/blobsSM40/4666628c55f31aa6997631921015ee5197e7e002.dxs",
+      "bytes": 3670,
+      "sha256": "822995162a68e3af0edc632b84a5ef934917831c8beffadc225826a0667174e5"
+    },
+    {
+      "path": "shaders/blobsSM40/473bb3cdcad66524a20b45538bcf20d7ec69b2df.dxs",
+      "bytes": 3732,
+      "sha256": "af06f4aac8138b7f2a43622974cdb19fac480417bde282e1e24aa6e48494813e"
+    },
+    {
+      "path": "shaders/blobsSM40/51d0beac0f87e2e6709f92c9576d92b50c568075.dxs",
+      "bytes": 2374,
+      "sha256": "20c48e332e5579f7183cb49e1bd6cde88230ea488dcf9f7c13ebdfb72d4b8665"
+    },
+    {
+      "path": "shaders/blobsSM40/77873e8cb4478d1dd70bd75ab24c778c46ff237a.dxs",
+      "bytes": 2887,
+      "sha256": "74f75341ac23bf8ea30be21ef7682b3ce48675e9ec71a8f6718408065eb88bd8"
+    },
+    {
+      "path": "shaders/blobsSM40/a69eab96a74ea1de6f9ae729fedd0f8abda6e778.dxs",
+      "bytes": 2422,
+      "sha256": "8debceada5cea48615e6d452daded99705c5f27e5de3f8ab78647f4994d23f10"
+    },
+    {
+      "path": "shaders/blobsSM40/af6b4c9dc21fb6a3b92ae6012aa5c23a19527ba5.dxs",
+      "bytes": 3670,
+      "sha256": "e742f7831541877b5c89b36316e36b34065af0a1cf09cf1c5e18d860693ef022"
+    },
+    {
+      "path": "shaders/blobsSM40/c01cead224eda2fbe383f3cf580ee3b999f872f9.dxs",
+      "bytes": 4708,
+      "sha256": "b7258cdf18acca36df5cc63db30a682b4adf841bf9a1235eb283585e04f5a2db"
+    },
+    {
+      "path": "shaders/blobsSM40/f175d429548d52d143a57b9ff59517a4729c9069.dxs",
+      "bytes": 1702,
+      "sha256": "8137a78ebcc1aa498b4c2265b9157b0418ef69047bd10b6718803aff618ce1c6"
+    }
+  ]
+}

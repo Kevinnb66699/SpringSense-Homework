@@ -1,8 +1,10 @@
+import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { defineConfig } from 'electron-vite'
 import type { Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { shellFingerprint } from './scripts/shell-fingerprint.mjs'
+import { wallpaperEngine } from './scripts/wallpaper-engine.mjs'
 
 const shared = resolve(__dirname, 'src/shared')
 
@@ -19,7 +21,10 @@ function shellJson(): Plugin {
 export default defineConfig({
   main: {
     resolve: { alias: { '@shared': shared } },
-    plugins: [shellJson()],
+    plugins: [shellJson(), { name: 'wallpaper-engine', generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'wallpaper/engine.js', source: wallpaperEngine(readFileSync(resolve(__dirname, 'node_modules/webwallgl/webwallgl.global.min.js'), 'utf8')) })
+      this.emitFile({ type: 'asset', fileName: 'wallpaper/LICENSE', source: readFileSync(resolve(__dirname, 'node_modules/webwallgl/LICENSE')) })
+    } }],
     build: {
       rollupOptions: {
         // index = 应用代码（可热更新）；boot = 启动器（随安装包发布，package.json 的 main 指向它）

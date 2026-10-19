@@ -211,7 +211,7 @@ describe('extractAssignment', () => {
     }) as unknown as typeof fetch
     const ctx = testContext(root, { fetch: failing })
     setKey(ctx)
-    await expect(extractAssignment(ctx, INPUT)).rejects.toThrow('无法连接 DeepSeek，请检查网络后重试')
+    await expect(extractAssignment(ctx, INPUT)).rejects.toThrow('无法连接 AI 供应商，请检查地址和网络后重试')
 
     setKey(ctx, null)
     await expect(extractAssignment(ctx, INPUT)).rejects.toThrow('请先在设置里填写 DeepSeek API Key')

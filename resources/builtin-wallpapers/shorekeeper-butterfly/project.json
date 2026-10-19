@@ -1,0 +1,91 @@
+{
+	"contentrating" : "Everyone",
+	"file" : "scene.json",
+	"general" : 
+	{
+		"properties" : 
+		{
+			"newproperty" : 
+			{
+				"index" : 2,
+				"order" : 102,
+				"text" : "音频条颜色",
+				"type" : "color",
+				"value" : "0.2549019607843137 0.36470588235294116 1"
+			},
+			"newproperty1" : 
+			{
+				"fraction" : true,
+				"index" : 3,
+				"max" : 1,
+				"min" : 0,
+				"order" : 103,
+				"precision" : 2,
+				"step" : 0.1,
+				"text" : "音频时间偏差",
+				"type" : "slider",
+				"value" : 0.5
+			},
+			"newproperty2" : 
+			{
+				"fraction" : true,
+				"index" : 4,
+				"max" : 1,
+				"min" : 0,
+				"order" : 104,
+				"precision" : 2,
+				"step" : 0.1,
+				"text" : "音频速度",
+				"type" : "slider",
+				"value" : 0.2
+			},
+			"r" : 
+			{
+				"fraction" : true,
+				"index" : 0,
+				"max" : 5,
+				"min" : 0,
+				"order" : 100,
+				"precision" : 2,
+				"step" : 0.1,
+				"text" : "音频R设置",
+				"type" : "slider",
+				"value" : 0.3
+			},
+			"schemecolor" : 
+			{
+				"index" : 0,
+				"order" : 100,
+				"text" : "ui_browse_properties_scheme_color",
+				"type" : "color",
+				"value" : "0.09803921568627451 0.2235294117647059 0.9450980392156862"
+			},
+			"soundstrength" : 
+			{
+				"fraction" : true,
+				"index" : 1,
+				"max" : 5,
+				"min" : 0,
+				"order" : 101,
+				"precision" : 2,
+				"step" : 0.1,
+				"text" : "音频Sound Strength设置",
+				"type" : "slider",
+				"value" : 0.1
+			}
+		},
+		"supportsaudioprocessing" : true,
+		"supportsvideo" : true,
+		"supportsvideoflags" : 1
+	},
+	"preview" : "preview.gif",
+	"ratingsex" : "none",
+	"ratingviolence" : "none",
+	"tags" : [ "Anime" ],
+	"title" : "鸣潮守岸人-听蝶不语",
+	"type" : "Scene",
+	"version" : 1,
+	"visibility" : "public",
+	"workshopid" : "3707759348",
+	"workshopurl" : "steam://url/CommunityFilePage/3707759348"
+}
