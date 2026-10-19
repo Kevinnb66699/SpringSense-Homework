@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
 import type { GitSource, SettingsView } from '@shared/types'
-import { getDeepseekKey, getGithubToken, type AppContext } from './context'
+import { getDeepseekKey, getGithubToken, githubTokenUnreadable, type AppContext } from './context'
 import { UserError } from './errors'
 import { getAuthenticatedUser } from './githubApi'
 import { createGitRunner } from './gitRunner'
@@ -109,7 +109,13 @@ export async function settingsView(ctx: AppContext): Promise<SettingsView> {
   const c = ctx.config.get()
   return {
     git: { source: c.git.source, bundledVersion, systemPath: systemGit.path, systemVersion: systemGit.version },
-    github: { hasToken: getGithubToken(ctx) !== null, login: c.github.login, scopes: [...c.github.scopes], tokenSource: c.github.tokenSource },
+    github: {
+      hasToken: getGithubToken(ctx) !== null,
+      tokenUnreadable: githubTokenUnreadable(ctx),
+      login: c.github.login,
+      scopes: [...c.github.scopes],
+      tokenSource: c.github.tokenSource
+    },
     ssh: { mode: c.ssh.mode, keyPath: c.ssh.keyPath, publicKey, verifiedLogin: c.ssh.verifiedLogin ?? null },
     deepseek: { hasKey: getDeepseekKey(ctx) !== null, model: c.deepseek.model, baseUrl: c.deepseek.baseUrl },
     identity: await identityView(ctx),

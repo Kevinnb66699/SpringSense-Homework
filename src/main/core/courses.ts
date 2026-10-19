@@ -5,9 +5,19 @@ import { buildRepoUrl, courseIdOf, parseRepoUrl } from '@shared/githubUrl'
 import type { AddCourseInput, Course, CourseInspectResult, CourseStatus, ParsedRepoUrl } from '@shared/types'
 import type { CourseRuntimeState } from './config'
 import { getConflictState } from './conflicts'
-import { getBusy, getGithubToken, requireCourse, setBusy, withWorktreeLock, type AppContext, type BusyHandle, type BusyInfo } from './context'
+import {
+  getBusy,
+  getGithubToken,
+  githubTokenUnreadable,
+  requireCourse,
+  setBusy,
+  withWorktreeLock,
+  type AppContext,
+  type BusyHandle,
+  type BusyInfo
+} from './context'
 import { errorDetail, UserError } from './errors'
-import { getRepo } from './githubApi'
+import { getRepo, NETWORK_UNREACHABLE, TOKEN_INVALID } from './githubApi'
 import { countCommits, currentBranch, isRepo, statusEntries } from './repo'
 import { mergeIncoming, withFetchLock } from './sync'
 
@@ -53,7 +63,8 @@ function normalizeRepoUrl(url: string | null | undefined, error: string): string
 
 /**
  * 解析链接 + 调 GitHub API 判断是否 fork、找到课程库（同协议）、默认分支。
- * 没有 Token 时 API 看不到私有仓库，guess 为 true 时改试老师组织下的同名仓库（见 guessUpstream）。
+ * GitHub 给不出明确答案时（没有可用的 Token——API 看不到私有仓库；限流；网络问题），guess 为 true 时
+ * 改用 git 直接读老师组织下的同名课程库（SSH 链接就走 SSH 密钥，不需要 Token，也不受接口限流影响；见 guessUpstream）。
  */
 export async function inspectCourseUrl(ctx: AppContext, originUrl: string, opts: { guess?: boolean } = {}): Promise<CourseInspectResult> {
   const parsed = parseRepoUrl(originUrl)
@@ -70,15 +81,25 @@ export async function inspectCourseUrl(ctx: AppContext, originUrl: string, opts:
     upstreamFrom: null
   }
   if (parsed.host !== 'github.com') return { ...result, warning: '不是 GitHub 仓库，无法自动识别课程库，请手动填写课程库链接' }
+  const token = getGithubToken(ctx)
+  const ssh = parsed.protocol === 'ssh'
+  const noToken = githubTokenUnreadable(ctx)
+    ? '之前保存的 GitHub Token 读不出来了（常见原因是安装了新版本，系统不再允许读取旧版本加密的数据），请到设置里重新导入。现在无法确认这个仓库是从哪个课程库 fork 来的，请手动填写课程库链接'
+    : '没有连接 GitHub Token，无法确认这个仓库是从哪个课程库 fork 来的（可能是私有仓库，也可能链接有误）。请检查链接，并手动填写课程库链接'
+  // GitHub 明确回答了就以它为准，不再猜：是 / 不是 fork；HTTPS 链接带 Token 也找不到或 Token 失效（下载时用的就是这个 Token）。
+  // SSH 链接下载走 SSH 密钥，Token 看不到或已失效不说明什么，照样用 SSH 读课程库
+  let answered = false
+  // Token 失效的提示即使猜中了课程库也要留着（要去设置里换 Token）
+  let keepWarning = false
   try {
     const repo = await getRepo(ctx, parsed.owner, parsed.repo)
     if (!repo) {
       // 没有 Token 时 GitHub API 看不到私有仓库，404 不代表仓库不存在
-      result.exists = getGithubToken(ctx) ? false : null
-      result.warning = getGithubToken(ctx)
-        ? '找不到这个仓库：链接可能有误，或 GitHub Token 没有访问权限'
-        : '没有连接 GitHub Token，无法确认这个仓库是从哪个课程库 fork 来的（可能是私有仓库，也可能链接有误）。请检查链接，并手动填写课程库链接（之后同一个老师组织下的同名课程会自动识别）'
+      answered = !!token && !ssh
+      result.exists = answered ? false : null
+      result.warning = token ? '找不到这个仓库：链接可能有误，或 GitHub Token 没有访问权限' : noToken
     } else {
+      answered = true
       result.exists = true
       result.defaultBranch = repo.defaultBranch
       if (repo.fork && repo.parent) {
@@ -92,22 +113,30 @@ export async function inspectCourseUrl(ctx: AppContext, originUrl: string, opts:
       }
     }
   } catch (err) {
-    result.warning = err instanceof Error ? err.message : String(err)
+    const message = err instanceof Error ? err.message : String(err)
+    if (message === TOKEN_INVALID) {
+      answered = !ssh
+      keepWarning = true
+    }
+    // 没有可用的 Token 时，限流等接口错误不是重点：说明缺 Token 就行；连不上网照实说
+    result.warning = token || message === NETWORK_UNREACHABLE ? message : noToken
   }
-  // 有 Token 时以 GitHub 的回答为准（不是 fork、找不到、Token 失效），不猜
-  if (!result.upstreamUrl && opts.guess !== false && !getGithubToken(ctx)) {
+  if (!result.upstreamUrl && opts.guess !== false && !answered) {
     const guess = await guessUpstream(ctx, parsed)
     if (guess) {
       result.upstreamUrl = guess.url
       result.upstreamBranch = guess.branch
       result.upstreamFrom = 'same-name'
-      delete result.warning
+      if (!keepWarning) delete result.warning
     }
   }
   return result
 }
 
-/** 已添加课程的课程库所在的组织（老师组织），按出现次数排序；不含任何作业库的 owner（自己或同学的账号） */
+/**
+ * 要试的老师组织：已添加课程的课程库所在的组织（按出现次数排序，最多 3 个），再加上默认的老师组织（ctx.teacherOrgs，一定会试，第一门课也能识别）；
+ * 不含任何作业库的 owner（自己或同学的账号）
+ */
 function teacherOwners(ctx: AppContext, parsed: ParsedRepoUrl): string[] {
   const courses = ctx.config.get().courses
   const students = new Set([parsed.owner, ...courses.map((c) => c.owner)].map((o) => o.toLowerCase()))
@@ -117,16 +146,23 @@ function teacherOwners(ctx: AppContext, parsed: ParsedRepoUrl): string[] {
     if (!up || up.host !== parsed.host || students.has(up.owner.toLowerCase())) continue
     count.set(up.owner, (count.get(up.owner) ?? 0) + 1)
   }
-  return [...count.entries()].sort((a, b) => b[1] - a[1]).map(([owner]) => owner)
+  const owners = [...count.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([owner]) => owner)
+    .slice(0, 3)
+  const seen = new Set(owners.map((o) => o.toLowerCase()))
+  if (parsed.host === 'github.com')
+    for (const org of ctx.teacherOrgs) if (!seen.has(org.toLowerCase()) && !students.has(org.toLowerCase())) owners.push(org)
+  return owners
 }
 
 /**
- * 没有 Token、认不出 fork 来源时：试试其他课程的老师组织下的同名仓库，
- * 用 git ls-remote 确认能访问（走 SSH 密钥，和下载时一样），最多试 3 个组织。
- * 猜中的只是"能访问的同名仓库"，添加时还要确认和作业库有共同历史（见 mergeUpstreamAfterClone）。
+ * GitHub 接口认不出 fork 来源时：用 git ls-remote 直接读老师组织（见 teacherOwners）下的同名仓库，
+ * 能读到就用它（和下载时一样连接：SSH 链接走 SSH 密钥，HTTPS 链接走 Token）。
+ * 猜中的只是"能访问的同名仓库"，合并前还要确认和作业库有共同历史（见 verifySameNameUpstream）。
  */
 async function guessUpstream(ctx: AppContext, parsed: ParsedRepoUrl): Promise<{ url: string; branch: string | null } | null> {
-  const owners = teacherOwners(ctx, parsed).slice(0, 3)
+  const owners = teacherOwners(ctx, parsed)
   if (!owners.length) return null
   mkdirSync(ctx.paths.userData, { recursive: true })
   for (const owner of owners) {
@@ -237,21 +273,7 @@ async function mergeUpstreamAfterClone(ctx: AppContext, courseId: string): Promi
   if (!course.upstreamUrl) return
   const busy = setBusy(ctx, courseId, { phase: 'merge', message: '正在合并课程更新' })
   try {
-    // 猜出来的同名课程库要和作业库有共同历史才算数（防止合并进无关或同学的仓库）
-    if (course.upstreamSource === 'same-name') {
-      const base = await ctx.git.run(['merge-base', 'HEAD', `upstream/${course.upstreamBranch}`], { cwd: course.localPath })
-      if (base.exitCode !== 0) {
-        await setUpstreamRemote(ctx, course.localPath, null)
-        ctx.config.update((c) => {
-          const x = c.courses.find((x) => x.id === courseId)
-          if (x) Object.assign(x, { upstreamUrl: null, upstreamSource: null })
-        })
-        updateCourseState(ctx, courseId, (s) => {
-          s.lastError = { message: `自动找到的同名课程库 ${course.upstreamUrl} 和你的作业库没有共同的历史，已取消关联。请在课程设置里手动填写课程库链接` }
-        })
-        return
-      }
-    }
+    if (!(await verifySameNameUpstream(ctx, courseId))) return
     const r = await mergeIncoming(ctx, course, 'upstream')
     updateCourseState(ctx, courseId, (s) => {
       if (r.ok) {
@@ -266,6 +288,32 @@ async function mergeUpstreamAfterClone(ctx: AppContext, courseId: string): Promi
   } finally {
     busy.release()
   }
+}
+
+export const sameNameUnrelated = (url: string): string =>
+  `自动找到的同名课程库 ${url} 和你的作业库没有共同的历史，已取消关联。请在课程设置里手动填写课程库链接`
+
+/**
+ * 猜出来的同名课程库（upstreamSource 'same-name'）要和作业库有共同历史才算数（防止合并进无关或同学的仓库）。
+ * 没有共同历史就取消关联、记下错误，返回 false；其它情况（不是猜的、还不知道分支、upstream 没取到）返回 true，照常继续。
+ * 添加课程后和每次同步合并课程库前都检查（添加时如果中途退出，下次同步才会走到这里）。调用方须持有 course lock，且已 fetch 过 upstream。
+ */
+export async function verifySameNameUpstream(ctx: AppContext, courseId: string): Promise<boolean> {
+  const course = requireCourse(ctx, courseId)
+  if (course.upstreamSource !== 'same-name' || !course.upstreamUrl || !course.upstreamBranch) return true
+  const base = await ctx.git.run(['merge-base', 'HEAD', `upstream/${course.upstreamBranch}`], { cwd: course.localPath })
+  // 退出码 1 = 确实没有共同祖先；128 之类（分支不存在等）说明不了问题，不取消关联
+  if (base.exitCode !== 1) return true
+  await setUpstreamRemote(ctx, course.localPath, null)
+  ctx.config.update((c) => {
+    const x = c.courses.find((x) => x.id === courseId)
+    if (x) Object.assign(x, { upstreamUrl: null, upstreamSource: null })
+  })
+  updateCourseState(ctx, courseId, (s) => {
+    s.lastError = { message: sameNameUnrelated(course.upstreamUrl!) }
+  })
+  ctx.emit({ type: 'courses-changed' })
+  return false
 }
 
 /** 设置 upstream 远端：无则 add，有则 set-url；url 为 null 时移除 */

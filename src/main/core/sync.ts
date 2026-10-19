@@ -4,7 +4,7 @@ import * as fsp from 'node:fs/promises'
 import { dirname, join, posix } from 'node:path'
 import type { Course, SyncResult } from '@shared/types'
 import { getConflictState } from './conflicts'
-import { cloneCourse, courseState, emitCourseStatus, updateCourseState } from './courses'
+import { cloneCourse, courseState, emitCourseStatus, sameNameUnrelated, updateCourseState, verifySameNameUpstream } from './courses'
 import { getBusy, requireCourse, setBusy, withWorktreeLock, type AppContext } from './context'
 import { errorDetail, GitError, UserError } from './errors'
 import type { GitResult } from './gitRunner'
@@ -150,6 +150,8 @@ async function doSync(ctx: AppContext, courseId: string): Promise<SyncResult> {
       }
 
       if (!c.upstreamUrl) return pending ?? { courseId, ok: true, newCommits: 0 }
+      // 猜出来的同名课程库还没核对过（添加时中途退出）：没有共同历史就取消关联，不合并
+      if (!(await verifySameNameUpstream(ctx, courseId))) return { courseId, ok: false, newCommits: 0, error: sameNameUnrelated(c.upstreamUrl) }
       busy.update({ phase: 'merge', message: '正在合并课程更新' })
       await emitCourseStatus(ctx, courseId)
       const merged = await mergeIncoming(ctx, c, 'upstream')

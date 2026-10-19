@@ -171,6 +171,53 @@ describe('inspectCourseUrl', () => {
     }
   })
 
+  it('a same-name course repo whose add was interrupted is still checked before the first merge', async () => {
+    const fx = await createCourseFixture(root)
+    const teacherDir = join(root, 'teacher')
+    const work = join(root, 'unrelated-work')
+    mkdirSync(work, { recursive: true })
+    await git(work, ['init', '-b', 'main'])
+    writeFileSync(join(work, 'a.md'), 'x\n')
+    await git(work, ['add', '-A'])
+    await git(work, ['commit', '-m', 'unrelated'])
+    await git(root, ['clone', '--bare', work, join(teacherDir, 'origin.git')])
+    const file = join(root, 'gitconfig-interrupted')
+    writeFileSync(file, `[url "${join(fx.root, 'remote')}/"]\n\tinsteadOf = https://github.com/student/\n[url "${teacherDir}/"]\n\tinsteadOf = https://github.com/teacher/\n`)
+    const prev = process.env.GIT_CONFIG_GLOBAL
+    process.env.GIT_CONFIG_GLOBAL = file
+    try {
+      const ctx = testContext(root, { fetch: githubFetch({}) })
+      // 添加时写进了配置，但 clone 前应用就退出了：本地还没有仓库，也没核对过
+      const id = 'student__origin'
+      ctx.config.update((c) => {
+        c.courses.push({
+          id,
+          name: 'origin',
+          originUrl: 'https://github.com/student/origin.git',
+          protocol: 'https',
+          owner: 'student',
+          repo: 'origin',
+          upstreamUrl: 'https://github.com/teacher/origin.git',
+          upstreamSource: 'same-name',
+          branch: 'main',
+          upstreamBranch: '',
+          localPath: join(ctx.paths.repos, id),
+          addedAt: '2026-10-19T00:00:00.000Z'
+        })
+      })
+      const r = await syncCourse(ctx, id)
+      expect(r).toMatchObject({ ok: false })
+      expect(r.error).toContain('没有共同的历史')
+      expect(ctx.config.course(id)).toMatchObject({ upstreamUrl: null, upstreamSource: null })
+      expect(await gitOut(join(ctx.paths.repos, id), ['remote'])).toBe('origin')
+      // 取消关联后照常同步
+      expect(await syncCourse(ctx, id)).toMatchObject({ ok: true })
+    } finally {
+      if (prev === undefined) delete process.env.GIT_CONFIG_GLOBAL
+      else process.env.GIT_CONFIG_GLOBAL = prev
+    }
+  })
+
   it('drops a same-name course repo that shares no history with the homework repo', async () => {
     const fx = await createCourseFixture(root)
     // 老师组织下的同名仓库是个无关的仓库
@@ -202,6 +249,190 @@ describe('inspectCourseUrl', () => {
       if (prev === undefined) delete process.env.GIT_CONFIG_GLOBAL
       else process.env.GIT_CONFIG_GLOBAL = prev
     }
+  })
+
+  describe('reading the course repo with git when the GitHub API cannot tell', () => {
+    /** student/ 和 SpringSense-Innovation-Institute/、teacher/ 都指向夹具（课程库 upstream.git 在三个名下都"存在"） */
+    function redirectWithDefaultOrg(fx: CourseFixture): () => void {
+      const file = join(fx.root, 'gitconfig-default-org')
+      const base = join(fx.root, 'remote') + '/'
+      writeFileSync(
+        file,
+        `[url "${base}"]\n\tinsteadOf = https://github.com/student/\n\tinsteadOf = https://github.com/SpringSense-Innovation-Institute/\n\tinsteadOf = https://github.com/teacher/\n` +
+          `\tinsteadOf = git@github.com:student/\n\tinsteadOf = git@github.com:SpringSense-Innovation-Institute/\n`
+      )
+      const prev = process.env.GIT_CONFIG_GLOBAL
+      process.env.GIT_CONFIG_GLOBAL = file
+      return () => {
+        if (prev === undefined) delete process.env.GIT_CONFIG_GLOBAL
+        else process.env.GIT_CONFIG_GLOBAL = prev
+      }
+    }
+    const rateLimited = (async () =>
+      new Response(JSON.stringify({ message: 'API rate limit exceeded' }), { status: 403, headers: { 'x-ratelimit-remaining': '0' } })) as typeof fetch
+    const ORGS = ['SpringSense-Innovation-Institute']
+    const SAME_NAME = { upstreamUrl: 'https://github.com/SpringSense-Innovation-Institute/upstream.git', upstreamBranch: 'main', upstreamFrom: 'same-name' }
+
+    it('first course without a token: finds the same-name repo under the default SpringSense org', async () => {
+      const fx = await createCourseFixture(root)
+      const restore = redirectWithDefaultOrg(fx)
+      try {
+        const ctx = testContext(root, { fetch: githubFetch({}), teacherOrgs: ORGS })
+        expect(ctx.config.get().courses).toEqual([])
+        const found = await inspectCourseUrl(ctx, 'https://github.com/student/upstream')
+        expect(found).toMatchObject(SAME_NAME)
+        expect(found.warning).toBeUndefined()
+      } finally {
+        restore()
+      }
+    })
+
+    it('a rate-limited API does not block detection; when nothing is found the warning is about the token, not the limit', async () => {
+      const fx = await createCourseFixture(root)
+      const restore = redirectWithDefaultOrg(fx)
+      try {
+        const ctx = testContext(root, { fetch: rateLimited, teacherOrgs: ORGS })
+        expect(await inspectCourseUrl(ctx, 'https://github.com/student/upstream')).toMatchObject(SAME_NAME)
+        const none = await inspectCourseUrl(ctx, 'https://github.com/student/nothing')
+        expect(none).toMatchObject({ upstreamUrl: null, upstreamFrom: null })
+        expect(none.warning).toContain('没有连接 GitHub Token')
+        expect(none.warning).not.toContain('上限')
+
+        // 有 Token 但接口限流：同样改用 git 读
+        ctx.config.update((c) => {
+          c.github.tokenEnc = ctx.secrets.encrypt('ghp_test')
+        })
+        expect(await inspectCourseUrl(ctx, 'https://github.com/student/upstream')).toMatchObject(SAME_NAME)
+        const limited = await inspectCourseUrl(ctx, 'https://github.com/student/nothing')
+        expect(limited.warning).toContain('上限')
+      } finally {
+        restore()
+      }
+    })
+
+    it('without the default org (as in other unit tests) the first course is not guessed', async () => {
+      const fx = await createCourseFixture(root)
+      const restore = redirectWithDefaultOrg(fx)
+      try {
+        const ctx = testContext(root, { fetch: githubFetch({}) })
+        expect(await inspectCourseUrl(ctx, 'https://github.com/student/upstream')).toMatchObject({ upstreamUrl: null, upstreamFrom: null })
+      } finally {
+        restore()
+      }
+    })
+
+    const SSH_SAME_NAME = { upstreamUrl: 'git@github.com:SpringSense-Innovation-Institute/upstream.git', upstreamFrom: 'same-name' }
+
+    it('SSH links: an expired token or one that cannot see the repo does not stop reading the course repo over SSH', async () => {
+      const fx = await createCourseFixture(root)
+      const restore = redirectWithDefaultOrg(fx)
+      try {
+        const unauthorized = (async () => new Response('{"message":"Bad credentials"}', { status: 401 })) as typeof fetch
+        const expired = testContext(root, { fetch: unauthorized, teacherOrgs: ORGS })
+        expired.config.update((c) => {
+          c.github.tokenEnc = expired.secrets.encrypt('ghp_expired')
+        })
+        const r = await inspectCourseUrl(expired, 'git@github.com:student/upstream.git')
+        expect(r).toMatchObject(SSH_SAME_NAME)
+        // 提示保留：要去设置里换 Token
+        expect(r.warning).toContain('Token 无效或已过期')
+
+        const limited = testContext(join(root, 'b'), { fetch: githubFetch({}), teacherOrgs: ORGS })
+        limited.config.update((c) => {
+          c.github.tokenEnc = limited.secrets.encrypt('ghp_public_only')
+        })
+        const found = await inspectCourseUrl(limited, 'git@github.com:student/upstream.git')
+        expect(found).toMatchObject({ ...SSH_SAME_NAME, exists: null })
+        expect(found.warning).toBeUndefined()
+        // HTTPS 链接下载时用的就是这个 Token：以 GitHub 的回答为准
+        expect(await inspectCourseUrl(limited, 'https://github.com/student/upstream')).toMatchObject({ exists: false, upstreamUrl: null })
+      } finally {
+        restore()
+      }
+    })
+
+    it('without a token and without network: says it cannot reach GitHub, still tries git', async () => {
+      const fx = await createCourseFixture(root)
+      const restore = redirectWithDefaultOrg(fx)
+      try {
+        const offline = (async () => {
+          throw new TypeError('fetch failed')
+        }) as typeof fetch
+        const ctx = testContext(root, { fetch: offline, teacherOrgs: ORGS })
+        expect(await inspectCourseUrl(ctx, 'https://github.com/student/upstream')).toMatchObject(SAME_NAME)
+        const none = await inspectCourseUrl(ctx, 'https://github.com/student/nothing')
+        expect(none.warning).toContain('无法连接 GitHub')
+      } finally {
+        restore()
+      }
+    })
+
+    it('the default org is always tried, even when other courses already name three orgs', async () => {
+      const fx = await createCourseFixture(root)
+      const restore = redirectWithDefaultOrg(fx)
+      try {
+        const ctx = testContext(root, { fetch: githubFetch({}), teacherOrgs: ORGS })
+        ctx.config.update((c) => {
+          for (const org of ['a-org', 'b-org', 'c-org'])
+            c.courses.push({
+              id: `student__${org}`,
+              name: org,
+              originUrl: `https://github.com/student/${org}.git`,
+              protocol: 'https',
+              owner: 'student',
+              repo: org,
+              upstreamUrl: `https://github.com/${org}/${org}.git`,
+              upstreamSource: 'manual',
+              branch: 'main',
+              upstreamBranch: 'main',
+              localPath: join(root, 'nowhere', org),
+              addedAt: '2026-10-01T00:00:00.000Z'
+            })
+        })
+        expect(await inspectCourseUrl(ctx, 'https://github.com/student/upstream')).toMatchObject(SAME_NAME)
+      } finally {
+        restore()
+      }
+    })
+
+    it('an invalid token is a definite answer: no guessing, the warning stays', async () => {
+      const fx = await createCourseFixture(root)
+      const restore = redirectWithDefaultOrg(fx)
+      try {
+        const unauthorized = (async () => new Response('{"message":"Bad credentials"}', { status: 401 })) as typeof fetch
+        const ctx = testContext(root, { fetch: unauthorized, teacherOrgs: ORGS })
+        ctx.config.update((c) => {
+          c.github.tokenEnc = ctx.secrets.encrypt('ghp_revoked')
+        })
+        const r = await inspectCourseUrl(ctx, 'https://github.com/student/upstream')
+        expect(r).toMatchObject({ upstreamUrl: null, upstreamFrom: null })
+        expect(r.warning).toContain('Token 无效或已过期')
+      } finally {
+        restore()
+      }
+    })
+
+    it('a saved token that cannot be read: says to re-import it, and still reads the course repo with git', async () => {
+      const fx = await createCourseFixture(root)
+      const restore = redirectWithDefaultOrg(fx)
+      try {
+        const ctx = testContext(root, { fetch: githubFetch({}), teacherOrgs: ORGS })
+        ctx.config.update((c) => {
+          c.github.tokenEnc = 'v1:unreadable'
+        })
+        const decrypt = ctx.secrets.decrypt
+        ctx.secrets.decrypt = (s) => {
+          if (s === 'v1:unreadable') throw new Error('keychain denied')
+          return decrypt(s)
+        }
+        expect(await inspectCourseUrl(ctx, 'https://github.com/student/upstream')).toMatchObject(SAME_NAME)
+        const none = await inspectCourseUrl(ctx, 'https://github.com/student/nothing')
+        expect(none.warning).toContain('读不出来')
+        expect(none.warning).toContain('重新导入')
+      } finally {
+        restore()
+      }
+    })
   })
 
   it('fork source from GitHub is reported as such', async () => {

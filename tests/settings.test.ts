@@ -64,7 +64,7 @@ describe('github token', () => {
     })
     const view = await withGitConfig('', () => createGithubApi(ctx).setToken('  ghp_good \n'))
     expect(ff.auth).toEqual(['Bearer ghp_good'])
-    expect(view.github).toEqual({ hasToken: true, login: 'octo', scopes: ['repo', 'read:org'], tokenSource: 'manual' })
+    expect(view.github).toEqual({ hasToken: true, tokenUnreadable: false, login: 'octo', scopes: ['repo', 'read:org'], tokenSource: 'manual' })
     expect(view.identity).toEqual({ name: 'octo', email: '42+octo@users.noreply.github.com', source: 'app' })
     expect(getGithubToken(ctx)).toBe('ghp_good')
     expect(readFileSync(join(root, 'userData', 'config.json'), 'utf8')).not.toContain('ghp_good')
@@ -103,11 +103,28 @@ describe('github token', () => {
     expect(ctx.config.get().github.tokenEnc).toBeNull()
   })
 
+  it('a saved token that can no longer be decrypted is reported, and saving it again fixes that', async () => {
+    const ctx = testContext(root, { fetch: userFetch(USER).fetch })
+    await withGitConfig('', () => createGithubApi(ctx).setToken('ghp_good'))
+    // 装了新版本后钥匙串不让读：旧的密文解不开
+    const old = ctx.config.get().github.tokenEnc
+    const decrypt = ctx.secrets.decrypt
+    ctx.secrets.decrypt = (s) => {
+      if (s === old) throw new Error('keychain denied')
+      return decrypt(s)
+    }
+    expect((await settingsView(ctx)).github).toMatchObject({ hasToken: false, tokenUnreadable: true, login: 'octo' })
+    expect(getGithubToken(ctx)).toBeNull()
+    // 重新导入（这次由新版本加密，读得出来）
+    const view = await withGitConfig('', () => createGithubApi(ctx).setToken('gho_from_gh'))
+    expect(view.github).toMatchObject({ hasToken: true, tokenUnreadable: false })
+  })
+
   it('clearToken removes token and account info', async () => {
     const ctx = testContext(root, { fetch: userFetch(USER).fetch })
     await createGithubApi(ctx).setToken('ghp_good')
     const view = await createGithubApi(ctx).clearToken()
-    expect(view.github).toEqual({ hasToken: false, login: null, scopes: [], tokenSource: null })
+    expect(view.github).toEqual({ hasToken: false, tokenUnreadable: false, login: null, scopes: [], tokenSource: null })
     expect(getGithubToken(ctx)).toBeNull()
   })
 

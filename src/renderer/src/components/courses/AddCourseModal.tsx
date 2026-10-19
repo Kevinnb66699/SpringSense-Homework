@@ -15,6 +15,8 @@ import styles from './AddCourseModal.module.css'
 interface Props {
   flow: AddCoursesFlow
   hasToken: boolean
+  /** 保存过 Token 但读不出来，要到设置里重新导入 */
+  tokenUnreadable: boolean
   /** SSH 连接是否已测通（GitHub 认出了密钥） */
   sshConfigured: boolean
   /** 已添加课程的课程库链接，用来猜没识别出来的课程库 */
@@ -268,7 +270,7 @@ function DownloadCard({ c, p, onShowError }: { c: Candidate; p: AddProgress | un
 }
 
 /** 添加课程弹窗（分三步）：粘贴链接 → 确认课程库 → 下载到本地 */
-export default function AddCourseModal({ flow, hasToken, sshConfigured, knownUpstreams, onGoSettings }: Props): React.JSX.Element {
+export default function AddCourseModal({ flow, hasToken, tokenUnreadable, sshConfigured, knownUpstreams, onGoSettings }: Props): React.JSX.Element {
   const fb = useFeedback()
   const current = flow.step === 'input' ? 0 : flow.step === 'inspect' ? 1 : 2
 
@@ -426,8 +428,10 @@ export default function AddCourseModal({ flow, hasToken, sshConfigured, knownUps
             <div className={styles.notice} role="alert">
               <IconGithub size={16} className={styles.warnIcon} />
               <div className={styles.noticeBody}>
-                <strong>还没设置 GitHub Token</strong>
-                <span className={styles.noticeText}>{httpsLines}是 HTTPS 链接，下载私有仓库需要先在设置里填写 GitHub Token；也可以换成 SSH 链接。</span>
+                <strong>{tokenUnreadable ? '之前保存的 GitHub Token 读不出来了' : '还没设置 GitHub Token'}</strong>
+                <span className={styles.noticeText}>
+                  {httpsLines}是 HTTPS 链接，下载私有仓库需要 GitHub Token：{tokenUnreadable ? '请到设置里重新导入 Token' : '请先在设置里填写 Token'}；也可以换成 SSH 链接。
+                </span>
               </div>
               <Btn variant="warn" size="md" className={styles.noticeBtn} onClick={onGoSettings}>
                 去设置

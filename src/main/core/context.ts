@@ -48,6 +48,11 @@ export interface AppContext {
   fetch: typeof fetch
   /** GitHub REST API 的地址（不带结尾的 /），默认 https://api.github.com */
   githubApiBase: string
+  /**
+   * 默认的老师组织：识别课程库时，除了已添加课程的课程库所在组织，也到这些组织下找同名课程库（第一门课也能识别）。
+   * 本应用面向 SpringSense 的课程，默认是 SpringSense-Innovation-Institute
+   */
+  teacherOrgs: string[]
   now(): Date
   runtime: {
     /** courseId → 正在进行的操作（按开始顺序；同一课程可以同时有几个，如同步在获取更新时开始推送） */
@@ -67,6 +72,8 @@ export interface CreateContextOptions {
   fetch?: typeof fetch
   /** 不传或为空时用 https://api.github.com（E2E 测试指向本地桩，完全离线） */
   githubApiBase?: string
+  /** 不传时用 SpringSense-Innovation-Institute（单元测试传 []，不访问网络） */
+  teacherOrgs?: string[]
   now?: () => Date
 }
 
@@ -89,6 +96,7 @@ export function createContext(opts: CreateContextOptions): AppContext {
     emit: opts.emit ?? (() => {}),
     fetch: opts.fetch ?? fetch,
     githubApiBase: (opts.githubApiBase || 'https://api.github.com').replace(/\/+$/, ''),
+    teacherOrgs: opts.teacherOrgs ?? ['SpringSense-Innovation-Institute'],
     now: opts.now ?? (() => new Date()),
     runtime: { busy: new Map(), refresh: { running: false, lastAt: config.get().lastRefreshAt } },
     git: createGitRunner({
@@ -123,6 +131,11 @@ export function getGithubToken(ctx: AppContext): string | null {
   } catch {
     return null
   }
+}
+
+/** 保存过 Token 但读不出来：常见于 macOS 上安装了新版本（没有开发者证书，每次打包的签名都不同，钥匙串不再允许读取旧版本加密的数据） */
+export function githubTokenUnreadable(ctx: AppContext): boolean {
+  return !!ctx.config.get().github.tokenEnc && getGithubToken(ctx) === null
 }
 
 export function getDeepseekKey(ctx: AppContext): string | null {

@@ -86,7 +86,8 @@ export default function SettingsPage(): React.JSX.Element {
   const conn = githubConnection(view)
   const connected = !!conn.via
   const noCourses = coursesLoaded && courses.length === 0
-  const fresh = !connected && noCourses
+  // 保存过 Token 只是读不出来的不是第一次使用（GitHub 那一栏有专门的提示）
+  const fresh = !connected && noCourses && !view.github.tokenUnreadable
   const justConnected = !!firstRun.current && connected && noCourses
   const sshCourses = courses.filter((s) => s.course.protocol === 'ssh').map((s) => courseCode(s.course.id))
 

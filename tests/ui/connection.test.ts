@@ -4,7 +4,7 @@ import { githubConnection } from '../../src/renderer/src/lib/connection'
 
 const view = (hasToken: boolean, login: string | null, verifiedLogin: string | null): SettingsView => ({
   git: { source: 'bundled', bundledVersion: null, systemPath: null, systemVersion: null },
-  github: { hasToken, login, scopes: [], tokenSource: hasToken ? 'manual' : null },
+  github: { hasToken, tokenUnreadable: false, login, scopes: [], tokenSource: hasToken ? 'manual' : null },
   ssh: { mode: 'existing', keyPath: '/k', publicKey: null, verifiedLogin },
   deepseek: { hasKey: false, model: 'deepseek-chat', baseUrl: 'https://api.deepseek.com' },
   identity: { name: null, email: null, source: null },

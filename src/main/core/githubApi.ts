@@ -1,5 +1,5 @@
 // GitHub REST 客户端。Token 只放在请求头里，不写日志。
-import { getGithubToken, type AppContext } from './context'
+import { getGithubToken, githubTokenUnreadable, type AppContext } from './context'
 import { UserError } from './errors'
 
 export interface GithubUser {
@@ -27,6 +27,7 @@ export interface UploadKeyResult {
 }
 
 const SSH_SETTINGS_URL = 'https://github.com/settings/ssh/new'
+export const NETWORK_UNREACHABLE = '无法连接 GitHub，请检查网络后重试'
 
 interface RepoJson {
   name: string
@@ -53,7 +54,7 @@ async function request(ctx: AppContext, method: string, path: string, token: str
       signal: AbortSignal.timeout(15000)
     })
   } catch (err) {
-    throw new UserError('无法连接 GitHub，请检查网络后重试', err instanceof Error ? err.message : String(err))
+    throw new UserError(NETWORK_UNREACHABLE, err instanceof Error ? err.message : String(err))
   }
 }
 
@@ -77,11 +78,13 @@ export async function getAuthenticatedUser(ctx: AppContext, token: string): Prom
   return { login: json.login, id: json.id, name: json.name || null, email: json.email || null, scopes }
 }
 
+export const TOKEN_INVALID = 'GitHub Token 无效或已过期，请在设置中重新设置'
+
 /** GET /repos/{owner}/{repo}（用已保存的 Token，如有）；404 返回 null；其它失败抛 UserError */
 export async function getRepo(ctx: AppContext, owner: string, repo: string): Promise<GithubRepoInfo | null> {
   const res = await request(ctx, 'GET', `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`, getGithubToken(ctx))
   if (res.status === 404) return null
-  if (res.status === 401) throw new UserError('GitHub Token 无效或已过期，请在设置中重新设置')
+  if (res.status === 401) throw new UserError(TOKEN_INVALID)
   if (!res.ok) throw await failure(res)
   const json = (await res.json()) as RepoJson
   return {
@@ -98,7 +101,13 @@ export async function getRepo(ctx: AppContext, owner: string, repo: string): Pro
 export async function uploadSshKey(ctx: AppContext, title: string, publicKey: string): Promise<UploadKeyResult> {
   const token = getGithubToken(ctx)
   if (!token)
-    return { ok: false, message: '还没有设置 GitHub Token，无法自动上传。可以复制公钥后在 GitHub 网页上手动添加。', settingsUrl: SSH_SETTINGS_URL }
+    return {
+      ok: false,
+      message: githubTokenUnreadable(ctx)
+        ? '之前保存的 GitHub Token 读不出来了，请先在上面重新导入 Token 再上传；也可以复制公钥后在 GitHub 网页上手动添加。'
+        : '还没有设置 GitHub Token，无法自动上传。可以复制公钥后在 GitHub 网页上手动添加。',
+      settingsUrl: SSH_SETTINGS_URL
+    }
   const res = await request(ctx, 'POST', '/user/keys', token, { title, key: publicKey })
   if (res.status === 201) return { ok: true, message: '公钥已添加到 GitHub' }
   const text = await res.text().catch(() => '')

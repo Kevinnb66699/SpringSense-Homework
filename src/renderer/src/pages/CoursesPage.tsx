@@ -106,6 +106,7 @@ export default function CoursesPage(): React.JSX.Element {
       <AddCourseModal
         flow={add}
         hasToken={!!view?.github.hasToken}
+        tokenUnreadable={!!view?.github.tokenUnreadable}
         sshConfigured={!!view?.ssh.verifiedLogin}
         knownUpstreams={statuses.map((s) => s.course.upstreamUrl)}
         onGoSettings={() => {

@@ -70,7 +70,9 @@ test.beforeAll(async () => {
   writeFileSync(
     gitconfig,
     `[user]\n\tname = E2E Student\n\temail = e2e@example.com\n[init]\n\tdefaultBranch = main\n` +
-      `[url "${originBare}"]\n\tinsteadOf = ${STUDENT_URL}\n[url "${upstreamBare}"]\n\tinsteadOf = ${TEACHER_URL}\n`
+      `[url "${originBare}"]\n\tinsteadOf = ${STUDENT_URL}\n[url "${upstreamBare}"]\n\tinsteadOf = ${TEACHER_URL}\n` +
+      // 默认老师组织下的同名课程库：指向一个不存在的本地目录（找不到，也不访问 GitHub）
+      `[url "${join(root, 'no-such-org')}/"]\n\tinsteadOf = https://github.com/SpringSense-Innovation-Institute/\n`
   )
   git(root, 'init', '-q', '--bare', '-b', 'main', upstreamBare)
   git(root, 'init', '-q', '-b', 'main', teacherWork)
@@ -86,7 +88,7 @@ test.afterAll(async () => {
 })
 
 test('添加课程（连不上 GitHub API，手动填写课程库）', async () => {
-  // 识别结果说明请求发到了不可达的地址（真实 GitHub 上会是"找不到这个仓库"）
+  // 识别结果说明请求发到了不可达的地址（默认老师组织下的同名课程库也指向不存在的本地目录，不访问 GitHub）
   // 没有 Token 时示例是 SSH 链接（HTTPS 链接要先设置 Token）
   await nav(page, '课程管理').click()
   await page.getByRole('button', { name: '添加课程' }).first().click()

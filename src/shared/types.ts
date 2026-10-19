@@ -200,7 +200,8 @@ export type SshMode = 'default' | 'existing' | 'generated'
 
 export interface SettingsView {
   git: { source: GitSource; bundledVersion: string | null; systemPath: string | null; systemVersion: string | null }
-  github: { hasToken: boolean; login: string | null; scopes: string[]; tokenSource: 'manual' | 'gh' | null }
+  /** tokenUnreadable：保存过 Token 但读不出来（常见于安装了新版本后系统不再允许读取），要重新导入或清除；这时 hasToken 为 false */
+  github: { hasToken: boolean; tokenUnreadable: boolean; login: string | null; scopes: string[]; tokenSource: 'manual' | 'gh' | null }
   /** verifiedLogin：上次测通 SSH 时 GitHub 认出的用户名（换了密钥就清空）；null = 还没测通 */
   ssh: { mode: SshMode; keyPath: string | null; publicKey: string | null; verifiedLogin: string | null }
   deepseek: { hasKey: boolean; model: string; baseUrl: string }

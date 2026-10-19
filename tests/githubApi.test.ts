@@ -185,6 +185,18 @@ describe('githubApi', () => {
       expect(r.ok).toBe(false)
       expect(r.settingsUrl).toBe('https://github.com/settings/ssh/new')
       expect(calls).toHaveLength(0)
+      expect(r.message).toContain('还没有设置 GitHub Token')
+    })
+
+    it('a saved token that cannot be read → says to re-import it, without any request', async () => {
+      const { ctx, calls } = setup(() => json(201, {}), 'ghp_saved')
+      ctx.secrets.decrypt = () => {
+        throw new Error('keychain denied')
+      }
+      const r = await uploadSshKey(ctx, 't', KEY)
+      expect(r).toMatchObject({ ok: false, settingsUrl: 'https://github.com/settings/ssh/new' })
+      expect(r.message).toContain('读不出来')
+      expect(calls).toHaveLength(0)
     })
   })
 })
