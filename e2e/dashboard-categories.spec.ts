@@ -23,7 +23,7 @@ test('未提交作业不受截止时间影响，已提交作业进入历史', as
     await expect(page.getByRole('button', { name: '逾期未交', exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: '提前完成', exact: true })).toHaveCount(0)
     await page.screenshot({ path: 'test-results/dashboard-ongoing.png' })
-    await page.getByText('历史作业', { exact: true }).click()
+    await page.getByRole('radio', { name: /历史作业/ }).check()
     await expect(page.getByRole('button', { name: '提前完成', exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: '逾期未交', exact: true })).toHaveCount(0)
     await page.screenshot({ path: 'test-results/dashboard-history.png' })
