@@ -41,9 +41,11 @@ describe.runIf(enabled)('DeepSeek live extraction on real course READMEs', () =>
   const root = makeTempDir('ds-live-')
   afterAll(() => removeDir(root))
   const ctx = testContext(root)
-  ctx.config.update((c) => {
-    c.deepseek.apiKeyEnc = ctx.secrets.encrypt(key!)
-  })
+  // 跳过时 describe 的内容也会执行：没有 Key 时不能加密
+  if (enabled)
+    ctx.config.update((c) => {
+      c.deepseek.apiKeyEnc = ctx.secrets.encrypt(key!)
+    })
   const data = enabled ? (JSON.parse(readFileSync(dataPath!, 'utf8')) as LiveCourse[]) : []
 
   it('extracts every folder, with known deadlines exactly right', { timeout: 300_000 }, async () => {

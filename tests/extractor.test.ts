@@ -243,14 +243,16 @@ describe('testDeepseek', () => {
     const ctx = testContext(root, { fetch: ds.fetch })
     setKey(ctx)
     expect(await testDeepseek(ctx)).toEqual({ ok: true, message: '连接成功（deepseek-chat）' })
-    expect(ds.calls[0].body.max_tokens).toBe(5)
-    expect(ds.calls[0].body.model).toBe('deepseek-chat')
+    // 和提取时的请求方式一样（DeepSeek 官方用 JSON 模式，提示词里要有 json）
+    expect(ds.calls[0].body).toMatchObject({ model: 'deepseek-chat', max_tokens: 20, response_format: { type: 'json_object' } })
+    expect(JSON.stringify(ds.calls[0].body.messages)).toContain('json')
   })
 
   it('Key 无效', async () => {
     root = makeTempDir()
     const ctx = testContext(root, { fetch: fakeDeepseek(() => new Response('unauthorized', { status: 401 })).fetch })
     setKey(ctx, 'sk-bad')
-    expect(await testDeepseek(ctx)).toEqual({ ok: false, message: 'DeepSeek API Key 无效' })
+    // 附上接口返回的原文
+    expect(await testDeepseek(ctx)).toEqual({ ok: false, message: 'DeepSeek API Key 无效：unauthorized' })
   })
 })

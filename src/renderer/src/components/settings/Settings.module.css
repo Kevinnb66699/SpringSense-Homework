@@ -595,9 +595,3 @@
     animation: none;
   }
 }
-
-.providerSelect :global(.ant-select-selector) { background: var(--ss-surface) !important; color: var(--ss-text) !important; border-color: var(--ss-border) !important; }
-.providerSelect :global(.ant-select-selection-item), .providerSelect :global(.ant-select-selection-placeholder) { color: var(--ss-text) !important; }
-.providerDropdown { background: var(--ss-surface) !important; color: var(--ss-text) !important; }
-.providerDropdown :global(.ant-select-item) { color: var(--ss-text) !important; }
-.providerDropdown :global(.ant-select-item-option-active), .providerDropdown :global(.ant-select-item-option-selected) { background: var(--ss-hover-soft) !important; }

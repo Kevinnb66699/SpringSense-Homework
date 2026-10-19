@@ -156,8 +156,19 @@ export default function SettingsPage(): React.JSX.Element {
           <DeepseekSection
             deepseek={view.deepseek}
             onSave={(opts) => apply(() => api.settings.setDeepseek(opts), opts.apiKey === null ? '已清除 API Key' : '已保存')}
+            onAdd={(input) => apply(() => api.settings.addAiProvider(input), '已添加并切换到新的供应商')}
+            onSelect={(id) => apply(() => api.settings.selectAiProvider(id), '已切换供应商')}
+            onRemove={async (id, name) => {
+              const ok = await fb.confirm({
+                title: `删除供应商「${name}」？`,
+                content: '会删除本机保存的这个供应商的 API Key，并切回 DeepSeek 官方。',
+                okText: '删除',
+                danger: true
+              })
+              return ok && apply(() => api.settings.removeAiProvider(id), '已删除')
+            }}
             onTest={() => check(() => api.settings.testDeepseek())}
-            onListModels={(opts) => check(() => api.settings.listDeepseekModels(opts))}
+            onListModels={(opts) => check(() => api.settings.listAiModels(opts))}
             onOpenUrl={openUrl}
           />
           <IdentitySection identity={view.identity} onSave={(identity) => apply(() => api.settings.setIdentity(identity), '已保存')} />

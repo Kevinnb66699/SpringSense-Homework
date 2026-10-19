@@ -44,10 +44,17 @@ export interface Api {
     get(): Promise<SettingsView>
     setGitSource(source: GitSource): Promise<SettingsView>
     setIdentity(identity: { name: string; email: string }): Promise<SettingsView>
-    /** apiKey: undefined = 不变，null = 清除 */
-    setDeepseek(opts: { apiKey?: string | null; model?: string; baseUrl?: string; name?: string; providerId?: string; createProvider?: boolean; removeProvider?: string; jsonMode?: boolean }): Promise<SettingsView>
+    /** 修改当前 AI 供应商。apiKey: undefined = 不变，null = 清除；DeepSeek 官方只能改 Key 和模型 */
+    setDeepseek(opts: { apiKey?: string | null; model?: string; name?: string; baseUrl?: string; jsonMode?: boolean }): Promise<SettingsView>
+    /** 用当前供应商发一个和提取时同样方式的小请求 */
     testDeepseek(): Promise<{ ok: boolean; message: string }>
-    listDeepseekModels(opts?: { providerId?: string; apiKey?: string; baseUrl?: string }): Promise<{ ok: boolean; models: string[]; message: string }>
+    /** 添加兼容 OpenAI 接口的供应商（如中转站）并切换过去 */
+    addAiProvider(input: { name: string; baseUrl: string; apiKey?: string; model: string; jsonMode?: boolean }): Promise<SettingsView>
+    selectAiProvider(id: string): Promise<SettingsView>
+    /** 删除自定义供应商；删的是当前的就切回 DeepSeek 官方 */
+    removeAiProvider(id: string): Promise<SettingsView>
+    /** 列出可用模型：不传 baseUrl = 当前供应商；传 baseUrl = 还没保存的新供应商，这时必须带 apiKey */
+    listAiModels(opts?: { baseUrl?: string; apiKey?: string }): Promise<{ ok: boolean; models: string[]; message: string }>
   }
   github: {
     /** 校验 Token（GET /user）后加密保存；无效则抛错 */
