@@ -10,7 +10,8 @@ const view = (hasToken: boolean, login: string | null, verifiedLogin: string | n
   ssh: { mode: 'existing', keyPath: '/k', publicKey: null, verifiedLogin },
   deepseek: { ...OFFICIAL, providerId: 'official', providerName: 'DeepSeek 官方', providers: [OFFICIAL] },
   identity: { name: null, email: null, source: null },
-  reposRoot: '/r'
+  reposRoot: '/r',
+  reposRootDefault: true
 })
 
 describe('githubConnection', () => {

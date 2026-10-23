@@ -170,7 +170,8 @@ export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: stri
   if (!isRepo(cwd)) return []
   const upstreamRef = `upstream/${course.upstreamBranch}`
   const originRef = `origin/${course.branch}`
-  const [upstreamSha, originSha] = await Promise.all([revParse(ctx, cwd, upstreamRef), revParse(ctx, cwd, originRef)])
+  // 没有课程库时不看 upstream/（你自己的仓库清空课程库链接后，upstream 远端还留着，见 updateCourse）
+  const [upstreamSha, originSha] = await Promise.all([course.upstreamUrl ? revParse(ctx, cwd, upstreamRef) : Promise.resolve(null), revParse(ctx, cwd, originRef)])
   const ref = upstreamSha ? upstreamRef : 'HEAD'
 
   // 课程库版本的文件树；仓库还没有任何提交（如正在 clone）时为空

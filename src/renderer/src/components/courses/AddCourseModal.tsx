@@ -1,15 +1,16 @@
 import { Fragment, useMemo, useState } from 'react'
-import { Input, Modal } from 'antd'
+import { Checkbox, Input, Modal } from 'antd'
 import { buildRepoUrl, parseRepoUrl } from '@shared/githubUrl'
 import type { GitProtocol } from '@shared/types'
 import { ApiError } from '../../lib/api'
 import { useFeedback } from '../../lib/feedback'
 import { cx } from '../../ui/format'
-import { IconAlertCircle, IconArrowRight, IconCheck, IconCheckCircle, IconGithub, IconKey, IconSpinner, IconXCircle } from '../../ui/icons'
+import { IconAlertCircle, IconArrowRight, IconCheck, IconCheckCircle, IconFolder, IconGithub, IconKey, IconSpinner, IconXCircle } from '../../ui/icons'
 import Btn from './Btn'
 import { IconDownload, IconInfo } from './icons'
 import { panelModalStyles } from './modalStyles'
-import type { AddCoursesFlow, AddProgress, Candidate } from './useAddCourses'
+import { tildePath } from './paths'
+import { detectedDiffers, upstreamConflict, type AddCoursesFlow, type AddProgress, type Candidate } from './useAddCourses'
 import styles from './AddCourseModal.module.css'
 
 interface Props {
@@ -21,6 +22,8 @@ interface Props {
   sshConfigured: boolean
   /** 已添加课程的课程库链接，用来猜没识别出来的课程库 */
   knownUpstreams: (string | null)[]
+  /** 新课程的默认存放目录 */
+  reposRoot: string
   onGoSettings(): void
 }
 
@@ -64,8 +67,90 @@ function upstreamOwners(urls: (string | null | undefined)[]): string[] {
   return [...count.entries()].sort((a, b) => b[1] - a[1]).map(([o]) => o)
 }
 
+/** 课程库输入框留空也有课程库：复用的仓库里已有 upstream（主进程会用它） */
+const ownUpstream = (c: Candidate): boolean => c.folder?.mode === 'reuse' && !!c.folder.upstreamUrl
+
+/** 第二步：这门课放在哪里——默认存放目录，或自己选的文件夹（可以是电脑上已有的这个仓库） */
+function FolderRow({ c, reposRoot, flow }: { c: Candidate; reposRoot: string; flow: AddCoursesFlow }): React.JSX.Element {
+  const path = c.folder?.localPath ?? `${reposRoot.replace(/[\\/]+$/, '')}/${c.id}`
+  const plan = c.folder
+  const conflict = upstreamConflict(c)
+  // 仓库现在不在作业库的默认分支上：之后提交都会推到这个分支
+  const defaultBranch = c.inspect?.defaultBranch
+  const otherBranch = plan?.mode === 'reuse' && !!defaultBranch && plan.branch !== defaultBranch
+  return (
+    <div className={styles.manual}>
+      <span className={styles.label}>存放位置</span>
+      <div className={styles.folderRow}>
+        <span className={styles.folderPath} title={path}>
+          {tildePath(path)}
+        </span>
+        {!plan && <span className={styles.folderTag}>默认位置</span>}
+        <Btn size="sm" icon={<IconFolder size={13} />} loading={c.choosingFolder} onClick={() => flow.chooseFolder(c.id)}>
+          选择文件夹…
+        </Btn>
+        {(plan || c.folderError) && (
+          <Btn variant="link" size="sm" disabled={c.choosingFolder} onClick={() => flow.resetFolder(c.id)}>
+            用默认位置
+          </Btn>
+        )}
+      </div>
+      {plan?.mode === 'reuse' && (
+        <span className={cx(styles.line, styles.okLine)}>
+          <IconCheckCircle size={16} className={styles.okIcon} />
+          <span className={styles.lineText}>
+            用你电脑上已有的这个仓库（分支 {plan.branch}
+            {plan.dirtyFiles > 0 && `，${plan.dirtyFiles} 个未提交的修改会保留`}），不再下载。应用不改它的 origin 和提交身份，移除课程时也不会删除它。
+            {plan.upstreamUrl && !conflict && '课程库用你仓库里的 upstream。'}
+          </span>
+        </span>
+      )}
+      {otherBranch && (
+        <span className={cx(styles.line, styles.warnLine)}>
+          <IconAlertCircle size={16} className={styles.warnIcon} />
+          <span className={styles.lineText}>
+            你的仓库现在在 {plan.branch} 分支上，不是作业库的默认分支 {defaultBranch}。之后提交都会推送到 {plan.branch}，老师可能看不到。建议先在终端里切回{' '}
+            {defaultBranch}（git switch {defaultBranch}）再重新选择。
+          </span>
+        </span>
+      )}
+      {plan?.mode === 'reuse' && detectedDiffers(c) && !conflict && (
+        <span className={cx(styles.line, styles.warnLine)}>
+          <IconAlertCircle size={16} className={styles.warnIcon} />
+          <span className={styles.lineText}>
+            你仓库里的 upstream 是 <strong className={styles.repoRef}>{plan.upstreamUrl}</strong>，和识别到的课程库{' '}
+            <strong className={styles.repoRef}>{c.inspect?.upstreamUrl}</strong> 不同，现在用的是你仓库里的。
+            <Btn variant="link" size="sm" onClick={() => flow.updateCandidate(c.id, { upstreamUrl: c.inspect?.upstreamUrl ?? '' })}>
+              改用识别到的课程库
+            </Btn>
+          </span>
+        </span>
+      )}
+      {plan?.mode === 'clone' && <span className={cx(styles.line, styles.muted)}>会下载到这个文件夹。</span>}
+      {c.folderError && (
+        <span className={cx(styles.line, styles.badLine)} role="alert">
+          <IconXCircle size={16} className={styles.badIcon} />
+          <span className={styles.lineText}>{c.folderError}</span>
+        </span>
+      )}
+      {conflict && plan && (
+        <div className={cx(styles.line, styles.warnLine)} role="alert">
+          <IconAlertCircle size={16} className={styles.warnIcon} />
+          <span className={styles.lineText}>
+            你的仓库里 upstream 指向 <strong className={styles.repoRef}>{plan.upstreamUrl}</strong>，和上面的课程库不同。
+            <Checkbox checked={c.replaceUpstream} onChange={(e) => flow.updateCandidate(c.id, { replaceUpstream: e.target.checked })}>
+              把我仓库的 upstream 改成上面的课程库
+            </Checkbox>
+          </span>
+        </div>
+      )}
+    </div>
+  )
+}
+
 /** 第二步：一门课的课程库确认卡片 */
-function InspectCard({ c, owners, onChange }: { c: Candidate; owners: string[]; onChange: AddCoursesFlow['updateCandidate'] }): React.JSX.Element {
+function InspectCard({ c, owners, flow, reposRoot }: { c: Candidate; owners: string[]; flow: AddCoursesFlow; reposRoot: string }): React.JSX.Element {
+  const onChange = flow.updateCandidate
   const [editing, setEditing] = useState(false)
   const [renaming, setRenaming] = useState(!!c.name)
   const upstreamInvalid = !!c.upstreamUrl.trim() && !parseRepoUrl(c.upstreamUrl)
@@ -74,7 +159,7 @@ function InspectCard({ c, owners, onChange }: { c: Candidate; owners: string[]; 
   const auto = !!detected && !editing && c.upstreamUrl === c.inspect?.upstreamUrl
   const ready = !c.inspecting && !c.inspect?.alreadyAdded
   const manual = ready && !auto
-  const warn = manual && !c.upstreamUrl.trim()
+  const warn = manual && !c.upstreamUrl.trim() && !ownUpstream(c)
   const inputId = `upstream-${c.id}`
   const nameId = `name-${c.id}`
   // 猜一个：同一个老师组织下的同名仓库（只是建议，点了才填）
@@ -175,6 +260,8 @@ function InspectCard({ c, owners, onChange }: { c: Candidate; owners: string[]; 
           <Input id={nameId} value={c.name} placeholder={c.parsed.repo} onChange={(e) => onChange(c.id, { name: e.target.value })} />
         </div>
       )}
+
+      {ready && <FolderRow c={c} reposRoot={reposRoot} flow={flow} />}
     </div>
   )
 }
@@ -195,8 +282,9 @@ const PHASE_INDEX = { clone: 0, fetch: 1, merge: 2, push: 2 } as const
 
 /** 第三步：一门课的下载进度 */
 function DownloadCard({ c, p, onShowError }: { c: Candidate; p: AddProgress | undefined; onShowError(p: AddProgress): void }): React.JSX.Element {
-  const hasUpstream = !!(c.upstreamUrl.trim() || c.inspect?.upstreamUrl)
-  const phases = hasUpstream ? ['下载作业库', '关联课程库', '拉取课程更新'] : ['下载作业库']
+  const hasUpstream = !!(c.upstreamUrl.trim() || c.inspect?.upstreamUrl || ownUpstream(c))
+  const first = c.folder?.mode === 'reuse' ? '使用你的仓库' : '下载作业库'
+  const phases = hasUpstream ? [first, '关联课程库', '拉取课程更新'] : [first]
   const state = p?.state ?? 'waiting'
   const pct = overallPct(p)
   const active = state === 'done' ? phases.length : state === 'running' ? (p?.phase ? PHASE_INDEX[p.phase] : 0) : -1
@@ -270,7 +358,7 @@ function DownloadCard({ c, p, onShowError }: { c: Candidate; p: AddProgress | un
 }
 
 /** 添加课程弹窗（分三步）：粘贴链接 → 确认课程库 → 下载到本地 */
-export default function AddCourseModal({ flow, hasToken, tokenUnreadable, sshConfigured, knownUpstreams, onGoSettings }: Props): React.JSX.Element {
+export default function AddCourseModal({ flow, hasToken, tokenUnreadable, sshConfigured, knownUpstreams, reposRoot, onGoSettings }: Props): React.JSX.Element {
   const fb = useFeedback()
   const current = flow.step === 'input' ? 0 : flow.step === 'inspect' ? 1 : 2
 
@@ -294,8 +382,10 @@ export default function AddCourseModal({ flow, hasToken, tokenUnreadable, sshCon
   const httpsLines = hasToken ? '' : linesOf('https')
 
   const owners = upstreamOwners([...knownUpstreams, ...flow.candidates.map((c) => c.inspect?.upstreamUrl)])
-  const missing = flow.candidates.filter((c) => !c.inspecting && !c.inspect?.alreadyAdded && !c.upstreamUrl.trim()).length
+  const missing = flow.candidates.filter((c) => !c.inspecting && !c.inspect?.alreadyAdded && !c.upstreamUrl.trim() && !ownUpstream(c)).length
   const inspecting = flow.candidates.some((c) => c.inspecting)
+  const badFolders = flow.candidates.filter((c) => c.folderError).length
+  const unconfirmed = flow.candidates.filter((c) => upstreamConflict(c) && !c.replaceUpstream).length
   const failed = flow.candidates.filter((c) => flow.progress[c.id]?.state === 'failed').length
 
   const hint =
@@ -310,7 +400,11 @@ export default function AddCourseModal({ flow, hasToken, tokenUnreadable, sshCon
       : flow.step === 'inspect'
         ? inspecting
           ? '正在检测课程库…'
-          : missing > 0
+          : badFolders > 0
+            ? `有 ${badFolders} 门课选的文件夹不能用，请换一个，或点「用默认位置」`
+            : unconfirmed > 0
+              ? `有 ${unconfirmed} 门课要先确认是否改你仓库的 upstream`
+              : missing > 0
             ? `还有 ${missing} 门课没填课程库链接，没有课程库就拿不到老师发布的作业`
             : '都确认好了'
         : flow.running
@@ -448,7 +542,7 @@ export default function AddCourseModal({ flow, hasToken, tokenUnreadable, sshCon
             <span className={styles.introText}>课程库是老师发布作业的地方，新作业都从这里拉下来。</span>
           </div>
           {flow.candidates.map((c) => (
-            <InspectCard key={c.id} c={c} owners={owners} onChange={flow.updateCandidate} />
+            <InspectCard key={c.id} c={c} owners={owners} flow={flow} reposRoot={reposRoot} />
           ))}
         </div>
       )}

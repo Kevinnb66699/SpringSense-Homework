@@ -36,3 +36,23 @@ export function buildRepoUrl(p: Pick<ParsedRepoUrl, 'host' | 'owner' | 'repo'>, 
 export function courseIdOf(p: Pick<ParsedRepoUrl, 'owner' | 'repo'>): string {
   return `${p.owner}__${p.repo}`
 }
+
+/**
+ * 主机算同一个：一样；或者一边是 github.com，另一边是 ssh.github.com（走 443 端口）或 SSH 写法里的主机别名
+ * （~/.ssh/config 里的 github-school、github.com-work、work.github.com 之类）。https 的 gitee.com、gitlab.com，
+ * 以及 github.学校.edu 这样的 GitHub Enterprise 是别的网站。
+ */
+function sameHost(x: ParsedRepoUrl, y: ParsedRepoUrl): boolean {
+  if (x.host === y.host) return true
+  const alias = (p: ParsedRepoUrl): boolean =>
+    p.host === 'ssh.github.com' || (p.protocol === 'ssh' && (!p.host.includes('.') || /^github\.com[-_]/.test(p.host) || p.host.endsWith('.github.com')))
+  return (x.host === 'github.com' && alias(y)) || (y.host === 'github.com' && alias(x))
+}
+
+/** 两个仓库链接是否指向同一个仓库（不管 https / ssh、大小写、.git；GitHub 的 SSH 主机别名也认，见 sameHost） */
+export function sameRepoUrl(a: string | null | undefined, b: string | null | undefined): boolean {
+  const x = a ? parseRepoUrl(a) : null
+  const y = b ? parseRepoUrl(b) : null
+  const eq = (s: string, t: string): boolean => s.toLowerCase() === t.toLowerCase()
+  return !!x && !!y && sameHost(x, y) && eq(x.owner, y.owner) && eq(x.repo, y.repo)
+}

@@ -4,11 +4,11 @@ import * as fsp from 'node:fs/promises'
 import { dirname, join, posix } from 'node:path'
 import type { Course, SyncResult } from '@shared/types'
 import { getConflictState } from './conflicts'
-import { cloneCourse, courseState, emitCourseStatus, sameNameUnrelated, updateCourseState, verifySameNameUpstream } from './courses'
+import { canReclone, cloneCourse, courseState, emitCourseStatus, missingFolder, remoteHeadBranch, sameNameUnrelated, updateCourseState, verifySameNameUpstream } from './courses'
 import { getBusy, requireCourse, setBusy, withWorktreeLock, type AppContext } from './context'
-import { errorDetail, GitError, UserError } from './errors'
+import { errorDetail, GitError, RepoStateError, UserError } from './errors'
 import type { GitResult } from './gitRunner'
-import { countCommits, identityArgs, isAncestor, isRepo, revParse, statusEntries, unmergedPaths } from './repo'
+import { countCommits, courseRepoProblem, identityArgs, isAncestor, isRepo, revParse, statusEntries, unmergedPaths } from './repo'
 
 /** 应用自动暂存时使用的 stash 说明，用来和用户自己的 stash 区分 */
 const AUTOSTASH = 'springsense-autostash'
@@ -88,14 +88,22 @@ export async function syncCourse(ctx: AppContext, courseId: string): Promise<Syn
   requireCourse(ctx, courseId)
   // 正在下载（添加课程或重新 clone）：下载完成后会自己合并课程库，这次跳过，不记错误
   if (getBusy(ctx, courseId)?.phase === 'clone') return { courseId, ok: true, newCommits: 0, notice: '这门课还在下载中，下载完成后会自动获取课程更新' }
+  // doSync 实际处理的文件夹（等过换位置的锁之后可能已经是新文件夹）
+  let folder = requireCourse(ctx, courseId).localPath
   try {
     let result: SyncResult
+    let live = false
     try {
-      result = await doSync(ctx, courseId)
+      result = await doSync(ctx, courseId, (cwd) => {
+        folder = cwd
+      })
     } catch (err) {
+      live = err instanceof RepoStateError
       result = { courseId, ok: false, newCommits: 0, error: err instanceof Error ? err.message : String(err), detail: errorDetail(err) }
     }
-    recordResult(ctx, courseId, result)
+    // 同步期间课程换了位置：结果说的是原来的文件夹，不记到课程上
+    if (ctx.config.course(courseId)?.localPath !== folder) return result
+    recordResult(ctx, courseId, result, live)
     if (result.ok)
       updateCourseState(ctx, courseId, (s) => {
         s.lastSyncAt = ctx.now().toISOString()
@@ -107,23 +115,32 @@ export async function syncCourse(ctx: AppContext, courseId: string): Promise<Syn
   }
 }
 
-/** 成功或冲突清除 lastError，其它失败记下来 */
-function recordResult(ctx: AppContext, courseId: string, result: SyncResult): void {
+/** 成功或冲突清除 lastError，其它失败记下来。live：仓库状态的问题（RepoStateError），课程状态里实时显示，记下来的话改好之后还会一直显示 */
+function recordResult(ctx: AppContext, courseId: string, result: SyncResult, live = false): void {
   updateCourseState(ctx, courseId, (s) => {
-    if (result.ok || result.conflict) delete s.lastError
+    if (result.ok || result.conflict || live) delete s.lastError
     else s.lastError = { message: result.error ?? '同步失败', detail: result.detail }
   })
 }
 
-/** 网络部分（fetch）只持有 fetch 锁；本地部分（暂存 / 合并 / 恢复）在 course lock 内 */
-async function doSync(ctx: AppContext, courseId: string): Promise<SyncResult> {
-  if (!isRepo(requireCourse(ctx, courseId).localPath))
+/** 网络部分（fetch）只持有 fetch 锁；本地部分（暂存 / 合并 / 恢复）在 course lock 内。onFolder：确定了要处理的文件夹 */
+async function doSync(ctx: AppContext, courseId: string, onFolder: (cwd: string) => void): Promise<SyncResult> {
+  if (isRepo(requireCourse(ctx, courseId).localPath)) {
+    // 第一次下载其实已经完成了（比如是退回的旧版本接着下载的）：不再当成没下载完
+    if (courseState(ctx, courseId).pendingClone)
+      updateCourseState(ctx, courseId, (s) => {
+        delete s.pendingClone
+      })
+  } else
     await ctx.withCourseLock(courseId, async () => {
       const c = requireCourse(ctx, courseId)
-      if (!isRepo(c.localPath)) await cloneCourse(ctx, c)
+      if (isRepo(c.localPath)) return
+      if (!canReclone(ctx, c)) throw new RepoStateError(missingFolder(c.localPath))
+      await cloneCourse(ctx, c)
     })
   const course = requireCourse(ctx, courseId)
   const cwd = course.localPath
+  onFolder(cwd)
 
   const conflict = await getConflictState(ctx, course)
   if (conflict) return { courseId, ok: false, newCommits: 0, conflict, error: '有尚未解决的冲突' }
@@ -133,13 +150,27 @@ async function doSync(ctx: AppContext, courseId: string): Promise<SyncResult> {
     await emitCourseStatus(ctx, courseId)
     await withFetchLock(ctx, courseId, async () => {
       await ctx.git.runOk(['fetch', '--prune', 'origin'], { cwd, network: true })
-      if (course.upstreamUrl) await ctx.git.runOk(['fetch', '--prune', 'upstream'], { cwd, network: true })
+      if (!course.upstreamUrl) return
+      await ctx.git.runOk(['fetch', '--prune', 'upstream'], { cwd, network: true })
+      // 课程库的分支还不知道（换位置或改课程库时没连上网）：补上，否则永远合并不到新作业
+      if (!course.upstreamBranch) {
+        const branch = (await remoteHeadBranch(ctx, cwd, 'upstream')) ?? 'main'
+        ctx.config.update((c) => {
+          const x = c.courses.find((x) => x.id === courseId)
+          if (x && !x.upstreamBranch) x.upstreamBranch = branch
+        })
+      }
     })
 
     return await ctx.withCourseLock(courseId, async () => {
       const c = requireCourse(ctx, courseId)
+      // 获取更新期间换了位置：获取的是原来的文件夹，不拿它合并新文件夹
+      if (c.localPath !== cwd) return { courseId, ok: true, newCommits: 0 }
       const again = await getConflictState(ctx, c)
       if (again) return { courseId, ok: false, newCommits: 0, conflict: again, error: '有尚未解决的冲突' }
+      // 不在这门课的分支上 / 终端里有没完成的操作：不暂存、不合并
+      const problem = await courseRepoProblem(ctx, c)
+      if (problem) throw new RepoStateError(problem)
 
       // 上次恢复暂存失败遗留的修改：先尝试恢复；仍失败时，已跟踪文件干净才继续合并（mergeIncoming 不会再建第二份暂存）
       let pending: SyncResult | null = null
@@ -319,16 +350,19 @@ export async function retryRestoreAutostash(ctx: AppContext, courseId: string): 
     try {
       const course = requireCourse(ctx, courseId)
       let result: SyncResult
+      const problem = isRepo(course.localPath) ? await courseRepoProblem(ctx, course) : null
       try {
         if (!isRepo(course.localPath)) throw new UserError('这门课的仓库还没有下载到本地，请先在课程管理里同步')
         const conflict = await getConflictState(ctx, course)
         result = conflict
           ? { courseId, ok: false, newCommits: 0, conflict, error: '有尚未解决的冲突' }
-          : await withWorktreeLock(ctx, courseId, () => restoreAutostash(ctx, course))
+          : problem
+            ? { courseId, ok: false, newCommits: 0, error: problem }
+            : await withWorktreeLock(ctx, courseId, () => restoreAutostash(ctx, course))
       } catch (err) {
         result = { courseId, ok: false, newCommits: 0, error: err instanceof Error ? err.message : String(err), detail: errorDetail(err) }
       }
-      recordResult(ctx, courseId, result)
+      recordResult(ctx, courseId, result, !!problem && !result.conflict)
       return result
     } finally {
       await emitCourseStatus(ctx, courseId)

@@ -17,6 +17,8 @@ interface Props {
 /** 移除课程确认（挂载即打开）：危险操作统一样式，默认焦点在「取消」，Esc 取消，点遮罩不关 */
 export default function RemoveCourseModal({ status, onOk, onCancel }: Props): React.JSX.Element {
   const [deleteLocal, setDeleteLocal] = useState(false)
+  // 你自己的仓库（添加时选的已有文件夹）：只从应用里移除，不提供删除
+  const own = !!status.course.reused
   const [saving, setSaving] = useState(false)
   const cancelRef = useRef<HTMLButtonElement>(null)
   const { token } = theme.useToken()
@@ -71,10 +73,15 @@ export default function RemoveCourseModal({ status, onOk, onCancel }: Props): Re
             <IconAlertTriangle size={14} />
             <span>
               本地还有 {local.join('、')}。
-              {deleteLocal ? '移到废纸篓后，只能从废纸篓里找回。' : '只从应用里移除的话，这些改动会留在本地副本里。'}
+              {deleteLocal ? '移到废纸篓后，只能从废纸篓里找回。' : own ? '这些改动会留在你的文件夹里。' : '只从应用里移除的话，这些改动会留在本地副本里。'}
             </span>
           </div>
         )}
+        {own ? (
+          <p className={styles.text}>
+            这门课用的是你自己的文件夹 <span className={styles.checkPath}>{shortPath(status.course.localPath)}</span>，移除后它原样保留，应用不会删除它。
+          </p>
+        ) : (
         <ConfigProvider
           theme={{
             token: {
@@ -92,6 +99,7 @@ export default function RemoveCourseModal({ status, onOk, onCancel }: Props): Re
             </span>
           </Checkbox>
         </ConfigProvider>
+        )}
       </div>
     </Modal>
   )

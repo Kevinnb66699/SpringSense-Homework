@@ -178,3 +178,14 @@
   line-height: 18px;
   color: var(--ss-text-3);
 }
+
+.relocate {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+  padding: 10px 12px;
+  border-radius: var(--ss-radius-control);
+  background: var(--ss-surface-sunken);
+  border: 1px solid var(--ss-divider);
+}

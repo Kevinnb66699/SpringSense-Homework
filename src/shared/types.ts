@@ -23,12 +23,31 @@ export interface Course {
   upstreamBranch: string // 课程库默认分支
   localPath: string // 本地 clone 的绝对路径
   addedAt: string // ISO
+  /** 用的是你电脑上已有的仓库（添加课程或改存放位置时选的）：应用不删除它，也不改它的 origin 地址和提交身份 */
+  reused?: boolean
+}
+
+/** 选了一个文件夹后，这门课会怎么放（courses.inspectFolder 的结果） */
+export interface LocalFolderPlan {
+  /** 课程用的本地文件夹（选的文件夹本身是这门课的仓库时就是它，否则是它下面以仓库名命名的子文件夹） */
+  localPath: string
+  /** reuse = 已经是这门课的仓库，直接用（不下载）；clone = 下载到 localPath */
+  mode: 'reuse' | 'clone'
+  /** 以下只有 reuse 时有值 */
+  branch: string | null
+  /** 未提交的改动数（保留不动） */
+  dirtyFiles: number
+  /** 仓库里已有的 upstream 远端地址，没有为 null */
+  upstreamUrl: string | null
+  /** 仓库里 origin 的地址（课程按它的协议连接） */
+  originUrl: string | null
 }
 
 export type CourseSyncPhase = 'clone' | 'fetch' | 'merge' | 'push'
 
 export type CourseState =
-  | { kind: 'not_cloned' }
+  /** moved：文件夹不在应用自带的位置、不会重新下载（可能被移动了），要在「编辑」里重新选位置 */
+  | { kind: 'not_cloned'; moved?: boolean }
   | { kind: 'busy'; phase: CourseSyncPhase; message: string; percent?: number }
   | { kind: 'ok' }
   | { kind: 'conflict'; conflict: ConflictState }
@@ -188,6 +207,10 @@ export interface CourseInspectResult {
 
 export interface AddCourseInput {
   originUrl: string
+  /** 自己选的文件夹（inspectFolder 的 localPath）；不传 = 放到默认存放目录 */
+  localPath?: string
+  /** 复用的仓库里 upstream 指向别处时，确认改成 upstreamUrl */
+  replaceUpstream?: boolean
   /** null = 按 fork 来源自动识别 */
   upstreamUrl: string | null
   /** upstreamUrl 是界面上确认过的自动识别结果时，它的来源（用来记录 upstreamSource） */
@@ -219,7 +242,9 @@ export interface SettingsView {
   deepseek: AiProviderView & { providerId: string; providerName: string; providers: AiProviderView[] }
   /** source：app = 在应用里设置的；git = 没设置时取自电脑上的 git 全局配置（提交时 git 本来就会用它）；null = 都没有 */
   identity: { name: string | null; email: string | null; source: 'app' | 'git' | null }
+  /** 新课程默认放在这里；reposRootDefault = 用的是应用自带的位置（没改过） */
   reposRoot: string
+  reposRootDefault: boolean
 }
 
 export interface RefreshState {

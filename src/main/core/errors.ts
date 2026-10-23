@@ -9,6 +9,9 @@ export class UserError extends Error {
   }
 }
 
+/** 仓库现在的状态不能让应用操作（不在这门课的分支上、终端里有没完成的操作，见 courseRepoProblem；课程文件夹不见了）：课程状态里实时显示，不记成同步错误 */
+export class RepoStateError extends UserError {}
+
 /** 跳过前置的 -c key=value 等选项，取 git 子命令名 */
 function subcommandOf(args: string[]): string {
   for (let i = 0; i < args.length; i++) {
@@ -62,6 +65,8 @@ export function explainGitError(output: string): string | null {
   if (o.includes('refusing to merge unrelated histories')) return '作业库和课程库没有共同的历史，无法合并：请确认填写的课程库就是作业库 fork 的来源'
   if (o.includes('untracked working tree files would be overwritten')) return '有未提交的新文件挡住了要合并进来的文件，请把它们改名或移走后重试'
   if (o.includes('index.lock')) return '仓库正被其他操作占用，请稍后重试'
+  if (o.includes('detected dubious ownership'))
+    return 'git 认为这个文件夹不属于当前用户（常见于 U 盘、exFAT / FAT32 格式的移动硬盘、网络共享盘，或别的账号建的文件夹），出于安全考虑拒绝在里面操作。请把课程放到自己电脑的硬盘上；确认这个文件夹可信的话，可以按详情里的命令把它加入 safe.directory'
   // SSH 密钥属于别的账号（或是只读的部署密钥）：GitHub 认得这把密钥，但它没有这个仓库的权限
   const deniedTo = /permission to \S+ denied to (.+?)\.?\s*$/im.exec(output)
   if (deniedTo)

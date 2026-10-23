@@ -47,7 +47,8 @@ export function testContext(
       },
       reveal: () => {},
       openPath: async () => {},
-      openExternal: async () => {}
+      openExternal: async () => {},
+      pickFolder: async () => null
     },
     emit: (e) => events.push(e),
     fetch: opts.fetch,

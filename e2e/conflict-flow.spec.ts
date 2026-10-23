@@ -190,7 +190,7 @@ test('推送被拒 → 查看详情：技术详情里是 git push 的原始输�
   await page.getByRole('button', { name: '查看详情' }).first().click()
   const dialog = page.getByRole('dialog').filter({ hasText: '技术详情' })
   await dialog.getByRole('button', { name: /技术详情/ }).click()
-  await expect(dialog.getByText('$ git push origin HEAD:refs/heads/main', { exact: true })).toBeVisible()
+  await expect(dialog.getByText('$ git push origin refs/heads/main:refs/heads/main', { exact: true })).toBeVisible()
   // 原始输出那一行（标题和说明里是翻译过的一句话）
   await expect(dialog.getByText(/^remote: E2E hook: push declined for testing/)).toBeVisible()
   await expect(dialog.getByText(/pre-receive hook declined/)).toBeVisible()

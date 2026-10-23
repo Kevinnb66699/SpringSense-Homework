@@ -279,6 +279,11 @@ function start(): void {
       async openExternal(url) {
         if (!url.startsWith('https://')) throw new Error('只允许打开 https 链接')
         await shell.openExternal(url)
+      },
+      async pickFolder({ title, defaultPath }) {
+        const opts: Electron.OpenDialogOptions = { title, defaultPath, buttonLabel: '选择', properties: ['openDirectory', 'createDirectory'] }
+        const r = mainWindow && !mainWindow.isDestroyed() ? await dialog.showOpenDialog(mainWindow, opts) : await dialog.showOpenDialog(opts)
+        return r.canceled ? null : (r.filePaths[0] ?? null)
       }
     }
   })

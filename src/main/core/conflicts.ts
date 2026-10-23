@@ -5,7 +5,7 @@ import type { ConflictChoice, ConflictFile, ConflictKind, ConflictState, Course,
 import { courseState, emitCourseStatus, updateCourseState } from './courses'
 import { requireCourse, withWorktreeLock, type AppContext } from './context'
 import { UserError } from './errors'
-import { hasMergeHead, identityArgs, isRepo, revParse } from './repo'
+import { foreignMerge, hasMergeHead, identityArgs, isAncestor, isRepo, revParse, terminalOperation } from './repo'
 import { pushWithRetry } from './submit'
 import { commitError, dropAutostash, findAutostash, moveBack, restoreStash } from './sync'
 
@@ -69,12 +69,15 @@ function toContent(buf: Buffer): FileContent {
 async function guessSource(ctx: AppContext, course: Course): Promise<'upstream' | 'origin'> {
   const mergeHead = await revParse(ctx, course.localPath, 'MERGE_HEAD')
   if (!mergeHead) return 'upstream'
-  return mergeHead === (await revParse(ctx, course.localPath, `upstream/${course.upstreamBranch}`)) ? 'upstream' : 'origin'
+  const upstream = `upstream/${course.upstreamBranch}`
+  return (await revParse(ctx, course.localPath, upstream)) && (await isAncestor(ctx, course.localPath, mergeHead, upstream)) ? 'upstream' : 'origin'
 }
 
 export async function getConflictState(ctx: AppContext, course: Course): Promise<ConflictState | null> {
   const cwd = course.localPath
   if (!isRepo(cwd)) return null
+  // 终端里开始的变基 / 拣选 / 合并不归应用管：在应用里「完成合并」会把它提交并推送到作业库（见 courseRepoProblem）
+  if (terminalOperation(cwd) || (await foreignMerge(ctx, course))) return null
   const stages = await unmergedStages(ctx, cwd)
   const unmerged = [...stages.keys()]
   const saved = courseState(ctx, course.id).conflict

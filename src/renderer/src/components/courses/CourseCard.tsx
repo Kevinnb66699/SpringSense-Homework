@@ -87,7 +87,7 @@ function SyncStatus({ status, syncing, onSync, onResolveConflict, onShowError }:
       return (
         <span className={cx(styles.status, styles.statusWarn)}>
           <IconAlertTriangle size={15} className={styles.warnIcon} />
-          尚未下载到本地
+          {state.moved ? '找不到本地文件夹' : '尚未下载到本地'}
         </span>
       )
     case 'ok':
@@ -134,7 +134,9 @@ export default function CourseCard({
   const info = cloning
     ? '下载完会自动找出这门课的作业'
     : notCloned
-      ? '点「立即同步」重新下载到本地'
+      ? state.moved
+        ? '文件夹可能被移动或删除了。移动过的话，点「编辑」→「换成已有文件夹…」重新选它'
+        : '点「立即同步」重新下载到本地'
       : local.length > 0
         ? `本地有 ${local.join('、')}`
         : '本地没有未提交的改动'
@@ -205,7 +207,10 @@ export default function CourseCard({
           )}
         </div>
         <div className={styles.col}>
-          <span className={styles.label}>本地位置</span>
+          <span className={styles.label}>
+            本地位置
+            {course.reused && <span className={styles.source}>你的仓库</span>}
+          </span>
           <button type="button" className={styles.path} title={`${course.localPath} · 点击在 Finder 中打开`} disabled={notCloned} onClick={onReveal}>
             <IconFolder size={13} />
             <span className={styles.ellipsis}>{shortPath(course.localPath)}</span>

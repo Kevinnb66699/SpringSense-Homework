@@ -11,6 +11,7 @@ import type {
   ConflictState,
   CourseInspectResult,
   CourseStatus,
+  LocalFolderPlan,
   FileContent,
   FileNode,
   GitSource,
@@ -31,6 +32,8 @@ export interface Api {
     openExternal(url: string): Promise<void>
     /** 在 Finder 中打开课程仓库根目录 */
     revealReposRoot(): Promise<void>
+    /** 弹出选择文件夹的对话框；取消返回 null */
+    pickFolder(opts: { title: string; defaultPath?: string }): Promise<string | null>
     /** 热更新：当前状态 */
     getUpdateState(): Promise<UpdateState>
     /** 热更新：立即检查（有新版本就在后台下载并校验） */
@@ -44,6 +47,8 @@ export interface Api {
     get(): Promise<SettingsView>
     setGitSource(source: GitSource): Promise<SettingsView>
     setIdentity(identity: { name: string; email: string }): Promise<SettingsView>
+    /** 新课程的默认存放目录；null = 改回应用自带的位置。已添加的课程不动 */
+    setReposRoot(path: string | null): Promise<SettingsView>
     /** 修改当前 AI 供应商。apiKey: undefined = 不变，null = 清除；DeepSeek 官方只能改 Key 和模型 */
     setDeepseek(opts: { apiKey?: string | null; model?: string; name?: string; baseUrl?: string; jsonMode?: boolean }): Promise<SettingsView>
     /** 用当前供应商发一个和提取时同样方式的小请求 */
@@ -81,6 +86,10 @@ export interface Api {
     /** 手动重试恢复应用自动暂存（stashPending）的未提交修改 */
     restoreStash(id: string): Promise<SyncResult>
     reveal(id: string): Promise<void>
+    /** 选了文件夹之后这门课会怎么放（复用已有仓库 / 下载到这里），只检查不改动；target：要添加的作业库链接，或已有课程 */
+    inspectFolder(target: { originUrl?: string; courseId?: string }, folder: string): Promise<LocalFolderPlan>
+    /** 改成用电脑上已有的、同一个作业库的仓库（不搬文件）；仓库里 upstream 指向别处时要 replaceUpstream 确认 */
+    relocate(id: string, folder: string, opts: { replaceUpstream?: boolean }): Promise<CourseStatus>
   }
   assignments: {
     list(): Promise<AssignmentInfo[]>

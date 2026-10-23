@@ -7,7 +7,7 @@ import { emitCourseStatus } from './courses'
 import { errorDetail, explainGitError, GitError, UserError } from './errors'
 import type { GitResult } from './gitRunner'
 import { normalizeRepoPath, notifyRepoChanged, requireRepoCourse } from './files'
-import { countCommits, hasMergeHead, identityArgs, revParse, statusEntries, unmergedPaths } from './repo'
+import { countCommits, courseRepoProblem, hasMergeHead, identityArgs, revParse, statusEntries, unmergedPaths } from './repo'
 import { mergeIncoming, withFetchLock } from './sync'
 
 /** GitHub 拒收超过 100MB 的文件（GH001） */
@@ -18,6 +18,12 @@ export async function hasConflict(ctx: AppContext, course: Course): Promise<bool
   if (hasMergeHead(course.localPath)) return true
   if (ctx.config.get().courseState[course.id]?.conflict?.kind === 'stash') return true
   return (await unmergedPaths(ctx, course.localPath)).length > 0
+}
+
+/** 仓库不在这门课的分支上、或有终端里没完成的操作时不能提交 / 推送（见 courseRepoProblem） */
+export async function requireRepoState(ctx: AppContext, course: Course): Promise<void> {
+  const problem = await courseRepoProblem(ctx, course)
+  if (problem) throw new UserError(problem)
 }
 
 /** git [identity] commit <args>；未配置提交身份时给出中文提示 */
@@ -62,6 +68,7 @@ export async function submit(ctx: AppContext, courseId: string, input: { paths: 
     const cwd = course.localPath
     try {
       const commit = await withWorktreeLock(ctx, courseId, async () => {
+        await requireRepoState(ctx, course)
         if (await hasConflict(ctx, course)) throw new UserError('请先解决冲突再提交')
         const message = input.message.trim()
         if (!input.paths.length) throw new UserError('请选择要提交的文件')
@@ -112,18 +119,25 @@ function pushErrorMessage(output: string): string {
  */
 export async function pushWithRetry(ctx: AppContext, course: Course): Promise<SubmitResult> {
   const cwd = course.localPath
-  // 网络操作在 fetch 锁内，避免与同步时锁外的 fetch 同时改 refs/remotes
-  const pushArgs = ['push', 'origin', `HEAD:refs/heads/${course.branch}`]
+  // 网络操作在 fetch 锁内，避免与同步时锁外的 fetch 同时改 refs/remotes。
+  // 推的是这门课的分支本身而不是 HEAD：推送期间在终端里切了分支也不会把别的分支推上去
+  const pushArgs = ['push', 'origin', `refs/heads/${course.branch}:refs/heads/${course.branch}`]
   const pushOnce = (): Promise<GitResult> => withFetchLock(ctx, course.id, () => ctx.git.run(pushArgs, { cwd, network: true }))
   const busy = setBusy(ctx, course.id, { phase: 'push', message: '正在推送到作业库' })
   let notice: string | undefined
   const withNotice = (r: SubmitResult): SubmitResult => (notice ? { ...r, notice } : r)
   try {
+    // 推送的是 HEAD：不在这门课的分支上时会把别的分支的提交推上去
+    const problem = await courseRepoProblem(ctx, course)
+    if (problem) return { committed: false, pushed: false, pushError: problem }
     // 必须等它结束：git status 会短暂占用 index.lock，与后面的 stash/merge 并发会失败
     await emitCourseStatus(ctx, course.id).catch(() => {})
     let r = await pushOnce()
     if (r.exitCode !== 0 && /\[rejected\]|non-fast-forward|fetch first/i.test(r.stderr)) {
       await withFetchLock(ctx, course.id, () => ctx.git.runOk(['fetch', 'origin'], { cwd, network: true }))
+      // 合并进的是当前分支：推送期间在终端里切了分支的话停下来
+      const changed = await courseRepoProblem(ctx, course)
+      if (changed) return withNotice({ committed: false, pushed: false, pushError: changed })
       busy.update({ phase: 'merge', message: '正在合并远端作业库的提交' })
       const merged = await mergeIncoming(ctx, course, 'origin')
       notice = merged.notice
@@ -153,6 +167,7 @@ export async function push(ctx: AppContext, courseId: string): Promise<SubmitRes
     const course = requireRepoCourse(ctx, courseId)
     const cwd = course.localPath
     try {
+      await requireRepoState(ctx, course)
       if (await hasConflict(ctx, course)) throw new UserError('请先解决冲突再推送')
       const remote = `origin/${course.branch}`
       if ((await revParse(ctx, cwd, remote)) && (await countCommits(ctx, cwd, `${remote}..HEAD`)) === 0) return { committed: false, pushed: true }

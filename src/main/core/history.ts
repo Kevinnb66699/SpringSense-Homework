@@ -7,7 +7,7 @@ import { withWorktreeLock, type AppContext } from './context'
 import { GitError, UserError } from './errors'
 import { existsNoFollow, isBinary, normalizeRepoPath, notifyRepoChanged, requireRepoCourse, resolveEntryInRepo, resolveInRepo } from './files'
 import { identityArgs, isAncestor, revParse, statusEntries, unmergedPaths } from './repo'
-import { commitWithIdentity, hasConflict, pushWithRetry } from './submit'
+import { commitWithIdentity, hasConflict, pushWithRetry, requireRepoState } from './submit'
 
 const MAX_DATA_SIZE = 10 * 1024 * 1024
 
@@ -141,6 +141,7 @@ export async function revertCommit(ctx: AppContext, courseId: string, sha: strin
     const cwd = course.localPath
     try {
       const commit = await withWorktreeLock(ctx, courseId, async () => {
+        await requireRepoState(ctx, course)
         if (await hasConflict(ctx, course)) throw new UserError('请先解决冲突再撤回提交')
         const full = await resolveCommit(ctx, cwd, sha)
         const [parents, subject] = (await ctx.git.runOk(['log', '-1', '--format=%P%x1f%s', full], { cwd })).trim().split('\x1f')

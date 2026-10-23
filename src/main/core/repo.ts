@@ -1,7 +1,7 @@
 // 各模块共用的只读 git 查询。所有路径均为仓库内 posix 相对路径。
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import type { FileGitStatus } from '@shared/types'
+import type { Course, FileGitStatus } from '@shared/types'
 import type { AppContext } from './context'
 
 export interface StatusEntry {
@@ -84,4 +84,41 @@ export function identityArgs(ctx: AppContext): string[] {
 
 export function isRepo(cwd: string): boolean {
   return existsSync(join(cwd, '.git'))
+}
+
+/** 终端里开始、还没完成的变基 / 拣选 / 撤销（合并另算：应用自己的合并冲突也有 MERGE_HEAD，见 foreignMerge） */
+export function terminalOperation(cwd: string): '变基' | '拣选或撤销' | null {
+  const dir = join(cwd, '.git')
+  if (existsSync(join(dir, 'rebase-merge')) || existsSync(join(dir, 'rebase-apply'))) return '变基'
+  if (existsSync(join(dir, 'CHERRY_PICK_HEAD')) || existsSync(join(dir, 'REVERT_HEAD'))) return '拣选或撤销'
+  return null
+}
+
+/**
+ * 正在进行的合并不是应用开始的：没有保存的合并冲突记录，合并进来的也不是课程库或作业库的远端分支（应用只合并这两个；
+ * 之后又获取过更新的话，合并进来的是它的祖先）。比如在终端里把自己的另一个分支合并过来、出了冲突还没解决。
+ */
+export async function foreignMerge(ctx: AppContext, course: Course): Promise<boolean> {
+  const cwd = course.localPath
+  if (!hasMergeHead(cwd) || ctx.config.get().courseState[course.id]?.conflict?.kind === 'merge') return false
+  const head = await revParse(ctx, cwd, 'MERGE_HEAD')
+  if (!head) return true
+  const refs = [`origin/${course.branch}`, ...(course.upstreamUrl && course.upstreamBranch ? [`upstream/${course.upstreamBranch}`] : [])]
+  for (const ref of refs) if ((await revParse(ctx, cwd, ref)) && (await isAncestor(ctx, cwd, head, ref))) return false
+  return true
+}
+
+/**
+ * 仓库现在的状态能不能让应用提交、推送或合并（你也在终端里用的仓库尤其要查）：必须在这门课的分支上，
+ * 没有在终端里开始、还没完成的合并 / 变基 / 拣选。不行时返回给用户看的说明，没问题返回 null。
+ */
+export async function courseRepoProblem(ctx: AppContext, course: Course): Promise<string | null> {
+  const cwd = course.localPath
+  const op = terminalOperation(cwd) ?? ((await foreignMerge(ctx, course)) ? '合并' : null)
+  if (op) return `你的仓库里有一个在终端里开始、还没完成的${op}。请先在终端里完成或取消它，再回到应用里操作`
+  const branch = await currentBranch(ctx, cwd)
+  const back = `请先在终端里切回 ${course.branch} 分支（git switch ${course.branch}），再回到应用里操作`
+  if (!branch) return `你的仓库现在不在任何分支上（分离的 HEAD）。${back}`
+  if (branch !== course.branch) return `你的仓库现在在 ${branch} 分支上，这门课提交和获取更新用的是 ${course.branch} 分支。${back}`
+  return null
 }

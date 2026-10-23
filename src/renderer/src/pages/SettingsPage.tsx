@@ -22,6 +22,12 @@ import { cx } from '../ui/format'
 import { IconArrowRight, IconCheckCircle } from '../ui/icons'
 import styles from '../components/settings/Settings.module.css'
 
+/** path 是否在 root 里面（显示用：不在默认位置的课程数） */
+const isInside = (path: string, root: string): boolean => {
+  const r = root.replace(/[\\/]+$/, '')
+  return path === r || path.startsWith(`${r}/`) || path.startsWith(`${r}\\`)
+}
+
 export default function SettingsPage(): React.JSX.Element {
   const fb = useFeedback()
   const update = useUpdate((s) => s.state)
@@ -174,8 +180,15 @@ export default function SettingsPage(): React.JSX.Element {
           <IdentitySection identity={view.identity} onSave={(identity) => apply(() => api.settings.setIdentity(identity), '已保存')} />
           <StorageSection
             reposRoot={view.reposRoot}
+            reposRootDefault={view.reposRootDefault}
             courseCount={courses.length}
+            elsewhereCount={courses.filter((s) => !isInside(s.course.localPath, view.reposRoot)).length}
             onReveal={() => void api.app.revealReposRoot().catch((err) => fb.error(err))}
+            onChange={async () => {
+              const folder = await check(() => api.app.pickFolder({ title: '新课程默认放在哪里', defaultPath: view.reposRoot }))
+              return !!folder && apply(() => api.settings.setReposRoot(folder), '已更改，之后添加的课程会放在这里')
+            }}
+            onReset={() => apply(() => api.settings.setReposRoot(null), '已改回应用自带的位置')}
           />
           <UpdateSection
             state={update}

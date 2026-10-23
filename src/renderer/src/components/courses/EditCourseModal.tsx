@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { Input, Modal } from 'antd'
-import { parseRepoUrl } from '@shared/githubUrl'
-import type { Course } from '@shared/types'
+import { Checkbox, Input, Modal } from 'antd'
+import { parseRepoUrl, sameRepoUrl } from '@shared/githubUrl'
+import type { Course, CourseStatus, LocalFolderPlan } from '@shared/types'
 import { CourseTag } from '../../ui'
 import Btn from './Btn'
 import { panelModalStyles } from './modalStyles'
@@ -10,23 +10,89 @@ import styles from './CourseModals.module.css'
 
 interface Props {
   course: Course
+  /** 当前文件夹的状态（换文件夹前提醒没推送的提交、没提交的修改）；还没读到为 null */
+  status: CourseStatus | null
   onOk(patch: { name?: string; upstreamUrl?: string | null }): Promise<void>
   onCancel(): void
   /** 在 Finder 中显示本地副本 */
   onReveal(): void
+  /** 选文件夹并检查能不能用（取消返回 null；不能用抛错） */
+  onPickFolder(): Promise<LocalFolderPlan | null>
+  /** 改成用这个文件夹；成功返回改好的课程（弹窗不关，名称等没保存的修改还在），失败返回 null */
+  onRelocate(folder: string, opts: { replaceUpstream?: boolean }): Promise<Course | null>
 }
 
 const MONO: React.CSSProperties = { fontFamily: 'var(--ss-font-mono)', fontSize: 12 }
 
 /** 编辑课程：显示名称、课程库链接（挂载即打开） */
-export default function EditCourseModal({ course, onOk, onCancel, onReveal }: Props): React.JSX.Element {
+export default function EditCourseModal({ course, status, onOk, onCancel, onReveal, onPickFolder, onRelocate }: Props): React.JSX.Element {
   const [name, setName] = useState(course.name)
   const [upstream, setUpstream] = useState(course.upstreamUrl ?? '')
   const [saving, setSaving] = useState(false)
-  const upstreamInvalid = !!upstream.trim() && !parseRepoUrl(upstream)
+  // 换成已有文件夹：选好的文件夹、不能用的原因、仓库里 upstream 指向别处时的确认
+  const [plan, setPlan] = useState<LocalFolderPlan | null>(null)
+  const [folderError, setFolderError] = useState<string | null>(null)
+  const [picking, setPicking] = useState(false)
+  const [moving, setMoving] = useState(false)
+  const [replaceUpstream, setReplaceUpstream] = useState(false)
+  const reusable = plan?.mode === 'reuse'
+  const conflict = reusable && !!plan.upstreamUrl && !!course.upstreamUrl && !sameRepoUrl(plan.upstreamUrl, course.upstreamUrl)
   const upstreamChanged = (upstream.trim() || null) !== course.upstreamUrl
+  // 原来文件夹里还没处理完的东西换了位置就找不到了；课程库链接改了一半时，换文件夹会按保存的链接核对你的仓库
+  const relocateBlocked = status?.stashPending && status.state.kind !== 'not_cloned'
+    ? '原来的文件夹里有自动暂存、还没恢复的修改。请先在课程卡片上点「恢复暂存的修改」，再换文件夹'
+    : status?.state.kind === 'conflict'
+      ? '原来的文件夹里还有没解决的冲突。请先解决冲突，再换文件夹'
+      : status?.state.kind === 'busy'
+        ? '正在同步或提交，等它完成后再换文件夹'
+        : upstreamChanged
+          ? '课程库链接改了还没保存：请先保存（或改回原来的链接），再换文件夹'
+          : null
+  // 原来的文件夹已经找不到了（被移动了、在没插上的移动硬盘上）
+  const oldGone = status?.state.kind === 'not_cloned'
+  const leftBehind: string[] = []
+  if (status && status.unpushedCommits > 0) leftBehind.push(`${status.unpushedCommits} 个没推送的提交`)
+  if (status && status.dirtyFiles > 0) leftBehind.push(`${status.dirtyFiles} 个没提交的修改`)
+  // 选的不是原来那个文件夹（移走的）的话，自动暂存的修改留在原来文件夹的 git stash 里
+  if (status?.stashPending && oldGone) leftBehind.push('被自动暂存、尚未恢复的修改（选的不是原来那个文件夹的话，它们留在原来文件夹的 git stash「springsense-autostash」里）')
+  // 正在换文件夹时不能关闭或保存：关掉之后换好了又会打开
+  const cancel = (): void => {
+    if (!moving) onCancel()
+  }
+
+  const pick = async (): Promise<void> => {
+    setFolderError(null)
+    setPicking(true)
+    try {
+      const p = await onPickFolder()
+      if (!p) return
+      setPlan(p)
+      setReplaceUpstream(false)
+      if (p.mode !== 'reuse') setFolderError(`这个位置没有 ${course.owner}/${course.repo} 的仓库。只能换成电脑上已有的、同一个作业库的文件夹`)
+    } catch (err) {
+      setPlan(null)
+      setFolderError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setPicking(false)
+    }
+  }
+  const relocate = async (): Promise<void> => {
+    if (!plan || !reusable) return
+    setMoving(true)
+    try {
+      const next = await onRelocate(plan.localPath, { replaceUpstream: replaceUpstream || undefined })
+      if (!next) return
+      setPlan(null)
+      // 课程库可能换成了你仓库里的 upstream：输入框跟着更新（上面已经保证它没有没保存的修改）
+      setUpstream(next.upstreamUrl ?? '')
+    } finally {
+      setMoving(false)
+    }
+  }
+  const upstreamInvalid = !!upstream.trim() && !parseRepoUrl(upstream)
 
   const submit = async (): Promise<void> => {
+    if (moving) return
     const patch: { name?: string; upstreamUrl?: string | null } = {}
     const n = name.trim() || course.repo
     if (n !== course.name) patch.name = n
@@ -67,13 +133,13 @@ export default function EditCourseModal({ course, onOk, onCancel, onReveal }: Pr
           编辑课程
         </span>
       }
-      onCancel={onCancel}
+      onCancel={cancel}
       footer={
         <div className={styles.footer}>
-          <Btn size="lg" onClick={onCancel}>
+          <Btn size="lg" disabled={moving} onClick={cancel}>
             取消
           </Btn>
-          <Btn variant="primary" size="lg" className={styles.save} loading={saving} disabled={upstreamInvalid} onClick={() => void submit()}>
+          <Btn variant="primary" size="lg" className={styles.save} loading={saving} disabled={upstreamInvalid || moving} onClick={() => void submit()}>
             保存
           </Btn>
         </div>
@@ -112,7 +178,10 @@ export default function EditCourseModal({ course, onOk, onCancel, onReveal }: Pr
           {upstreamInvalid ? (
             <span className={`${styles.hint} ${styles.error}`}>无法识别的仓库链接</span>
           ) : (
-            <span className={styles.hint}>{source}</span>
+            <span className={styles.hint}>
+              {source}
+              {course.reused && upstreamChanged && (upstream.trim() ? '。会同时改你仓库里的 upstream 远端' : '（你仓库里的 upstream 远端会保留）')}
+            </span>
           )}
         </div>
 
@@ -125,7 +194,39 @@ export default function EditCourseModal({ course, onOk, onCancel, onReveal }: Pr
             <Btn variant="link" size="sm" onClick={onReveal}>
               在 Finder 中显示
             </Btn>
+            <Btn variant="link" size="sm" loading={picking} disabled={moving || !!relocateBlocked} onClick={() => void pick()}>
+              换成已有文件夹…
+            </Btn>
           </span>
+          <span className={styles.hint}>
+            {course.reused ? '这是你自己的文件夹：应用不改它的 origin 和提交身份，移除课程时也不会删除它。' : '电脑上已经有这个作业库的仓库？可以换成用它（不搬文件）。'}
+          </span>
+          {relocateBlocked && <span className={styles.hint}>{relocateBlocked}</span>}
+          {folderError && <span className={`${styles.hint} ${styles.error}`}>{folderError}</span>}
+          {reusable && (
+            <div className={styles.relocate}>
+              <span className={styles.hint}>
+                改成用 <strong className={styles.pathText}>{tildePath(plan.localPath)}</strong>（分支 {plan.branch}
+                {plan.dirtyFiles > 0 && `，${plan.dirtyFiles} 个未提交的修改会保留`}）。{oldGone ? '原来的位置已经找不到了。' : `原来的文件夹不动，还在 ${tildePath(course.localPath)}。`}
+              </span>
+              {leftBehind.length > 0 && (
+                <span className={`${styles.hint} ${styles.error}`}>原来的文件夹里还有 {leftBehind.join('、')}，换了之后应用里就看不到它们了{oldGone ? '。' : '（文件还在原来的文件夹里）。'}</span>
+              )}
+              {conflict && (
+                <Checkbox checked={replaceUpstream} onChange={(e) => setReplaceUpstream(e.target.checked)}>
+                  你的仓库里 upstream 指向 {plan.upstreamUrl}，把它改成这门课的课程库
+                </Checkbox>
+              )}
+              <span className={styles.pathRow}>
+                <Btn variant="primary" size="sm" loading={moving} disabled={(conflict && !replaceUpstream) || !!relocateBlocked} onClick={() => void relocate()}>
+                  改用这个文件夹
+                </Btn>
+                <Btn variant="link" size="sm" disabled={moving} onClick={() => setPlan(null)}>
+                  不换了
+                </Btn>
+              </span>
+            </div>
+          )}
         </div>
       </div>
     </Modal>

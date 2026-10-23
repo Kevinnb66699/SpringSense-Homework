@@ -1,18 +1,19 @@
 // 设置：外部命令查找、git 来源、GitHub Token、提交身份、DeepSeek，以及给渲染进程的设置视图。
 // 密钥只以 ctx.secrets 加密后的形式写入配置。
 import { execFile } from 'node:child_process'
-import { accessSync, constants, mkdirSync, statSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { accessSync, constants, existsSync, mkdirSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { delimiter, isAbsolute, join } from 'node:path'
+import { delimiter, isAbsolute, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import type { GitSource, SettingsView } from '@shared/types'
-import { randomUUID } from 'node:crypto'
 import { activeAiProvider, aiFingerprint, aiProviders, decryptProviderKey, normalizeAiBaseUrl, OFFICIAL_ID } from './aiProvider'
 import type { AppConfig } from './config'
-import { getGithubToken, githubTokenUnreadable, type AppContext } from './context'
+import { getGithubToken, githubTokenUnreadable, reposRoot, type AppContext } from './context'
 import { UserError } from './errors'
 import { getAuthenticatedUser } from './githubApi'
 import { createGitRunner } from './gitRunner'
+import { isInside, sameDir } from './localFolder'
 
 const execFileAsync = promisify(execFile)
 
@@ -122,7 +123,8 @@ export async function settingsView(ctx: AppContext): Promise<SettingsView> {
     ssh: { mode: c.ssh.mode, keyPath: c.ssh.keyPath, publicKey, verifiedLogin: c.ssh.verifiedLogin ?? null },
     deepseek: deepseekView(ctx),
     identity: await identityView(ctx),
-    reposRoot: ctx.paths.repos
+    reposRoot: reposRoot(ctx),
+    reposRootDefault: c.reposRoot === null
   }
 }
 
@@ -154,6 +156,24 @@ export async function updateGitSource(ctx: AppContext, source: GitSource): Promi
   if (!path) throw new UserError('没有检测到系统 git，请先安装')
   ctx.config.update((c) => {
     c.git = { source: 'system', systemPath: path }
+  })
+}
+
+/** 新课程的默认存放目录：必须是已有的文件夹，不能在某门课的仓库里面；null = 改回应用自带的位置 */
+export function updateReposRoot(ctx: AppContext, path: string | null): void {
+  if (path !== null) {
+    if (typeof path !== 'string' || !isAbsolute(path)) throw new UserError('请选择一个文件夹')
+    const dir = resolve(path)
+    if (!existsSync(dir) || !statSync(dir).isDirectory()) throw new UserError(`找不到这个文件夹：${dir}`)
+    const inCourse = ctx.config.get().courses.find((c) => isInside(dir, c.localPath))
+    if (inCourse) throw new UserError(`这个文件夹在课程「${inCourse.name}」的仓库里面，请换一个`)
+    // 应用自己的数据文件夹（热更新、缓存等）会被应用清理掉；只有自带的课程文件夹可以用
+    if (isInside(dir, ctx.paths.userData) && !isInside(dir, ctx.paths.repos))
+      throw new UserError('这是应用自己的数据文件夹，里面的东西可能会被应用清理掉。请换一个文件夹')
+    path = sameDir(dir, ctx.paths.repos) ? null : dir
+  }
+  ctx.config.update((c) => {
+    c.reposRoot = path
   })
 }
 

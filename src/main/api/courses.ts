@@ -1,6 +1,15 @@
 import type { Api } from '@shared/api'
 import { requireCourse, type AppContext } from '../core/context'
-import { addCourse, getCourseStatus, inspectCourseUrl, listCourseStatuses, removeCourse, updateCourse } from '../core/courses'
+import {
+  addCourse,
+  getCourseStatus,
+  inspectCourseUrl,
+  inspectFolder,
+  listCourseStatuses,
+  relocateCourse,
+  removeCourse,
+  updateCourse
+} from '../core/courses'
 import { retryRestoreAutostash, syncCourse } from '../core/sync'
 
 export function createCoursesApi(ctx: AppContext): Api['courses'] {
@@ -12,6 +21,8 @@ export function createCoursesApi(ctx: AppContext): Api['courses'] {
     remove: (id, opts) => removeCourse(ctx, id, opts),
     sync: (id) => syncCourse(ctx, id),
     restoreStash: (id) => retryRestoreAutostash(ctx, id),
-    reveal: async (id) => ctx.shell.reveal(requireCourse(ctx, id).localPath)
+    reveal: async (id) => ctx.shell.reveal(requireCourse(ctx, id).localPath),
+    inspectFolder: (target, folder) => inspectFolder(ctx, target, folder),
+    relocate: async (id, folder, opts) => getCourseStatus(ctx, (await relocateCourse(ctx, id, folder, opts)).id)
   }
 }

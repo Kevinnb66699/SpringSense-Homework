@@ -1,7 +1,16 @@
 import type { Api } from '@shared/api'
 import type { AppContext } from '../core/context'
 import { listAiModels, testDeepseek } from '../core/extractor'
-import { addAiProvider, removeAiProvider, selectAiProvider, settingsView, updateDeepseek, updateGitSource, updateIdentity } from '../core/settings'
+import {
+  addAiProvider,
+  removeAiProvider,
+  selectAiProvider,
+  settingsView,
+  updateDeepseek,
+  updateGitSource,
+  updateIdentity,
+  updateReposRoot
+} from '../core/settings'
 
 export function createSettingsApi(ctx: AppContext): Api['settings'] {
   return {
@@ -12,6 +21,10 @@ export function createSettingsApi(ctx: AppContext): Api['settings'] {
     },
     async setIdentity(identity) {
       updateIdentity(ctx, identity)
+      return settingsView(ctx)
+    },
+    async setReposRoot(path) {
+      updateReposRoot(ctx, path)
       return settingsView(ctx)
     },
     async setDeepseek(opts) {

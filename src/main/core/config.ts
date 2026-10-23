@@ -11,6 +11,8 @@ export interface CourseRuntimeState {
   conflict?: { kind: ConflictKind; source: 'upstream' | 'origin'; files: string[] }
   /** 合并冲突时为合并改名挪开的文件 [原路径, 新路径]；完成或放弃合并后原路径空着的改回原名 */
   movedAside?: [string, string][]
+  /** 添加课程后第一次下载还没完成（中途退出了应用的话，下次同步接着下载，见 canReclone） */
+  pendingClone?: boolean
 }
 
 export interface AppConfig {
@@ -31,6 +33,8 @@ export interface AppConfig {
     providers?: { id: string; name: string; baseUrl: string; model: string; apiKeyEnc: string | null; jsonMode?: boolean }[]
   }
   identity: { name: string | null; email: string | null }
+  /** 新课程的默认存放目录；null = userData/repos */
+  reposRoot: string | null
   /** key = `${courseId}/${dir}` */
   overrides: Record<string, AssignmentOverride>
   courseState: Record<string, CourseRuntimeState>
@@ -46,13 +50,24 @@ export function defaultConfig(): AppConfig {
     ssh: { mode: 'default', keyPath: null },
     deepseek: { apiKeyEnc: null, model: 'deepseek-chat', baseUrl: 'https://api.deepseek.com' },
     identity: { name: null, email: null },
+    reposRoot: null,
     overrides: {},
     courseState: {},
     lastRefreshAt: null
   }
 }
 
-/** 单个 JSON 文件的配置存储：内存缓存 + 原子写入（写临时文件再 rename） */
+/** 按添加的先后排（写文件时复用的课程单独存，读回来要合并回原来的顺序） */
+function byAddedAt(a: Course, b: Course): number {
+  return a.addedAt < b.addedAt ? -1 : a.addedAt > b.addedAt ? 1 : 0
+}
+
+/**
+ * 单个 JSON 文件的配置存储：内存缓存 + 原子写入（写临时文件再 rename）。
+ * 复用的课程（你自己的仓库，Course.reused）和它们的运行状态在文件里单独存成 reusedCourses / reusedCourseState：不认识 reused 的旧版本代码
+ * （热更新启动失败时会退回旧版本）看不到它们，就不会把你的仓库当成应用自己的副本去改 origin、写提交身份或移到废纸篓，
+ * 重新添加同一门课时也删不掉它们的运行状态（如自动暂存）；旧版本写配置时会原样保留这两个字段。
+ */
 export class ConfigStore {
   private data: AppConfig
 
@@ -63,18 +78,27 @@ export class ConfigStore {
   private load(): AppConfig {
     const base = defaultConfig()
     try {
-      const raw = JSON.parse(readFileSync(this.file, 'utf8')) as Partial<AppConfig>
+      const raw = JSON.parse(readFileSync(this.file, 'utf8')) as Partial<AppConfig> & {
+        reusedCourses?: Course[]
+        reusedCourseState?: Record<string, CourseRuntimeState>
+      }
+      const { reusedCourses, reusedCourseState, ...rest } = raw
+      const courses = raw.courses ?? []
+      // 旧版本可能又添加了同一门课（它看不到复用的那份）：以它为准，复用的那份连同运行状态一起不要
+      const reused = (reusedCourses ?? []).filter((r) => !courses.some((c) => c.id.toLowerCase() === r.id.toLowerCase()))
+      const courseState = { ...raw.courseState }
+      for (const r of reused) if (reusedCourseState?.[r.id]) courseState[r.id] = reusedCourseState[r.id]
       return {
         ...base,
-        ...raw,
+        ...rest,
         git: { ...base.git, ...raw.git },
         github: { ...base.github, ...raw.github },
         ssh: { ...base.ssh, ...raw.ssh },
         deepseek: { ...base.deepseek, ...raw.deepseek },
         identity: { ...base.identity, ...raw.identity },
         overrides: raw.overrides ?? {},
-        courseState: raw.courseState ?? {},
-        courses: raw.courses ?? []
+        courseState,
+        courses: reused.length ? [...courses, ...reused].sort(byAddedAt) : courses
       }
     } catch {
       return base
@@ -92,7 +116,15 @@ export class ConfigStore {
     this.data = draft
     mkdirSync(dirname(this.file), { recursive: true })
     const tmp = `${this.file}.tmp`
-    writeFileSync(tmp, JSON.stringify(draft, null, 2), 'utf8')
+    const reusedIds = new Set(draft.courses.filter((c) => c.reused).map((c) => c.id))
+    const file = {
+      ...draft,
+      courses: draft.courses.filter((c) => !c.reused),
+      reusedCourses: draft.courses.filter((c) => c.reused),
+      courseState: Object.fromEntries(Object.entries(draft.courseState).filter(([id]) => !reusedIds.has(id))),
+      reusedCourseState: Object.fromEntries(Object.entries(draft.courseState).filter(([id]) => reusedIds.has(id)))
+    }
+    writeFileSync(tmp, JSON.stringify(file, null, 2), 'utf8')
     renameSync(tmp, this.file)
     return this.data
   }

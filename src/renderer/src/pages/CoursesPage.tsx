@@ -109,6 +109,7 @@ export default function CoursesPage(): React.JSX.Element {
         tokenUnreadable={!!view?.github.tokenUnreadable}
         sshConfigured={!!view?.ssh.verifiedLogin}
         knownUpstreams={statuses.map((s) => s.course.upstreamUrl)}
+        reposRoot={view?.reposRoot ?? ''}
         onGoSettings={() => {
           add.close()
           navigate('/settings')
@@ -117,8 +118,26 @@ export default function CoursesPage(): React.JSX.Element {
       {editing && (
         <EditCourseModal
           course={editing}
+          status={statuses.find((s) => s.course.id === editing.id) ?? null}
           onReveal={() => reveal(editing.id)}
           onCancel={() => setEditing(null)}
+          onPickFolder={async () => {
+            const folder = await api.app.pickFolder({ title: `选择电脑上已有的「${editing.repo}」仓库` })
+            return folder ? api.courses.inspectFolder({ courseId: editing.id }, folder) : null
+          }}
+          onRelocate={async (folder, opts) => {
+            const old = editing.localPath
+            const oldGone = statuses.find((s) => s.course.id === editing.id)?.state.kind === 'not_cloned'
+            try {
+              const { course } = await api.courses.relocate(editing.id, folder, opts)
+              fb.success(oldGone ? '已改为使用你的文件夹' : `已改为使用你的文件夹。原来的文件夹还在：${old}`)
+              setEditing(course)
+              return course
+            } catch (err) {
+              fb.error(err, '更换位置失败')
+              return null
+            }
+          }}
           onOk={async (patch) => {
             try {
               await api.courses.update(editing.id, patch)

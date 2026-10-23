@@ -1,14 +1,15 @@
 // 课程（作业库 fork + 课程库 upstream）的添加、clone、状态、修改与移除
 import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { buildRepoUrl, courseIdOf, parseRepoUrl } from '@shared/githubUrl'
-import type { AddCourseInput, Course, CourseInspectResult, CourseStatus, ParsedRepoUrl } from '@shared/types'
+import type { AddCourseInput, Course, CourseInspectResult, CourseStatus, LocalFolderPlan, ParsedRepoUrl } from '@shared/types'
 import type { CourseRuntimeState } from './config'
 import { getConflictState } from './conflicts'
 import {
   getBusy,
   getGithubToken,
   githubTokenUnreadable,
+  reposRoot,
   requireCourse,
   setBusy,
   withWorktreeLock,
@@ -18,8 +19,9 @@ import {
 } from './context'
 import { errorDetail, UserError } from './errors'
 import { getRepo, NETWORK_UNREACHABLE, TOKEN_INVALID } from './githubApi'
-import { countCommits, currentBranch, isRepo, statusEntries } from './repo'
-import { mergeIncoming, withFetchLock } from './sync'
+import { isEmptyDir, isInside, OS_JUNK, planLocalFolder, remoteUrl, resolveReusedUpstream, sameDir, sameRepo } from './localFolder'
+import { countCommits, courseRepoProblem, currentBranch, isRepo, statusEntries } from './repo'
+import { findAutostash, mergeIncoming, withFetchLock } from './sync'
 
 /** Windows 上杀毒软件/索引服务会短暂占用刚写完的文件夹，改名偶尔 EPERM/EBUSY：重试几次 */
 function renameWithRetry(from: string, to: string): void {
@@ -52,6 +54,29 @@ export function updateCourseState(ctx: AppContext, courseId: string, mutate: (s:
   })
 }
 
+/** 已添加的同一个作业库（GitHub 的 owner / repo 不分大小写，只是大小写不同的链接也是同一个仓库、同一个文件夹） */
+function addedCourse(ctx: AppContext, p: Pick<ParsedRepoUrl, 'owner' | 'repo'>): Course | undefined {
+  const id = courseIdOf(p).toLowerCase()
+  return ctx.config.get().courses.find((c) => c.id.toLowerCase() === id)
+}
+
+/** 已有课程的作业库（找文件夹里的仓库用）：主机按它自己的链接 */
+function courseRepo(c: Course): ParsedRepoUrl {
+  return { host: parseRepoUrl(c.originUrl)?.host ?? 'github.com', owner: c.owner, repo: c.repo, protocol: c.protocol }
+}
+
+/**
+ * 课程文件夹不见了能不能重新下载：放在应用自带位置里的可以；你选的位置、你自己的仓库可能是被移动了，或者在没插上的移动硬盘上，不行。
+ * 第一次下载还没完成（中途退出了应用）的也可以，只要上级文件夹还在（不会在没插上的移动硬盘的位置上建文件夹）。
+ */
+export function canReclone(ctx: AppContext, course: Course): boolean {
+  if (course.reused) return false
+  return isInside(course.localPath, ctx.paths.repos) || (!!courseState(ctx, course.id).pendingClone && existsSync(dirname(course.localPath)))
+}
+
+export const missingFolder = (path: string): string =>
+  `找不到这门课的文件夹：${path}。如果移动过它，请在「编辑」里点「换成已有文件夹…」重新选择；如果删掉了，可以移除这门课后重新添加`
+
 /** 空串 → null；否则必须是可识别的仓库链接，返回标准形式 */
 function normalizeRepoUrl(url: string | null | undefined, error: string): string | null {
   const s = url?.trim()
@@ -77,7 +102,7 @@ export async function inspectCourseUrl(ctx: AppContext, originUrl: string, opts:
     upstreamUrl: null,
     upstreamBranch: null,
     defaultBranch: null,
-    alreadyAdded: !!ctx.config.course(courseIdOf(parsed)),
+    alreadyAdded: !!addedCourse(ctx, parsed),
     upstreamFrom: null
   }
   if (parsed.host !== 'github.com') return { ...result, warning: '不是 GitHub 仓库，无法自动识别课程库，请手动填写课程库链接' }
@@ -190,7 +215,10 @@ export async function addCourse(ctx: AppContext, input: AddCourseInput): Promise
   if (!parsed) throw new UserError(BAD_ORIGIN_URL)
   let upstreamUrl = normalizeRepoUrl(input.upstreamUrl, BAD_UPSTREAM_URL)
   const id = courseIdOf(parsed)
-  if (ctx.config.course(id)) throw new UserError('这门课已经添加过了')
+  if (addedCourse(ctx, parsed)) throw new UserError('这门课已经添加过了')
+  // 自己选的位置：复用电脑上已有的仓库，或下载到选的文件夹里
+  const plan = input.localPath ? await planLocalFolder(ctx, parsed, input.localPath) : null
+  const reused = plan?.mode === 'reuse'
 
   let upstreamSource: Course['upstreamSource'] = !upstreamUrl
     ? null
@@ -202,7 +230,11 @@ export async function addCourse(ctx: AppContext, input: AddCourseInput): Promise
   // 分支为空串表示未知，clone 后探测
   let branch = ''
   let upstreamBranch = ''
-  if (!upstreamUrl) {
+  if (!upstreamUrl && reused && plan.upstreamUrl) {
+    // 没填课程库：用你仓库里已有的 upstream，不再自动识别
+    upstreamUrl = plan.upstreamUrl
+    upstreamSource = 'manual'
+  } else if (!upstreamUrl) {
     const info = await inspectCourseUrl(ctx, input.originUrl, { guess: false })
     branch = info.defaultBranch ?? ''
     if (info.upstreamUrl) {
@@ -211,45 +243,69 @@ export async function addCourse(ctx: AppContext, input: AddCourseInput): Promise
       upstreamBranch = info.upstreamBranch ?? ''
     }
   }
+  if (reused) {
+    const keep = resolveReusedUpstream(plan.upstreamUrl, upstreamUrl, !!input.replaceUpstream)
+    if (keep !== upstreamUrl) {
+      // 同一个课程库：用仓库里原来的写法（不改远端）
+      upstreamUrl = keep
+      upstreamBranch = ''
+    }
+    // 仓库里原来就有的 upstream 是你自己设的，不是猜的同名课程库（核对不通过时也不能删掉它）
+    if (keep && keep === plan.upstreamUrl && upstreamSource === 'same-name') upstreamSource = 'manual'
+  }
+  // 复用的仓库按它自己 origin 的协议连接（不改它的 origin）
+  const protocol = (reused && plan.originUrl && parseRepoUrl(plan.originUrl)?.protocol) || parsed.protocol
   const course: Course = {
     id,
     name: input.name?.trim() || parsed.repo,
-    originUrl: buildRepoUrl(parsed, parsed.protocol),
-    protocol: parsed.protocol,
+    originUrl: buildRepoUrl(parsed, protocol),
+    protocol,
     owner: parsed.owner,
     repo: parsed.repo,
     upstreamUrl,
     upstreamSource,
-    branch: branch || 'main',
+    branch: (reused ? plan.branch : branch) || 'main',
     upstreamBranch,
-    localPath: join(ctx.paths.repos, id),
-    addedAt: ctx.now().toISOString()
+    localPath: plan?.localPath ?? join(reposRoot(ctx), id),
+    addedAt: ctx.now().toISOString(),
+    ...(reused ? { reused: true } : {})
   }
 
-  const existed = existsSync(course.localPath)
-  if (existed && !(isRepo(course.localPath) && (await sameOrigin(ctx, course.localPath, parsed))))
+  // lstat：符号链接（替身）也算已经有了，失败时不会把它删掉
+  const existed = !!lstatSync(course.localPath, { throwIfNoEntry: false })
+  const wasRepo = existed && isRepo(course.localPath)
+  // 默认位置已经有这个文件夹时必须是这门课的仓库（自己选的位置在 planLocalFolder 里查过，空文件夹也可以）
+  if (!plan && existed && !(isRepo(course.localPath) && (await sameOrigin(ctx, course.localPath, parsed))))
     throw new UserError(`本地目录已存在且不是这门课的仓库：${course.localPath}`)
   // inspect 期间可能已被并发添加
-  if (ctx.config.course(id)) throw new UserError('这门课已经添加过了')
+  if (addedCourse(ctx, parsed)) throw new UserError('这门课已经添加过了')
 
   // 先写入配置，clone 期间课程列表就能显示进度
   ctx.config.update((c) => {
     c.courses.push(course)
     delete c.courseState[id]
+    // 下载完成前退出了应用：下次同步接着下载（见 canReclone）
+    if (!reused) c.courseState[id] = { pendingClone: true }
   })
   ctx.emit({ type: 'courses-changed' })
   await ctx.withCourseLock(id, async () => {
     try {
       await cloneCourse(ctx, course)
     } catch (err) {
+      // 应用的 clone 放到位了没有（cloneCourse 放好后清掉 pendingClone）：没放好的话那里的东西不是应用的，不能删
+      const placed = !courseState(ctx, id).pendingClone
       ctx.config.update((c) => {
         c.courses = c.courses.filter((x) => x.id !== id)
         delete c.courseState[id]
       })
+      // 你的仓库：upstream 改回原样（没有就删掉应用加的）
+      if (reused) await setUpstreamRemote(ctx, course.localPath, plan?.upstreamUrl ?? null).catch(() => {})
+      // 应用下载的删掉：原来没有的文件夹，或改名进原来的空文件夹里的 clone（留着的话重试时会被当成你自己的仓库）。
       // 删不掉（如 Windows 上文件仍被占用）时保留原来的错误
-      if (!existed)
+      else if (!wasRepo && placed && isRepo(course.localPath))
         try {
           rmSync(course.localPath, { recursive: true, force: true })
+          if (existed) mkdirSync(course.localPath)
         } catch {
           /* 忽略 */
         }
@@ -273,6 +329,10 @@ async function mergeUpstreamAfterClone(ctx: AppContext, courseId: string): Promi
   if (!course.upstreamUrl) return
   const busy = setBusy(ctx, courseId, { phase: 'merge', message: '正在合并课程更新' })
   try {
+    // 你的仓库不在这门课的分支上 / 终端里有没完成的操作：先不合并（课程卡片上会说明）
+    if (await courseRepoProblem(ctx, course)) return
+    // 你的仓库里有没提交的修改或新文件：先不合并。合并可能要暂存它们、把挡路的文件改名，这些要在同步结果里告诉你（课程卡片显示课程库有新提交）
+    if (course.reused && (await statusEntries(ctx, course.localPath)).length) return
     if (!(await verifySameNameUpstream(ctx, courseId))) return
     const r = await mergeIncoming(ctx, course, 'upstream')
     updateCourseState(ctx, courseId, (s) => {
@@ -324,7 +384,7 @@ async function setUpstreamRemote(ctx: AppContext, cwd: string, url: string | nul
 }
 
 /** 远端（远端名或 URL）的默认分支 */
-async function remoteHeadBranch(ctx: AppContext, cwd: string, remote: string): Promise<string | null> {
+export async function remoteHeadBranch(ctx: AppContext, cwd: string, remote: string): Promise<string | null> {
   const out = await ctx.git.runOk(['ls-remote', '--symref', remote, 'HEAD'], { cwd, network: true })
   return /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(out)?.[1] ?? null
 }
@@ -332,6 +392,8 @@ async function remoteHeadBranch(ctx: AppContext, cwd: string, remote: string): P
 /**
  * clone course.originUrl 到 course.localPath，添加 upstream 远端并 fetch，设置提交身份。URL 可以是本地路径（测试用）。
  * localPath 已是该课程的仓库时跳过 clone，只补齐远端与身份。调用方须持有 course lock。
+ * 复用的仓库（course.reused）：不改它的 origin 和提交身份；upstream 没有才添加、地址不同时才改（添加 / 改位置时已经确认过）；
+ * 文件夹不见了不会重新下载（可能被移动了），而是报错让用户重新选位置。
  */
 export async function cloneCourse(ctx: AppContext, course: Course): Promise<void> {
   const cwd = course.localPath
@@ -345,20 +407,24 @@ export async function cloneCourse(ctx: AppContext, course: Course): Promise<void
     void emitCourseStatus(ctx, course.id)
   }
   try {
-    if (isRepo(cwd)) await ctx.git.runOk(['remote', 'set-url', 'origin', course.originUrl], { cwd })
+    if (course.reused) {
+      if (!isRepo(cwd)) throw new UserError(missingFolder(cwd))
+    } else if (isRepo(cwd)) await ctx.git.runOk(['remote', 'set-url', 'origin', course.originUrl], { cwd })
     else {
       const st = lstatSync(cwd, { throwIfNoEntry: false })
-      if (st && !(st.isDirectory() && readdirSync(cwd).length === 0)) throw new UserError(`本地目录已存在且不是这门课的仓库：${cwd}`)
+      if (st && !(st.isDirectory() && isEmptyDir(cwd))) throw new UserError(`本地目录已存在且不是这门课的仓库：${cwd}`)
       const start: BusyInfo = { phase: 'clone', message: '正在下载作业库' }
       busy = setBusy(ctx, course.id, start)
       progress(start)
-      // 先 clone 到临时目录，成功后再改名：clone 失败或被中断时 localPath 不会留下半成品仓库（isRepo 只看 .git 是否存在）
-      const tmp = join(ctx.paths.repos, '.cloning', course.id)
+      // 先 clone 到旁边的临时目录，成功后再改名：clone 失败或被中断时 localPath 不会留下半成品仓库（isRepo 只看 .git 是否存在）；
+      // 和目标在同一个上级目录，改名不会跨磁盘
+      const parent = dirname(cwd)
+      const tmp = join(parent, `.${basename(cwd)}.cloning`)
+      mkdirSync(parent, { recursive: true })
       rmSync(tmp, { recursive: true, force: true })
-      mkdirSync(join(ctx.paths.repos, '.cloning'), { recursive: true })
       try {
         await ctx.git.runOk(['clone', '--progress', course.originUrl, tmp], {
-          cwd: ctx.paths.repos,
+          cwd: parent,
           network: true,
           onStderrLine: (line) => {
             const m = /(Receiving objects|Resolving deltas):\s+(\d+)%/.exec(line)
@@ -367,7 +433,17 @@ export async function cloneCourse(ctx: AppContext, course: Course): Promise<void
             progress({ phase: 'clone', message: `${m[1] === 'Receiving objects' ? '正在下载作业库' : '正在处理文件'} ${percent}%`, percent })
           }
         })
-        if (st) rmdirSync(cwd)
+        // 下载期间这个位置可能出现了东西（原来的空文件夹里 Finder 放进 .DS_Store，或者刚建了这个文件夹）：系统文件清掉，别的东西说明文件夹被用了，不能覆盖
+        if (lstatSync(cwd, { throwIfNoEntry: false })) {
+          for (const n of readdirSync(cwd)) if (OS_JUNK.has(n)) rmSync(join(cwd, n), { force: true })
+          try {
+            rmdirSync(cwd)
+          } catch (err) {
+            const code = (err as NodeJS.ErrnoException).code
+            if (code === 'ENOTEMPTY' || code === 'EEXIST' || code === 'ENOTDIR') throw new UserError(`下载期间有文件放进了 ${cwd}，请换一个空文件夹后重试`)
+            throw err
+          }
+        }
         renameWithRetry(tmp, cwd)
       } catch (err) {
         try {
@@ -379,10 +455,16 @@ export async function cloneCourse(ctx: AppContext, course: Course): Promise<void
       }
     }
 
+    // 下载落地了（或本来就在）：之后获取课程库失败、中途退出都不算第一次下载没完成
+    if (courseState(ctx, course.id).pendingClone)
+      updateCourseState(ctx, course.id, (s) => {
+        delete s.pendingClone
+      })
     const branch = (await currentBranch(ctx, cwd)) ?? (course.branch || 'main')
     let upstreamBranch = course.upstreamBranch
     if (course.upstreamUrl) {
-      await setUpstreamRemote(ctx, cwd, course.upstreamUrl)
+      // 复用的仓库里已经是同一个课程库就不动它的远端
+      if (!course.reused || !sameRepo(await remoteUrl(ctx, cwd, 'upstream'), course.upstreamUrl)) await setUpstreamRemote(ctx, cwd, course.upstreamUrl)
       const fetching: BusyInfo = { phase: 'fetch', message: '正在获取课程库' }
       if (busy) busy.update(fetching)
       else busy = setBusy(ctx, course.id, fetching)
@@ -393,7 +475,8 @@ export async function cloneCourse(ctx: AppContext, course: Course): Promise<void
     }
 
     const { name, email } = ctx.config.get().identity
-    if (name && email) {
+    // 复用的仓库不写提交身份（应用提交时会通过参数带上）
+    if (name && email && !course.reused) {
       await ctx.git.runOk(['config', 'user.name', name], { cwd })
       await ctx.git.runOk(['config', 'user.email', email], { cwd })
     }
@@ -425,21 +508,23 @@ export async function getCourseStatus(ctx: AppContext, courseId: string): Promis
   const cwd = course.localPath
   // clone 进行中也显示进度（此时仓库还不完整，不做统计）
   if (!isRepo(cwd) || busy?.phase === 'clone') {
-    status.state = busy ? { kind: 'busy', ...busy } : { kind: 'not_cloned' }
+    status.state = busy ? { kind: 'busy', ...busy } : canReclone(ctx, course) ? { kind: 'not_cloned' } : { kind: 'not_cloned', moved: true }
     return status
   }
   try {
-    const [unpushed, behind, entries, conflict] = await Promise.all([
+    const [unpushed, behind, entries, conflict, problem] = await Promise.all([
       countCommits(ctx, cwd, `origin/${course.branch}..HEAD`),
       course.upstreamUrl ? countCommits(ctx, cwd, `HEAD..upstream/${course.upstreamBranch}`) : Promise.resolve(0),
       statusEntries(ctx, cwd),
-      getConflictState(ctx, course)
+      getConflictState(ctx, course),
+      courseRepoProblem(ctx, course)
     ])
     status.unpushedCommits = unpushed
     status.behindUpstream = behind
     status.dirtyFiles = entries.length
     if (busy) status.state = { kind: 'busy', ...busy }
     else if (conflict) status.state = { kind: 'conflict', conflict }
+    else if (problem) status.state = { kind: 'error', message: problem }
     else if (st.lastError) status.state = { kind: 'error', ...st.lastError }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
@@ -476,7 +561,8 @@ export async function updateCourse(ctx: AppContext, courseId: string, patch: { n
         next.upstreamSource = url ? 'manual' : null
         // 先探测默认分支，顺带验证链接可访问；失败时什么都不改
         if (url) next.upstreamBranch = (await remoteHeadBranch(ctx, ctx.paths.userData, url)) ?? 'main'
-        if (isRepo(course.localPath)) {
+        // 你自己的仓库：清空课程库链接时只是应用不再用它，仓库里的 upstream 远端（和跟踪它的分支设置）留着
+        if (isRepo(course.localPath) && (url || !course.reused)) {
           await setUpstreamRemote(ctx, course.localPath, url)
           fetchUpstream = !!url
         }
@@ -497,14 +583,98 @@ export async function updateCourse(ctx: AppContext, courseId: string, patch: { n
   return next
 }
 
-/** 从配置中移除课程及其手动设置、运行状态；deleteLocal 时把本地副本移到废纸篓 */
+/** 改位置时这个仓库能不能用（选的时候和真正改的时候都查：中间可能在终端里切了分支） */
+function relocateTargetProblem(course: Course, plan: LocalFolderPlan): string | null {
+  if (sameDir(plan.localPath, course.localPath)) return '已经是这个文件夹了'
+  if (plan.branch !== course.branch)
+    return `你的仓库现在在 ${plan.branch} 分支上，这门课用的是 ${course.branch} 分支。请先在终端里切到 ${course.branch}（git switch ${course.branch}）再选`
+  return null
+}
+
+/** 选了文件夹之后这门课会怎么放（只检查，不改任何东西）；target 是要添加的作业库链接，或已有课程的 id */
+export async function inspectFolder(ctx: AppContext, target: { originUrl?: string; courseId?: string }, folder: string): Promise<LocalFolderPlan> {
+  if (target.courseId) {
+    const c = requireCourse(ctx, target.courseId)
+    const plan = await planLocalFolder(ctx, courseRepo(c), folder, c.id)
+    const problem = plan.mode === 'reuse' ? relocateTargetProblem(c, plan) : null
+    if (problem) throw new UserError(problem)
+    return plan
+  }
+  const parsed = target.originUrl ? parseRepoUrl(target.originUrl) : null
+  if (!parsed) throw new UserError(BAD_ORIGIN_URL)
+  return planLocalFolder(ctx, parsed, folder)
+}
+
+/**
+ * 把已有课程改成用电脑上已有的、同一个作业库的仓库（不搬文件，原来的文件夹留着）。
+ * 仓库里的 upstream 指向别的课程库时要 replaceUpstream 确认；仓库里有 upstream、课程却没有课程库时用它。
+ */
+export async function relocateCourse(ctx: AppContext, courseId: string, folder: string, opts: { replaceUpstream?: boolean } = {}): Promise<Course> {
+  requireCourse(ctx, courseId)
+  await ctx.withCourseLock(courseId, async () => {
+    const course = requireCourse(ctx, courseId)
+    // 原来文件夹里还没处理完的东西换了位置就找不到了（原来的文件夹已经不见了、被移走的除外）
+    if (getBusy(ctx, courseId)) throw new UserError('这门课正在同步或提交，请等它完成后再换位置')
+    if (isRepo(course.localPath) && courseState(ctx, courseId).stashPending)
+      throw new UserError('原来的文件夹里有应用自动暂存、还没恢复的修改。请先在课程卡片上恢复它们，再换位置')
+    if (await getConflictState(ctx, course)) throw new UserError('原来的文件夹里还有没解决的冲突。请先解决冲突，再换位置')
+    const plan = await planLocalFolder(ctx, courseRepo(course), folder, courseId)
+    if (plan.mode !== 'reuse') throw new UserError(`这个文件夹里没有 ${course.owner}/${course.repo} 的仓库。只能换成电脑上已有的、同一个作业库的文件夹`)
+    const problem = relocateTargetProblem(course, plan)
+    if (problem) throw new UserError(problem)
+    const upstreamUrl = resolveReusedUpstream(plan.upstreamUrl, course.upstreamUrl, !!opts.replaceUpstream)
+    const sameUpstream = !!upstreamUrl && sameRepo(upstreamUrl, course.upstreamUrl)
+    const protocol = (plan.originUrl && parseRepoUrl(plan.originUrl)?.protocol) || course.protocol
+    const next: Course = {
+      ...course,
+      localPath: plan.localPath,
+      reused: true,
+      originUrl: buildRepoUrl(courseRepo(course), protocol),
+      protocol,
+      upstreamUrl,
+      // 仓库里原来就有的 upstream 是你自己设的，不是猜的同名课程库
+      upstreamSource: !upstreamUrl
+        ? null
+        : !sameUpstream || (course.upstreamSource === 'same-name' && plan.upstreamUrl)
+          ? 'manual'
+          : course.upstreamSource,
+      // 同一个课程库（只是 https / ssh 写法不同）分支不变；换了课程库要重新探测（没网时下次同步再探测）
+      upstreamBranch: sameUpstream ? course.upstreamBranch : ''
+    }
+    // 新文件夹里有应用自动暂存的修改（比如文件夹是被移到这里的，暂存跟着 .git 一起过来了）：记着，之后还能恢复
+    const keepStash = !!(await findAutostash(ctx, plan.localPath))
+    // 工作区锁：保存文件不能写到正在换掉的文件夹里
+    await withWorktreeLock(ctx, courseId, async () => {
+      ctx.config.update((c) => {
+        c.courses = c.courses.map((x) => (x.id === courseId ? next : x))
+        // 运行状态属于原来的文件夹
+        delete c.courseState[courseId]
+        if (keepStash) c.courseState[courseId] = { stashPending: true }
+      })
+    })
+    // 补齐 upstream 并获取课程库、记下分支（复用的仓库不改 origin 和提交身份）；失败（如没网）不影响换位置，记为课程错误
+    try {
+      await cloneCourse(ctx, next)
+    } catch (err) {
+      updateCourseState(ctx, courseId, (s) => {
+        s.lastError = { message: err instanceof Error ? err.message : String(err), detail: errorDetail(err) }
+      })
+    }
+  })
+  ctx.emit({ type: 'courses-changed' })
+  ctx.emit({ type: 'assignments-changed' })
+  await emitCourseStatus(ctx, courseId)
+  return requireCourse(ctx, courseId)
+}
+
+/** 从配置中移除课程及其手动设置、运行状态；deleteLocal 时把本地副本移到废纸篓（复用的、你自己的仓库永远不删） */
 export async function removeCourse(ctx: AppContext, courseId: string, opts: { deleteLocal: boolean }): Promise<void> {
   requireCourse(ctx, courseId)
   await ctx.withCourseLock(courseId, async () => {
     // 工作区锁：保存文件不走课程锁，不能写进正在移走的目录
     await withWorktreeLock(ctx, courseId, async () => {
       const course = requireCourse(ctx, courseId)
-      if (opts.deleteLocal && existsSync(course.localPath)) await ctx.shell.trash(course.localPath)
+      if (opts.deleteLocal && !course.reused && existsSync(course.localPath)) await ctx.shell.trash(course.localPath)
       ctx.config.update((c) => {
         c.courses = c.courses.filter((x) => x.id !== courseId)
         for (const key of Object.keys(c.overrides)) if (key.startsWith(`${courseId}/`)) delete c.overrides[key]

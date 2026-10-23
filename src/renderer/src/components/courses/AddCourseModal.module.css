@@ -477,3 +477,32 @@
     animation: none;
   }
 }
+
+/* ---- 存放位置 ---- */
+
+.folderRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.folderPath {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--ss-font-mono);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text);
+}
+.folderTag {
+  flex: none;
+  font-size: 11px;
+  line-height: 16px;
+  padding: 1px 6px;
+  border-radius: var(--ss-radius-tag);
+  background: var(--ss-neutral-tint);
+  color: var(--ss-text-3);
+}

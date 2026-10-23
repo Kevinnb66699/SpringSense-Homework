@@ -16,6 +16,8 @@ export interface ShellOps {
   reveal(absPath: string): void
   openPath(absPath: string): Promise<void>
   openExternal(url: string): Promise<void>
+  /** 弹出选择文件夹的对话框；取消返回 null */
+  pickFolder(opts: { title: string; defaultPath?: string }): Promise<string | null>
 }
 
 export interface BusyInfo {
@@ -143,6 +145,11 @@ export function githubTokenUnreadable(ctx: AppContext): boolean {
 /** 当前 AI 供应商（DeepSeek 官方或自定义供应商，见 aiProvider.ts）的 API Key；没有或读不出来返回 null */
 export function getDeepseekKey(ctx: AppContext): string | null {
   return decryptProviderKey(ctx, activeAiProvider(ctx))
+}
+
+/** 新课程的默认存放目录（设置里可以改；没改过就是 userData/repos） */
+export function reposRoot(ctx: AppContext): string {
+  return ctx.config.get().reposRoot ?? ctx.paths.repos
 }
 
 export function requireCourse(ctx: AppContext, courseId: string): Course {
