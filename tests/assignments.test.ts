@@ -530,6 +530,39 @@ describe('refreshAll', () => {
     a = byDir(await listAssignments(ctx))
     expect(a['assignment-04']).toMatchObject({ extraction: 'done', title: 'AI-assignment-04' })
   })
+
+  it('定时刷新（retryFailedExtractions: false）不重试提取失败的作业，新作业照常提取；手动刷新加入进行中的定时刷新时照常重试', async () => {
+    root = makeTempDir()
+    const fx = await createCourseFixture(root, { ...DEFAULT_COURSE_FILES, 'assignment-03/README.md': '# 作业 3\n' })
+    const ds = fakeDeepseek((dir) => {
+      if (dir === 'assignment-02') return new Response('{"error":{"message":"Insufficient Balance"}}', { status: 402 })
+      return { is_assignment: dir !== 'CODE', title: `AI-${dir}`, summary: null, requirements: [], deadline: null, deadline_text: null }
+    })
+    const ctx = testContext(root, { fetch: ds.fetch, now: fixedNow('2026-09-25T12:00:00+08:00') })
+    await cloneFixtureCourse(ctx, fx, ID)
+    setKey(ctx)
+    await refreshAll(ctx, okSync())
+    expect(ds.state.calls).toContain('assignment-02')
+    expect(byDir(await listAssignments(ctx))['assignment-02']).toMatchObject({ extraction: 'failed' })
+
+    // 定时刷新：失败的不再发给 AI；同步进来的新作业照常提取
+    ds.state.calls = []
+    const course = ctx.config.course(ID)!
+    await fx.teacherCommit({ 'assignment-04/README.md': '# 作业 4\n' }, 'Publish 04', '2026-09-25T09:00:00+08:00')
+    await git(course.localPath, ['fetch', 'upstream'])
+    await git(course.localPath, ['merge', '--no-edit', 'upstream/main'])
+    await refreshAll(ctx, okSync(), { retryFailedExtractions: false })
+    expect(ds.state.calls).toEqual(['assignment-04'])
+    expect(byDir(await listAssignments(ctx))['assignment-02']).toMatchObject({ extraction: 'failed' })
+    await refreshAll(ctx, okSync(), { retryFailedExtractions: false })
+    expect(ds.state.calls).toEqual(['assignment-04'])
+
+    // 定时刷新进行中又点了「刷新」（或打开了窗口）：同一次刷新，失败的照常重试
+    const timed = refreshAll(ctx, okSync(), { retryFailedExtractions: false })
+    expect(refreshAll(ctx, okSync())).toBe(timed)
+    await timed
+    expect(ds.state.calls).toEqual(['assignment-04', 'assignment-02'])
+  })
 })
 
 describe('app api', () => {

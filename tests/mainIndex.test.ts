@@ -4,6 +4,7 @@ import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { AppContext } from '../src/main/core/context'
 import { makeTempDir, removeDir } from './helpers/fixtures'
 
 interface FakeEvent {
@@ -100,7 +101,8 @@ function makeElectron(userData: string, lock: boolean) {
 
   const ipcMain = Object.assign(new EventEmitter(), { handle: vi.fn() })
   const dialog = { showMessageBox: vi.fn(async (..._args: unknown[]) => ({ response: 2, checkboxChecked: false })) }
-  const net = { fetch: vi.fn(async (url: string, _init?: unknown) => new Response(url)) }
+  const net = { fetch: vi.fn(async (url: string, _init?: unknown) => new Response(url)), isOnline: vi.fn(() => true) }
+  const powerMonitor = new EventEmitter()
   const session = { defaultSession: { setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn() } }
   const protocolHandlers = new Map<string, ProtocolHandler>()
   const protocol = {
@@ -113,6 +115,7 @@ function makeElectron(userData: string, lock: boolean) {
     ipcMain,
     dialog,
     net,
+    powerMonitor,
     protocol,
     session,
     safeStorage: { isEncryptionAvailable: () => false },
@@ -124,6 +127,7 @@ function makeElectron(userData: string, lock: boolean) {
     ipcMain,
     dialog,
     net,
+    powerMonitor,
     session,
     protocolHandlers,
     windows,
@@ -138,6 +142,7 @@ const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0))
 
 let root: string
 let userData: string
+/** 打开窗口时的刷新（api.app.refreshAll）和定时刷新（core 的 refreshAll）都记在这里 */
 let refreshAll: ReturnType<typeof vi.fn>
 /** 传给 createApi 的上下文 */
 let apiCtx: { githubApiBase: string } | undefined
@@ -152,6 +157,7 @@ async function loadMain(opts: { lock?: boolean } = {}): Promise<Electron> {
       return { app: { refreshAll } }
     }
   }))
+  vi.doMock('../src/main/core/refresh', async (importOriginal) => ({ ...await importOriginal<typeof import('../src/main/core/refresh')>(), refreshAll }))
   // Startup resource IO is covered by wallpaper.test; keep these window/IPC tests deterministic.
   vi.doMock('../src/main/core/wallpaper', async (importOriginal) => ({
     ...await importOriginal<typeof import('../src/main/core/wallpaper')>(),
@@ -191,6 +197,7 @@ afterEach(() => {
   vi.unstubAllEnvs()
   vi.doUnmock('electron')
   vi.doUnmock('../src/main/api')
+  vi.doUnmock('../src/main/core/refresh')
   vi.doUnmock('../src/main/core/wallpaper')
   removeDir(root)
 })
@@ -280,6 +287,58 @@ describe('打开即刷新', () => {
     expect(e.alive()).toHaveLength(1)
     e.alive()[0].webContents.emit('did-finish-load')
     expect(refreshAll).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('定时自动刷新', () => {
+  // 一"分钟"按 4 毫秒算：默认的 30 分钟 = 120 毫秒
+  beforeEach(() => vi.stubEnv('SPRINGSENSE_AUTO_REFRESH_MINUTE_MS', '4'))
+  const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+  const waitCalled = (n: number): Promise<void> => vi.waitFor(() => expect(refreshAll.mock.calls.length).toBeGreaterThanOrEqual(n), { timeout: 3000 })
+
+  it('应用开着时按间隔自动刷新（不重试 AI 提取失败的作业）；电脑睡眠时停下，醒来后补上', async () => {
+    const e = await loadMain()
+    await waitCalled(1)
+    expect(refreshAll).toHaveBeenLastCalledWith(apiCtx, undefined, { retryFailedExtractions: false })
+    e.powerMonitor.emit('suspend')
+    const n = refreshAll.mock.calls.length
+    await sleep(300)
+    expect(refreshAll).toHaveBeenCalledTimes(n)
+    e.powerMonitor.emit('resume')
+    await waitCalled(n + 1)
+    e.powerMonitor.emit('suspend')
+  })
+
+  it('离线、编辑器里有没保存的修改、没有打开的窗口时先不刷新（界面上显示在等什么），条件好了再刷新', async () => {
+    const e = await loadMain()
+    const { autoRefreshState } = await import('../src/main/core/autoRefresh')
+    const waiting = (): string | undefined => autoRefreshState(apiCtx as unknown as AppContext).waiting
+    e.net.isOnline.mockReturnValue(false)
+    await sleep(300)
+    expect(refreshAll).not.toHaveBeenCalled()
+    expect(waiting()).toBe('offline')
+    e.net.isOnline.mockReturnValue(true)
+    markUnsaved(e, e.windows[0])
+    await sleep(300)
+    expect(refreshAll).not.toHaveBeenCalled()
+    expect(waiting()).toBe('unsaved')
+    markUnsaved(e, e.windows[0], false)
+    e.windows[0].close()
+    await sleep(300)
+    expect(refreshAll).not.toHaveBeenCalled()
+    expect(waiting()).toBe('no-window')
+    e.app.emit('activate')
+    await waitCalled(1)
+    expect(waiting()).toBeUndefined()
+    e.powerMonitor.emit('suspend')
+  })
+
+  it('SPRINGSENSE_NO_AUTO_REFRESH：不定时刷新，打开窗口时也不刷新', async () => {
+    vi.stubEnv('SPRINGSENSE_NO_AUTO_REFRESH', '1')
+    const e = await loadMain()
+    e.windows[0].webContents.emit('did-finish-load')
+    await sleep(300)
+    expect(refreshAll).not.toHaveBeenCalled()
   })
 })
 

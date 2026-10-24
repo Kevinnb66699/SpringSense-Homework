@@ -5,6 +5,7 @@ import { Alert, Button, Spin } from 'antd'
 import type { SettingsView, SshKeyInfo } from '@shared/types'
 import Btn from '../components/courses/Btn'
 import { IconInfo } from '../components/courses/icons'
+import AutoRefreshSection from '../components/settings/AutoRefreshSection'
 import DeepseekSection from '../components/settings/DeepseekSection'
 import GitSection from '../components/settings/GitSection'
 import GithubSection, { type Outcome } from '../components/settings/GithubSection'
@@ -15,6 +16,7 @@ import UpdateSection from '../components/settings/UpdateSection'
 import { api } from '../lib/api'
 import { useFeedback } from '../lib/feedback'
 import { useCourses } from '../store/courses'
+import { useRefresh } from '../store/refresh'
 import { useSettings } from '../store/settings'
 import { useUpdate } from '../store/update'
 import { courseCode } from '../ui'
@@ -35,6 +37,10 @@ export default function SettingsPage(): React.JSX.Element {
   const { view, error, load, setView } = useSettings()
   const courses = useCourses((s) => s.statuses)
   const coursesLoaded = useCourses((s) => s.loaded)
+  const lastRefreshAt = useRefresh((s) => s.state.lastAt)
+  const refreshing = useRefresh((s) => s.state.running)
+  const nextRefreshAt = useRefresh((s) => s.auto?.nextAt ?? null)
+  const refreshWaiting = useRefresh((s) => s.auto?.waiting)
   const [keys, setKeys] = useState<SshKeyInfo[]>([])
   // 进入页面时还没连接 GitHub：连接成功后提示去添加课程
   const firstRun = useRef<boolean | null>(null)
@@ -167,6 +173,15 @@ export default function SettingsPage(): React.JSX.Element {
             onOpenUrl={openUrl}
           />
           <IdentitySection identity={view.identity} onSave={(identity) => apply(() => api.settings.setIdentity(identity), '已保存')} />
+          <AutoRefreshSection
+            minutes={view.autoRefreshMinutes}
+            nextAt={nextRefreshAt}
+            waiting={refreshWaiting}
+            lastAt={lastRefreshAt}
+            running={refreshing}
+            now={new Date()}
+            onChange={(minutes) => apply(() => api.settings.setAutoRefresh(minutes), '已保存')}
+          />
           <StorageSection
             reposRoot={view.reposRoot}
             reposRootDefault={view.reposRootDefault}

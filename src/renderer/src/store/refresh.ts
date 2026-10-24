@@ -1,20 +1,24 @@
 import { create } from 'zustand'
-import type { RefreshState, SyncResult } from '@shared/types'
+import type { AutoRefreshState, RefreshState, SyncResult } from '@shared/types'
 import { api } from '../lib/api'
 
 interface RefreshStore {
   state: RefreshState
+  /** 定时自动刷新的间隔和下一次的时间；null = 还没读到 */
+  auto: AutoRefreshState | null
   /** 最近一次刷新（启动时的自动刷新或手动刷新）的结果；null = 本次打开应用后还没有刷新完成过 */
   results: SyncResult[] | null
   /** 收到的"刷新完成"事件数（全局刷新据此在每次刷新结束时提示 notice） */
   finished: number
   load(): Promise<void>
   setState(state: RefreshState): void
+  setAuto(auto: AutoRefreshState): void
   refreshAll(): Promise<SyncResult[]>
 }
 
 export const useRefresh = create<RefreshStore>()((set) => ({
   state: { running: false, lastAt: null },
+  auto: null,
   results: null,
   finished: 0,
   async load() {
@@ -24,10 +28,20 @@ export const useRefresh = create<RefreshStore>()((set) => ({
     } catch (err) {
       console.error('getRefreshState failed', err)
     }
+    try {
+      const auto = await api.app.getAutoRefreshState()
+      // 读取期间已经收到了事件：事件里的更新
+      set((s) => (s.auto ? {} : { auto }))
+    } catch (err) {
+      console.error('getAutoRefreshState failed', err)
+    }
   },
   setState(state) {
     // 只有刷新结束的事件带 results；刷新中保留上一次的结果
     set((s) => (state.results ? { state, results: state.results, finished: s.finished + 1 } : { state }))
+  },
+  setAuto(auto) {
+    set({ auto })
   },
   async refreshAll() {
     const results = await api.app.refreshAll()

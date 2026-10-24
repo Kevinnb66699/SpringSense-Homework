@@ -241,6 +241,10 @@
   line-height: 16px;
   color: var(--ss-text-3);
 }
+.popNext {
+  display: block;
+  margin-top: 2px;
+}
 .link {
   flex: none;
   padding: 0;

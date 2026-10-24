@@ -7,6 +7,7 @@ import type {
   AppEvent,
   AssignmentInfo,
   AssignmentOverride,
+  AutoRefreshState,
   ChangedFile,
   CommitInfo,
   ConflictChoice,
@@ -41,6 +42,8 @@ export interface Api {
     /** 同步所有课程（fetch + merge 课程库），然后为新的/变化的作业调用 DeepSeek 提取信息 */
     refreshAll(): Promise<SyncResult[]>
     getRefreshState(): Promise<RefreshState>
+    /** 定时自动刷新：间隔和下一次的时间 */
+    getAutoRefreshState(): Promise<AutoRefreshState>
     /** 只允许 https:// 链接 */
     openExternal(url: string): Promise<void>
     /** 在 Finder 中打开课程仓库根目录 */
@@ -62,6 +65,8 @@ export interface Api {
     setIdentity(identity: { name: string; email: string }): Promise<SettingsView>
     /** 新课程的默认存放目录；null = 改回应用自带的位置。已添加的课程不动 */
     setReposRoot(path: string | null): Promise<SettingsView>
+    /** 每隔多少分钟自动刷新一次（0 = 关闭）；改了马上按新的间隔重新排，不用重启 */
+    setAutoRefresh(minutes: number): Promise<SettingsView>
     /** 修改当前 AI 供应商。apiKey: undefined = 不变，null = 清除；DeepSeek 官方只能改 Key 和模型 */
     setDeepseek(opts: AIProviderUpdate): Promise<SettingsView>
     /** 用当前供应商发一个和提取时同样方式的小请求 */

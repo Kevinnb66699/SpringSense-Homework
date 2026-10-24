@@ -39,6 +39,8 @@ export interface AppConfig {
   overrides: Record<string, AssignmentOverride>
   courseState: Record<string, CourseRuntimeState>
   lastRefreshAt: string | null
+  /** 每隔多少分钟自动刷新；0 = 关闭，没有 = 默认值（见 shared/autoRefresh.ts）。旧版本不认识它，写配置时原样保留 */
+  autoRefreshMinutes?: number
 }
 
 export function defaultConfig(): AppConfig {
