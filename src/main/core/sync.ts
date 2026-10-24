@@ -84,7 +84,12 @@ export function asideName(rel: string, taken: (p: string) => boolean): string {
 }
 
 /** 获取课程更新：fetch origin + upstream，合并 upstream/<upstreamBranch>（自动暂存/恢复未提交修改）。 */
-export async function syncCourse(ctx: AppContext, courseId: string): Promise<SyncResult> {
+/** cautiousMerge：会打扰你正在做的事时这次不合并，只获取（定时自动刷新用，见 mergeWouldDisturb） */
+export interface SyncOptions {
+  cautiousMerge?: boolean
+}
+
+export async function syncCourse(ctx: AppContext, courseId: string, opts: SyncOptions = {}): Promise<SyncResult> {
   requireCourse(ctx, courseId)
   // 正在下载（添加课程或重新 clone）：下载完成后会自己合并课程库，这次跳过，不记错误
   if (getBusy(ctx, courseId)?.phase === 'clone') return { courseId, ok: true, newCommits: 0, notice: '这门课还在下载中，下载完成后会自动获取课程更新' }
@@ -96,7 +101,7 @@ export async function syncCourse(ctx: AppContext, courseId: string): Promise<Syn
     try {
       result = await doSync(ctx, courseId, (cwd) => {
         folder = cwd
-      })
+      }, opts)
     } catch (err) {
       live = err instanceof RepoStateError
       result = { courseId, ok: false, newCommits: 0, error: err instanceof Error ? err.message : String(err), detail: errorDetail(err) }
@@ -124,7 +129,7 @@ function recordResult(ctx: AppContext, courseId: string, result: SyncResult, liv
 }
 
 /** 网络部分（fetch）只持有 fetch 锁；本地部分（暂存 / 合并 / 恢复）在 course lock 内。onFolder：确定了要处理的文件夹 */
-async function doSync(ctx: AppContext, courseId: string, onFolder: (cwd: string) => void): Promise<SyncResult> {
+async function doSync(ctx: AppContext, courseId: string, onFolder: (cwd: string) => void, opts: SyncOptions = {}): Promise<SyncResult> {
   if (isRepo(requireCourse(ctx, courseId).localPath)) {
     // 第一次下载其实已经完成了（比如是退回的旧版本接着下载的）：不再当成没下载完
     if (courseState(ctx, courseId).pendingClone)
@@ -183,6 +188,8 @@ async function doSync(ctx: AppContext, courseId: string, onFolder: (cwd: string)
       if (!c.upstreamUrl) return pending ?? { courseId, ok: true, newCommits: 0 }
       // 猜出来的同名课程库还没核对过（添加时中途退出）：没有共同历史就取消关联，不合并
       if (!(await verifySameNameUpstream(ctx, courseId))) return { courseId, ok: false, newCommits: 0, error: sameNameUnrelated(c.upstreamUrl) }
+      // 定时刷新：会打扰你正在做的事就先不合并（卡片上显示课程库有新提交），等手动刷新或下次打开窗口
+      if (opts.cautiousMerge && (await mergeWouldDisturb(ctx, c))) return pending ?? { courseId, ok: true, newCommits: 0 }
       busy.update({ phase: 'merge', message: '正在合并课程更新' })
       await emitCourseStatus(ctx, courseId)
       const merged = await mergeIncoming(ctx, c, 'upstream')
@@ -192,6 +199,22 @@ async function doSync(ctx: AppContext, courseId: string, onFolder: (cwd: string)
   } finally {
     busy.release()
   }
+}
+
+/**
+ * 现在合并课程库会不会打扰你：没提交的修改或新文件和课程库新来的改动碰到同一个路径（合并要暂存它们、把挡路的文件改名），
+ * 或者合并会冲突（git merge-tree 预演，不动工作区和索引）。调用方须已 fetch 过 upstream。
+ */
+async function mergeWouldDisturb(ctx: AppContext, course: Course): Promise<boolean> {
+  const cwd = course.localPath
+  const ref = `upstream/${course.upstreamBranch}`
+  if (!(await revParse(ctx, cwd, ref)) || (await isAncestor(ctx, cwd, ref, 'HEAD'))) return false
+  const incoming = splitZ(await ctx.git.runOk(['diff', '--name-only', '--no-renames', '-z', `HEAD...${ref}`], { cwd }))
+  // 同一个路径，或者一个在另一个下面（传入的是文件夹、你那里是同名文件，或者反过来）
+  const touches = (p: string): boolean => incoming.some((f) => f === p || f.startsWith(p + '/') || p.startsWith(f + '/'))
+  if ((await statusEntries(ctx, cwd)).some((e) => touches(e.path) || (!!e.oldPath && touches(e.oldPath)))) return true
+  // 退出码 0 = 合并干净；1 = 有冲突；其它（git 太旧等）也当作会打扰，留给普通的同步
+  return (await ctx.git.run(['merge-tree', '--write-tree', '--no-messages', 'HEAD', ref], { cwd })).exitCode !== 0
 }
 
 /** 改名挪开的文件：[原路径, 新路径] */

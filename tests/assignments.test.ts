@@ -572,6 +572,26 @@ describe('refreshAll', () => {
     await timed
     expect(ds.state.calls).toEqual(['assignment-04', 'assignment-02'])
   })
+
+  it('定时刷新谨慎合并（cautiousMerge）；途中又来了一次普通刷新，剩下的课程照常合并', async () => {
+    root = makeTempDir()
+    const ctx = testContext(root)
+    ctx.config.update((c) => {
+      c.courses = [{ id: 'a' }, { id: 'b' }] as Course[]
+    })
+    const seen: [string, boolean | undefined][] = []
+    const sync = async (_ctx: AppContext, courseId: string, opts?: { cautiousMerge?: boolean }): Promise<SyncResult> => {
+      seen.push([courseId, opts?.cautiousMerge])
+      // 真的同步会先等网络：这时这次刷新已经登记为进行中，新来的普通刷新加入它
+      if (seen.length === 1) {
+        await Promise.resolve()
+        void refreshAll(ctx, sync)
+      }
+      return { courseId, ok: true, newCommits: 0 }
+    }
+    await refreshAll(ctx, sync, { cautiousMerge: true })
+    expect(seen).toEqual([['a', true], ['b', false]])
+  })
 })
 
 describe('app api', () => {

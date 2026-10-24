@@ -98,6 +98,29 @@ describe('syncCourse', () => {
     expect(await getCourseStatus(ctx, course.id)).toMatchObject({ dirtyFiles: 2, stashPending: false, state: { kind: 'ok' } })
   })
 
+  it('cautious merge (timed refresh): only fetches when your uncommitted work touches the incoming files or the merge would conflict', async () => {
+    // 没提交的修改和老师的改动是同一个文件：不合并、不暂存
+    writeLocal(course, { 'assignment-01/README.md': '我还没提交的修改' })
+    await fx.teacherCommit({ 'assignment-01/README.md': '# 作业 1（老师更新）' }, 'Update 01')
+    expect(await syncCourse(ctx, course.id, { cautiousMerge: true })).toEqual({ courseId: course.id, ok: true, newCommits: 0 })
+    expect(read('assignment-01/README.md')).toBe('我还没提交的修改')
+    expect(await stashSubjects()).toEqual([])
+    expect((await getCourseStatus(ctx, course.id)).behindUpstream).toBe(1)
+    // 碰不到的照常合并
+    await git(course.localPath, ['checkout', '--', 'assignment-01/README.md'])
+    writeLocal(course, { 'assignment-02/notes.md': '笔记' })
+    expect(await syncCourse(ctx, course.id, { cautiousMerge: true })).toMatchObject({ ok: true, newCommits: 1 })
+    expect(read('assignment-01/README.md')).toBe('# 作业 1（老师更新）')
+
+    // 工作区是干净的，但合并会冲突（你提交过的和老师改的是同一行）：也先不合并；普通的同步照常进入冲突
+    await studentCommit({ 'assignment-01/README.md': '我的答案' }, '答案')
+    await fx.teacherCommit({ 'assignment-01/README.md': '# 作业 1（老师又改了）' }, 'Update 01 again')
+    rmSync(join(course.localPath, 'assignment-02/notes.md'))
+    expect(await syncCourse(ctx, course.id, { cautiousMerge: true })).toEqual({ courseId: course.id, ok: true, newCommits: 0 })
+    expect(read('assignment-01/README.md')).toBe('我的答案')
+    expect((await syncCourse(ctx, course.id)).conflict?.kind).toBe('merge')
+  })
+
   it('does not touch the working tree when there is nothing new', async () => {
     writeLocal(course, { 'assignment-02/README.md': 'student notes' })
     const r = await syncCourse(ctx, course.id)

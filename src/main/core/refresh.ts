@@ -9,6 +9,8 @@ import { syncCourse } from './sync'
 const inflight = new WeakMap<AppContext, Promise<SyncResult[]>>()
 /** 正在运行的这次刷新要不要重试上次 AI 提取失败的作业 */
 const retryingFailed = new WeakMap<AppContext, boolean>()
+/** 正在运行的这次刷新要不要谨慎合并；刷新途中又来了一次普通的刷新（手动、打开窗口），剩下的课程照常合并 */
+const cautious = new WeakMap<AppContext, boolean>()
 const doneListeners = new WeakMap<AppContext, Set<() => void>>()
 
 export interface RefreshOptions {
@@ -17,6 +19,11 @@ export interface RefreshOptions {
    * 不会每隔一段时间就用学生自己的 Key 再发一次，卡片也不会在「提取中」和「失败」之间来回跳
    */
   retryFailedExtractions?: boolean
+  /**
+   * 谨慎合并（定时自动刷新）：你没提交的修改和课程库新来的改动碰到同一个文件、或者合并会冲突时，这门课这次只获取不合并，
+   * 留给手动刷新或下次打开窗口（不在你写作业的时候突然暂存、合并出冲突）。见 SyncOptions
+   */
+  cautiousMerge?: boolean
 }
 
 /** 已在运行时返回同一个 Promise（要重试提取失败的作业时，正在运行的这次也改为重试）。sync 参数仅供测试替换。 */
@@ -25,12 +32,16 @@ export function refreshAll(ctx: AppContext, sync: typeof syncCourse = syncCourse
   let p = inflight.get(ctx)
   if (!p) {
     retryingFailed.set(ctx, retry)
+    cautious.set(ctx, !!opts.cautiousMerge)
     p = runRefresh(ctx, sync).finally(() => {
       inflight.delete(ctx)
       for (const fn of doneListeners.get(ctx) ?? []) fn()
     })
     inflight.set(ctx, p)
-  } else if (retry) retryingFailed.set(ctx, true)
+  } else {
+    if (retry) retryingFailed.set(ctx, true)
+    if (!opts.cautiousMerge) cautious.set(ctx, false)
+  }
   return p
 }
 
@@ -58,7 +69,7 @@ async function runRefresh(ctx: AppContext, sync: typeof syncCourse): Promise<Syn
     // 串行同步，避免同时打满网络
     for (const course of courses) {
       try {
-        results.push(await sync(ctx, course.id))
+        results.push(await sync(ctx, course.id, { cautiousMerge: !!cautious.get(ctx) }))
       } catch (err) {
         results.push({ courseId: course.id, ok: false, newCommits: 0, error: err instanceof Error ? err.message : String(err), detail: errorDetail(err) })
       }
