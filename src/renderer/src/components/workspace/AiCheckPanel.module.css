@@ -286,6 +286,10 @@
   background: var(--ss-danger-tint);
   color: var(--ss-danger);
 }
+.status_unknown {
+  background: var(--ss-neutral-tint);
+  color: var(--ss-neutral);
+}
 
 .suggestions {
   margin: 0;

@@ -43,6 +43,26 @@ describe('ActiveTime', () => {
     expect(t.take()).toBe(0)
   })
 
+  it('事后才知道的操作（PDF 预览里，按系统空闲时间推算）：比上一次操作早的不用；不知道什么时候离开的（stop）那段不算', () => {
+    const t = new ActiveTime()
+    t.activity(0)
+    t.pastActivity(3 * MIN)
+    expect(t.take()).toBe(3 * MIN)
+    // 一分钟后再看，最后一次操作还是那时：不往回算、不重复算
+    t.pastActivity(2 * MIN)
+    t.pastActivity(3 * MIN)
+    t.activity(4 * MIN)
+    expect(t.take()).toBe(MIN)
+    t.stop()
+    t.activity(6 * MIN)
+    expect(t.take()).toBe(0)
+    // stop 之后，事后知道的操作也只是重新开始
+    t.stop()
+    t.pastActivity(7 * MIN)
+    t.activity(8 * MIN)
+    expect(t.take()).toBe(MIN)
+  })
+
   it('报给主进程失败时放回去，下次一起报', () => {
     const t = new ActiveTime()
     t.activity(0)
@@ -95,6 +115,7 @@ const PREVIEW: AiCheckPreview = {
     { path: 'assignment-04/long.md', size: 90000, send: 'truncated' },
     { path: 'assignment-04/assets/pic.png', size: 3000, send: 'binary' }
   ],
+  moreFiles: 0,
   totalChars: 12345
 }
 
@@ -104,7 +125,8 @@ const RESULT: AiCheckResult = {
   checklist: [
     { requirement: '推导开普勒第三定律', status: 'met', note: null },
     { requirement: '计算同步卫星轨道半径', status: 'partly', note: '只有结果' },
-    { requirement: '提交 answer.md', status: 'missing', note: null }
+    { requirement: '提交 answer.md', status: 'missing', note: null },
+    { requirement: '图片放在 assets/', status: 'unknown', note: '图片没有发送，看不到' }
   ],
   suggestions: [{ text: '补上推导步骤。', file: 'assignment-04/answer.md' }, { text: '图片加上说明。', file: null }],
   files: ['assignment-04/answer.md', 'assignment-04/long.md'],
@@ -162,6 +184,11 @@ describe('AiCheckPanel', () => {
     expect(out).toContain('m47.js')
     expect(out).not.toContain('m48.js')
     expect(out).toContain('另外还有 13 个文件，都不发送')
+    // 主进程只列出前面一些，其余的给个数；超出文件数上限的说清楚
+    const files = [...PREVIEW.files, { path: 'assignment-04/z.md', size: 5, send: 'count' as const }]
+    const capped = html(<AiCheckPanel {...props({ preview: { ...PREVIEW, files, moreFiles: 4950 } })} />)
+    expect(capped).toContain('超出文件数上限，不发送')
+    expect(capped).toContain('另外还有 4950 个文件，都不发送')
   })
 
   it('检查中：可以取消，不显示旧结果', () => {
@@ -179,6 +206,8 @@ describe('AiCheckPanel', () => {
     expect(out).toContain('已满足')
     expect(out).toContain('部分满足')
     expect(out).toContain('未满足')
+    expect(out).toContain('无法确认')
+    expect(out).toContain('status_unknown')
     expect(out).toContain('只有结果')
     expect(out).toContain('title="打开 assignment-04/answer.md"')
     expect(out).toContain('重新检查')

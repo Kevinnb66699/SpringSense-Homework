@@ -1,5 +1,5 @@
 // 作业用时：AI 预计用时（estimate.ts，后台进行、按内容缓存）、你自己的预计和实际用时（assignmentTime.ts，单独的小文件）
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { AssignmentInfo } from '@shared/types'
@@ -249,6 +249,26 @@ describe('你自己的预计用时、实际用时', () => {
     expect(addSpentTime(ctx, key, -5000)).toBe(MAX_TIME_CHUNK_MS)
     expect(addSpentTime(ctx, key, Number.NaN)).toBe(MAX_TIME_CHUNK_MS)
     expect(addSpentTime(ctx, key, 'x' as unknown as number)).toBe(MAX_TIME_CHUNK_MS)
+  })
+
+  it('写文件失败时（磁盘满了、没有权限）不记下这一笔：渲染进程下次重报不会算两遍', async () => {
+    root = makeTempDir()
+    const fx = await createCourseFixture(root)
+    const ctx = testContext(root)
+    await cloneFixtureCourse(ctx, fx, ID)
+    const key = `${ID}/assignment-01`
+    expect(addSpentTime(ctx, key, 60e3)).toBe(60e3)
+    setEstimateMinutes(ctx, key, 90)
+    // 临时文件的位置被一个文件夹占着：写不进去
+    const tmp = join(ctx.paths.userData, 'assignment-time.json.tmp')
+    mkdirSync(tmp)
+    expect(() => addSpentTime(ctx, key, 60e3)).toThrow()
+    expect(() => setEstimateMinutes(ctx, key, 120)).toThrow()
+    expect(() => setEstimateMinutes(ctx, key, null)).toThrow()
+    expect(timeRecord(ctx, key)).toEqual({ spentMs: 60e3, estimateMinutes: 90 })
+    rmdirSync(tmp)
+    expect(addSpentTime(ctx, key, 60e3)).toBe(120e3)
+    expect(JSON.parse(readFileSync(join(ctx.paths.userData, 'assignment-time.json'), 'utf8')).items[key]).toEqual({ spentMs: 120e3, estimateMinutes: 90 })
   })
 
   it('文件坏了或被手动改坏：从空的开始 / 跳过不合法的项，不影响看板', async () => {

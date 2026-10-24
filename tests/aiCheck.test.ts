@@ -1,5 +1,5 @@
 // AI 检查：收集要发送的文件（只发你改过 / 新建的文本文件，有上限）、提示词、第一次确认、JSON 模式、解析回复、报错和取消
-import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { Course } from '@shared/types'
@@ -9,8 +9,10 @@ import {
   cancelAiCheck,
   changedAssignmentFiles,
   FILE_MAX_CHARS,
+  FILES_MAX,
   normalizeCheckResult,
   notebookText,
+  PREVIEW_FILES_MAX,
   readCheckFiles,
   runAiCheck,
   TOTAL_MAX_CHARS
@@ -130,14 +132,46 @@ describe('要发送的文件', () => {
     expect(await changedAssignmentFiles(ctx, course, 'assignment-01', 'assignment-01/README.md')).toEqual(['assignment-01/answer.md'])
   })
 
-  it('没有课程库时没法比较：取作业文件夹里除 README 外的所有文件', async () => {
+  it('没有课程库时没法比较：取作业文件夹里除 README 外的所有文件；README 被你改过时也发', async () => {
     const { ctx, course } = await setup()
     const noUpstream = { ...course, upstreamUrl: null }
     writeLocal(course, { 'assignment-01/answer.md': 'a' })
     expect(await changedAssignmentFiles(ctx, noUpstream, 'assignment-01', 'assignment-01/README.md')).toEqual(['assignment-01/answer.md', 'assignment-01/template.md'])
+    writeLocal(course, { 'assignment-01/README.md': README + '\n我的答案写在这里\n' })
+    expect(await changedAssignmentFiles(ctx, noUpstream, 'assignment-01', 'assignment-01/README.md')).toEqual([
+      'assignment-01/answer.md',
+      'assignment-01/README.md',
+      'assignment-01/template.md'
+    ])
   })
 
-  it('读取：二进制不发；单个文件超过上限只发前面一部分；总量超了后面的不发；已删除的、符号链接不读', async () => {
+  it('没有课程库、作业文件夹里没有 README：你自己的 .md 不当作业要求，照样作为你的文件发送', async () => {
+    const { ctx, course, ai } = await setup()
+    setKey(ctx)
+    writeLocal(course, { 'hw-own/answer.md': '# 第一版答案\n' })
+    await git(course.localPath, ['add', '-A'])
+    await git(course.localPath, ['commit', '-m', 'answer'], STUDENT)
+    writeLocal(course, { 'hw-own/answer.md': '# 第一版答案\n\n第 2 题：r = 4.2 × 10⁷ m\n' })
+    ctx.config.update((c) => {
+      c.courses = c.courses.map((x) => ({ ...x, upstreamUrl: null, upstreamSource: null }))
+    })
+    const preview = await aiCheckPreview(ctx, `${ID}/hw-own`)
+    expect(preview.readme).toBeNull()
+    expect(preview.files).toEqual([{ path: 'hw-own/answer.md', size: expect.any(Number), send: 'full' }])
+
+    await runAiCheck(ctx, `${ID}/hw-own`, { consent: true })
+    const user = ai.calls[0].body.messages[1].content
+    expect(user).toContain('作业要求：（这份作业没有 README')
+    expect(user).not.toContain('作业要求（README')
+    expect(user).toContain('=== 文件：hw-own/answer.md ===\n<<<\n# 第一版答案\n\n第 2 题：r = 4.2 × 10⁷ m\n\n>>>')
+
+    // 名字是 README 的还是作业要求（没改过就不再作为你的文件重复发送）
+    const a1 = await aiCheckPreview(ctx, KEY)
+    expect(a1.readme).toBe('assignment-01/README.md')
+    expect(a1.files.map((f) => f.path)).toEqual(['assignment-01/template.md'])
+  })
+
+  it('读取：二进制不发；单个文件超过上限只发前面一部分；额度先给小的文件，总量超了后面的不发；已删除的、符号链接不读', async () => {
     const { course } = await setup()
     const dir = join(course.localPath, 'assignment-01')
     mkdirSync(join(dir, 'assets'), { recursive: true })
@@ -147,6 +181,7 @@ describe('要发送的文件', () => {
     writeFileSync(join(dir, 'c.md'), 'c'.repeat(FILE_MAX_CHARS))
     writeFileSync(join(dir, 'd.md'), 'd'.repeat(FILE_MAX_CHARS))
     writeFileSync(join(dir, 'e.md'), 'e'.repeat(100))
+    writeFileSync(join(dir, 'f.md'), 'f'.repeat(FILE_MAX_CHARS))
     writeFileSync(join(root, 'secret.txt'), 'SECRET')
     symlinkSync(join(root, 'secret.txt'), join(dir, 'link.txt'))
     const files = await readCheckFiles(course, [
@@ -156,21 +191,76 @@ describe('要发送的文件', () => {
       'assignment-01/c.md',
       'assignment-01/d.md',
       'assignment-01/e.md',
+      'assignment-01/f.md',
       'assignment-01/gone.md',
       'assignment-01/link.txt'
     ])
     const summary = files.map((f) => [f.path.slice('assignment-01/'.length), f.send, f.text?.length ?? null])
+    // 按大小分额度：a、e、c、d 先发完（40103 字），f 只剩 19897 字，最大的 b 一点都不剩
     expect(summary).toEqual([
       ['a.md', 'full', 3],
       ['assets/pic.png', 'binary', null],
-      ['b.md', 'truncated', FILE_MAX_CHARS],
+      ['b.md', 'over', null],
       ['c.md', 'full', FILE_MAX_CHARS],
-      // 前面已经用了 20003 + 20000 字，剩下的不到一个文件
-      ['d.md', 'truncated', TOTAL_MAX_CHARS - FILE_MAX_CHARS * 2 - 3],
-      ['e.md', 'over', null]
+      ['d.md', 'full', FILE_MAX_CHARS],
+      ['e.md', 'full', 100],
+      ['f.md', 'truncated', TOTAL_MAX_CHARS - FILE_MAX_CHARS * 2 - 103]
     ])
     expect(files[0].text).toBe('短答案')
     expect(JSON.stringify(files)).not.toContain('SECRET')
+  })
+
+  it('大的数据文件排在答案前面（按路径）也不会把答案挤出去：额度先给手写的文件，数据文件最后；额度用完后不再读文件', async () => {
+    const { course } = await setup()
+    const dir = join(course.localPath, 'assignment-01')
+    mkdirSync(join(dir, 'data'), { recursive: true })
+    for (const name of ['test', 'train', 'val']) writeFileSync(join(dir, 'data', `${name}.csv`), 'x,y\n'.repeat(15000))
+    writeFileSync(join(dir, 'data', 'extra.json'), '[]'.repeat(45000))
+    writeFileSync(join(dir, 'main.py'), 'p'.repeat(15000))
+    writeFileSync(join(dir, 'report.md'), '我的实验报告：结论')
+    // 读不了的文件：额度用完后看大小就知道发不了，不会去读它（读了会因为没有权限被跳过）
+    chmodSync(join(dir, 'data', 'extra.json'), 0)
+    try {
+      const paths = ['data/extra.json', 'data/test.csv', 'data/train.csv', 'data/val.csv', 'main.py', 'report.md']
+      const files = await readCheckFiles(course, paths.map((p) => `assignment-01/${p}`))
+      expect(files.map((f) => [f.path.slice('assignment-01/'.length), f.send, f.text?.length ?? null])).toEqual([
+        ['data/extra.json', 'over', null],
+        ['data/test.csv', 'truncated', FILE_MAX_CHARS],
+        ['data/train.csv', 'truncated', FILE_MAX_CHARS],
+        ['data/val.csv', 'truncated', TOTAL_MAX_CHARS - FILE_MAX_CHARS * 2 - 15009],
+        ['main.py', 'full', 15000],
+        ['report.md', 'full', 9]
+      ])
+    } finally {
+      chmodSync(join(dir, 'data', 'extra.json'), 0o644)
+    }
+  })
+
+  it('文件个数超过上限：小的先发，其余的标成「超出文件数上限」（提示词里也这么写）', async () => {
+    const { course } = await setup()
+    const dir = join(course.localPath, 'assignment-01')
+    const names = Array.from({ length: FILES_MAX + 5 }, (_, i) => `q${String(i).padStart(2, '0')}.md`)
+    names.forEach((n, i) => writeFileSync(join(dir, n), 'a'.repeat(i < 5 ? 500 : 10)))
+    const files = await readCheckFiles(course, names.map((n) => `assignment-01/${n}`))
+    expect(files.filter((f) => f.send === 'full')).toHaveLength(FILES_MAX)
+    expect(files.filter((f) => f.send === 'count').map((f) => f.path)).toEqual(names.slice(0, 5).map((n) => `assignment-01/${n}`))
+    const skipped = files.filter((f) => f.send === 'count')
+    const [, user] = buildCheckMessages({ courseName: 'c', dir: 'assignment-01', title: 't', requirements: [], readmePath: null, readme: null, files: [], skipped })
+    expect(user.content).toContain('assignment-01/q00.md（超出文件数上限）')
+  })
+
+  it('会发送的内容：不发送的文件很多时只列前面一些，其余的给个数（会发送的都在里面）', async () => {
+    const { ctx, course } = await setup()
+    const many = Object.fromEntries(Array.from({ length: 70 }, (_, i) => [`assignment-01/node_modules/m${String(i).padStart(2, '0')}.js`, 'x'.repeat(5000)]))
+    writeLocal(course, { ...many, 'assignment-01/answer.md': '答案' })
+    const preview = await aiCheckPreview(ctx, KEY)
+    const sent = preview.files.filter((f) => f.send === 'full' || f.send === 'truncated')
+    // answer.md + 11 个整个发送 + 1 个只发前面一部分，剩下的 58 个不发送
+    expect(sent.map((f) => f.path)).toEqual(['assignment-01/answer.md', ...Object.keys(many).slice(0, 12)])
+    expect(preview.files).toHaveLength(PREVIEW_FILES_MAX)
+    expect(preview.moreFiles).toBe(71 - PREVIEW_FILES_MAX)
+    expect(preview.files.map((f) => f.path)).toEqual(['assignment-01/answer.md', ...Object.keys(many).slice(0, PREVIEW_FILES_MAX - 1)])
+    expect(preview.totalChars).toBe(README.length + TOTAL_MAX_CHARS)
   })
 
   it('Jupyter 笔记本：只发单元格内容和文字输出，图片输出不发 base64；超过 2MB 的笔记本也读（图片多）', async () => {
@@ -283,7 +373,14 @@ describe('解析回复', () => {
           { requirement: '题 2', status: 'partial', note: '缺推导' },
           { requirement: '题 3', status: '未满足' },
           { requirement: '', status: 'met' },
-          '格式'
+          '格式',
+          { requirement: '题 4', status: 'not met' },
+          { requirement: '题 5', status: 'Not-Satisfied' },
+          { requirement: '题 6', status: '部分' },
+          { requirement: '题 7', status: 'partially met' },
+          { requirement: '题 8', status: '未完成' },
+          { requirement: '题 9', status: 'unknown' },
+          { requirement: '题 10', status: 'constructor' }
         ],
         suggestions: [
           { file: 'assignment-01/answer.md', text: 'a' },
@@ -302,7 +399,15 @@ describe('解析回复', () => {
       { requirement: '题 1', status: 'met', note: null },
       { requirement: '题 2', status: 'partly', note: '缺推导' },
       { requirement: '题 3', status: 'missing', note: null },
-      { requirement: '格式', status: 'partly', note: null }
+      // 认不出的写法不猜成「部分满足」
+      { requirement: '格式', status: 'unknown', note: null },
+      { requirement: '题 4', status: 'missing', note: null },
+      { requirement: '题 5', status: 'missing', note: null },
+      { requirement: '题 6', status: 'partly', note: null },
+      { requirement: '题 7', status: 'partly', note: null },
+      { requirement: '题 8', status: 'missing', note: null },
+      { requirement: '题 9', status: 'unknown', note: null },
+      { requirement: '题 10', status: 'unknown', note: null }
     ])
     expect(r.suggestions).toEqual([
       { text: 'a', file: 'assignment-01/answer.md' },
@@ -314,6 +419,8 @@ describe('解析回复', () => {
     expect(normalizeCheckResult({ checklist: [{ requirement: 'x', status: 'met' }] }, ctx).verdict).toBe('ready')
     expect(normalizeCheckResult({ verdict: 'ready', checklist: [{ requirement: 'x', status: 'partly' }] }, ctx).verdict).toBe('ready')
     expect(normalizeCheckResult({ verdict: 'great', checklist: [{ requirement: 'x', status: 'partly' }] }, ctx).verdict).toBe('needs_work')
+    expect(normalizeCheckResult({ checklist: [{ requirement: 'x', status: 'met' }, { requirement: 'y', status: '???' }] }, ctx).verdict).toBe('needs_work')
+    expect(normalizeCheckResult({ checklist: [{ requirement: 'x', status: 'met' }, { requirement: 'y', status: 'not met' }] }, ctx).verdict).toBe('incomplete')
     expect(normalizeCheckResult({ summary: 'x', checklist: Array.from({ length: 20 }, (_, i) => ({ requirement: `r${i}`, status: 'met' })) }, ctx).checklist).toHaveLength(12)
   })
 
@@ -338,6 +445,7 @@ describe('runAiCheck', () => {
         { path: 'assignment-01/answer.md', size: Buffer.byteLength('开普勒第三定律：T²∝a³'), send: 'full' },
         { path: 'assignment-01/assets/pic.png', size: 4, send: 'binary' }
       ],
+      moreFiles: 0,
       totalChars: README.length + '开普勒第三定律：T²∝a³'.length
     })
     expect(JSON.stringify(preview)).not.toContain('sk-official')

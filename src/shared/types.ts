@@ -146,11 +146,14 @@ export interface AssignmentTime {
   spentMs: number
 }
 
-/** AI 检查会发送的一个文件。full = 整个发送；truncated = 太长，只发送前面一部分；binary = 不是文本（图片等），不发送；over = 超出总量上限，不发送 */
+/**
+ * AI 检查会发送的一个文件。full = 整个发送；truncated = 太长，只发送前面一部分；binary = 不是文本（图片等），不发送；
+ * over = 文件太大或超出总字数上限，不发送；count = 超出文件个数上限，不发送
+ */
 export interface AiCheckFile {
   path: string
   size: number
-  send: 'full' | 'truncated' | 'binary' | 'over'
+  send: 'full' | 'truncated' | 'binary' | 'over' | 'count'
 }
 
 /** AI 检查之前：会把哪些内容发给哪个 AI 供应商（不含 Key） */
@@ -161,13 +164,16 @@ export interface AiCheckPreview {
   needsConsent: boolean
   /** 作业要求：课程库里的 README（没有为 null） */
   readme: string | null
+  /** 会发送的文件都在里面；不发送的文件很多时只列前面一些 */
   files: AiCheckFile[]
+  /** files 里没有列出的文件个数（都不发送） */
+  moreFiles: number
   /** 将发送的字数（作业要求 + 文件内容） */
   totalChars: number
 }
 
-/** met = 已满足；partly = 部分满足；missing = 没有做到 */
-export type AiCheckStatus = 'met' | 'partly' | 'missing'
+/** met = 已满足；partly = 部分满足；missing = 没有做到；unknown = 无法确认（看不到相关内容，或 AI 的回答认不出） */
+export type AiCheckStatus = 'met' | 'partly' | 'missing' | 'unknown'
 
 export interface AiCheckResult {
   /** ready = 满足全部要求，可以提交；needs_work = 大部分完成，还有要改的；incomplete = 还有明显没完成的要求 */

@@ -29,12 +29,13 @@ const VERDICT: Record<AiCheckResult['verdict'], { title: string; tone: 'ok' | 'w
   needs_work: { title: '大部分完成了，还有地方要改', tone: 'warn' },
   incomplete: { title: '还有要求没有完成', tone: 'danger' }
 }
-const STATUS_LABEL: Record<AiCheckStatus, string> = { met: '已满足', partly: '部分满足', missing: '未满足' }
+const STATUS_LABEL: Record<AiCheckStatus, string> = { met: '已满足', partly: '部分满足', missing: '未满足', unknown: '无法确认' }
 const SEND_LABEL: Record<AiCheckFile['send'], string | null> = {
   full: null,
   truncated: '太长，只发送前面一部分',
   binary: '不是文本，不发送',
-  over: '超出长度上限，不发送'
+  over: '超出长度上限，不发送',
+  count: '超出文件数上限，不发送'
 }
 /** 「会发送的内容」最多列出这么多个文件（会发送的最多 40 个，排在前面，总能列出来） */
 const LIST_MAX = 50
@@ -47,7 +48,7 @@ export default function AiCheckPanel(p: AiCheckPanelProps): React.JSX.Element {
   const sendable = preview?.files.filter(sends) ?? []
   const skipped = preview?.files.filter((f) => !sends(f)) ?? []
   const listed = [...sendable, ...skipped].slice(0, LIST_MAX)
-  const unlisted = sendable.length + skipped.length - listed.length
+  const unlisted = sendable.length + skipped.length - listed.length + (preview?.moreFiles ?? 0)
   const canStart = !!preview && preview.hasKey && sendable.length > 0 && !p.running
   const rel = (path: string): string => {
     const sp = splitPath(path, p.dir)

@@ -50,11 +50,13 @@ function load(ctx: AppContext): Record<string, TimeRecord> {
   return items
 }
 
+/** 先写文件，写成功了才换掉内存里的：写失败时（磁盘满了、没有权限）内存里还是旧的，渲染进程下次重报不会算两遍 */
 function save(ctx: AppContext, items: Record<string, TimeRecord>): void {
   mkdirSync(ctx.paths.userData, { recursive: true })
   const file = storeFile(ctx)
   writeFileSync(`${file}.tmp`, JSON.stringify({ version: 1, items }), 'utf8')
   renameSync(`${file}.tmp`, file)
+  stores.set(ctx, items)
 }
 
 /** key = `${courseId}/${dir}` */
@@ -76,8 +78,7 @@ export function addSpentTime(ctx: AppContext, key: string, ms: number): number {
   const add = typeof ms === 'number' && Number.isFinite(ms) ? Math.round(Math.min(Math.max(ms, 0), MAX_TIME_CHUNK_MS)) : 0
   const total = (items[key]?.spentMs ?? 0) + add
   if (!add) return total
-  items[key] = { ...items[key], spentMs: total }
-  save(ctx, items)
+  save(ctx, { ...items, [key]: { ...items[key], spentMs: total } })
   return total
 }
 
@@ -86,7 +87,7 @@ export function setEstimateMinutes(ctx: AppContext, key: string, minutes: number
   requireAssignmentKey(ctx, key)
   if (minutes !== null && !(typeof minutes === 'number' && Number.isFinite(minutes) && minutes >= 1 && minutes <= MAX_ESTIMATE_MINUTES))
     throw new UserError('预计用时要在 1 分钟到 500 小时之间')
-  const items = load(ctx)
+  const items = { ...load(ctx) }
   const rec: TimeRecord = { ...items[key] }
   if (minutes === null) delete rec.estimateMinutes
   else rec.estimateMinutes = Math.round(minutes)

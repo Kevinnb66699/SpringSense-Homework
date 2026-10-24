@@ -10,7 +10,7 @@ import { cachedEstimate, estimateAssignment } from './estimate'
 import { cachedExtraction, extractAssignment, type ExtractInput, type Extracted } from './extractor'
 import { hasMergeHead, isRepo, revParse, statusEntries } from './repo'
 
-const README_NAME = /^readme(\.(md|markdown|txt))?$/i
+export const README_NAME = /^readme(\.(md|markdown|txt))?$/i
 const README_MAX_CHARS = 12000
 const FILES_MAX = 60
 const LOG_HEADER = /^[0-9a-f]{40,64}\t(\S+)\t(.*)$/

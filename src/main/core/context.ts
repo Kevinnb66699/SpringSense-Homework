@@ -18,6 +18,8 @@ export interface ShellOps {
   openExternal(url: string): Promise<void>
   /** 弹出选择文件夹的对话框；取消返回 null */
   pickFolder(opts: { title: string; defaultPath?: string }): Promise<string | null>
+  /** 整台电脑多久没有键盘、鼠标操作了（毫秒，不只是这个应用） */
+  idleMs(): number
 }
 
 export interface BusyInfo {

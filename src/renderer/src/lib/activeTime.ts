@@ -18,9 +18,19 @@ export class ActiveTime {
     this.last = now
   }
 
+  /** 事后才知道的一次操作（焦点在 PDF 预览里时，从系统的空闲时间推算出来的）：比已知的上一次操作早就不用 */
+  pastActivity(at: number): void {
+    if (this.last === null || at > this.last) this.activity(at)
+  }
+
   /** 窗口到了后台、离开这份作业：到这一刻为止的算进去，之后的不算（下一次操作重新开始） */
   pause(now: number): void {
     this.activity(now)
+    this.last = null
+  }
+
+  /** 发现窗口已经不在前台、但不知道是什么时候离开的：上一次操作之后的都不算 */
+  stop(): void {
     this.last = null
   }
 

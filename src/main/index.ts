@@ -7,7 +7,7 @@ import { realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { app, BrowserWindow, dialog, ipcMain, net, protocol, safeStorage, session, shell, type WebContents } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, net, powerMonitor, protocol, safeStorage, session, shell, type WebContents } from 'electron'
 import type { Api } from '@shared/api'
 import { FILE_SCHEME, fromFileUrl } from '@shared/fileUrl'
 import type { AppEvent, AppVersionInfo } from '@shared/types'
@@ -309,7 +309,8 @@ async function start(): Promise<void> {
         const opts: Electron.OpenDialogOptions = { title, defaultPath, buttonLabel: '选择', properties: ['openDirectory', 'createDirectory'] }
         const r = mainWindow && !mainWindow.isDestroyed() ? await dialog.showOpenDialog(mainWindow, opts) : await dialog.showOpenDialog(opts)
         return r.canceled ? null : (r.filePaths[0] ?? null)
-      }
+      },
+      idleMs: () => powerMonitor.getSystemIdleTime() * 1000
     }
   })
   denyPermissions()

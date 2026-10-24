@@ -199,11 +199,13 @@ tests/               vitest（node 环境），tests/helpers/fixtures.ts 提供�
 - AI 预计（`estimate.ts`）：单独的小请求（不改提取的提示词，已有的提取缓存不失效），缓存 `cache/estimates.json`，key = sha256(`ESTIMATE_PROMPT_VERSION` + dir + readme + files)。只为有 Key、没隐藏、进行中、并且**已经提取完**的作业估计：`listAssignments` 看到这样的 `pending` 就 `scheduleEstimates`（后台、并发 2、节流 emit，不挡看板；后台提取还在跑时先等它结束，不和提取抢请求额度）；失败记在内存（按供应商指纹作废），refresh 时清空重试；`reextract` 同时强制重新估计。
 - 自己的预计和实际用时（`assignmentTime.ts`）：存在 `userData/assignment-time.json`（`{ version: 1, items: { key: { estimateMinutes?, spentMs? } } }`），不进 config.json。`setEstimate(key, minutes | null)`（1 分钟–500 小时）；`addTime(key, ms)`（每次最多 10 分钟，返回累计）。
 - 实际用时的算法（渲染进程 `lib/activeTime.ts` + `hooks/useActiveTime.ts`）：打开着这份作业的工作区、窗口在前台时，两次操作（按键、点击、滚动、移动鼠标、窗口回到前台）隔得不超过 5 分钟就把间隔算进去，更久的那段不算；每分钟、窗口到后台、离开作业时报给主进程。
+  - 焦点在 PDF 预览（iframe）里：点进去时窗口收到 `blur` 但 `document.hasFocus()` 仍为 true，不算离开；里面的滚动、按键收不到，每分钟用 `app.idleMs()`（`powerMonitor.getSystemIdleTime()`，整台电脑多久没有键盘鼠标操作）推算最后一次操作的时间（`ActiveTime.pastActivity`，不往回算）。这时切到别的程序收不到 `blur`：下一分钟发现不在前台，上一次操作之后的那段不算（`ActiveTime.stop`）。
+  - `addTime` / `setEstimate` 先写文件，写成功了才更新内存里的记录：写失败时渲染进程放回去下次重报，不会算两遍。
 - AI 检查（`aiCheck.ts`）：`checkPreview(key)` 列出会发送的内容；`check(key, { consent })`；`cancelCheck(key)`。
-  - 发送：课程库版本的 README + 提取出的提交要求 + 你改过 / 新建的文件（工作区与 `merge-base HEAD upstream/<分支>` 的差异 + 没被忽略的未跟踪文件；没有课程库或没有共同历史时取作业文件夹里除 README 外的全部文件）。只发文本（前 8000 字节含 `\0` 视为二进制）、不读符号链接；单个文件 ≤ 2 万字（超过截断），总量 ≤ 6 万字，最多 40 个文件；提示词里没发送的文件最多列 20 个。Jupyter 笔记本（`.ipynb`，可到 20MB）只发单元格内容和文字输出（每个输出 ≤ 1000 字，图片写成「[图片]」），解析不了按普通文件处理。README 路径用扫描时的 `ScannedAssignment.readmePath`（`input.files` 有 60 个的上限）。
+  - 发送：课程库版本的 README + 提取出的提交要求 + 你改过 / 新建的文件（工作区与 `merge-base HEAD upstream/<分支>` 的差异 + 没被忽略的未跟踪文件；没有课程库或没有共同历史时取作业文件夹里的全部文件，作为作业要求的 README 和它读自的版本相同时不重复发送）。没有课程库时 README 读自你自己的 HEAD：只认名字是 README 的，「第一个 .md」多半是你自己的答案，不当作业要求（由它整理出的提交要求也不用），照样作为你的文件发送。只发文本（前 8000 字节含 `\0` 视为二进制）、不读符号链接；单个文件 ≤ 2 万字（超过截断），总量 ≤ 6 万字，最多 40 个文件；额度先给手写的文件：数据文件（`.csv .tsv .json .jsonl .ndjson .geojson .xml .svg .log .dat .lock .map`）排最后，同一类里小的在前；额度用完后不再读文件（`over`），超过 40 个的标 `count`（超出文件数上限）。`checkPreview` 的 `files` 列出会发送的全部和不发送的前一些（共最多 50 个），其余的只给个数 `moreFiles`。提示词里没发送的文件最多列 20 个。Jupyter 笔记本（`.ipynb`，可到 20MB）只发单元格内容和文字输出（每个输出 ≤ 1000 字，图片写成「[图片]」），解析不了按普通文件处理。README 路径用扫描时的 `ScannedAssignment.readmePath`（`input.files` 有 60 个的上限）。
   - 第一次发给某个供应商前要确认：同意过的记在 `config.aiCheckConsent`（`<供应商 id>\n<接口地址>`，旧版本原样保留），换了供应商或地址再确认。
   - 用当前供应商的 Key 和地址（`chat`，开着 JSON 模式才带 `response_format`，没开也能解析包在 ```json 里的回复），超时 3 分钟，可以取消；429、内容太长（413 / 400 context length）、超时、回复被截断都有中文说明。
-  - 结果 `AiCheckResult`：`verdict`（`ready | needs_work | incomplete`）、`summary`、`checklist`（`met | partly | missing`）、`suggestions`（`file` 是发送过的文件之一）。
+  - 结果 `AiCheckResult`：`verdict`（`ready | needs_work | incomplete`）、`summary`、`checklist`（`met | partly | missing | unknown`；状态的写法先把空格和 `-` 换成 `_` 再认，认不出的为 `unknown`「无法确认」，不猜成部分满足）、`suggestions`（`file` 是发送过的文件之一）。
 
 ---
 
