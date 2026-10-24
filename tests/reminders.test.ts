@@ -227,6 +227,31 @@ describe('定时提醒', () => {
     expect(ctx.notifications).toHaveLength(3)
   })
 
+  it('设置里后来加了更早的提前量：已经按更近的提前量提醒过就不再补；没提醒过的照常补一条', async () => {
+    list = [item('assignment-01', { deadline: at(NOW + 90 * MIN) }), item('assignment-02', { deadline: at(NOW + 10 * H) })]
+    await sched.check()
+    // 作业一：1 天和 2 小时一起补了一条；作业二：提前 1 天的补了一条，提前 2 小时的还没到
+    expect(ctx.notifications.map((n) => n.open?.dir)).toEqual(['assignment-01', 'assignment-02'])
+    updateReminders(ctx, { leadMinutes: [4320, 1440, 120] })
+    await sched.check()
+    expect(ctx.notifications).toHaveLength(2)
+    expect(ctx.config.get().remindersSent?.[`${ID}/assignment-01`]?.leads).toEqual([4320, 1440, 120])
+    expect(ctx.config.get().remindersSent?.[`${ID}/assignment-02`]?.leads).toEqual([4320, 1440])
+    // 加上提前 30 分钟：还没到，到点照常提醒
+    updateReminders(ctx, { leadMinutes: [4320, 1440, 120, 30] })
+    sched.start()
+    sched.onEvent(refreshDone)
+    await vi.advanceTimersByTimeAsync(60 * MIN)
+    expect(ctx.notifications.map((n) => n.title).at(-1)).toBe('还有 30 分钟截止：标题 assignment-01')
+    expect(ctx.notifications).toHaveLength(3)
+
+    // 从没提醒过的作业（刚加上截止时间），新加的提前量已经过了：补一条
+    list = [...list, item('assignment-03', { deadline: at(Date.now() + 5 * H) })]
+    await sched.check()
+    expect(ctx.notifications.map((n) => n.title).at(-1)).toBe('还有 5 小时截止：标题 assignment-03')
+    expect(ctx.notifications).toHaveLength(4)
+  })
+
   it('已提交、隐藏、归档、提取中、已截止、没有截止时间的不提醒', async () => {
     const d = at(NOW + H)
     list = [

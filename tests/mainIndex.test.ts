@@ -1,6 +1,6 @@
 // 主进程入口 src/main/index.ts：用假的 electron 模块驱动窗口、协议、IPC 事件
 import { EventEmitter } from 'node:events'
-import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -81,6 +81,7 @@ function makeElectron(userData: string, lock: boolean) {
   const app = Object.assign(new EventEmitter(), {
     isPackaged: false,
     setName: vi.fn(),
+    setAppUserModelId: vi.fn(),
     setPath: vi.fn(),
     getPath: () => userData,
     requestSingleInstanceLock: vi.fn(() => lock),
@@ -340,6 +341,20 @@ describe('截止提醒的通知', () => {
     expect(e.alive()).toHaveLength(1)
     expect(win.loadFile).toHaveBeenLastCalledWith(expect.stringContaining('index.html'), { hash: '/assignment/me__hw/assignment-01' })
     expect(win.webContents.sent).toEqual([])
+  })
+
+  it('Windows：用安装包的 appId 作为 AppUserModelID（不一致时系统不显示通知）；其它系统不设', async () => {
+    expect((await loadMain()).app.setAppUserModelId).not.toHaveBeenCalled()
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    Object.defineProperty(process, 'platform', { value: 'win32' })
+    try {
+      const e = await loadMain()
+      const appId = /^appId: (\S+)$/m.exec(readFileSync(join(__dirname, '..', 'electron-builder.yml'), 'utf8'))?.[1]
+      expect(appId).toBe('com.springsense.homework')
+      expect(e.app.setAppUserModelId).toHaveBeenCalledWith(appId)
+    } finally {
+      Object.defineProperty(process, 'platform', platform)
+    }
   })
 
   it('不支持系统通知时返回 false', async () => {

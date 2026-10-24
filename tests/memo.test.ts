@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createAssignmentsApi } from '../src/main/api/assignments'
 import { getAssignment, listAssignments, setAssignmentMemo, setAssignmentOverride } from '../src/main/core/assignments'
+import { removeCourse } from '../src/main/core/courses'
 import { reminderSettings } from '../src/main/core/reminders'
 import { cloneFixtureCourse, createCourseFixture, makeTempDir, removeDir, testContext, type TestContext } from './helpers/fixtures'
 
@@ -59,6 +60,17 @@ describe('作业备忘', () => {
     const file = configFile()
     expect(file.memos).toEqual({ [KEY]: '记得交附图' })
     expect(file.overrides).toEqual({})
+  })
+
+  it('移除课程时连同它的备忘一起删掉（和手动设置一样），别的课程的不动；发过的提醒记录留着', async () => {
+    await setAssignmentMemo(ctx, KEY, '记得交附图')
+    ctx.config.update((c) => {
+      c.memos = { ...c.memos, 'student__2026-OTHER/assignment-01': '别的课' }
+      c.remindersSent = { [KEY]: { deadline: '2026-10-30T21:00:00+08:00', leads: [1440] } }
+    })
+    await removeCourse(ctx, ID, { deleteLocal: false })
+    expect(ctx.config.get().memos).toEqual({ 'student__2026-OTHER/assignment-01': '别的课' })
+    expect(ctx.config.get().remindersSent).toEqual({ [KEY]: { deadline: '2026-10-30T21:00:00+08:00', leads: [1440] } })
   })
 
   it('旧版本的配置（没有 memos / reminders）照常读；新字段在重新读配置后还在', async () => {

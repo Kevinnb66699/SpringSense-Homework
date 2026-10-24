@@ -1,6 +1,7 @@
 // 截止提醒：还没提交、没隐藏、没归档的作业，在截止前（设置里选的提前量，默认 1 天和 2 小时）发一条系统通知，点通知打开这个作业。
 // 发过的提醒按「作业 + 截止时间」记在配置里（remindersSent），重启后不会重复；截止时间改了就按新的重新提醒。
 // 错过的提醒（应用没开着、电脑在睡眠）：只要截止时间还没到，下次检查时补一条——几个提前量都错过了也只发一条。
+// 设置里后来加了更早的提前量（如已经提醒过「还有 2 小时」，再勾上「提前 1 天」）：已经过了的不再补。
 import { DEFAULT_REMINDER_LEADS } from '@shared/reminders'
 import type { AppEvent, AssignmentInfo, ReminderSettings } from '@shared/types'
 import { scanCourseAssignments } from './assignments'
@@ -116,7 +117,7 @@ async function checkOnce(ctx: AppContext, listAll: () => Promise<AssignmentInfo[
   const now = ctx.now()
   const t = now.getTime()
   const sent = ctx.config.get().remindersSent ?? {}
-  const due: { a: AssignmentInfo; record: SentRecord }[] = []
+  const due: { a: AssignmentInfo; record: SentRecord; notify: boolean }[] = []
   let next: number | null = null
   for (const a of list) {
     if (!needsReminder(a)) continue
@@ -126,13 +127,19 @@ async function checkOnce(ctx: AppContext, listAll: () => Promise<AssignmentInfo[
     // 截止时间改了（老师延期、手动改了、AI 重新提取）就按新的截止时间重新算
     const done = prev && Array.isArray(prev.leads) && Date.parse(prev.deadline) === deadline ? prev.leads : []
     const fired: number[] = []
+    let notify = false
     for (const lead of leads) {
       if (done.includes(lead)) continue
       const at = deadline - lead * 60e3
-      if (at <= t) fired.push(lead)
-      else if (next === null || at < next) next = at
+      if (at > t) {
+        if (next === null || at < next) next = at
+        continue
+      }
+      fired.push(lead)
+      // 已经按更短的提前量提醒过（那条离截止更近）：这个提前量是后来在设置里加的，记下就行，不再补一条
+      if (!done.some((l) => l < lead)) notify = true
     }
-    if (fired.length) due.push({ a, record: { deadline: a.deadline!, leads: [...done, ...fired].sort((x, y) => y - x) } })
+    if (fired.length) due.push({ a, record: { deadline: a.deadline!, leads: [...done, ...fired].sort((x, y) => y - x) }, notify })
   }
   // 截止时间已经过了的记录用不上了（过了截止时间不会再提醒）
   const stale = Object.keys(sent).filter((k) => !(Date.parse(sent[k]?.deadline) > t))
@@ -144,7 +151,8 @@ async function checkOnce(ctx: AppContext, listAll: () => Promise<AssignmentInfo[
       c.remindersSent = m
     })
   }
-  for (const { a } of due) {
+  for (const { a, notify } of due) {
+    if (!notify) continue
     try {
       ctx.shell.notify({ ...reminderText(a, now), open: { courseId: a.courseId, dir: a.dir } })
     } catch (err) {

@@ -19,6 +19,8 @@ import { createUpdater, updateBaseFromEnv } from './core/updater'
 import { registerApi } from './ipc'
 
 app.setName('SpringSense Homework')
+// Windows：系统通知（截止提醒）要和安装包建的开始菜单快捷方式用同一个 AppUserModelID 才显示，就是 electron-builder.yml 的 appId
+if (process.platform === 'win32') app.setAppUserModelId('com.springsense.homework')
 // E2E 测试用独立的数据目录
 if (process.env.SPRINGSENSE_USER_DATA) app.setPath('userData', process.env.SPRINGSENSE_USER_DATA)
 
