@@ -423,8 +423,9 @@ function startCheck(ctx: AppContext, course: Course, force: boolean): Promise<vo
 
 /**
  * 班级：fork 了你一半以上课程（只算查到过结果的）的账号，不分大小写。各门课的「同学已提交 x/N」都用这一个 N；
- * 只 fork 了个别课的账号（助教试用、别的班、只上一门课的）不算，刚加的新课还没几个人 fork 时也不会把所有课的 N 拉低。
- * 一门都没查到过时为 null（各门课按自己的 fork 算）
+ * 只 fork 了个别课的账号（助教试用、别的班、只上一门课的）不算。刚发布、fork 数还不到最多那门课一半的课不参与计算（它的 N 照样是班级人数），
+ * 不然新课一多，大家都「没 fork 一半以上」，N 会被拉低甚至变成 0。参与计算的课少于 3 门（两门时「一半以上」就是交集），
+ * 或者算出来一个人都没有时为 null（各门课按自己的 fork 算）
  */
 function classRoster(ctx: AppContext): Set<string> | null {
   const s = state(ctx)
@@ -435,10 +436,13 @@ function classRoster(ctx: AppContext): Set<string> | null {
     if ('reason' in r || !c || c.key !== r.target.key || !c.checkedAt) continue
     lists.push(new Set(c.forks.map((f) => f.login.toLowerCase())))
   }
-  if (!lists.length) return null
+  const most = Math.max(0, ...lists.map((l) => l.size))
+  const voters = lists.filter((l) => l.size * 2 >= most)
+  if (voters.length < 3) return null
   const count = new Map<string, number>()
-  for (const list of lists) for (const login of list) count.set(login, (count.get(login) ?? 0) + 1)
-  return new Set([...count].filter(([, n]) => n > lists.length / 2).map(([login]) => login))
+  for (const list of voters) for (const login of list) count.set(login, (count.get(login) ?? 0) + 1)
+  const roster = new Set([...count].filter(([, n]) => n > voters.length / 2).map(([login]) => login))
+  return roster.size ? roster : null
 }
 
 function viewOf(ctx: AppContext, course: Course, roster: Set<string> | null): CourseClassmates {

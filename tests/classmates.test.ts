@@ -220,11 +220,10 @@ describe('同学的提交情况', () => {
     expect(v.submitted).toEqual({ 'assignment-01': ['alice'] })
   })
 
-  it('人数按班级统一：fork 了一半以上课程的账号算班级同学，各门课都是同一个 N；只 fork 了个别课的账号单独列出', () => {
-    const { ctx } = setup()
-    const course = (repo: string): Course => ({ ...COURSE, id: `me__${repo}`, repo, originUrl: `https://github.com/me/${repo}.git`, upstreamUrl: `https://github.com/teacher-org/${repo}.git` })
-    const courses = [course('2026-PHY1'), course('2026-Math1'), course('2026-CSF')]
-    const fork = (login: string, dirs: string[] | null, failed?: boolean) => ({ login, repo: 'x', branch: 'main', pushedAt: null, dirs, ...(failed ? { failed } : {}) })
+  const classCourse = (repo: string): Course => ({ ...COURSE, id: `me__${repo}`, repo, originUrl: `https://github.com/me/${repo}.git`, upstreamUrl: `https://github.com/teacher-org/${repo}.git` })
+  const fork = (login: string, dirs: string[] | null, failed?: boolean) => ({ login, repo: 'x', branch: 'main', pushedAt: null, dirs, ...(failed ? { failed } : {}) })
+  /** 这几门课都查到过结果（磁盘缓存），各自的 fork 列表 */
+  function seedClass(ctx: TestContext, courses: [Course, ReturnType<typeof fork>[]][]): void {
     const entry = (c: Course, forks: ReturnType<typeof fork>[]) => ({
       key: [`teacher-org/${c.repo}`.toLowerCase(), 'main', `me/${c.repo}`.toLowerCase(), 'me'].join('|'),
       attemptAt: now.toISOString(),
@@ -233,29 +232,89 @@ describe('同学的提交情况', () => {
       error: null
     })
     ctx.config.update((c) => {
-      c.courses = courses
+      c.courses = courses.map(([course]) => course)
     })
     mkdirSync(ctx.paths.cache, { recursive: true })
-    writeFileSync(
-      join(ctx.paths.cache, 'classmates.json'),
-      JSON.stringify({
-        version: 1,
-        courses: {
-          // ta 只 fork 了物理（比如助教），也交了；c 这次没查到
-          [courses[0].id]: entry(courses[0], [fork('a', ['assignment-01']), fork('b', []), fork('c', null, true), fork('x', ['assignment-01']), fork('ta', ['assignment-01'])]),
-          // 用户名不分大小写
-          [courses[1].id]: entry(courses[1], [fork('A', []), fork('b', []), fork('c', []), fork('x', [])]),
-          // late 只 fork 了 CSF；x 没 fork CSF（但他 fork 了一半以上的课，还是班级同学）
-          [courses[2].id]: entry(courses[2], [fork('a', []), fork('b', ['assignment-1']), fork('c', []), fork('late', [])])
-        }
-      })
-    )
+    writeFileSync(join(ctx.paths.cache, 'classmates.json'), JSON.stringify({ version: 1, courses: Object.fromEntries(courses.map(([c, forks]) => [c.id, entry(c, forks)])) }))
+  }
+
+  it('人数按班级统一：fork 了一半以上课程的账号算班级同学，各门课都是同一个 N；只 fork 了个别课的账号单独列出', () => {
+    const { ctx } = setup()
+    seedClass(ctx, [
+      // ta 只 fork 了物理（比如助教），也交了；c 这次没查到
+      [classCourse('2026-PHY1'), [fork('a', ['assignment-01']), fork('b', []), fork('c', null, true), fork('x', ['assignment-01']), fork('ta', ['assignment-01'])]],
+      // 用户名不分大小写
+      [classCourse('2026-Math1'), [fork('A', []), fork('b', []), fork('c', []), fork('x', [])]],
+      // late 只 fork 了 CSF；x 没 fork CSF（但他 fork 了一半以上的课，还是班级同学）
+      [classCourse('2026-CSF'), [fork('a', []), fork('b', ['assignment-1']), fork('c', []), fork('late', [])]]
+    ])
     const [phy, math, csf] = classmatesOverview(ctx)
     expect([phy.total, math.total, csf.total]).toEqual([4, 4, 4])
     expect(phy).toMatchObject({ submitted: { 'assignment-01': ['a', 'x'] }, outside: { 'assignment-01': ['ta'] }, unchecked: 1, unknown: 0 })
     expect(csf.submitted).toEqual({ 'assignment-1': ['b'] })
     expect(csf.outside).toBeUndefined()
     expect(math.outside).toBeUndefined()
+  })
+
+  it('刚发布的课（fork 数不到最多那门课一半）不参与计算，N 照样是班级人数；新课再多，没 fork 它们的班级同学也不会被挤出去', () => {
+    const { ctx } = setup()
+    const core = Array.from({ length: 10 }, (_, i) => `s${i}`)
+    const all = (dirs: (login: string) => string[] = () => []) => core.map((login) => fork(login, dirs(login)))
+    seedClass(ctx, [
+      [classCourse('2026-PHY1'), all((l) => (l === 's1' ? ['hw1'] : []))],
+      [classCourse('2026-Math1'), all()],
+      [classCourse('2026-CSF'), all()],
+      // 三门新课：只有 s0、s1 和一个别的班的人 fork 了（6 门课里大家只 fork 了 3 门，不到一半以上）
+      [classCourse('2026-NEW1'), [fork('s0', []), fork('s1', ['hw1']), fork('other', ['hw1'])]],
+      [classCourse('2026-NEW2'), [fork('s0', []), fork('s1', [])]],
+      [classCourse('2026-NEW3'), [fork('s0', []), fork('s1', [])]]
+    ])
+    const [phy, , , new1, new2] = classmatesOverview(ctx)
+    expect([phy.total, new1.total, new2.total]).toEqual([10, 10, 10])
+    expect(phy.submitted).toEqual({ hw1: ['s1'] })
+    expect(new1).toMatchObject({ submitted: { hw1: ['s1'] }, outside: { hw1: ['other'] } })
+  })
+
+  it('查到过的课少于 3 门、或者算不出班级：各门课按自己的 fork 算（两门课时不取交集，新课没人 fork 也不会变成 0/0）', () => {
+    const { ctx } = setup()
+    const math = classCourse('2026-Math1')
+    const fresh = classCourse('2026-NEW')
+    seedClass(ctx, [
+      [math, [fork('a', ['hw1']), fork('b', ['hw1']), fork('c', [])]],
+      [fresh, []]
+    ])
+    const [m, n] = classmatesOverview(ctx)
+    expect(m).toMatchObject({ total: 3, submitted: { hw1: ['a', 'b'] } })
+    expect(m.outside).toBeUndefined()
+    expect(n.total).toBe(0)
+
+    // 3 门课谁都只 fork 了一门：没有班级，同样按各自的 fork 算（重新打开应用，读新的缓存）
+    const csf = classCourse('2026-CSF')
+    const { ctx: ctx2 } = setup()
+    seedClass(ctx2, [
+      [math, [fork('a', ['hw1'])]],
+      [fresh, [fork('b', [])]],
+      [csf, [fork('c', ['hw1'])]]
+    ])
+    expect(classmatesOverview(ctx2).map((v) => [v.total, v.submitted, v.outside])).toEqual([
+      [1, { hw1: ['a'] }, undefined],
+      [1, {}, undefined],
+      [1, { hw1: ['c'] }, undefined]
+    ])
+
+    // 一门老课加两门刚发布的课（几个人先 fork 了）：参与计算的只有一门，按各自的 fork 算，不会变成 x/3
+    const { ctx: ctx3 } = setup()
+    const many = Array.from({ length: 20 }, (_, i) => fork(`s${i}`, i < 12 ? ['hw1'] : []))
+    const early = [fork('s0', []), fork('s1', []), fork('s2', [])]
+    seedClass(ctx3, [
+      [math, many],
+      [fresh, early],
+      [csf, early]
+    ])
+    const [old] = classmatesOverview(ctx3)
+    expect(old.total).toBe(20)
+    expect(old.submitted.hw1).toHaveLength(12)
+    expect(old.outside).toBeUndefined()
   })
 
   it('不卡住看板：先返回"查询中"，后台查完发 classmates-changed；不含自己的作业库，查不到的单独计数', async () => {
