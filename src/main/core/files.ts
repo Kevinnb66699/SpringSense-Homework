@@ -1,8 +1,8 @@
 // 课程仓库内的文件操作。来自渲染进程的路径一律经过 resolveInRepo 校验。
-import { lstatSync, realpathSync } from 'node:fs'
+import { constants as fsConstants, lstatSync, realpathSync } from 'node:fs'
 import * as fsp from 'node:fs/promises'
-import { dirname, join, posix, sep, win32 } from 'node:path'
-import type { Course, FileContent, FileGitStatus, FileNode } from '@shared/types'
+import { basename, dirname, isAbsolute, join, posix, resolve, sep, win32 } from 'node:path'
+import type { Course, FileContent, FileGitStatus, FileNode, ImportResult } from '@shared/types'
 import { topDirOf } from '@shared/fileUrl'
 import { requireCourse, withWorktreeLock, type AppContext } from './context'
 import { emitCourseStatus } from './courses'
@@ -10,6 +10,11 @@ import { UserError } from './errors'
 import { isRepo, statusEntries } from './repo'
 
 const MAX_TEXT_SIZE = 5 * 1024 * 1024
+/** GitHub 拒收超过 100MB 的文件（GH001）：提交前检查；复制进仓库时也按这个上限 */
+export const MAX_FILE_SIZE = 100 * 1024 * 1024
+/** 一次复制进来的上限：防止不小心把很大的文件夹拖进来 */
+const MAX_IMPORT_ENTRIES = 2000
+const MAX_IMPORT_TOTAL = 1024 * 1024 * 1024
 const BINARY_SNIFF = 8000
 const SKIP_NAMES = new Set(['.git', '.DS_Store'])
 const GENERIC_IMAGE_NAMES = new Set(['image', 'img', 'clipboard', '剪贴板', 'blob', 'untitled', '未命名'])
@@ -277,6 +282,176 @@ export async function saveImage(
   })
   scheduleNotify(ctx, courseId)
   return { path, relativePath: posix.relative(posix.dirname(md), path) }
+}
+
+// ---------------- 复制进文件树（从 Finder 拖进来、粘贴） ----------------
+
+const joinRel = (dir: string, name: string): string => (dir ? `${dir}/${name}` : name)
+/** 超过上限时显示的大小：往上取一位小数，刚过 100MB 的显示 100.1 而不是 100.0 */
+const mb = (n: number): string => (Math.ceil((n / 1024 / 1024) * 10) / 10).toFixed(1)
+
+/** Finder 的替身（alias）不是符号链接，是一个以这 16 个字节开头的小书签文件；复制进来只是一个打不开的文件，原来的文件并没有过来 */
+const ALIAS_MAGIC = Buffer.from('book\0\0\0\0mark\0\0\0\0', 'latin1')
+
+async function isFinderAlias(src: string, size: number): Promise<boolean> {
+  if (size < ALIAS_MAGIC.length) return false
+  const fh = await fsp.open(src, 'r')
+  try {
+    const { bytesRead, buffer } = await fh.read(Buffer.alloc(ALIAS_MAGIC.length), 0, ALIAS_MAGIC.length, 0)
+    return bytesRead === ALIAS_MAGIC.length && buffer.equals(ALIAS_MAGIC)
+  } finally {
+    await fh.close()
+  }
+}
+
+/** 名字能不能放进仓库（normalizeRepoPath 不收反斜杠和 .git） */
+const repoSafeName = (name: string): boolean => !!name && name !== '.' && name !== '..' && !/[\\\0]/.test(name) && name.toLowerCase() !== '.git'
+
+/** 同一文件夹里没被占用的名字：图片.png → 图片（2）.png、图片（3）.png …；文件夹不拆扩展名 */
+async function freeName(name: string, isDir: boolean, taken: (name: string) => Promise<boolean>): Promise<string> {
+  if (!(await taken(name))) return name
+  const ext = isDir ? '' : posix.extname(name)
+  const base = name.slice(0, name.length - ext.length)
+  for (let i = 2; ; i++) {
+    const next = `${base}（${i}）${ext}`
+    if (!(await taken(next))) return next
+  }
+}
+
+/** 读不了要复制的文件时给学生看的说明；macOS 可能没给应用访问那个位置的权限 */
+function readError(err: unknown, display: string): unknown {
+  const code = (err as NodeJS.ErrnoException).code
+  if (code === 'ENOENT') return new UserError(`找不到「${display}」，它可能已经被移动或删除`)
+  if (code === 'EACCES' || code === 'EPERM')
+    return new UserError(`没有权限读取「${display}」。可以在「系统设置 → 隐私与安全性 → 文件和文件夹」里允许 SpringSense Homework 访问它所在的位置`)
+  return err
+}
+
+/** 要复制的一个项目（拖进来的一个文件或文件夹）：entries 先父后子，rel 以项目名开头；exec = 原文件可执行 */
+interface ImportItem {
+  name: string
+  type: 'file' | 'dir'
+  entries: { src: string; rel: string; dir: boolean; exec?: boolean }[]
+}
+
+/**
+ * 复制之前先整个看一遍：符号链接、Finder 的替身、特殊文件、名字放不进仓库的（含 .git）跳过，.DS_Store 直接忽略；
+ * 有超过 100MB 的文件、一次太多或加起来太大，就一个都不复制
+ */
+async function scanImport(sources: unknown): Promise<{ items: ImportItem[]; skipped: string[] }> {
+  if (!Array.isArray(sources) || !sources.every((s) => typeof s === 'string' && !s.includes('\0') && isAbsolute(s))) throw new UserError('非法路径')
+  const items: ImportItem[] = []
+  const skipped: string[] = []
+  let count = 0
+  let total = 0
+  const visit = async (src: string, rel: string, entries: ImportItem['entries']): Promise<void> => {
+    const name = posix.basename(rel)
+    if (name === '.DS_Store') return
+    const st = await fsp.lstat(src).catch((err) => Promise.reject(readError(err, rel || src)))
+    const alias = st.isFile() && (await isFinderAlias(src, st.size).catch((err) => Promise.reject(readError(err, rel || src))))
+    if (st.isSymbolicLink() || !(st.isFile() || st.isDirectory()) || !repoSafeName(name) || alias) {
+      skipped.push(rel || src)
+      return
+    }
+    if (++count > MAX_IMPORT_ENTRIES) throw new UserError(`一次最多复制 ${MAX_IMPORT_ENTRIES} 个文件和文件夹，请分批复制`)
+    if (st.isFile()) {
+      if (st.size > MAX_FILE_SIZE) throw new UserError(`「${rel}」有 ${mb(st.size)} MB，超过了 GitHub 单个文件 100MB 的上限，复制进来也提交不了`)
+      if ((total += st.size) > MAX_IMPORT_TOTAL) throw new UserError('要复制的文件加起来超过了 1 GB，请分批复制')
+      entries.push({ src, rel, dir: false, exec: (st.mode & 0o100) !== 0 })
+      return
+    }
+    entries.push({ src, rel, dir: true })
+    const names = await fsp.readdir(src).catch((err) => Promise.reject(readError(err, rel)))
+    for (const n of names.sort()) await visit(join(src, n), `${rel}/${n}`, entries)
+  }
+  for (const s of sources as string[]) {
+    const src = resolve(s)
+    const entries: ImportItem['entries'] = []
+    await visit(src, basename(src), entries)
+    if (entries.length) items.push({ name: basename(src), type: entries[0].dir ? 'dir' : 'file', entries })
+  }
+  return { items, skipped }
+}
+
+/** 复制进来的文件里被 .gitignore 忽略的（树里没有 U 标记，提交时不会带上）：仓库相对路径；查不出来就当没有 */
+async function ignoredPaths(ctx: AppContext, course: Course, paths: string[]): Promise<string[]> {
+  if (!paths.length) return []
+  const r = await ctx.git.run(['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--', ...paths], { cwd: course.localPath }).catch(() => null)
+  return r?.exitCode === 0 ? r.stdout.split('\0').filter(Boolean) : []
+}
+
+/** 要复制到的文件夹；树里还显示着、磁盘上已经没有的文件夹（里面的文件删除了还没提交）就建出来 */
+async function ensureDir(course: Course, dest: string): Promise<string> {
+  const abs = resolveInRepo(course, dest, true)
+  await fsp.mkdir(abs, { recursive: true }).catch(() => {})
+  if (!(await fsp.stat(abs).catch(() => null))?.isDirectory()) throw new UserError('要复制到的位置不是文件夹')
+  return abs
+}
+
+/**
+ * 把电脑上的文件和文件夹复制到仓库里的 destDir（sources 是本地绝对路径，只由 preload 从拖进来 / 粘贴的 File 取得）。
+ * 和已有的重名就改名（图片（2）.png），不覆盖任何文件；复制到一半失败时删掉这次新建的
+ */
+export async function importPaths(ctx: AppContext, courseId: string, destDir: string, sources: string[]): Promise<ImportResult> {
+  requireRepoCourse(ctx, courseId)
+  const dest = normalizeRepoPath(destDir, true)
+  const { items, skipped } = await scanImport(sources)
+  const result: ImportResult = { items: [], skipped }
+  if (!items.length) return result
+  await withWorktreeLock(ctx, courseId, async () => {
+    const course = requireRepoCourse(ctx, courseId)
+    const realDest = realpathSync(await ensureDir(course, dest))
+    for (const it of items) {
+      if (it.type !== 'dir') continue
+      const real = await fsp.realpath(it.entries[0].src).catch((err) => Promise.reject(readError(err, it.name)))
+      if (realDest === real || realDest.startsWith(real + sep)) throw new UserError(`不能把「${it.name}」复制到它自己里面`)
+    }
+    const created: string[] = []
+    try {
+      for (const it of items) {
+        const name = await freeName(it.name, it.type === 'dir', (n) => exists(resolveInRepo(course, joinRel(dest, n))))
+        const top = joinRel(dest, name)
+        for (const e of it.entries) {
+          const abs = resolveInRepo(course, top + e.rel.slice(it.name.length))
+          if (e.dir) await fsp.mkdir(abs)
+          else {
+            await fsp.copyFile(e.src, abs, fsConstants.COPYFILE_EXCL).catch((err) => Promise.reject(readError(err, e.rel)))
+            // copyFile 会带上原文件的权限：只读的（从压缩包、光盘来的）复制进来也改不了、存不了，统一改成自己能写
+            await fsp.chmod(abs, e.exec ? 0o755 : 0o644)
+          }
+          if (e === it.entries[0]) created.push(abs)
+        }
+        result.items.push({ path: top, type: it.type, ...(name !== it.name ? { renamedFrom: it.name } : {}) })
+      }
+    } catch (err) {
+      for (const abs of created) await fsp.rm(abs, { recursive: true, force: true }).catch(() => {})
+      throw err
+    }
+    const ignored = await ignoredPaths(ctx, course, result.items.map((i) => i.path))
+    if (ignored.length) result.ignored = ignored
+  })
+  scheduleNotify(ctx, courseId)
+  return result
+}
+
+/** 没有本地路径的文件（截图、从网页拖进来的图片等）：按内容存到 destDir，重名改名 */
+export async function importData(ctx: AppContext, courseId: string, destDir: string, fileName: string, data: Uint8Array): Promise<ImportResult> {
+  const dest = normalizeRepoPath(destDir, true)
+  if (!(data instanceof Uint8Array)) throw new UserError('文件内容无效')
+  const clean = (typeof fileName === 'string' ? fileName : '').replace(/[/\\\0-\x1f]+/g, '-').trim()
+  const name = repoSafeName(clean) ? clean : '未命名'
+  if (data.length > MAX_FILE_SIZE) throw new UserError(`「${name}」有 ${mb(data.length)} MB，超过了 GitHub 单个文件 100MB 的上限，复制进来也提交不了`)
+  const result = await withWorktreeLock(ctx, courseId, async (): Promise<ImportResult> => {
+    const course = requireRepoCourse(ctx, courseId)
+    await ensureDir(course, dest)
+    const final = await freeName(name, false, (n) => exists(resolveInRepo(course, joinRel(dest, n))))
+    const path = joinRel(dest, final)
+    await fsp.writeFile(resolveInRepo(course, path), data, { flag: 'wx' })
+    const ignored = await ignoredPaths(ctx, course, [path])
+    return { items: [{ path, type: 'file', ...(final !== name ? { renamedFrom: name } : {}) }], skipped: [], ...(ignored.length ? { ignored } : {}) }
+  })
+  scheduleNotify(ctx, courseId)
+  return result
 }
 
 export async function reveal(ctx: AppContext, courseId: string, path: string): Promise<void> {

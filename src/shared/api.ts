@@ -19,6 +19,7 @@ import type {
   FileContent,
   FileNode,
   GitSource,
+  ImportResult,
   RefreshState,
   SettingsView,
   SshKeyInfo,
@@ -125,6 +126,11 @@ export interface Api {
     trash(courseId: string, path: string): Promise<void>
     /** 图片存到 `<作业文件夹>/assets/`，返回相对于 md 文件所在目录的路径 */
     saveImage(courseId: string, mdPath: string, fileName: string, data: Uint8Array): Promise<{ relativePath: string; path: string }>
+    /**
+     * 没有本地路径的文件（截图、从网页拖进来的图片等）按内容存到 destDir，重名改名为「名字（2）.png」。
+     * 有本地路径的文件和文件夹走 bridge.importFiles（路径只由 preload 从 File 取得，这里没有按路径复制的接口）
+     */
+    importData(courseId: string, destDir: string, fileName: string, data: Uint8Array): Promise<ImportResult>
     reveal(courseId: string, path: string): Promise<void>
     openExternal(courseId: string, path: string): Promise<void>
   }
@@ -171,6 +177,11 @@ export interface Bridge {
   onEvent(listener: (event: AppEvent) => void): () => void
   /** 渲染进程中拖入的 File 对象的本地路径 */
   pathForFile(file: File): string
+  /**
+   * 把拖进来 / 粘贴的本地文件和文件夹复制到课程仓库的 destDir（结果是 ImportResult）。路径由 preload 从 File 取得：
+   * 渲染进程只能交出用户真的拖进来、粘贴的 File，不能自己指定复制电脑上的哪个文件
+   */
+  importFiles(courseId: string, destDir: string, files: File[]): ReturnType<Bridge['invoke']>
   /** 告诉主进程当前是否有未保存的编辑（关闭窗口/退出时据此询问） */
   setUnsaved(unsaved: boolean): void
   /** 主进程在关闭前请求"全部保存"；handler 返回是否全部保存成功 */

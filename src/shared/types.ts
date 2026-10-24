@@ -150,6 +150,16 @@ export interface FileNode {
   children?: FileNode[]
 }
 
+/** 复制进文件树的结果（从 Finder 拖进来、粘贴） */
+export interface ImportResult {
+  /** 复制进来的文件 / 文件夹，每个拖进来的项目一条；和已有的重名时改了名字，renamedFrom 是原来的名字 */
+  items: { path: string; type: 'file' | 'dir'; renamedFrom?: string }[]
+  /** 没有复制的（符号链接、Finder 的替身、系统文件等），显示用的相对路径，如「资料/快捷方式」 */
+  skipped: string[]
+  /** 复制进来了、但被 .gitignore 忽略的文件（仓库相对路径）：树里没有改动标记，提交时不会带上 */
+  ignored?: string[]
+}
+
 /** 二进制文件：git.fileAt / conflicts.versions 对 ≤10MB 的文件附带 data（用于图片对比预览）；files.read 不附带（用 hwfile:// URL 预览） */
 export type FileContent = { kind: 'text'; content: string } | { kind: 'binary'; size: number; data?: Uint8Array }
 

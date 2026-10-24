@@ -6,12 +6,9 @@ import { setBusy, withWorktreeLock, type AppContext } from './context'
 import { emitCourseStatus } from './courses'
 import { errorDetail, explainGitError, GitError, UserError } from './errors'
 import type { GitResult } from './gitRunner'
-import { normalizeRepoPath, notifyRepoChanged, requireRepoCourse } from './files'
+import { MAX_FILE_SIZE, normalizeRepoPath, notifyRepoChanged, requireRepoCourse } from './files'
 import { countCommits, courseRepoProblem, hasMergeHead, identityArgs, ownEntries, resolvedMerges, revParse, statusEntries, unmergedPaths, unpushedRange } from './repo'
 import { mergeIncoming, withFetchLock } from './sync'
-
-/** GitHub 拒收超过 100MB 的文件（GH001） */
-const MAX_FILE_SIZE = 100 * 1024 * 1024
 
 /** 未解决的冲突：合并进行中、有未合并文件、或恢复暂存时的冲突尚未完成（与 getConflictState 的判定一致） */
 export async function hasConflict(ctx: AppContext, course: Course): Promise<boolean> {

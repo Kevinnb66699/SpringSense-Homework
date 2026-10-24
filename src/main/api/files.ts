@@ -11,6 +11,7 @@ export function createFilesApi(ctx: AppContext): Api['files'] {
     rename: (courseId, from, to) => files.rename(ctx, courseId, from, to),
     trash: (courseId, path) => files.trash(ctx, courseId, path),
     saveImage: (courseId, mdPath, fileName, data) => files.saveImage(ctx, courseId, mdPath, fileName, data),
+    importData: (courseId, destDir, fileName, data) => files.importData(ctx, courseId, destDir, fileName, data),
     reveal: (courseId, path) => files.reveal(ctx, courseId, path),
     openExternal: (courseId, path) => files.openExternal(ctx, courseId, path)
   }
