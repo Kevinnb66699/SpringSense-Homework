@@ -58,6 +58,8 @@ export interface CourseStatus {
   state: CourseState
   lastSyncAt: string | null
   unpushedCommits: number // HEAD 中尚未推送到 origin 的提交数
+  /** 其中学生自己的：课程库里也没有的非合并提交（合并进来的老师的提交、合并课程库更新产生的合并提交不算）。界面上「老师还看不到」说的是这些 */
+  myUnpushedCommits: number
   behindUpstream: number // 课程库中尚未合并的提交数（以上次 fetch 为准）
   dirtyFiles: number // 未提交修改的文件数
   stashPending: boolean // 有被应用自动暂存、尚未恢复的修改
@@ -156,6 +158,25 @@ export interface ChangedFile {
   status: FileGitStatus
   oldPath?: string // renamed 时的原路径
   inAssignment: boolean // 是否位于当前作业文件夹内
+}
+
+/** 课程卡片上点开看的：这台电脑上改了还没提交的文件、还没推送的提交（git.localChanges）。列表有条数上限，total 是总数 */
+export interface LocalChanges {
+  files: LocalChangedFile[]
+  totalFiles: number
+  /** 我的、还没推送的提交（同 CourseStatus.myUnpushedCommits），新的在前 */
+  commits: { sha: string; shortSha: string; subject: string; date: string }[]
+  totalCommits: number
+  /** 去推送时打开哪个作业（最近一次没推送的提交改到的作业，否则第一个作业）；这门课没有作业文件夹时为 null */
+  pushDir: string | null
+}
+
+export interface LocalChangedFile {
+  path: string
+  status: FileGitStatus
+  oldPath?: string // renamed 时的原路径
+  /** 所在的作业文件夹（课程库里的顶层文件夹，能在作业工作区打开）；不在作业文件夹里为 null */
+  dir: string | null
 }
 
 export interface CommitInfo {

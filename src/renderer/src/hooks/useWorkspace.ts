@@ -4,7 +4,7 @@ import type { AssignmentInfo, ConflictState, FileNode } from '@shared/types'
 import { api } from '../lib/api'
 import { useFeedback } from '../lib/feedback'
 import { useAppEvent } from '../lib/useAppEvent'
-import { isMarkdownPath } from './fileKind'
+import { findNode, isMarkdownPath } from './fileKind'
 import { useCommitHistory } from './useCommitHistory'
 import { useDebouncedCallback } from './useDebounced'
 import { isDirty, useEditorTabs } from './useEditorTabs'
@@ -14,8 +14,8 @@ import { useSubmitPanel } from './useSubmitPanel'
 
 const README_RE = /^readme(\.(md|markdown|txt))?$/i
 
-/** 作业工作区的全部状态与操作；WorkspacePage 只负责把它们交给展示组件 */
-export function useWorkspace(courseId: string, dir: string) {
+/** 作业工作区的全部状态与操作；WorkspacePage 只负责把它们交给展示组件。openPath：进来后先打开这个文件（不传就打开作业 README） */
+export function useWorkspace(courseId: string, dir: string, openPath?: string) {
   const navigate = useNavigate()
   const feedback = useFeedback()
   const [info, setInfo] = useState<AssignmentInfo | null>(null)
@@ -137,13 +137,18 @@ export function useWorkspace(courseId: string, dir: string) {
     return () => window.removeEventListener('focus', handler)
   }, [])
 
-  // 首次加载文件树后默认打开作业 README
+  // 首次加载文件树后打开 openPath（和在文件树里点它一样：已删除的打开版本历史），找不到就默认打开作业 README
   const openedDefault = useRef(false)
   const root = tree.root
   const openTab = tabs.open
   useEffect(() => {
     if (openedDefault.current || !root) return
     openedDefault.current = true
+    const target = openPath ? findNode(root, openPath) : undefined
+    if (target?.type === 'file') {
+      openFile(target)
+      return
+    }
     const files = (root.children ?? []).filter((n) => n.type === 'file')
     const readme = files.find((n) => README_RE.test(n.name)) ?? files.find((n) => isMarkdownPath(n.path))
     if (readme) void openTab(readme.path)

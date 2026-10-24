@@ -114,7 +114,7 @@ let api: {
   conflicts: Record<'get' | 'versions' | 'abort' | 'complete', ReturnType<typeof vi.fn>>
   courses: Record<'list', ReturnType<typeof vi.fn>>
   files: Record<'read' | 'write', ReturnType<typeof vi.fn>>
-  git: Record<'changes' | 'submit' | 'push' | 'log' | 'revertCommit', ReturnType<typeof vi.fn>>
+  git: Record<'changes' | 'localChanges' | 'submit' | 'push' | 'log' | 'revertCommit', ReturnType<typeof vi.fn>>
 }
 let setUnsaved: ReturnType<typeof vi.fn>
 let feedback: Record<'success' | 'warning' | 'error' | 'confirm', ReturnType<typeof vi.fn>>
@@ -143,7 +143,7 @@ beforeEach(() => {
     conflicts: { get: vi.fn(), versions: vi.fn(), abort: vi.fn(), complete: vi.fn() },
     courses: { list: vi.fn(async () => []) },
     files: { read: vi.fn(), write: vi.fn(async () => {}) },
-    git: { changes: vi.fn(async () => []), submit: vi.fn(), push: vi.fn(), log: vi.fn(async () => []), revertCommit: vi.fn() }
+    git: { changes: vi.fn(async () => []), localChanges: vi.fn(), submit: vi.fn(), push: vi.fn(), log: vi.fn(async () => []), revertCommit: vi.fn() }
   }
   setUnsaved = vi.fn()
   feedback = { success: vi.fn(), warning: vi.fn(), error: vi.fn(), confirm: vi.fn(async () => true) }
@@ -255,6 +255,21 @@ describe('notice 补充说明（文件被改名另存等）', () => {
     expect(feedback.warning).toHaveBeenLastCalledWith('hw1/answer.md 已改名为 answer（我的）.md', { duration: 10 })
   })
 
+  it('完成合并后没能推送：说清楚提交还只在这台电脑上、老师看不到，去「提交」面板重试推送', async () => {
+    const onDone = vi.fn()
+    const { useConflictResolver } = await load('hooks/useConflictResolver')
+    api.conflicts.get.mockResolvedValue({ ...conflictState, files: [{ ...conflictState.files[0], resolved: true }] })
+    api.conflicts.versions.mockResolvedValue({ mine: null, incoming: null, working: text('ok\n') })
+    const h = rt.mount(() => useConflictResolver('c1', onDone))
+    await flush()
+    api.conflicts.complete.mockResolvedValueOnce({ courseId: 'c1', ok: true, newCommits: 0, error: '网络超时' })
+    await h.current.complete()
+    expect(feedback.warning).toHaveBeenLastCalledWith(
+      '合并完成，但没能推送到 GitHub：网络超时。你的提交还只在这台电脑上，老师还看不到；可以到作业的「提交」面板点「重试推送」'
+    )
+    expect(onDone).toHaveBeenCalledTimes(1)
+  })
+
   it('提交并推送、重试推送：显示 SubmitResult.notice', async () => {
     const { useSubmitPanel } = await load('hooks/useSubmitPanel')
     api.git.changes.mockResolvedValue([{ path: 'hw1/a.md', status: 'modified', inAssignment: true }])
@@ -330,6 +345,108 @@ describe('notice 补充说明（文件被改名另存等）', () => {
     await useSyncCourse()('c1')
     expect(feedback.warning).toHaveBeenCalledWith('同步时有文件冲突，请先解决')
     expect(feedback.warning).toHaveBeenCalledWith('answer.md 已改名为 answer（我的）.md', { duration: 10 })
+  })
+})
+
+describe('课程卡片「查看是哪些」：点开时才读，状态变了重新读，都交上去了自动收起', () => {
+  const status = (dirtyFiles: number, myUnpushedCommits: number, kind = 'ok') => ({ course: { id: 'c1' }, state: { kind }, dirtyFiles, myUnpushedCommits })
+  const data = { files: [{ path: 'a/x.md', status: 'modified', dir: 'a' }], totalFiles: 1, commits: [], totalCommits: 0, pushDir: null }
+
+  it('只读展开着的课，同样的数字不重读；读失败保留上次的列表，可以重试', async () => {
+    const { useLocalChanges } = await load('components/courses/useLocalChanges')
+    api.git.localChanges.mockResolvedValue(data)
+    let list = [status(1, 0)]
+    const h = rt.mount(() => useLocalChanges(list))
+    await flush()
+    expect(api.git.localChanges).not.toHaveBeenCalled()
+    expect(h.current.view('c1')).toEqual({ loading: true, error: null, data: null })
+
+    h.current.toggle('c1')
+    await flush()
+    expect(h.current.isOpen('c1')).toBe(true)
+    expect(api.git.localChanges).toHaveBeenCalledExactlyOnceWith('c1')
+    expect(h.current.view('c1')).toEqual({ loading: false, error: null, data })
+
+    // 同步进度之类的状态事件：数字没变不重读
+    list = [status(1, 0)]
+    h.rerender()
+    await flush()
+    expect(api.git.localChanges).toHaveBeenCalledTimes(1)
+    // 又改了文件、提交了：重读
+    list = [status(2, 1)]
+    h.rerender()
+    await flush()
+    expect(api.git.localChanges).toHaveBeenCalledTimes(2)
+
+    api.git.localChanges.mockRejectedValueOnce(new FakeApiError('仓库损坏'))
+    list = [status(2, 1, 'error')]
+    h.rerender()
+    await flush()
+    expect(h.current.view('c1')).toEqual({ loading: false, error: '仓库损坏', data })
+    h.current.retry('c1')
+    await flush()
+    expect(h.current.view('c1')).toEqual({ loading: false, error: null, data })
+    expect(api.git.localChanges).toHaveBeenCalledTimes(4)
+  })
+
+  it('都提交并推送了自动收起；收起后不再读，再点开重新读', async () => {
+    const { useLocalChanges } = await load('components/courses/useLocalChanges')
+    api.git.localChanges.mockResolvedValue(data)
+    let list = [status(1, 0)]
+    const h = rt.mount(() => useLocalChanges(list))
+    h.current.toggle('c1')
+    await flush()
+    list = [status(0, 0)]
+    h.rerender()
+    await flush()
+    expect(h.current.isOpen('c1')).toBe(false)
+    expect(api.git.localChanges).toHaveBeenCalledTimes(1)
+
+    list = [status(1, 0)]
+    h.rerender()
+    await flush()
+    expect(api.git.localChanges).toHaveBeenCalledTimes(1)
+    h.current.toggle('c1')
+    await flush()
+    expect(api.git.localChanges).toHaveBeenCalledTimes(2)
+    h.current.toggle('c1')
+    await flush()
+    expect(h.current.isOpen('c1')).toBe(false)
+    // 收起时清掉旧列表：再点开从「正在读取…」开始，不会先显示过时的列表
+    expect(h.current.view('c1')).toEqual({ loading: true, error: null, data: null })
+    list = [status(3, 0)]
+    h.rerender()
+    await flush()
+    expect(api.git.localChanges).toHaveBeenCalledTimes(2)
+  })
+
+  it('读到一半收起：回来的结果不要了', async () => {
+    const { useLocalChanges } = await load('components/courses/useLocalChanges')
+    let release!: (v: unknown) => void
+    api.git.localChanges.mockReturnValueOnce(new Promise((r) => (release = r)))
+    const list = [status(1, 0)]
+    const h = rt.mount(() => useLocalChanges(list))
+    h.current.toggle('c1')
+    await flush()
+    h.current.toggle('c1')
+    release(data)
+    await flush()
+    expect(h.current.view('c1')).toEqual({ loading: true, error: null, data: null })
+  })
+
+  it('连着读了两次：只用后一次的结果', async () => {
+    const { useLocalChanges } = await load('components/courses/useLocalChanges')
+    let release!: (v: unknown) => void
+    api.git.localChanges.mockReturnValueOnce(new Promise((r) => (release = r))).mockResolvedValueOnce(data)
+    const list = [status(1, 0)]
+    const h = rt.mount(() => useLocalChanges(list))
+    h.current.toggle('c1')
+    await flush()
+    h.current.retry('c1')
+    await flush()
+    release({ ...data, totalFiles: 99 })
+    await flush()
+    expect(h.current.view('c1')).toEqual({ loading: false, error: null, data })
   })
 })
 

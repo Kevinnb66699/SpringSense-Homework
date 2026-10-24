@@ -186,7 +186,7 @@ test('推送被拒 → 查看详情：技术详情里是 git push 的原始输�
   await page.getByText('assignment-02').first().click()
   await page.getByRole('tab', { name: /^提交/ }).click()
   await page.getByRole('button', { name: /提交并推送/ }).click()
-  await expect(page.getByText(/已在本地提交，但推送失败/)).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByText(/已经提交在这台电脑上，但没能推送到 GitHub/)).toBeVisible({ timeout: 30_000 })
   await page.getByRole('button', { name: '查看详情' }).first().click()
   const dialog = page.getByRole('dialog').filter({ hasText: '技术详情' })
   await dialog.getByRole('button', { name: /技术详情/ }).click()

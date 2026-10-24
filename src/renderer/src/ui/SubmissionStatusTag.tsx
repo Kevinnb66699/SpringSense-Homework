@@ -19,14 +19,17 @@ export function submissionStatusLabel(p: SubmissionStatusTagProps, now: Date): s
     case 'modified_after_submit':
       return '提交后有修改'
     case 'unpushed':
-      return '待推送 · 上次推送失败'
+      return '待推送 · 老师还看不到'
   }
 }
 
-/** 提交状态：浅底圆点胶囊。未开始灰 / 编辑中蓝 / 已提交绿 / 提交后有修改橙 / 待推送红 */
+/** 提交状态：浅底圆点胶囊。未开始灰 / 编辑中蓝 / 已提交绿 / 提交后有修改橙 / 待推送红（悬停说明怎么推送） */
 export default function SubmissionStatusTag(props: SubmissionStatusTagProps): React.JSX.Element {
   return (
-    <span className={cx(styles.pill, styles[props.status], props.className)}>
+    <span
+      className={cx(styles.pill, styles[props.status], props.className)}
+      title={props.status === 'unpushed' ? '已经提交了，但还只在这台电脑上。打开作业，在「提交」里点「重试推送」上传到 GitHub' : undefined}
+    >
       <span className={styles.dot} aria-hidden="true" />
       {submissionStatusLabel(props, props.now ?? new Date())}
     </span>

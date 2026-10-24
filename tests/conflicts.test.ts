@@ -2,10 +2,11 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Course, FileContent } from '@shared/types'
+import { scanCourse } from '../src/main/core/assignments'
 import { abortConflict, completeConflict, conflictVersions, getConflictState, markConflictResolved, resolveConflict } from '../src/main/core/conflicts'
 import { getCourseStatus } from '../src/main/core/courses'
 import { UserError } from '../src/main/core/errors'
-import { submit } from '../src/main/core/submit'
+import { localChanges, push, submit } from '../src/main/core/submit'
 import { mergeIncoming, syncCourse } from '../src/main/core/sync'
 import {
   cloneFixtureCourse,
@@ -426,5 +427,64 @@ describe('conflicts with my own remote homework repo (origin)', () => {
     expect(r.detail).toMatch(/^\$ git push origin [\s\S]*nowhere\.git/)
     expect(await getConflictState(ctx, course)).toBeNull()
     expect(read(ANSWER)).toBe('from laptop\n')
+  })
+})
+
+describe('my unpushed work around a sync conflict (course card, submit panel, remove dialog)', () => {
+  const statusOf = async (dir: string): Promise<string | undefined> => (await scanCourse(ctx, course)).find((a) => a.info.dir === dir)?.info.status
+
+  it('a merge carrying my hand-written resolution is mine and unpushed until pushed; the teacher files the merge brings in are not my changes', async () => {
+    await studentCommit({ [FILE]: 'student version\n' }, 'my edit')
+    expect((await push(ctx, course.id)).pushed).toBe(true)
+    await fx.teacherCommit({ [FILE]: 'teacher version\n', 'assignment-01/README.md': '# 作业 1\n\n老师改了\n', 'assignment-03/README.md': '# 作业 3' }, 'Teacher edit')
+    writeLocal(course, { 'notes.txt': '随手记\n' })
+    expect((await syncCourse(ctx, course.id)).conflict?.kind).toBe('merge')
+
+    // 冲突中：只列冲突的文件和我自己的新文件，合并带进来的老师的两个文件不算我改的
+    const during = await localChanges(ctx, course)
+    expect(during.files.map((f) => `${f.status} ${f.path}`).sort()).toEqual([`conflicted ${FILE}`, 'untracked notes.txt'])
+    expect(during.totalFiles).toBe(2)
+    expect(await getCourseStatus(ctx, course.id)).toMatchObject({ state: { kind: 'conflict' }, dirtyFiles: 2, myUnpushedCommits: 0 })
+
+    writeFileSync(join(cwd(), FILE), 'student version + my new answer\n')
+    await markConflictResolved(ctx, course, FILE)
+    expect(await localChanges(ctx, course)).toMatchObject({ totalFiles: 1 })
+    expect(await completeConflict(ctx, course)).toEqual({ courseId: course.id, ok: true, newCommits: 0 })
+
+    // 合并提交里的新答案只在这台电脑上：算我的、没推送（老师的提交不算）
+    const merge = (await git(cwd(), ['rev-parse', 'HEAD'])).trim()
+    expect(await getCourseStatus(ctx, course.id)).toMatchObject({ state: { kind: 'ok' }, unpushedCommits: 2, myUnpushedCommits: 1, dirtyFiles: 1 })
+    expect(await localChanges(ctx, course)).toMatchObject({
+      totalCommits: 1,
+      commits: [{ sha: merge, subject: expect.stringContaining('合并课程库更新') }],
+      pushDir: 'assignment-02'
+    })
+    expect(await statusOf('assignment-02')).toBe('unpushed')
+    expect(await statusOf('assignment-01')).toBe('not_submitted')
+
+    expect((await push(ctx, course.id)).pushed).toBe(true)
+    expect(await getCourseStatus(ctx, course.id)).toMatchObject({ unpushedCommits: 0, myUnpushedCommits: 0 })
+    expect(await localChanges(ctx, course)).toMatchObject({ commits: [], totalCommits: 0 })
+    expect(await statusOf('assignment-02')).toBe('submitted')
+  })
+
+  it('a clean merge (even of a file we both changed) and keeping one side of a conflict are not mine', async () => {
+    const lines = (first: string, last: string): string => `${first}\n\n## 规则\n- 截止时间：本周日 21:00\n${last}\n`
+    await studentCommit({ [FILE]: lines('# 作业 2', '- 我的答案') }, 'my answer')
+    expect((await push(ctx, course.id)).pushed).toBe(true)
+    // 老师改第一行、我改最后一行：git 自动合并
+    await fx.teacherCommit({ [FILE]: lines('# 作业 2（修订）', '- 提交单个 Markdown 文件，命名 assignment-02.md') }, 'Teacher title')
+    expect(await syncCourse(ctx, course.id)).toMatchObject({ ok: true, newCommits: 1 })
+    expect(await getCourseStatus(ctx, course.id)).toMatchObject({ unpushedCommits: 2, myUnpushedCommits: 0 })
+    expect(await localChanges(ctx, course)).toMatchObject({ commits: [], totalCommits: 0, pushDir: null })
+    expect(await statusOf('assignment-02')).toBe('submitted')
+
+    // 冲突时整个保留我的：作业库里已经是我的版本
+    await fx.teacherCommit({ [FILE]: lines('# 作业 2（修订）', '- 老师又改了这一行') }, 'Teacher last line')
+    expect((await syncCourse(ctx, course.id)).conflict?.kind).toBe('merge')
+    await resolveConflict(ctx, course, FILE, 'mine')
+    expect((await completeConflict(ctx, course)).ok).toBe(true)
+    expect(await getCourseStatus(ctx, course.id)).toMatchObject({ myUnpushedCommits: 0 })
+    expect(await statusOf('assignment-02')).toBe('submitted')
   })
 })

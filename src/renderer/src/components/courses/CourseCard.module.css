@@ -351,6 +351,38 @@
 .infoStrong {
   color: var(--ss-text-2);
 }
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 8px;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  color: var(--ss-primary-text);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  vertical-align: baseline;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.toggle:hover {
+  color: var(--ss-primary-strong);
+  text-decoration: underline;
+}
+.toggle:focus-visible {
+  outline: none;
+  box-shadow: var(--ss-focus-halo);
+}
+.chevron {
+  flex: none;
+  transition: transform 0.15s ease;
+}
+.chevronOpen {
+  transform: rotate(180deg);
+}
 .info .restore {
   margin-left: 8px;
   vertical-align: baseline;

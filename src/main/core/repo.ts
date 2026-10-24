@@ -76,6 +76,62 @@ export async function countCommits(ctx: AppContext, cwd: string, range: string, 
   return r.exitCode === 0 ? Number(r.stdout.trim()) || 0 : 0
 }
 
+/**
+ * 还没推送的提交（rev-list / log 的参数）：本地有、作业库（origin）和课程库（upstream）里都没有的提交，从课程库合并进来的老师的提交不算。
+ * 其中我的 = 非合并提交 + 带着我解决冲突时写的内容的合并提交（resolvedMerges）。作业库分支还没 fetch 过时为 null（和 unpushedCommits 一样算 0）
+ */
+export async function unpushedRange(ctx: AppContext, course: Course): Promise<string[] | null> {
+  const cwd = course.localPath
+  const origin = `origin/${course.branch}`
+  const upstream = `upstream/${course.upstreamBranch}`
+  const [originSha, upstreamSha] = await Promise.all([revParse(ctx, cwd, origin), course.upstreamUrl ? revParse(ctx, cwd, upstream) : Promise.resolve(null)])
+  if (!originSha) return null
+  return ['HEAD', '--not', origin, ...(upstreamSha ? [upstream] : [])]
+}
+
+export interface ResolvedMerge {
+  sha: string
+  shortSha: string
+  subject: string
+  date: string
+  /** 解决冲突时写了内容的文件 */
+  files: string[]
+}
+
+/** `diff --cc` 后面的路径：含引号、反斜杠等字符时 git 会加引号转义（core.quotepath=false，中文不转义） */
+const unquotePath = (p: string): string => (p.startsWith('"') && p.endsWith('"') ? p.slice(1, -1).replace(/\\(["\\])/g, '$1') : p)
+
+/**
+ * range 里带着我解决冲突时写的内容的合并提交（新的在前）：合并结果和每个父提交都不一样的地方（`--cc` 的合并差异）只能是解决冲突时写的。
+ * 干净的合并（同步课程库更新）、冲突文件整个选了某一边的合并没有这样的地方：老师和作业库那边已经有了，不算我的
+ */
+export async function resolvedMerges(ctx: AppContext, cwd: string, range: string[]): Promise<ResolvedMerge[]> {
+  const r = await ctx.git.run(['log', '--merges', '--cc', '-p', '--format=%x1e%H%x1f%h%x1f%s%x1f%cI', ...range], { cwd })
+  if (r.exitCode !== 0) return []
+  const merges: ResolvedMerge[] = []
+  // 差异内容的每一行都以 +/-/空格 开头，以 \x1e 开头的只能是提交信息那一行
+  for (const line of r.stdout.split('\n')) {
+    if (line.startsWith('\x1e')) {
+      const [sha, shortSha, subject, date] = line.slice(1).split('\x1f')
+      merges.push({ sha, shortSha, subject, date: date.trim(), files: [] })
+    } else if (line.startsWith('diff --cc ') && merges.length) merges[merges.length - 1].files.push(unquotePath(line.slice('diff --cc '.length)))
+  }
+  return merges.filter((m) => m.files.length)
+}
+
+export async function countMyUnpushed(ctx: AppContext, course: Course): Promise<number> {
+  const range = await unpushedRange(ctx, course)
+  if (!range) return 0
+  const cwd = course.localPath
+  const [plain, merges] = await Promise.all([ctx.git.run(['rev-list', '--count', '--no-merges', ...range], { cwd }), resolvedMerges(ctx, cwd, range)])
+  return (plain.exitCode === 0 ? Number(plain.stdout.trim()) || 0 : 0) + merges.length
+}
+
+/** 合并进行中时，只在暂存区、工作区没再改过的条目是合并带进来的（老师的改动、已经解决的冲突），不算学生自己改了还没提交的 */
+export function ownEntries(cwd: string, entries: StatusEntry[]): StatusEntry[] {
+  return hasMergeHead(cwd) ? entries.filter((e) => e.x === '?' || e.y !== ' ') : entries
+}
+
 /** 提交身份：设置里填了姓名和邮箱时，作为 `git -c user.name=.. -c user.email=.. <cmd>` 的前置参数 */
 export function identityArgs(ctx: AppContext): string[] {
   const { name, email } = ctx.config.get().identity

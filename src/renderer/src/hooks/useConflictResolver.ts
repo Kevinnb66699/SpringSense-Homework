@@ -191,7 +191,7 @@ export function useConflictResolver(courseId: string, onDone: () => void) {
     // 如：老师新增的文件和你未提交的文件同名，你的文件已改名 / 另存
     if (r.notice) feedback.warning(r.notice, { duration: 10 })
     if (r.ok) {
-      if (r.error) feedback.warning(`${okText}，但推送失败：${r.error}`)
+      if (r.error) feedback.warning(`${okText}，但没能推送到 GitHub：${r.error}。你的提交还只在这台电脑上，老师还看不到；可以到作业的「提交」面板点「重试推送」`)
       else feedback.success(okText)
       onDone()
     } else if (r.conflict) {

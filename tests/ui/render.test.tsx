@@ -21,13 +21,17 @@ import {
   SubmissionStatusTag,
   SubmitPanel
 } from '../../src/renderer/src/ui'
-import type { AssignmentInfo, ChangedFile, CommitInfo, ConflictFile, FileNode } from '@shared/types'
+import CourseCard from '../../src/renderer/src/components/courses/CourseCard'
+import LocalChangesList from '../../src/renderer/src/components/courses/LocalChangesList'
+import type { AssignmentInfo, ChangedFile, CommitInfo, ConflictFile, CourseStatus, FileNode, LocalChanges } from '@shared/types'
 
 dayjs.locale('zh-cn')
 
 const NOW = new Date('2026-10-16T10:35:00+08:00')
 const noop = (): void => {}
 const html = (node: React.ReactNode): string => renderToStaticMarkup(<ConfigProvider theme={lightTheme}>{node}</ConfigProvider>)
+/** 去掉 React 在相邻文字之间插的 <!-- -->，按看到的文字断言 */
+const plain = (out: string): string => out.replace(/<!-- -->/g, '')
 
 const phy1: AssignmentInfo = {
   key: 'Kevinnb66699__2026-PHY1/assignment-04',
@@ -74,7 +78,9 @@ describe('SubmissionStatusTag', () => {
     expect(t('submitted', 0, '2026-10-15T22:10:00+08:00')).toContain('已提交 · 昨天 22:10')
     expect(t('submitted', 0, '2026-10-12T20:41:00+08:00')).toContain('已提交 · 10月12日 20:41')
     expect(t('modified_after_submit', 1)).toContain('提交后有修改')
-    expect(t('unpushed')).toContain('待推送 · 上次推送失败')
+    expect(t('unpushed')).toContain('待推送 · 老师还看不到')
+    expect(t('unpushed')).toContain('title="已经提交了，但还只在这台电脑上。打开作业，在「提交」里点「重试推送」上传到 GitHub"')
+    expect(t('editing', 2)).not.toContain('title=')
   })
 })
 
@@ -230,13 +236,23 @@ describe('SubmitPanel', () => {
     expect(html(<SubmitPanel {...base} files={[]} selected={[]} />)).toContain('没有需要提交的改动')
     expect(html(<SubmitPanel {...base} phase="running" step={1} />)).toContain('正在提交（commit）…')
     expect(html(<SubmitPanel {...base} phase="success" resultSha="a1b2c3d" />)).toContain('a1b2c3d')
-    expect(html(<SubmitPanel {...base} phase="failed" pushError="网络超时" onShowDetail={noop} />)).toContain('已在本地提交，但推送失败：网络超时')
+    const failed = html(<SubmitPanel {...base} phase="failed" pushError="网络超时" onShowDetail={noop} />)
+    expect(failed).toContain('已经提交在这台电脑上，但没能推送到 GitHub：网络超时')
+    expect(failed).toContain('改动不会丢，但老师还看不到。网络恢复后点「重试推送」就行。')
     const conflict = html(<SubmitPanel {...base} inConflict onGoConflict={noop} />)
     expect(conflict).toContain('这门课有未解决的冲突')
     expect(conflict).toMatch(/<button[^>]*disabled=""[^>]*><span[^>]*class="ant-btn-icon"/)
   })
-  it('有没推送的提交', () => {
-    expect(html(<SubmitPanel {...base} unpushedCount={1} lastPushError="网络超时" onShowDetail={noop} />)).toContain('上次推送失败：网络超时。')
+  it('有没推送的提交：说清楚只在这台电脑上、老师看不到、点哪里', () => {
+    const one = plain(html(<SubmitPanel {...base} unpushedCount={1} lastPushError="网络超时" onShowDetail={noop} />))
+    expect(one).toContain('有 1 次提交还没推送到 GitHub')
+    expect(one).toContain('上次推送失败：网络超时。这次提交现在只在这台电脑上，老师还看不到。点「重试推送」上传到你的作业库。')
+    expect(one).toContain('重试推送')
+    expect(one).not.toContain('保存在这台电脑上')
+    const two = plain(html(<SubmitPanel {...base} unpushedCount={2} />))
+    expect(two).toContain('有 2 次提交还没推送到 GitHub')
+    expect(two).toContain('这些提交现在只在这台电脑上')
+    expect(two).not.toContain('上次推送失败')
   })
 })
 
@@ -332,5 +348,137 @@ describe('ErrorDetailDialog', () => {
         />
       )
     ).not.toThrow()
+  })
+})
+
+describe('课程卡片：本地还没交上去的改动', () => {
+  const status = (patch: Partial<CourseStatus> = {}): CourseStatus => ({
+    course: {
+      id: 'Kevinnb66699__2026-PHY1',
+      name: '物理 I',
+      originUrl: 'https://github.com/Kevinnb66699/2026-PHY1.git',
+      protocol: 'https',
+      owner: 'Kevinnb66699',
+      repo: '2026-PHY1',
+      upstreamUrl: null,
+      upstreamSource: null,
+      branch: 'main',
+      upstreamBranch: 'main',
+      localPath: '/Users/kevin/repos/Kevinnb66699__2026-PHY1',
+      addedAt: '2026-09-20T00:00:00.000Z'
+    },
+    state: { kind: 'ok' },
+    lastSyncAt: null,
+    unpushedCommits: 0,
+    myUnpushedCommits: 0,
+    behindUpstream: 0,
+    dirtyFiles: 0,
+    stashPending: false,
+    ...patch
+  })
+  const card = (s: CourseStatus, localOpen = false): string =>
+    plain(
+      html(
+        <CourseCard
+          status={s}
+          syncing={false}
+          restoring={false}
+          onSync={noop}
+          onRestoreStash={noop}
+          onReveal={noop}
+          onEdit={noop}
+          onRemove={noop}
+          onResolveConflict={noop}
+          onShowError={noop}
+          onOpenUrl={noop}
+          localOpen={localOpen}
+          onToggleLocal={noop}
+          localDetails={<div>展开的列表</div>}
+        />
+      )
+    )
+
+  it('说清楚是没提交还是没推送；合并进来、还没推送的老师的提交不提', () => {
+    expect(card(status())).toContain('没有还没提交的改动')
+    expect(card(status({ unpushedCommits: 3 }))).toContain('没有还没提交的改动')
+    expect(card(status({ unpushedCommits: 3 }))).not.toContain('查看是哪些')
+    const out = card(status({ dirtyFiles: 2, unpushedCommits: 3, myUnpushedCommits: 1 }))
+    expect(out).toContain('有 2 个文件改了还没提交；1 次提交还没推送到 GitHub，老师还看不到')
+    expect(out).not.toContain('未推送')
+    expect(out).toMatch(/<button[^>]*aria-expanded="false"[^>]*>查看是哪些/)
+    expect(out).not.toContain('展开的列表')
+  })
+  it('还有自动暂存的修改时，「查看是哪些」放在整句话（和恢复按钮）后面，不插在句子中间', () => {
+    const out = card(status({ dirtyFiles: 2, stashPending: true }))
+    expect(out).toMatch(/有 2 个文件改了还没提交；还有被自动暂存、尚未恢复的修改.*恢复暂存的修改.*查看是哪些/)
+  })
+  it('展开后显示列表；没下载到本地时没有「查看是哪些」', () => {
+    const out = card(status({ dirtyFiles: 1 }), true)
+    expect(out).toMatch(/<button[^>]*aria-expanded="true"[^>]*>收起/)
+    expect(out).toContain('展开的列表')
+    expect(card(status({ dirtyFiles: 1, state: { kind: 'not_cloned' } }), true)).not.toContain('展开的列表')
+  })
+
+  const data: LocalChanges = {
+    files: [
+      { path: 'assignment-04/答案.md', status: 'modified', dir: 'assignment-04' },
+      { path: 'assignment-04/assets/图1.png', status: 'untracked', dir: 'assignment-04' },
+      { path: 'assignment-04/old.md', status: 'deleted', dir: 'assignment-04' },
+      { path: 'assignment-04/新名字.md', oldPath: 'assignment-04/旧名字.md', status: 'renamed', dir: 'assignment-04' },
+      { path: 'notes.txt', status: 'untracked', dir: null }
+    ],
+    totalFiles: 42,
+    commits: [{ sha: 'a'.repeat(40), shortSha: 'aaaaaaa', subject: '完成万有引力作业', date: '2026-10-15T21:12:00+08:00' }],
+    totalCommits: 3,
+    pushDir: 'assignment-04'
+  }
+  const list = (view: Parameters<typeof LocalChangesList>[0]['view']): string =>
+    plain(html(<LocalChangesList view={view} onOpenFile={noop} onGoPush={noop} onRetry={noop} />))
+
+  it('列出文件和状态，作业文件夹里的能点，多的显示「还有 N 个」；还没推送的提交和去推送', () => {
+    const out = list({ loading: false, error: null, data })
+    expect(out).toContain('改了还没提交的文件')
+    expect(out).toMatch(/<button[^>]*title="在作业 assignment-04 里打开"[^>]*>.*?assignment-04\/答案\.md.*?已修改/)
+    expect(out).toContain('新文件')
+    expect(out).toContain('已删除')
+    expect(out).toMatch(/assignment-04\/旧名字\.md → <\/span>assignment-04\/新名字\.md/)
+    expect(out).toContain('已重命名')
+    // 不在作业文件夹里的文件不能点
+    expect(out).toMatch(/<div[^>]*title="不在作业文件夹里[^"]*"[^>]*>.*?notes\.txt/)
+    expect(out).toContain('还有 37 个')
+    expect(out).toContain('还没推送的提交')
+    expect(out).toContain('完成万有引力作业')
+    expect(out).toContain('还有 2 次')
+    expect(out).toContain('这些提交只在这台电脑上，老师在 GitHub 上还看不到。')
+    expect(out).toContain('去推送')
+  })
+  it('读取中 / 读失败可以重试 / 已经都交上去了', () => {
+    expect(list({ loading: true, error: null, data: null })).toContain('正在读取…')
+    const failed = list({ loading: false, error: '仓库损坏', data: null })
+    expect(failed).toContain('读不出列表：仓库损坏')
+    expect(failed).toContain('重试')
+    expect(list({ loading: false, error: null, data: { files: [], totalFiles: 0, commits: [], totalCommits: 0, pushDir: null } })).toContain('现在没有还没提交或推送的改动了')
+    // 这门课没有作业文件夹（应用里没有能推送的地方）：照实说，指去打开文件夹用终端推送，不给按钮
+    const noDir = list({ loading: false, error: null, data: { ...data, totalFiles: 0, files: [], pushDir: null } })
+    expect(noDir).toContain('这门课里没有作业文件夹，没法在应用里推送：可以点「打开文件夹」，在终端里用 git push 上传。')
+    expect(noDir).not.toContain('任意一个作业')
+    expect(noDir).not.toContain('去推送')
+  })
+  it('已经有列表时：重新读取中、读失败（可以重试）也显示出来，列表照旧', () => {
+    const reloading = list({ loading: true, error: null, data })
+    expect(reloading).toContain('正在读取…')
+    expect(reloading).toContain('assignment-04/答案.md')
+    const failed = list({ loading: false, error: '仓库损坏', data })
+    expect(failed).toContain('读不出最新的列表（下面的可能已经过时）：仓库损坏')
+    expect(failed).toMatch(/仓库损坏.*重试/)
+    expect(failed).toContain('assignment-04/答案.md')
+    expect(failed).not.toContain('正在读取…')
+    expect(list({ loading: false, error: null, data })).not.toMatch(/正在读取…|读不出/)
+  })
+  it('有冲突还没解决时：提示先去解决冲突，而不是去提交', () => {
+    const out = plain(html(<LocalChangesList view={{ loading: false, error: null, data }} inConflict onOpenFile={noop} onGoPush={noop} onRetry={noop} />))
+    expect(out).toContain('这门课有冲突还没解决，先点右上角的「去解决」，处理完才能提交。')
+    expect(out).not.toContain('「提交并推送」')
+    expect(list({ loading: false, error: null, data })).toContain('在作业的「提交」里点「提交并推送」，老师才能看到。')
   })
 })

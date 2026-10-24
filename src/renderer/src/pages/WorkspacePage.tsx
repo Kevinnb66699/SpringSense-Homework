@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { Button, Spin } from 'antd'
-import type { ChangedFile, CommitInfo, FileNode } from '@shared/types'
+import type { ChangedFile, CommitInfo } from '@shared/types'
 import EditorTabs from '../components/workspace/EditorTabs'
 import FileHistoryModal from '../components/workspace/FileHistoryModal'
 import FileTree, { CollapsedFiles } from '../components/workspace/FileTree'
@@ -10,6 +10,7 @@ import ResizeHandle from '../components/workspace/ResizeHandle'
 import RevertConfirm from '../components/workspace/RevertConfirm'
 import SidePanel, { CollapsedSide, type SideTab } from '../components/workspace/SidePanel'
 import WorkspaceHeader, { ConflictBanner } from '../components/workspace/WorkspaceHeader'
+import { findNode } from '../hooks/fileKind'
 import { useWorkspace } from '../hooks/useWorkspace'
 import { ApiError } from '../lib/api'
 import { openErrorDetail } from '../lib/feedback'
@@ -20,11 +21,12 @@ import SubmitPanel, { type SubmitPhase } from '../ui/SubmitPanel'
 import { cx } from '../ui/format'
 import styles from '../components/workspace/WorkspaceLayout.module.css'
 
-// 路由 /assignment/:courseId/:dir（react-router 已对参数做过 URL 解码）
+// 路由 /assignment/:courseId/:dir（react-router 已对参数做过 URL 解码）；state.openPath：进来后打开这个文件（课程卡片上点了某个改动的文件）
 export default function WorkspacePage(): React.JSX.Element {
   const { courseId = '', dir = '' } = useParams()
+  const openPath = (useLocation().state as { openPath?: string } | null)?.openPath
   // 换作业时整体重建，标签、选择等状态不串到另一个作业
-  return <Workspace key={`${courseId}/${dir}`} courseId={courseId} dir={dir} />
+  return <Workspace key={`${courseId}/${dir}`} courseId={courseId} dir={dir} openPath={openPath} />
 }
 
 /** 三栏的宽度和收起状态，记在本机（换作业、重启后保持） */
@@ -45,20 +47,11 @@ function loadLayout(): Layout {
   }
 }
 
-function findNode(root: FileNode | null, path: string): FileNode | undefined {
-  if (!root) return undefined
-  if (root.path === path) return root
-  for (const c of root.children ?? []) {
-    if (path === c.path || path.startsWith(c.path + '/')) return findNode(c, path)
-  }
-  return undefined
-}
-
 const REVERTS_RE = /This reverts commit ([0-9a-f]{7,40})/
 
-function Workspace({ courseId, dir }: { courseId: string; dir: string }): React.JSX.Element {
+function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string; openPath?: string }): React.JSX.Element {
   const navigate = useNavigate()
-  const ws = useWorkspace(courseId, dir)
+  const ws = useWorkspace(courseId, dir, openPath)
   const { tree, tabs, submit, history, fileHistory } = ws
   const status = useCourses((s) => s.statuses.find((x) => x.course.id === courseId))
   const login = useSettings((s) => s.view?.github.login ?? null)
@@ -105,14 +98,15 @@ function Workspace({ courseId, dir }: { courseId: string; dir: string }): React.
         ? 'success'
         : 'failed'
       : 'idle'
-  const unpushed = info.status === 'unpushed' || (status?.unpushedCommits ?? 0) > 0
+  // 我的提交还没推送（合并进来、还没推送的老师的提交不算，它们会在下次推送时一起上传）
+  const unpushed = info.status === 'unpushed' || (status?.myUnpushedCommits ?? 0) > 0
   const mine = history.commits.filter((c) => c.isMine && !c.isMerge)
   const latestMine = mine[0]
   // 「查看详情」：推送失败的原因 + git 原始输出（技术详情）+ 重试推送
   const pushErr = submit.lastPushError
   const showPushDetail = pushErr
     ? () =>
-        openErrorDetail(new ApiError(`${pushErr.message}。改动已经提交在这台电脑上，不会丢，处理好之后重试推送就行。`, pushErr.detail), `推送失败：${pushErr.message}`, {
+        openErrorDetail(new ApiError(`${pushErr.message}。改动已经提交在这台电脑上，不会丢，但老师还看不到；处理好之后点「重试推送」就行。`, pushErr.detail), `推送失败：${pushErr.message}`, {
           courseId,
           courseName: info.courseName,
           context: `${info.courseName} · ${dir}`,
@@ -133,7 +127,7 @@ function Workspace({ courseId, dir }: { courseId: string; dir: string }): React.
       loading={submit.loading}
       error={submit.error}
       inConflict={ws.inConflict}
-      unpushedCount={unpushed ? Math.max(status?.unpushedCommits ?? 0, 1) : 0}
+      unpushedCount={unpushed ? Math.max(status?.myUnpushedCommits ?? 0, 1) : 0}
       lastPushError={lastPushError}
       phase={phase}
       step={submit.step}
@@ -141,7 +135,7 @@ function Workspace({ courseId, dir }: { courseId: string; dir: string }): React.
       pushError={result?.pushError ?? null}
       pushing={submit.pushing}
       runningFiles={runningFiles ?? undefined}
-      emptyText={unpushed || phase === 'failed' ? '改动已经提交在本地，等推送成功就会同步到作业库' : undefined}
+      emptyText={unpushed || phase === 'failed' ? '改动已经提交了，但还只在这台电脑上；推送成功后老师才能看到' : undefined}
       lastCommit={!unpushed && latestMine ? { date: latestMine.date, pushed: latestMine.pushed } : null}
       onToggle={submit.toggle}
       onToggleAll={submit.toggleAll}

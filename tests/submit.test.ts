@@ -5,7 +5,7 @@ import type { ConflictState, Course } from '@shared/types'
 import { withWorktreeLock } from '../src/main/core/context'
 import { getCourseStatus } from '../src/main/core/courses'
 import { statusEntries } from '../src/main/core/repo'
-import { listChanges, push, submit } from '../src/main/core/submit'
+import { listChanges, localChanges, push, submit } from '../src/main/core/submit'
 import { mergeIncoming, syncCourse } from '../src/main/core/sync'
 import {
   cloneFixtureCourse,
@@ -57,6 +57,66 @@ describe('submit / push', () => {
       { path: 'assignment-01x/b.md', status: 'untracked', inAssignment: false }
     ])
     expect((await listChanges(ctx, course)).every((c) => !c.inAssignment)).toBe(true)
+  })
+
+  it('localChanges: uncommitted files with the assignment folder they are in, and only my unpushed commits', async () => {
+    await setup()
+    const cwd = course.localPath
+    const commit = async (files: Record<string, string>, message: string): Promise<void> => {
+      writeLocal(course, files)
+      await git(cwd, ['add', '-A'])
+      await git(cwd, ['commit', '-m', message], { GIT_AUTHOR_NAME: TEST_IDENTITY.name, GIT_AUTHOR_EMAIL: TEST_IDENTITY.email })
+    }
+    expect(await localChanges(ctx, course)).toEqual({ files: [], totalFiles: 0, commits: [], totalCommits: 0, pushDir: null })
+
+    // 在终端里提交了没推送；老师又发布了作业 3，同步时合并（合并提交、老师的提交也还没推送，但不是我的）
+    await commit({ 'assignment-02/答案.md': 'v1' }, '作业 2 第一版')
+    await fx.teacherCommit({ 'assignment-03/README.md': '# 作业 3' }, 'Publish 03')
+    expect((await syncCourse(ctx, course.id)).ok).toBe(true)
+    await commit({ 'README.md': '# 2026-TEST\n\n我的笔记\n' }, '改了说明')
+    writeLocal(course, { 'assignment-01/README.md': 'changed', 'assignment-01/new.md': 'new', 'notes/草稿.md': 'draft', 'CODE/readme.md': null })
+    await git(cwd, ['mv', 'assignment-02/答案.md', 'assignment-02/answer.md'])
+
+    const r = await localChanges(ctx, course)
+    expect(r.files.sort((a, b) => (a.path < b.path ? -1 : 1))).toEqual([
+      { path: 'CODE/readme.md', status: 'deleted', dir: 'CODE' },
+      { path: 'assignment-01/README.md', status: 'modified', dir: 'assignment-01' },
+      { path: 'assignment-01/new.md', status: 'untracked', dir: 'assignment-01' },
+      { path: 'assignment-02/answer.md', status: 'renamed', oldPath: 'assignment-02/答案.md', dir: 'assignment-02' },
+      { path: 'notes/草稿.md', status: 'untracked', dir: null }
+    ])
+    expect(r.totalFiles).toBe(5)
+    expect(r.commits.map((c) => c.subject)).toEqual(['改了说明', '作业 2 第一版'])
+    const shortSha = (await git(cwd, ['rev-parse', '--short', 'HEAD'])).trim()
+    expect(r.commits[0]).toEqual({ sha: await head(cwd), shortSha, subject: '改了说明', date: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) })
+    expect(r.totalCommits).toBe(2)
+    // 最近一次只改了根目录的文件：去推送时打开上一次提交改到的作业
+    expect(r.pushDir).toBe('assignment-02')
+    expect(await getCourseStatus(ctx, course.id)).toMatchObject({ unpushedCommits: 4, myUnpushedCommits: 2, dirtyFiles: 5 })
+
+    // 推送之后都没了；之后只是合并了老师的更新（老师的提交 + 合并提交没推送）时也没有「我的」提交
+    expect((await push(ctx, course.id)).pushed).toBe(true)
+    await fx.teacherCommit({ 'assignment-04/README.md': '# 作业 4' }, 'Publish 04')
+    await git(cwd, ['stash', '-u'])
+    expect((await syncCourse(ctx, course.id)).ok).toBe(true)
+    expect(await getCourseStatus(ctx, course.id)).toMatchObject({ unpushedCommits: 2, myUnpushedCommits: 0, dirtyFiles: 0 })
+    expect(await localChanges(ctx, course)).toMatchObject({ commits: [], totalCommits: 0, pushDir: null })
+  })
+
+  it('localChanges caps long lists and still reports the totals', async () => {
+    await setup()
+    const files: Record<string, string> = {}
+    for (let i = 0; i < 35; i++) files[`assignment-01/f${String(i).padStart(2, '0')}.md`] = String(i)
+    writeLocal(course, files)
+    for (let i = 0; i < 12; i++) await git(course.localPath, ['commit', '--allow-empty', '-m', `空提交 ${i}`])
+    const r = await localChanges(ctx, course)
+    expect(r.files).toHaveLength(30)
+    expect(r.totalFiles).toBe(35)
+    expect(r.commits).toHaveLength(10)
+    expect(r.commits[0].subject).toBe('空提交 11')
+    expect(r.totalCommits).toBe(12)
+    // 没有提交改到作业文件夹：打开第一个作业文件夹（推送在哪个作业里都能做）
+    expect(r.pushDir).toBe('CODE')
   })
 
   it('commits only the selected paths, keeps other changes, and pushes to origin', async () => {

@@ -491,7 +491,7 @@ describe('cloneCourse + getCourseStatus', () => {
     expect(ctx.runtime.busy.has(course.id)).toBe(false)
 
     const status = await getCourseStatus(ctx, course.id)
-    expect(status).toMatchObject({ state: { kind: 'ok' }, unpushedCommits: 0, behindUpstream: 0, dirtyFiles: 0, stashPending: false, lastSyncAt: null })
+    expect(status).toMatchObject({ state: { kind: 'ok' }, unpushedCommits: 0, myUnpushedCommits: 0, behindUpstream: 0, dirtyFiles: 0, stashPending: false, lastSyncAt: null })
   })
 
   it('a clone that dies half way leaves no repo at the course path, so the next clone starts over', async () => {
@@ -534,7 +534,7 @@ describe('cloneCourse + getCourseStatus', () => {
     await git(cwd, ['fetch', 'upstream'])
 
     let status = await getCourseStatus(ctx, course.id)
-    expect(status).toMatchObject({ state: { kind: 'ok' }, unpushedCommits: 1, behindUpstream: 2, dirtyFiles: 2 })
+    expect(status).toMatchObject({ state: { kind: 'ok' }, unpushedCommits: 1, myUnpushedCommits: 1, behindUpstream: 2, dirtyFiles: 2 })
 
     // 同时进行的几个操作：显示最近开始的那个，各自结束时只清除自己
     const fetching = setBusy(ctx, course.id, { phase: 'fetch', message: '正在获取更新' })

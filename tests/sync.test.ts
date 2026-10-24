@@ -65,6 +65,8 @@ describe('syncCourse', () => {
 
     const status = await getCourseStatus(ctx, course.id)
     expect(status).toMatchObject({ state: { kind: 'ok' }, lastSyncAt: NOW.toISOString(), behindUpstream: 0, stashPending: false })
+    // 快进合并的老师的提交还没推送到作业库，但不是学生自己的（界面不说「老师还看不到」）
+    expect(status).toMatchObject({ unpushedCommits: 2, myUnpushedCommits: 0 })
     const types = ctx.events.map((e) => e.type)
     expect(types).toContain('assignments-changed')
     const states = ctx.events.flatMap((e) => (e.type === 'course-status' ? [e.status.state.kind] : []))
@@ -81,7 +83,7 @@ describe('syncCourse', () => {
     expect((await git(course.localPath, ['log', '-1', '--format=%s'])).trim()).toBe('合并课程库更新（upstream/main）')
     expect((await git(course.localPath, ['log', '-1', '--format=%ae'])).trim()).toBe('student@example.com')
     expect(read('assignment-01/answer.md')).toBe('my answer')
-    expect((await getCourseStatus(ctx, course.id)).unpushedCommits).toBe(3) // 学生提交 + 老师提交 + 合并提交
+    expect(await getCourseStatus(ctx, course.id)).toMatchObject({ unpushedCommits: 3, myUnpushedCommits: 1 }) // 学生提交 + 老师提交 + 合并提交；学生自己的只有 1 个
   })
 
   it('keeps non-overlapping uncommitted changes without stash residue', async () => {

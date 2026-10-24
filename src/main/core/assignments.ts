@@ -6,7 +6,7 @@ import { getDeepseekKey, type AppContext } from './context'
 import { deadlineLine, extractByRules, looksLikeAssignmentDir } from './deadlineRules'
 import { GitError, UserError } from './errors'
 import { cachedExtraction, extractAssignment, type ExtractInput, type Extracted } from './extractor'
-import { hasMergeHead, isRepo, revParse, statusEntries } from './repo'
+import { isRepo, ownEntries, resolvedMerges, revParse, statusEntries } from './repo'
 
 const README_NAME = /^readme(\.(md|markdown|txt))?$/i
 const README_MAX_CHARS = 12000
@@ -194,7 +194,7 @@ export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: stri
   // 本地有、作业库和课程库都没有的提交 = 未推送（排除课程库，否则合并进来但未推送的老师提交也会算进去）
   const pushedRefs = [...(originSha ? [originRef] : []), ...(upstreamSha ? [upstreamRef] : [])]
 
-  const [published, submittedDirs, studentCommits, unpushed, status, readmes] = await Promise.all([
+  const [published, submittedDirs, studentCommits, unpushed, merges, status, readmes] = await Promise.all([
     commitTimes(ctx, cwd, [ref], { files: new Set(readmePaths.filter((p): p is string => !!p)) }),
     originSha && upstreamSha ? changedDirs(ctx, cwd, upstreamRef, originRef) : null,
     // 作业库里有、课程库里没有的提交 = 学生的提交；没有课程库时按作者邮箱认
@@ -204,6 +204,8 @@ export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: stri
         ? commitTimes(ctx, cwd, [originRef], { author: email })
         : null,
     commitTimes(ctx, cwd, pushedRefs.length ? ['HEAD', '--not', ...pushedRefs] : ['HEAD']),
+    // 解决冲突时写的内容在合并提交里，还没推送的话这个作业也算没推送
+    originSha ? resolvedMerges(ctx, cwd, ['HEAD', '--not', ...pushedRefs]) : [],
     statusEntries(ctx, cwd),
     readBlobs(
       ctx,
@@ -211,13 +213,10 @@ export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: stri
       readmePaths.map((readme) => readme && `${ref}:${readme}`)
     )
   ])
-  // 合并进行中：只在暂存区、工作区没再改过的条目是合并带进来的，不算学生的改动
-  const merging = hasMergeHead(cwd)
+  const unpushedDirs = new Set([...unpushed.dirs.keys(), ...merges.flatMap((m) => m.files.map(topDirOf))])
+  // 合并进行中：合并带进来的条目不算学生的改动
   const changed = new Map<string, number>()
-  for (const e of status) {
-    if (merging && e.x !== '?' && e.y === ' ') continue
-    changed.set(topDirOf(e.path), (changed.get(topDirOf(e.path)) ?? 0) + 1)
-  }
+  for (const e of ownEntries(cwd, status)) changed.set(topDirOf(e.path), (changed.get(topDirOf(e.path)) ?? 0) + 1)
 
   const readmeTexts = readmes.map((b) => b?.text.replace(/^\uFEFF/, '').slice(0, README_MAX_CHARS) ?? null)
   const writtenAt: (string | null)[] = dirs.map(() => null)
@@ -272,7 +271,7 @@ export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: stri
     const sub = studentCommits?.dirs.get(dir)
     const submitted = submittedDirs ? submittedDirs.has(dir) : !!sub
     const changedFiles = changed.get(dir) ?? 0
-    const status = submissionStatus(unpushed.dirs.has(dir), submitted, changedFiles)
+    const status = submissionStatus(unpushedDirs.has(dir), submitted, changedFiles)
     const info: AssignmentInfo = {
       key,
       courseId: course.id,

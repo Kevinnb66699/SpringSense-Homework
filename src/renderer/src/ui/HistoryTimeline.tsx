@@ -155,7 +155,7 @@ export default function HistoryTimeline({
                       已推送
                     </span>
                   ) : (
-                    <span className={styles.unpushed}>
+                    <span className={styles.unpushed} title="只在这台电脑上，老师还看不到">
                       <IconCloudOff size={13} />
                       未推送
                     </span>

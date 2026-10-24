@@ -1,0 +1,182 @@
+/* 课程卡片展开的「查看是哪些」：改了还没提交的文件、还没推送的提交 */
+
+.box {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 12px 14px;
+  border-radius: var(--ss-radius-control);
+  background: var(--ss-surface-muted);
+  border: 1px solid var(--ss-divider-soft);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-2);
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.title {
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--ss-text);
+}
+.count {
+  color: var(--ss-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--ss-divider-soft);
+  border-radius: var(--ss-radius-tag);
+  background: var(--ss-surface);
+  overflow: hidden;
+}
+
+.row {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border: 0;
+  border-bottom: 1px solid var(--ss-divider-soft);
+  background: none;
+  color: var(--ss-text-2);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  text-align: left;
+}
+.row:last-child {
+  border-bottom: 0;
+}
+.rowLink {
+  cursor: pointer;
+}
+.rowLink:hover {
+  background: var(--ss-hover-soft);
+}
+.rowLink:hover .path {
+  color: var(--ss-primary-text);
+}
+.rowLink:focus-visible {
+  outline: none;
+  box-shadow: inset var(--ss-focus-ring);
+}
+
+.mark {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  font-family: var(--ss-font-mono);
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 700;
+  text-align: center;
+}
+.mark_warning {
+  background: var(--ss-warning-tint);
+  color: var(--ss-warning);
+}
+.mark_success {
+  background: var(--ss-success-tint);
+  color: var(--ss-success);
+}
+.mark_danger {
+  background: var(--ss-danger-tint);
+  color: var(--ss-danger);
+}
+
+.path {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--ss-font-mono);
+  color: var(--ss-text);
+}
+.pathOld {
+  color: var(--ss-text-3);
+}
+.pathDeleted {
+  color: var(--ss-text-3);
+  text-decoration: line-through;
+}
+
+.sha {
+  flex: none;
+  font-family: var(--ss-font-mono);
+  color: var(--ss-text-3);
+}
+.row .sha + .path {
+  font-family: inherit;
+}
+
+.state {
+  flex: none;
+  color: var(--ss-text-3);
+  white-space: nowrap;
+}
+
+.more {
+  color: var(--ss-text-3);
+}
+
+.hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ss-text-3);
+}
+
+.pushRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.pushRow .hint {
+  flex: 1 1 240px;
+  display: inline;
+}
+
+.error {
+  color: var(--ss-danger);
+}
+.retry {
+  margin-left: 8px;
+  vertical-align: baseline;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.spin {
+  animation: spin 0.9s linear infinite;
+  transform-origin: 50% 50%;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+}
