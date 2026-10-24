@@ -23,6 +23,8 @@ export interface ShellOps {
    * 点了通知回到应用，带 open 的同时打开这个作业。这台电脑不支持系统通知时返回 false
    */
   notify(n: { title: string; body: string; open?: { courseId: string; dir: string } }): boolean
+  /** 整台电脑多久没有键盘、鼠标操作了（毫秒，不只是这个应用） */
+  idleMs(): number
 }
 
 export interface BusyInfo {

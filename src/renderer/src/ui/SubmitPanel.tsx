@@ -3,7 +3,7 @@ import { Button, Checkbox, Input, Switch } from 'antd'
 import type { ChangedFile, FileGitStatus } from './types'
 import { cx, formatShortTime, splitPath } from './format'
 import { GIT_MARKS } from './gitStatus'
-import { IconAlertTriangle, IconCheck, IconCheckCircle, IconCloudCheck, IconCloudOff, IconFolder, IconSpinner, IconUndo, IconUpload } from './icons'
+import { IconAlertTriangle, IconCheck, IconCheckCircle, IconCloudCheck, IconCloudOff, IconFolder, IconSparkles, IconSpinner, IconUndo, IconUpload } from './icons'
 import styles from './SubmitPanel.module.css'
 
 /** idle 填写中；running 提交中（看 step）；success 已推送；failed 已在本地提交但推送失败 */
@@ -58,6 +58,8 @@ export interface SubmitPanelProps {
   onDismissResult(): void
   onShowDetail?(): void
   onGoConflict?(): void
+  /** 「AI 检查」：提交前让 AI 对照作业要求检查一遍（不传则不显示） */
+  onAiCheck?(): void
 }
 
 const STEPS = ['添加', '提交', '推送（push）'] as const
@@ -299,6 +301,11 @@ export default function SubmitPanel(p: SubmitPanelProps): React.JSX.Element {
               placeholder="写一句这次改了什么"
             />
             {p.messageHint && <span className={styles.hint}>{p.messageHint}</span>}
+            {p.onAiCheck && (
+              <Button block icon={<IconSparkles size={16} />} onClick={p.onAiCheck} className={styles.aiCheck}>
+                AI 检查
+              </Button>
+            )}
             <Button type="primary" size="large" block icon={<IconUpload size={16} />} disabled={!canSubmit} onClick={p.onSubmit} className={styles.submit}>
               提交并推送
             </Button>

@@ -1,20 +1,23 @@
 // 作业看板：扫描课程库的顶层文件夹，结合提交记录、未提交改动、AI/规则提取结果和手动设置生成 AssignmentInfo
 import { topDirOf } from '@shared/fileUrl'
 import { MEMO_MAX_LENGTH } from '@shared/reminders'
-import type { AssignmentInfo, AssignmentOverride, Course, SubmissionStatus } from '@shared/types'
+import type { AssignmentInfo, AssignmentOverride, AssignmentTime, Course, SubmissionStatus } from '@shared/types'
 import { aiFingerprint } from './aiProvider'
+import { setEstimateMinutes, timeRecord } from './assignmentTime'
 import { getDeepseekKey, type AppContext } from './context'
 import { deadlineLine, extractByRules, looksLikeAssignmentDir } from './deadlineRules'
 import { GitError, UserError } from './errors'
+import { cachedEstimate, estimateAssignment } from './estimate'
 import { cachedExtraction, extractAssignment, type ExtractInput, type Extracted } from './extractor'
 import { isRepo, ownEntries, resolvedMerges, revParse, statusEntries } from './repo'
 
-const README_NAME = /^readme(\.(md|markdown|txt))?$/i
+export const README_NAME = /^readme(\.(md|markdown|txt))?$/i
 const README_MAX_CHARS = 12000
 const FILES_MAX = 60
 const LOG_HEADER = /^[0-9a-f]{40,64}\t(\S+)\t(.*)$/
 const BATCH_HEADER = /^([0-9a-f]{40,64}) (\w+) (\d+)$/
 const EXTRACT_CONCURRENCY = 3
+const ESTIMATE_CONCURRENCY = 2
 const GIT_LOG_CONCURRENCY = 4
 const EMIT_INTERVAL_MS = 500
 
@@ -22,19 +25,32 @@ export interface ScannedAssignment {
   info: AssignmentInfo
   /** 交给 extractAssignment 的输入（refresh / 重新提取用） */
   input: ExtractInput
+  /** 课程库版本里作业的 README 路径（input.readme 读的就是它；input.files 有数量上限，不一定包含它）；没有为 null */
+  readmePath: string | null
 }
 
-const failures = new WeakMap<AppContext, { provider: string; errors: Map<string, string> }>()
+type FailureStore = WeakMap<AppContext, { provider: string; errors: Map<string, string> }>
+const extractFailed: FailureStore = new WeakMap()
+const estimateFailed: FailureStore = new WeakMap()
+
+function failuresOf(ctx: AppContext, store: FailureStore): Map<string, string> {
+  const provider = aiFingerprint(ctx)
+  let f = store.get(ctx)
+  if (!f || f.provider !== provider) store.set(ctx, (f = { provider, errors: new Map() }))
+  return f.errors
+}
 
 /**
  * AI 提取失败的作业：key → 错误信息（列表里显示为 failed，不会自动反复重试）。
  * refresh 开始提取前清空（即下次 refresh 重试）；换了 AI 供应商、Key、模型、接口地址或 JSON 模式后自动作废。
  */
 export function extractionFailures(ctx: AppContext): Map<string, string> {
-  const provider = aiFingerprint(ctx)
-  let f = failures.get(ctx)
-  if (!f || f.provider !== provider) failures.set(ctx, (f = { provider, errors: new Map() }))
-  return f.errors
+  return failuresOf(ctx, extractFailed)
+}
+
+/** AI 预计用时失败的作业（规则同 extractionFailures：显示为 failed，下次 refresh 重试） */
+export function estimateFailures(ctx: AppContext): Map<string, string> {
+  return failuresOf(ctx, estimateFailed)
 }
 
 interface CommitTimes {
@@ -159,6 +175,19 @@ function submissionStatus(unpushed: boolean, submitted: boolean, changedFiles: n
   return changedFiles > 0 ? 'editing' : 'not_submitted'
 }
 
+/** 预计用时和实际用时；wantsEstimate：还没有 AI 的预计时，要不要在后台估计 */
+function assignmentTime(ctx: AppContext, key: string, input: ExtractInput, wantsEstimate: boolean, failed: Map<string, string>): AssignmentTime {
+  const est = cachedEstimate(ctx, input)
+  const rec = timeRecord(ctx, key)
+  return {
+    aiMinutes: est?.minutes ?? null,
+    aiBasis: est?.basis ?? null,
+    ai: est ? 'done' : !wantsEstimate ? 'skipped' : failed.has(key) ? 'failed' : 'pending',
+    manualMinutes: rec.estimateMinutes ?? null,
+    spentMs: rec.spentMs ?? 0
+  }
+}
+
 /**
  * 扫描一门课的作业（课程库里的顶层文件夹）。git 查询按课程批量执行，与文件夹数量无关。
  * onlyDir：只返回这个文件夹（单个作业查询时用）。
@@ -236,6 +265,7 @@ export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: stri
   const hasKey = !!getDeepseekKey(ctx)
   const { overrides, memos = {} } = ctx.config.get()
   const failed = extractionFailures(ctx)
+  const estimateFailed = estimateFailures(ctx)
 
   return dirs.map((dir, i) => {
     const key = `${course.id}/${dir}`
@@ -273,6 +303,8 @@ export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: stri
     const submitted = submittedDirs ? submittedDirs.has(dir) : !!sub
     const changedFiles = changed.get(dir) ?? 0
     const status = submissionStatus(unpushedDirs.has(dir), submitted, changedFiles)
+    const hidden = ov.hidden ?? !(ex.isAssignment || looksLikeAssignmentDir(dir))
+    const category = archived || status === 'submitted' ? 'history' : 'ongoing'
     const info: AssignmentInfo = {
       key,
       courseId: course.id,
@@ -285,20 +317,22 @@ export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: stri
       deadlineText: ex.deadlineText,
       deadlineSource: manual ? 'manual' : deadline ? ex.source : null,
       isAssignment: ex.isAssignment || looksLikeAssignmentDir(dir),
-      hidden: ov.hidden ?? !(ex.isAssignment || looksLikeAssignmentDir(dir)),
+      hidden,
       archived,
       publishedAt: pub?.first ?? null,
       updatedAt: pub?.last ?? null,
       status,
       lastSubmittedAt: submitted ? (sub?.last ?? null) : null,
       changedFiles,
-      category: archived || status === 'submitted' ? 'history' : 'ongoing',
+      category,
       extraction,
-      override: { ...ov }
+      override: { ...ov },
+      // 已隐藏的、历史作业不再找 AI 估计（缓存里有就照样显示）
+      time: assignmentTime(ctx, key, input, hasKey && !hidden && category === 'ongoing', estimateFailed)
     }
     if (extractionError) info.extractionError = extractionError
     if (typeof memos[key] === 'string' && memos[key]) info.memo = memos[key]
-    return { info, input }
+    return { info, input, readmePath: readmePath ?? null }
   })
 }
 
@@ -319,7 +353,7 @@ function compareAssignments(a: AssignmentInfo, b: AssignmentInfo): number {
   return a.key.localeCompare(b.key, 'zh-CN', { numeric: true })
 }
 
-/** 有尚未提取的作业时在后台开始提取（不等待），完成后通过 assignments-changed 通知刷新 */
+/** 有尚未提取的作业时在后台开始提取，有等待 AI 预计用时的在后台开始估计（都不等待），完成后通过 assignments-changed 通知刷新 */
 export async function listAssignments(ctx: AppContext): Promise<AssignmentInfo[]> {
   const perCourse = await Promise.all(
     ctx.config.get().courses.map((course) =>
@@ -332,16 +366,45 @@ export async function listAssignments(ctx: AppContext): Promise<AssignmentInfo[]
   )
   const list = perCourse.flat().sort(compareAssignments)
   if (list.some((a) => a.extraction === 'pending')) scheduleExtraction(ctx).catch((err: unknown) => console.error('[assignments] AI 提取失败:', err))
+  if (list.some(waitsForEstimate)) scheduleEstimates(ctx).catch((err: unknown) => console.error('[assignments] AI 预计用时失败:', err))
   return list
 }
 
-interface ExtractionJob {
+/** 等 AI 预计用时、并且已经提取完（提取可能判断出这不是作业而隐藏它，先不估） */
+function waitsForEstimate(a: AssignmentInfo): boolean {
+  return a.time.ai === 'pending' && a.extraction !== 'pending'
+}
+
+interface BackgroundJob {
   promise: Promise<void>
   /** 运行期间又被调用：本轮结束后再扫描一轮，捡起期间新出现的作业 */
   again: boolean
 }
 
-const extractionJobs = new WeakMap<AppContext, ExtractionJob>()
+const extractionJobs = new WeakMap<AppContext, BackgroundJob>()
+const estimateJobs = new WeakMap<AppContext, BackgroundJob>()
+
+/** 同一时间只有一个任务，运行中再调用返回同一个 Promise（本轮结束后再跑一轮） */
+function runJob(ctx: AppContext, jobs: WeakMap<AppContext, BackgroundJob>, once: (ctx: AppContext) => Promise<void>): Promise<void> {
+  const running = jobs.get(ctx)
+  if (running) {
+    running.again = true
+    return running.promise
+  }
+  const job: BackgroundJob = { promise: Promise.resolve(), again: true }
+  jobs.set(ctx, job)
+  job.promise = (async () => {
+    try {
+      while (job.again) {
+        job.again = false
+        await once(ctx)
+      }
+    } finally {
+      jobs.delete(ctx)
+    }
+  })()
+  return job.promise
+}
 
 /**
  * 后台提取所有 extraction === 'pending' 的作业（含隐藏的），并发 3，每完成一个 emit assignments-changed（节流）。
@@ -349,40 +412,41 @@ const extractionJobs = new WeakMap<AppContext, ExtractionJob>()
  * 失败记入 extractionFailures（显示为 failed，不再是 pending），所以不会被列表刷新反复触发；下次 refresh / 重新提取时重试。
  */
 export function scheduleExtraction(ctx: AppContext): Promise<void> {
-  const running = extractionJobs.get(ctx)
-  if (running) {
-    running.again = true
-    return running.promise
-  }
-  const job: ExtractionJob = { promise: Promise.resolve(), again: true }
-  extractionJobs.set(ctx, job)
-  job.promise = (async () => {
-    try {
-      while (job.again) {
-        job.again = false
-        await extractPendingOnce(ctx)
-      }
-    } finally {
-      extractionJobs.delete(ctx)
-    }
-  })()
-  return job.promise
+  return runJob(ctx, extractionJobs, (c) =>
+    processPending(c, (s) => s.info.extraction === 'pending', EXTRACT_CONCURRENCY, extractionFailures(c), (s) => extractAssignment(c, s.input))
+  )
 }
 
-async function extractPendingOnce(ctx: AppContext): Promise<void> {
+/**
+ * 后台为等待中的作业（进行中、没隐藏、已经提取完）估计用时，并发 2；规则同 scheduleExtraction，失败记入 estimateFailures。
+ * 后台提取还在进行时先等它结束：不和提取抢供应商的并发和请求额度（提取失败在卡片上更显眼）
+ */
+export function scheduleEstimates(ctx: AppContext): Promise<void> {
+  return runJob(ctx, estimateJobs, async (c) => {
+    await extractionJobs.get(c)?.promise.catch(() => {})
+    await processPending(c, (s) => waitsForEstimate(s.info), ESTIMATE_CONCURRENCY, estimateFailures(c), (s) => estimateAssignment(c, s.input))
+  })
+}
+
+async function processPending(
+  ctx: AppContext,
+  wanted: (s: ScannedAssignment) => boolean,
+  limit: number,
+  failed: Map<string, string>,
+  work: (s: ScannedAssignment) => Promise<unknown>
+): Promise<void> {
   const pending: ScannedAssignment[] = []
   for (const course of ctx.config.get().courses) {
     try {
-      pending.push(...(await scanCourse(ctx, course)).filter((s) => s.info.extraction === 'pending'))
+      pending.push(...(await scanCourse(ctx, course)).filter(wanted))
     } catch (err) {
       console.error(`[assignments] 扫描 ${course.id} 失败:`, err)
     }
   }
-  const failed = extractionFailures(ctx)
   const notify = throttle(() => ctx.emit({ type: 'assignments-changed' }), EMIT_INTERVAL_MS)
-  await runLimited(pending, EXTRACT_CONCURRENCY, async (s) => {
+  await runLimited(pending, limit, async (s) => {
     try {
-      await extractAssignment(ctx, s.input)
+      await work(s)
     } catch (err) {
       failed.set(s.info.key, err instanceof Error ? err.message : String(err))
     }
@@ -423,7 +487,8 @@ function throttle(fn: () => void, ms: number): { call(): void; flush(): void } {
   }
 }
 
-async function findScanned(ctx: AppContext, key: string): Promise<ScannedAssignment | null> {
+/** key = `${courseId}/${dir}`：扫描这一个作业；找不到返回 null */
+export async function findScanned(ctx: AppContext, key: string): Promise<ScannedAssignment | null> {
   const slash = key.indexOf('/')
   if (slash <= 0) return null
   const dir = key.slice(slash + 1)
@@ -478,12 +543,29 @@ export async function setAssignmentMemo(ctx: AppContext, key: string, memo: stri
   return info
 }
 
-/** 跳过缓存重新调用 DeepSeek 提取 */
+/** 跳过缓存重新调用 AI 提取；没隐藏的作业同时重新估计用时（估计失败不影响提取，记入 estimateFailures） */
 export async function reextractAssignment(ctx: AppContext, key: string): Promise<AssignmentInfo> {
   const found = await findScanned(ctx, key)
   if (!found) throw new UserError('找不到该作业')
+  const estimating = found.info.hidden
+    ? null
+    : estimateAssignment(ctx, found.input, { force: true }).then(
+        () => estimateFailures(ctx).delete(key),
+        (err: unknown) => estimateFailures(ctx).set(key, err instanceof Error ? err.message : String(err))
+      )
   await extractAssignment(ctx, found.input, { force: true })
   extractionFailures(ctx).delete(key)
+  await estimating
   ctx.emit({ type: 'assignments-changed' })
   return (await getAssignment(ctx, key)) ?? found.info
+}
+
+/** 你自己的预计用时（分钟）；null = 清除，改回 AI 的预计 */
+export async function setAssignmentEstimate(ctx: AppContext, key: string, minutes: number | null): Promise<AssignmentInfo> {
+  if (!(await findScanned(ctx, key))) throw new UserError('找不到该作业')
+  setEstimateMinutes(ctx, key, minutes)
+  ctx.emit({ type: 'assignments-changed' })
+  const info = await getAssignment(ctx, key)
+  if (!info) throw new UserError('找不到该作业')
+  return info
 }

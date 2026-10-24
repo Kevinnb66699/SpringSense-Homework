@@ -392,6 +392,9 @@
   line-height: 16px;
   color: var(--ss-text-3);
 }
+.aiCheck {
+  margin-top: 4px;
+}
 .submit {
   margin-top: 4px;
   font-weight: 600;

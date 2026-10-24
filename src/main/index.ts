@@ -390,7 +390,8 @@ async function start(): Promise<void> {
         return r.canceled ? null : (r.filePaths[0] ?? null)
       },
       // 通知只会在下面建好 api 之后才发出（定时器在那之后才开始）
-      notify: (n) => showNotification(n, () => openFromNotification(api, n.open))
+      notify: (n) => showNotification(n, () => openFromNotification(api, n.open)),
+      idleMs: () => powerMonitor.getSystemIdleTime() * 1000
     }
   })
   denyPermissions()

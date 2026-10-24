@@ -1,4 +1,4 @@
-// 渲染层数据/逻辑 hooks：用一个极简的 hooks 运行时代替 React（项目没有 DOM 测试环境），api / antd / 反馈全部换成假的
+// 渲染层数据/逻辑 hooks：用一个极简的 hooks 运行时代替 React（项目没有 DOM 测试环境），api / antd / 反馈全部换成假的；window / document 也是假的
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AutoRefreshState } from '@shared/types'
 
@@ -821,5 +821,149 @@ describe('文件树：从 Finder 拖进来 / 粘贴文件', () => {
 
     h.unmount()
     expect(win.removeEventListener).toHaveBeenCalledWith('paste', handler, true)
+  })
+})
+
+describe('实际用时（useActiveTime）：窗口在前台、有操作的时间；每分钟、到后台、离开作业时报给主进程', () => {
+  const KEY = 'c1/assignment-01'
+  const S = 1000
+  let focused: boolean
+  let doc: EventTarget & { visibilityState: string; hasFocus(): boolean; activeElement: { tagName: string } | null }
+  let win: EventTarget
+  let addTime: ReturnType<typeof vi.fn>
+  let idleMs: ReturnType<typeof vi.fn>
+  let setSpent: ReturnType<typeof vi.fn>
+  const fire = (target: EventTarget, type: string): void => void target.dispatchEvent(new Event(type))
+  /** 假时钟往前走（每分钟的 setInterval 跟着走），再等报给主进程的 Promise */
+  const pass = async (ms: number): Promise<void> => {
+    vi.advanceTimersByTime(ms)
+    await flush()
+  }
+  const reported = (): unknown[] => addTime.mock.calls.map((c) => c[1])
+
+  beforeEach(() => {
+    // 只换掉 setInterval 和 Date：flush() 用的 setTimeout 还是真的
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'], now: 0 })
+    focused = true
+    win = new EventTarget()
+    doc = Object.assign(new EventTarget(), { visibilityState: 'visible', hasFocus: () => focused, activeElement: null })
+    vi.stubGlobal('window', win)
+    vi.stubGlobal('document', doc)
+    let total = 0
+    addTime = vi.fn(async (_key: string, ms: number) => (total += ms))
+    idleMs = vi.fn(async () => 0)
+    setSpent = vi.fn()
+    Object.assign(api, { assignments: { addTime } })
+    Object.assign(api.app, { idleMs })
+    vi.doMock(R + 'store/assignments', () => ({ useAssignments: { getState: () => ({ setSpent }) } }))
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.doUnmock(R + 'store/assignments')
+  })
+
+  it('有操作的时间每分钟报一次；窗口到后台马上报，后台的时间不算；离开作业时报最后一段，之后不再记', async () => {
+    const { useActiveTime } = await load('hooks/useActiveTime')
+    const h = rt.mount(() => useActiveTime(KEY, true))
+    await pass(30 * S)
+    fire(win, 'keydown')
+    await pass(30 * S)
+    expect(reported()).toEqual([30 * S])
+    expect(setSpent).toHaveBeenLastCalledWith(KEY, 30 * S)
+
+    // 第 30 秒到第 80 秒都在操作（上一分钟报的是第 0 到 30 秒）
+    await pass(20 * S)
+    fire(win, 'pointermove')
+    focused = false
+    fire(win, 'blur')
+    await flush()
+    expect(reported()).toEqual([30 * S, 50 * S])
+    // 在别的程序里：操作不算，每分钟也不报
+    await pass(4 * 60 * S)
+    fire(win, 'keydown')
+    await pass(60 * S)
+    expect(reported()).toHaveLength(2)
+
+    focused = true
+    fire(win, 'focus')
+    await pass(10 * S)
+    fire(win, 'wheel')
+    await pass(5 * S)
+    h.unmount()
+    await flush()
+    expect(reported()).toEqual([30 * S, 50 * S, 15 * S])
+    expect(setSpent).toHaveBeenLastCalledWith(KEY, 95 * S)
+    fire(win, 'keydown')
+    await pass(2 * 60 * S)
+    expect(reported()).toHaveLength(3)
+  })
+
+  it('报给主进程失败：放回去，下次一起报；enabled = false 时不记', async () => {
+    const { useActiveTime } = await load('hooks/useActiveTime')
+    addTime.mockRejectedValueOnce(new Error('磁盘已满'))
+    const h = rt.mount(() => useActiveTime(KEY, true))
+    await pass(40 * S)
+    fire(win, 'keydown')
+    await pass(20 * S)
+    await pass(20 * S)
+    fire(win, 'keydown')
+    await pass(40 * S)
+    expect(reported()).toEqual([40 * S, 80 * S])
+    h.unmount()
+    await flush()
+    expect(reported()).toEqual([40 * S, 80 * S, 40 * S])
+
+    const off = rt.mount(() => useActiveTime(KEY, false))
+    fire(win, 'keydown')
+    await pass(2 * 60 * S)
+    off.unmount()
+    expect(reported()).toHaveLength(3)
+  })
+
+  it('点进 PDF 预览（iframe）：窗口收到 blur 但还在前台，不算离开；里面的操作按整台电脑的空闲时间算；焦点在里面时切到别的程序，那段不算', async () => {
+    const { useActiveTime } = await load('hooks/useActiveTime')
+    const h = rt.mount(() => useActiveTime(KEY, true))
+    await pass(10 * S)
+    // 点进 PDF：焦点到了 iframe，document.hasFocus() 仍为 true
+    doc.activeElement = { tagName: 'IFRAME' }
+    fire(win, 'blur')
+    await flush()
+    expect(reported()).toEqual([])
+    expect(idleMs).not.toHaveBeenCalled()
+
+    // 第 1 分钟：20 秒前还在 PDF 里滚动 → 算到第 40 秒
+    idleMs.mockResolvedValueOnce(20 * S)
+    await pass(50 * S)
+    expect(reported()).toEqual([40 * S])
+    // 第 2 分钟：80 秒没动了（最后一次还是第 40 秒），不重复算
+    idleMs.mockResolvedValueOnce(80 * S)
+    await pass(60 * S)
+    expect(reported()).toEqual([40 * S])
+    // 第 3 分钟：10 秒前又滚动了 → 第 40 到 170 秒都算（间隔不超过 5 分钟）
+    idleMs.mockResolvedValueOnce(10 * S)
+    await pass(60 * S)
+    expect(reported()).toEqual([40 * S, 130 * S])
+    // 太久没动（超过 5 分钟）：不算
+    idleMs.mockResolvedValueOnce(6 * 60 * S)
+    await pass(60 * S)
+    expect(reported()).toHaveLength(2)
+
+    // 5 秒前又动了：第 170 到 295 秒算
+    idleMs.mockResolvedValueOnce(5 * S)
+    await pass(60 * S)
+    expect(reported()).toEqual([40 * S, 130 * S, 125 * S])
+    // 焦点还在 PDF 里时切到了别的程序（收不到 blur）：下一分钟发现不在前台，第 295 秒之后的不算
+    focused = false
+    await pass(60 * S)
+    focused = true
+    doc.activeElement = null
+    fire(win, 'focus')
+    await pass(10 * S)
+    fire(win, 'keydown')
+    h.unmount()
+    await flush()
+    expect(reported()).toEqual([40 * S, 130 * S, 125 * S, 10 * S])
+    expect(idleMs).toHaveBeenCalledTimes(5)
   })
 })

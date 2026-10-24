@@ -1,6 +1,6 @@
-// 全局刷新：逐个同步课程，再为尚未提取的作业调用 DeepSeek
+// 全局刷新：逐个同步课程，再为尚未提取的作业调用 AI（之后在后台估计用时）
 import type { RefreshState, SyncResult } from '@shared/types'
-import { extractionFailures, scheduleExtraction } from './assignments'
+import { estimateFailures, extractionFailures, scheduleEstimates, scheduleExtraction } from './assignments'
 import { getDeepseekKey, type AppContext } from './context'
 import { errorDetail } from './errors'
 import { verifySshInBackground } from './ssh'
@@ -66,9 +66,14 @@ async function runRefresh(ctx: AppContext, sync: typeof syncCourse): Promise<Syn
       ctx.emit({ type: 'assignments-changed' })
     }
     if (getDeepseekKey(ctx)) {
-      // 上次失败的这次重试（定时刷新不重试，见 RefreshOptions）；正在运行的后台提取会在结束后再扫描一轮，带上刚同步进来的作业
-      if (retryingFailed.get(ctx)) extractionFailures(ctx).clear()
+      // 上次失败的这次重试（定时刷新不重试，见 RefreshOptions：不能每隔一段时间就把失败的作业重新发给 AI）；正在运行的后台提取会在结束后再扫描一轮，带上刚同步进来的作业
+      if (retryingFailed.get(ctx)) {
+        extractionFailures(ctx).clear()
+        estimateFailures(ctx).clear()
+      }
       await scheduleExtraction(ctx)
+      // 预计用时不算在刷新里（不让「刷新中」变长），在后台接着估
+      scheduleEstimates(ctx).catch((err: unknown) => console.error('[refresh] AI 预计用时失败:', err))
     }
   } finally {
     const lastAt = ctx.now().toISOString()

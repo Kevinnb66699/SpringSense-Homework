@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { Button, Spin } from 'antd'
 import type { ChangedFile, CommitInfo } from '@shared/types'
+import AiCheckPanel from '../components/workspace/AiCheckPanel'
 import EditorTabs from '../components/workspace/EditorTabs'
 import FileHistoryModal from '../components/workspace/FileHistoryModal'
 import FileTree, { CollapsedFiles } from '../components/workspace/FileTree'
@@ -53,7 +54,7 @@ const REVERTS_RE = /This reverts commit ([0-9a-f]{7,40})/
 function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string; openPath?: string }): React.JSX.Element {
   const navigate = useNavigate()
   const ws = useWorkspace(courseId, dir, openPath)
-  const { tree, tabs, submit, history, fileHistory } = ws
+  const { tree, tabs, submit, history, fileHistory, check } = ws
   const status = useCourses((s) => s.statuses.find((x) => x.course.id === courseId))
   const login = useSettings((s) => s.view?.github.login ?? null)
   const [side, setSide] = useState<SideTab>('submit')
@@ -62,6 +63,12 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
   // 提交中显示的文件（点「提交并推送」时的勾选）
   const [runningFiles, setRunningFiles] = useState<ChangedFile[] | null>(null)
   const back = (): void => void navigate('/')
+
+  // 打开「AI 检查」时读一遍会发送的内容
+  const loadCheckPreview = check.loadPreview
+  useEffect(() => {
+    if (side === 'check') void loadCheckPreview()
+  }, [side, loadCheckPreview])
 
   useEffect(() => {
     try {
@@ -150,6 +157,32 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
       onDiscard={(f) => void submit.discard(f, { confirmed: true })}
       onDismissResult={submit.clearResult}
       onShowDetail={showPushDetail}
+      onAiCheck={() => {
+        setSide('check')
+        void check.quickStart()
+      }}
+    />
+  )
+
+  const checkError = check.error
+  const checkPanel = (
+    <AiCheckPanel
+      dir={dir}
+      preview={check.preview}
+      previewLoading={check.previewLoading}
+      previewError={check.previewError}
+      running={check.running}
+      result={check.result}
+      error={checkError?.message ?? null}
+      onStart={(consent) => void check.start(consent)}
+      onCancel={check.cancel}
+      onOpenFile={(path) => void tabs.open(path)}
+      onConfigureAi={() => void navigate('/settings')}
+      onShowErrorDetail={
+        checkError?.detail
+          ? () => openErrorDetail(checkError, 'AI 检查没有完成', { courseId, courseName: info.courseName, context: `${info.courseName} · ${dir}` })
+          : undefined
+      }
     />
   )
 
@@ -242,7 +275,7 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
             <ResizeHandle label="拖动调整右栏宽度" side="right" value={layout.rightW} min={280} max={480} onChange={(w) => patchLayout({ rightW: w })} />
             <div className={styles.right} style={{ width: layout.rightW }}>
               <SidePanel tab={side} onTab={setSide} changeCount={changeCount} onCollapse={() => patchLayout({ rightOpen: false })}>
-                {side === 'submit' ? submitPanel : historyPanel}
+                {side === 'submit' ? submitPanel : side === 'check' ? checkPanel : historyPanel}
               </SidePanel>
             </div>
           </>

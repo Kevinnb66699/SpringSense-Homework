@@ -4,7 +4,7 @@ import type { AssignmentInfo } from './types'
 import CourseTag from './CourseTag'
 import DeadlineCountdown from './DeadlineCountdown'
 import SubmissionStatusTag from './SubmissionStatusTag'
-import { cx, urgencyOf } from './format'
+import { cx, formatDuration, timeSummary, urgencyOf } from './format'
 import { useNow } from './useNow'
 import {
   IconAlertTriangle,
@@ -18,11 +18,12 @@ import {
   IconPencil,
   IconSparkles,
   IconSpinner,
+  IconTimer,
   IconUsers
 } from './icons'
 import styles from './AssignmentCard.module.css'
 
-export type AssignmentCardAction = 'editDeadline' | 'clearDeadline' | 'editMemo' | 'reextract' | 'toggleArchived' | 'toggleHidden'
+export type AssignmentCardAction = 'editDeadline' | 'clearDeadline' | 'editMemo' | 'editEstimate' | 'clearEstimate' | 'reextract' | 'toggleArchived' | 'toggleHidden'
 
 /** 卡片上同学们的提交情况（「已提交 x/N」） */
 export interface CardClassmates {
@@ -68,6 +69,7 @@ export interface AssignmentCardProps {
 /**
  * 作业卡片。整张卡可点（进入作业工作区），右上角「…」菜单；
  * 状态：AI 提取中（骨架屏）/ 提取失败（警告 + 重试）/ 已隐藏（虚线框）/ 不到 24 小时（描边变红）。
+ * 截止时间下面一行是用时：「预计约 2 小时 · 已花 45 分钟」（AI 的预计或你自己的预计，和在应用里实际花的时间）。
  * 写了备忘的显示前两行，点一下编辑。
  */
 export default function AssignmentCard({
@@ -88,12 +90,25 @@ export default function AssignmentCard({
   const failed = !pending && item.extraction === 'failed'
   const urgent = !item.hidden && !pending && urgencyOf(item.deadline, now) === 'urgent'
   const act = (a: AssignmentCardAction): void => onAction(a, item)
+  const time = item.time
+  const timeText = timeSummary(time)
+  // 悬停时说明预计用时是怎么来的
+  const timeTip =
+    time.manualMinutes !== null
+      ? time.aiMinutes !== null
+        ? `你自己的估计（AI 预计约 ${formatDuration(time.aiMinutes, true)}）`
+        : '你自己的估计'
+      : time.aiMinutes !== null
+        ? `AI 根据作业要求估计${time.aiBasis ? `：${time.aiBasis}` : ''}`
+        : undefined
 
   const menu: MenuProps = {
     items: [
       { key: 'editDeadline', label: '修改截止时间', icon: <IconCalendarClock /> },
       ...(item.deadlineSource === 'manual' ? [{ key: 'clearDeadline', label: '清除手动截止时间', icon: <IconCalendar strokeWidth={1.75} /> }] : []),
       { key: 'editMemo', label: item.memo ? '编辑备忘' : '写备忘', icon: <IconPencil strokeWidth={2} /> },
+      { key: 'editEstimate', label: '修改预计用时', icon: <IconTimer strokeWidth={1.75} /> },
+      ...(time.manualMinutes !== null ? [{ key: 'clearEstimate', label: '清除我的预计用时', icon: <IconTimer strokeWidth={1.75} /> }] : []),
       { key: 'reextract', label: '重新 AI 提取', icon: <IconSparkles />, disabled: !canReextract || pending },
       { key: 'toggleArchived', label: item.archived ? '取消归档' : '归档', icon: <IconArchive /> },
       { type: 'divider' as const },
@@ -224,6 +239,13 @@ export default function AssignmentCard({
             onSetDeadline={() => act('editDeadline')}
           />
         )
+      )}
+
+      {!pending && !item.hidden && timeText && (
+        <div className={styles.time} title={timeTip}>
+          <IconTimer size={13} className={styles.timeIcon} />
+          <span>{timeText}</span>
+        </div>
       )}
 
       <div className={styles.foot}>

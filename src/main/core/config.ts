@@ -51,6 +51,8 @@ export interface AppConfig {
   remindersSent?: Record<string, { deadline: string; leads: number[] }>
   /** 作业备忘：key = `${courseId}/${dir}` */
   memos?: Record<string, string>
+  /** 同意过把作业文件发送给哪些 AI 供应商（AI 检查，见 aiCheck.ts 的 consentId）；旧版本不认识，原样保留 */
+  aiCheckConsent?: string[]
 }
 
 export function defaultConfig(): AppConfig {

@@ -3,7 +3,7 @@ import IconButton from './IconButton'
 import { IconPanelRightClose, IconPanelRightOpen } from './icons'
 import styles from './SidePanel.module.css'
 
-export type SideTab = 'submit' | 'history'
+export type SideTab = 'submit' | 'check' | 'history'
 
 interface Props {
   tab: SideTab
@@ -14,7 +14,7 @@ interface Props {
   children: React.ReactNode
 }
 
-/** 右栏：「提交 n / 历史」切换 + 收起按钮 */
+/** 右栏：「提交 n / AI 检查 / 历史」切换 + 收起按钮 */
 export default function SidePanel({ tab, onTab, changeCount, onCollapse, children }: Props): React.JSX.Element {
   const tabBtn = (key: SideTab, label: string, badge?: number): React.JSX.Element => (
     <button
@@ -40,6 +40,7 @@ export default function SidePanel({ tab, onTab, changeCount, onCollapse, childre
       <div className={styles.head}>
         <div role="tablist" aria-label="提交与历史" className={styles.tabs}>
           {tabBtn('submit', '提交', changeCount)}
+          {tabBtn('check', 'AI 检查')}
           {tabBtn('history', '历史')}
         </div>
         <IconButton label="收起右栏" onClick={onCollapse}>

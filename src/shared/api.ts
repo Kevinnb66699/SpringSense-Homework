@@ -4,6 +4,8 @@ import type { AIProviderUpdate } from './aiProvider'
 import type { AppearanceSettings, AuthorValue, WallpaperState, WallpaperImportResult, WallpaperRuntime } from './wallpaper'
 import type {
   AddCourseInput,
+  AiCheckPreview,
+  AiCheckResult,
   AppEvent,
   AssignmentInfo,
   AssignmentOverride,
@@ -62,6 +64,8 @@ export interface Api {
     restartToUpdate(): Promise<void>
     /** 界面已正常显示：这个版本算启动成功（启动器据此决定是否回退） */
     reportReady(): Promise<void>
+    /** 整台电脑多久没有键盘、鼠标操作了（毫秒）：焦点在 PDF 预览里时，实际用时靠它判断还在不在看 */
+    idleMs(): Promise<number>
   }
   settings: {
     get(): Promise<SettingsView>
@@ -125,6 +129,16 @@ export interface Api {
     /** 写备忘（最多 500 字）；空字符串 = 删掉 */
     setMemo(key: string, memo: string): Promise<AssignmentInfo>
     reextract(key: string): Promise<AssignmentInfo>
+    /** 你自己的预计用时（分钟）；null = 清除，改回 AI 的预计 */
+    setEstimate(key: string, minutes: number | null): Promise<AssignmentInfo>
+    /** 在作业工作区里实际花的时间：累加 ms 毫秒（每次最多算 10 分钟），返回累计的毫秒数 */
+    addTime(key: string, ms: number): Promise<number>
+    /** AI 检查会发送哪些内容、发给哪个供应商（只查看，不发送） */
+    checkPreview(key: string): Promise<AiCheckPreview>
+    /** AI 对照作业要求检查你改过、新建的文本文件；consent = 同意把它们发送给当前供应商（第一次、换了供应商时必须） */
+    check(key: string, opts: { consent?: boolean }): Promise<AiCheckResult>
+    /** 取消进行中的 AI 检查（check 会以「已取消」失败） */
+    cancelCheck(key: string): Promise<void>
   }
   /** 同学的提交情况（只读，数据来自 GitHub 接口；需要 GitHub Token） */
   classmates: {

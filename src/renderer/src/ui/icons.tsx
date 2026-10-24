@@ -174,6 +174,15 @@ export const IconClock = make(
   2
 )
 
+export const IconTimer = make(
+  <>
+    <path d="M10 2h4" />
+    <path d="M12 14l3-3" />
+    <circle cx="12" cy="14" r="8" />
+  </>,
+  2
+)
+
 export const IconCalendar = make(
   <>
     <rect x="3" y="4" width="18" height="18" rx="2" />

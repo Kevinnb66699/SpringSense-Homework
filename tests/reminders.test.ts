@@ -43,6 +43,7 @@ function item(dir: string, patch: Partial<AssignmentInfo> = {}): AssignmentInfo 
     category: 'ongoing',
     extraction: 'skipped',
     override: {},
+    time: { aiMinutes: null, aiBasis: null, ai: 'skipped', manualMinutes: null, spentMs: 0 },
     ...patch
   }
 }

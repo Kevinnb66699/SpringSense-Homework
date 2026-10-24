@@ -5,6 +5,8 @@ import { api } from '../lib/api'
 import { useFeedback } from '../lib/feedback'
 import { useAppEvent } from '../lib/useAppEvent'
 import { findNode, isMarkdownPath } from './fileKind'
+import { useActiveTime } from './useActiveTime'
+import { useAiCheck } from './useAiCheck'
 import { useCommitHistory } from './useCommitHistory'
 import { useDebouncedCallback } from './useDebounced'
 import { isDirty, useEditorTabs } from './useEditorTabs'
@@ -98,6 +100,9 @@ export function useWorkspace(courseId: string, dir: string, openPath?: string) {
     },
     onConflict: goConflict
   })
+  const check = useAiCheck(`${courseId}/${dir}`, { beforeCheck: tabs.saveAll })
+  // 在这份作业里实际花的时间
+  useActiveTime(`${courseId}/${dir}`, !!info)
   const fileHistory = useFileHistory(courseId, historyPath, {
     // 编辑器里未保存的内容先写到磁盘，恢复前随文件一起备份
     beforeRestore: (path) => tabs.save(path),
@@ -115,6 +120,7 @@ export function useWorkspace(courseId: string, dir: string, openPath?: string) {
     void submit.reload()
     void history.reload()
     void tabs.reloadFromDisk(null, false)
+    check.refreshPreview()
   }
   const refreshRef = useRef(refresh)
   refreshRef.current = refresh
@@ -186,6 +192,7 @@ export function useWorkspace(courseId: string, dir: string, openPath?: string) {
     tabs,
     submit,
     history,
+    check,
     fileHistory: {
       ...fileHistory,
       uncommitted: fileHistory.changed || tabs.tabs.some((t) => t.path === historyPath && isDirty(t)),

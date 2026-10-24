@@ -118,12 +118,38 @@ function httpErrorMessage(name: string, status: number): string {
 }
 
 /** 请求体里和供应商有关的部分：提取和「测试」都用它，测试才能测出提取时会不会失败 */
-function providerOptions(p: AiProvider): Record<string, unknown> {
+export function providerOptions(p: AiProvider): Record<string, unknown> {
   return { model: p.model, ...(p.jsonMode ? { response_format: { type: 'json_object' } } : {}) }
 }
 
-async function chat(ctx: AppContext, p: AiProvider, apiKey: string, body: Record<string, unknown>): Promise<unknown> {
+/** 接口返回的 HTTP 状态码不是 2xx：status 给调用方按情况换说法（如 AI 检查的「内容太长」） */
+export class AiHttpError extends UserError {
+  constructor(
+    message: string,
+    public readonly status: number,
+    detail?: string
+  ) {
+    super(message, detail)
+  }
+}
+
+/** 取消了请求（opts.signal）时抛出 */
+export const AI_CANCELLED = '已取消'
+
+/**
+ * 调用供应商的 /chat/completions（Key 只发给这个供应商自己保存的地址）。timeoutMs 默认 60 秒；signal 用来取消。
+ * 失败抛 UserError：超时、连不上、取消（AI_CANCELLED）；HTTP 错误抛 AiHttpError（detail 是接口返回的原文，Key 已隐藏）
+ */
+export async function chat(
+  ctx: AppContext,
+  p: AiProvider,
+  apiKey: string,
+  body: Record<string, unknown>,
+  opts: { timeoutMs?: number; signal?: AbortSignal } = {}
+): Promise<unknown> {
   const baseUrl = requestBaseUrl(p)
+  const timeout = AbortSignal.timeout(opts.timeoutMs ?? TIMEOUT_MS)
+  const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout
   let res: Response
   try {
     res = await ctx.fetch(`${baseUrl}/chat/completions`, {
@@ -131,17 +157,21 @@ async function chat(ctx: AppContext, p: AiProvider, apiKey: string, body: Record
       redirect: 'error',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(TIMEOUT_MS)
+      signal
     })
   } catch (err) {
-    const timeout = err instanceof Error && err.name === 'TimeoutError'
-    throw new UserError(timeout ? `${p.name} 请求超时` : `无法连接 ${p.name}，请检查网络后重试`, undefined)
+    if (opts.signal?.aborted) throw new UserError(AI_CANCELLED)
+    const timedOut = timeout.aborted || (err instanceof Error && err.name === 'TimeoutError')
+    throw new UserError(timedOut ? `${p.name} 请求超时` : `无法连接 ${p.name}，请检查网络后重试`, undefined)
   }
   if (!res.ok) {
     const detail = (await res.text().catch(() => '')).split(apiKey).join('[已隐藏 Key]')
-    throw new UserError(httpErrorMessage(p.name, res.status), detail || undefined)
+    throw new AiHttpError(httpErrorMessage(p.name, res.status), res.status, detail || undefined)
   }
-  return res.json().catch(() => null)
+  const data = await res.json().catch(() => null)
+  if (opts.signal?.aborted) throw new UserError(AI_CANCELLED)
+  if (data === null && timeout.aborted) throw new UserError(`${p.name} 请求超时`)
+  return data
 }
 
 const pad = (n: number): string => String(n).padStart(2, '0')
@@ -205,7 +235,8 @@ function normalizeDeadline(value: string | null): string | null {
   return toBeijingIso(new Date(date.getTime() + (8 * 60 - offsetMin) * 60e3))
 }
 
-function parseContent(content: unknown, name: string): Record<string, unknown> {
+/** 模型回复里的 JSON 对象（JSON 模式下是纯 JSON；没开 JSON 模式时可能包在 ```json 里或前后带了文字）；解析不了抛 UserError */
+export function parseContent(content: unknown, name: string): Record<string, unknown> {
   if (typeof content !== 'string' || !content.trim()) throw new UserError(`${name} 没有返回内容`)
   const tryParse = (s: string): unknown => {
     try {

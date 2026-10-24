@@ -10,6 +10,7 @@ import CourseBanners from '../components/dashboard/CourseBanners'
 import DashboardFilters from '../components/dashboard/DashboardFilters'
 import { CardGridSkeleton, EmptyAssignments } from '../components/dashboard/DashboardStates'
 import DeadlineModal from '../components/dashboard/DeadlineModal'
+import EstimateModal from '../components/dashboard/EstimateModal'
 import MemoModal from '../components/dashboard/MemoModal'
 import OnboardingChecklist from '../components/dashboard/OnboardingChecklist'
 import { useRestoreStash, useSyncCourse } from '../components/courses/useSyncCourse'
@@ -38,6 +39,7 @@ export default function DashboardPage(): React.JSX.Element {
   const view = useSettings((s) => s.view)
   const refreshing = useRefresh((s) => s.state.running)
   const [editing, setEditing] = useState<AssignmentInfo | null>(null)
+  const [estimating, setEstimating] = useState<AssignmentInfo | null>(null)
   const [extracting, setExtracting] = useState<string[]>([])
   const memo = useMemoEditor(upsert)
   const classmates = useClassmates((s) => s.byCourse)
@@ -78,6 +80,17 @@ export default function DashboardPage(): React.JSX.Element {
     }
   }
 
+  const saveEstimate = async (a: AssignmentInfo, minutes: number | null, done: string): Promise<boolean> => {
+    try {
+      upsert(await api.assignments.setEstimate(a.key, minutes))
+      fb.success(done)
+      return true
+    } catch (err) {
+      fb.error(err, '保存失败')
+      return false
+    }
+  }
+
   const reextract = async (a: AssignmentInfo): Promise<void> => {
     setExtracting((ks) => [...ks, a.key])
     try {
@@ -103,6 +116,12 @@ export default function DashboardPage(): React.JSX.Element {
         break
       case 'editMemo':
         memo.open(a)
+        break
+      case 'editEstimate':
+        setEstimating(a)
+        break
+      case 'clearEstimate':
+        void saveEstimate(a, null, a.time.aiMinutes !== null ? '已清除，改回 AI 的预计' : '已清除你的预计用时')
         break
       case 'reextract':
         void reextract(a)
@@ -227,6 +246,15 @@ export default function DashboardPage(): React.JSX.Element {
         />
       )}
       {memo.editing && <MemoModal item={memo.editing} onOk={memo.save} onCancel={memo.close} />}
+      {estimating && (
+        <EstimateModal
+          item={estimating}
+          onCancel={() => setEstimating(null)}
+          onOk={async (minutes) => {
+            if (await saveEstimate(estimating, minutes, '预计用时已更新')) setEstimating(null)
+          }}
+        />
+      )}
     </div>
   )
 }

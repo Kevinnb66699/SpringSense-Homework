@@ -47,12 +47,21 @@ function setKey(ctx: AppContext, key: string | null = 'sk-test'): void {
   })
 }
 
-/** 假 DeepSeek：从 user 消息里读出文件夹名，按 handler 返回；记录并发数 */
-function fakeDeepseek(handler: (dir: string) => Promise<unknown> | unknown) {
-  const state = { calls: [] as string[], inflight: 0, maxInflight: 0 }
+/**
+ * 假 DeepSeek：从 user 消息里读出文件夹名，按 handler 返回；记录并发数。
+ * 预计用时的请求（estimate.ts，在后台和提取分开进行）单独记在 estimates 里，按 estimate 返回，不算进 calls 和并发数
+ */
+function fakeDeepseek(handler: (dir: string) => Promise<unknown> | unknown, estimate: (dir: string) => Promise<unknown> | unknown = () => ({ minutes: 90, basis: '两道题' })) {
+  const state = { calls: [] as string[], estimates: [] as string[], inflight: 0, maxInflight: 0 }
   const fetchImpl = async (_url: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const body = JSON.parse(String(init?.body)) as { messages: { content: string }[] }
     const dir = /文件夹：(.+)/.exec(body.messages[1].content)?.[1] ?? ''
+    if (body.messages[0].content.includes('用时估计')) {
+      state.estimates.push(dir)
+      const r = await estimate(dir)
+      if (r instanceof Response) return r
+      return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(r) } }] }), { status: 200 })
+    }
     state.calls.push(dir)
     state.inflight++
     state.maxInflight = Math.max(state.maxInflight, state.inflight)

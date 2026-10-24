@@ -1,0 +1,293 @@
+// 作业用时：AI 预计用时（estimate.ts，后台进行、按内容缓存）、你自己的预计和实际用时（assignmentTime.ts，单独的小文件）
+import { existsSync, mkdirSync, readFileSync, rmdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import type { AssignmentInfo } from '@shared/types'
+import { createAssignmentsApi } from '../src/main/api/assignments'
+import { addSpentTime, MAX_TIME_CHUNK_MS, setEstimateMinutes, timeRecord } from '../src/main/core/assignmentTime'
+import {
+  estimateFailures,
+  listAssignments,
+  reextractAssignment,
+  scheduleEstimates,
+  scheduleExtraction,
+  setAssignmentEstimate
+} from '../src/main/core/assignments'
+import type { AppContext } from '../src/main/core/context'
+import { cachedEstimate, estimateAssignment, normalizeEstimate } from '../src/main/core/estimate'
+import type { ExtractInput } from '../src/main/core/extractor'
+import { refreshAll } from '../src/main/core/refresh'
+import { cloneFixtureCourse, createCourseFixture, DEFAULT_COURSE_FILES, git, makeTempDir, removeDir, testContext, writeLocal } from './helpers/fixtures'
+
+const ID = 'student__2026-TEST'
+
+interface Body {
+  model: string
+  temperature?: number
+  response_format?: unknown
+  messages: { role: string; content: string }[]
+}
+
+/** 假的 AI：按系统提示词分辨是提取还是预计用时；文件夹名从 user 消息里读 */
+function fakeAi(opts: { estimate?: (dir: string) => unknown; extract?: (dir: string) => Promise<unknown> | unknown } = {}) {
+  const state = { estimates: [] as string[], extractions: [] as string[], bodies: [] as Body[] }
+  const fn = async (_url: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const body = JSON.parse(String(init?.body)) as Body
+    const dir = /文件夹：(.+)/.exec(body.messages[1].content)?.[1] ?? ''
+    const isEstimate = body.messages[0].content.includes('用时估计')
+    ;(isEstimate ? state.estimates : state.extractions).push(dir)
+    if (isEstimate) state.bodies.push(body)
+    const r = await (isEstimate
+      ? (opts.estimate?.(dir) ?? { minutes: 120, basis: ' 3 道计算题 ' })
+      : (opts.extract?.(dir) ?? { is_assignment: dir !== 'CODE', title: `AI-${dir}`, summary: null, requirements: [], deadline: null, deadline_text: null }))
+    if (r instanceof Response) return r
+    return Response.json({ choices: [{ message: { content: JSON.stringify(r) } }] })
+  }
+  return { fetch: fn as typeof fetch, state }
+}
+
+function setKey(ctx: AppContext, key: string | null = 'sk-test'): void {
+  ctx.config.update((c) => {
+    c.deepseek.apiKeyEnc = key ? ctx.secrets.encrypt(key) : null
+  })
+}
+
+const byDir = (list: AssignmentInfo[]): Record<string, AssignmentInfo> => Object.fromEntries(list.map((a) => [a.dir, a]))
+
+const INPUT: ExtractInput = {
+  courseName: '2026-PHY1',
+  dir: 'assignment-02',
+  readme: '# 作业 2\n\n1. 推导开普勒第三定律\n2. 计算同步卫星的轨道半径\n',
+  files: ['assignment-02/README.md', 'assignment-02/data.csv'],
+  publishedAt: '2026-10-01T09:00:00+08:00',
+  deadlineWrittenAt: null,
+  now: '2026-10-16T02:00:00.000Z'
+}
+
+let root = ''
+afterEach(() => removeDir(root))
+
+describe('estimateAssignment', () => {
+  it('请求：当前供应商、JSON 模式、README 和文件列表；结果按内容缓存（课程名、时间变化不重新估计），force 跳过缓存', async () => {
+    root = makeTempDir()
+    const ai = fakeAi()
+    const ctx = testContext(root, { fetch: ai.fetch })
+    setKey(ctx)
+    expect(await estimateAssignment(ctx, INPUT)).toEqual({ minutes: 120, basis: '3 道计算题' })
+    const body = ai.state.bodies[0]
+    expect(body.model).toBe('deepseek-chat')
+    expect(body.temperature).toBe(0)
+    expect(body.response_format).toEqual({ type: 'json_object' })
+    expect(body.messages[0].content).toContain('JSON')
+    expect(body.messages[1].content).toContain('课程：2026-PHY1')
+    expect(body.messages[1].content).toContain('assignment-02/data.csv')
+    expect(body.messages[1].content).toContain('2. 计算同步卫星的轨道半径')
+
+    expect(await estimateAssignment(ctx, { ...INPUT, courseName: '物理', now: '2026-11-01T00:00:00Z', deadlineWrittenAt: '2026-10-02T00:00:00Z' })).toEqual({ minutes: 120, basis: '3 道计算题' })
+    expect(ai.state.estimates).toHaveLength(1)
+    // README 变了才重新估
+    expect(cachedEstimate(ctx, { ...INPUT, readme: '# 改过了' })).toBeNull()
+    await estimateAssignment(ctx, INPUT, { force: true })
+    expect(ai.state.estimates).toHaveLength(2)
+
+    // 缓存写在磁盘上：重启应用后还在
+    expect(existsSync(join(ctx.paths.cache, 'estimates.json'))).toBe(true)
+    const again = testContext(root)
+    expect(cachedEstimate(again, INPUT)).toEqual({ minutes: 120, basis: '3 道计算题' })
+  })
+
+  it('没有 Key 时报错，不发请求', async () => {
+    root = makeTempDir()
+    const ai = fakeAi()
+    const ctx = testContext(root, { fetch: ai.fetch })
+    await expect(estimateAssignment(ctx, INPUT)).rejects.toThrow('请先在设置里填写 DeepSeek API Key')
+    expect(ai.state.estimates).toHaveLength(0)
+  })
+
+  it('整理模型给的分钟数：字符串数字取整，不合理的当作估不出来', () => {
+    expect(normalizeEstimate({ minutes: '45.6', basis: '一道题' })).toEqual({ minutes: 46, basis: '一道题' })
+    expect(normalizeEstimate({ minutes: 0, basis: 'x' })).toEqual({ minutes: null, basis: null })
+    expect(normalizeEstimate({ minutes: 100 * 60 + 1 })).toEqual({ minutes: null, basis: null })
+    expect(normalizeEstimate({ minutes: null, basis: null })).toEqual({ minutes: null, basis: null })
+    expect(normalizeEstimate({ minutes: '两小时' })).toEqual({ minutes: null, basis: null })
+    expect(normalizeEstimate({ minutes: 30, basis: 'a'.repeat(100) }).basis).toHaveLength(60)
+  })
+})
+
+describe('看板上的预计用时', () => {
+  it('没有 Key：不估计；有 Key：进行中、没隐藏的作业提取完之后在后台估计，隐藏的 / 历史作业不估', async () => {
+    root = makeTempDir()
+    const fx = await createCourseFixture(root, { ...DEFAULT_COURSE_FILES, 'assignment-03/README.md': '# 作业 3\n' })
+    // 提取先卡住，看预计用时会不会等它
+    let release = (): void => {}
+    const gate = new Promise<void>((r) => (release = r))
+    const ai = fakeAi({
+      extract: async (dir) => {
+        await gate
+        return { is_assignment: dir !== 'CODE', title: `AI-${dir}`, summary: null, requirements: [], deadline: null, deadline_text: null }
+      }
+    })
+    const ctx = testContext(root, { fetch: ai.fetch })
+    const course = await cloneFixtureCourse(ctx, fx, ID)
+    // assignment-03 已提交（进入历史作业）
+    writeLocal(course, { 'assignment-03/answer.md': 'done' })
+    await git(course.localPath, ['add', '-A'])
+    await git(course.localPath, ['commit', '-m', 'answer'], { GIT_AUTHOR_EMAIL: 'student@example.com', GIT_COMMITTER_EMAIL: 'student@example.com' })
+    await git(course.localPath, ['push', 'origin', 'HEAD:main'])
+
+    let a = byDir(await listAssignments(ctx))
+    expect(a['assignment-01'].time).toEqual({ aiMinutes: null, aiBasis: null, ai: 'skipped', manualMinutes: null, spentMs: 0 })
+
+    setKey(ctx)
+    a = byDir(await listAssignments(ctx))
+    expect(a['assignment-01']).toMatchObject({ extraction: 'pending', time: { ai: 'pending' } })
+    // 还在提取：先不估（提取可能把它判为不是作业），等后台提取结束
+    const waiting = scheduleEstimates(ctx)
+    await expect.poll(() => ai.state.extractions.length).toBeGreaterThan(0)
+    await new Promise((r) => setTimeout(r, 50))
+    expect(ai.state.estimates).toEqual([])
+
+    release()
+    await scheduleExtraction(ctx)
+    await waiting
+    // 提取完之后才估：CODE 被判为不是作业（隐藏）、assignment-03 是历史作业，都不估
+    expect(ai.state.estimates.sort()).toEqual(['assignment-01', 'assignment-02'])
+    expect(ctx.events).toContainEqual({ type: 'assignments-changed' })
+    a = byDir(await listAssignments(ctx))
+    expect(a.CODE).toMatchObject({ hidden: true, time: { ai: 'skipped' } })
+    expect(a['assignment-03']).toMatchObject({ category: 'history', time: { ai: 'skipped' } })
+    expect(a['assignment-01'].time).toEqual({ aiMinutes: 120, aiBasis: '3 道计算题', ai: 'done', manualMinutes: null, spentMs: 0 })
+    await scheduleEstimates(ctx)
+    expect(ai.state.estimates).toHaveLength(2)
+  })
+
+  it('估计失败：显示为 failed，列表刷新不反复重试；下次全局刷新重试；估不出来的也缓存', async () => {
+    root = makeTempDir()
+    const fx = await createCourseFixture(root)
+    let fail = true
+    const ai = fakeAi({ estimate: (dir) => (dir === 'assignment-01' && fail ? new Response('busy', { status: 429 }) : dir === 'assignment-02' ? { minutes: null, basis: null } : undefined) })
+    const ctx = testContext(root, { fetch: ai.fetch })
+    await cloneFixtureCourse(ctx, fx, ID)
+    setKey(ctx)
+    await scheduleExtraction(ctx)
+    await scheduleEstimates(ctx)
+    let a = byDir(await listAssignments(ctx))
+    expect(a['assignment-01'].time.ai).toBe('failed')
+    expect(estimateFailures(ctx).get(`${ID}/assignment-01`)).toBe('DeepSeek 请求过于频繁')
+    expect(a['assignment-02'].time).toMatchObject({ ai: 'done', aiMinutes: null })
+    await scheduleEstimates(ctx)
+    expect(ai.state.estimates).toHaveLength(2)
+
+    fail = false
+    await refreshAll(ctx, async (_c, courseId) => ({ courseId, ok: true, newCommits: 0 }))
+    await scheduleEstimates(ctx)
+    a = byDir(await listAssignments(ctx))
+    expect(a['assignment-01'].time).toMatchObject({ ai: 'done', aiMinutes: 120 })
+    expect(ai.state.estimates).toHaveLength(3)
+  })
+
+  it('重新 AI 提取时同时重新估计用时；估计失败不影响提取', async () => {
+    root = makeTempDir()
+    const fx = await createCourseFixture(root)
+    let minutes: unknown = 60
+    const ai = fakeAi({ estimate: () => (minutes === 'fail' ? new Response('down', { status: 500 }) : { minutes, basis: '一道题' }) })
+    const ctx = testContext(root, { fetch: ai.fetch })
+    await cloneFixtureCourse(ctx, fx, ID)
+    setKey(ctx)
+    await scheduleExtraction(ctx)
+    await scheduleEstimates(ctx)
+    minutes = 200
+    expect((await reextractAssignment(ctx, `${ID}/assignment-01`)).time).toMatchObject({ ai: 'done', aiMinutes: 200 })
+    minutes = 'fail'
+    const info = await reextractAssignment(ctx, `${ID}/assignment-01`)
+    expect(info).toMatchObject({ extraction: 'done', title: 'AI-assignment-01' })
+    expect(estimateFailures(ctx).get(`${ID}/assignment-01`)).toBe('DeepSeek 请求失败（500）')
+  })
+})
+
+describe('你自己的预计用时、实际用时', () => {
+  it('保存在 assignment-time.json（不进 config.json），看板上显示；清除后改回 AI 的预计', async () => {
+    root = makeTempDir()
+    const fx = await createCourseFixture(root)
+    const ctx = testContext(root)
+    await cloneFixtureCourse(ctx, fx, ID)
+    const api = createAssignmentsApi(ctx)
+    const key = `${ID}/assignment-01`
+
+    const info = await setAssignmentEstimate(ctx, key, 150.4)
+    expect(info.time).toMatchObject({ manualMinutes: 150 })
+    expect(ctx.events).toContainEqual({ type: 'assignments-changed' })
+    expect(await api.addTime(key, 30e3)).toBe(30e3)
+    expect(await api.addTime(key, 60e3)).toBe(90e3)
+    const file = JSON.parse(readFileSync(join(ctx.paths.userData, 'assignment-time.json'), 'utf8'))
+    expect(file).toEqual({ version: 1, items: { [key]: { estimateMinutes: 150, spentMs: 90e3 } } })
+    expect(readFileSync(join(ctx.paths.userData, 'config.json'), 'utf8')).not.toContain('estimateMinutes')
+
+    // 重启应用后还在
+    const again = testContext(root)
+    expect(byDir(await listAssignments(again))['assignment-01'].time).toMatchObject({ manualMinutes: 150, spentMs: 90e3 })
+
+    expect((await api.setEstimate(key, null)).time).toMatchObject({ manualMinutes: null, spentMs: 90e3 })
+    expect(timeRecord(ctx, key)).toEqual({ spentMs: 90e3 })
+  })
+
+  it('校验：作业要存在、预计在 1 分钟到 500 小时之间；每次最多算 10 分钟，负数和非数字不算', async () => {
+    root = makeTempDir()
+    const fx = await createCourseFixture(root)
+    const ctx = testContext(root)
+    await cloneFixtureCourse(ctx, fx, ID)
+    const key = `${ID}/assignment-01`
+    await expect(setAssignmentEstimate(ctx, `${ID}/nope`, 60)).rejects.toThrow('找不到该作业')
+    expect(() => setEstimateMinutes(ctx, key, 0)).toThrow('预计用时要在 1 分钟到 500 小时之间')
+    expect(() => setEstimateMinutes(ctx, key, 500 * 60 + 1)).toThrow('预计用时要在')
+    expect(() => setEstimateMinutes(ctx, key, Number.NaN)).toThrow('预计用时要在')
+    expect(() => addSpentTime(ctx, 'other__course/assignment-01', 1000)).toThrow('找不到该作业')
+    expect(() => addSpentTime(ctx, `${ID}/a/b`, 1000)).toThrow('找不到该作业')
+    expect(() => addSpentTime(ctx, ID, 1000)).toThrow('找不到该作业')
+
+    expect(addSpentTime(ctx, key, 3 * 3600e3)).toBe(MAX_TIME_CHUNK_MS)
+    expect(addSpentTime(ctx, key, -5000)).toBe(MAX_TIME_CHUNK_MS)
+    expect(addSpentTime(ctx, key, Number.NaN)).toBe(MAX_TIME_CHUNK_MS)
+    expect(addSpentTime(ctx, key, 'x' as unknown as number)).toBe(MAX_TIME_CHUNK_MS)
+  })
+
+  it('写文件失败时（磁盘满了、没有权限）不记下这一笔：渲染进程下次重报不会算两遍', async () => {
+    root = makeTempDir()
+    const fx = await createCourseFixture(root)
+    const ctx = testContext(root)
+    await cloneFixtureCourse(ctx, fx, ID)
+    const key = `${ID}/assignment-01`
+    expect(addSpentTime(ctx, key, 60e3)).toBe(60e3)
+    setEstimateMinutes(ctx, key, 90)
+    // 临时文件的位置被一个文件夹占着：写不进去
+    const tmp = join(ctx.paths.userData, 'assignment-time.json.tmp')
+    mkdirSync(tmp)
+    expect(() => addSpentTime(ctx, key, 60e3)).toThrow()
+    expect(() => setEstimateMinutes(ctx, key, 120)).toThrow()
+    expect(() => setEstimateMinutes(ctx, key, null)).toThrow()
+    expect(timeRecord(ctx, key)).toEqual({ spentMs: 60e3, estimateMinutes: 90 })
+    rmdirSync(tmp)
+    expect(addSpentTime(ctx, key, 60e3)).toBe(120e3)
+    expect(JSON.parse(readFileSync(join(ctx.paths.userData, 'assignment-time.json'), 'utf8')).items[key]).toEqual({ spentMs: 120e3, estimateMinutes: 90 })
+  })
+
+  it('文件坏了或被手动改坏：从空的开始 / 跳过不合法的项，不影响看板', async () => {
+    root = makeTempDir()
+    const fx = await createCourseFixture(root)
+    const ctx = testContext(root)
+    await cloneFixtureCourse(ctx, fx, ID)
+    const file = join(ctx.paths.userData, 'assignment-time.json')
+    writeFileSync(file, '{oops')
+    expect(byDir(await listAssignments(testContext(root)))['assignment-01'].time.spentMs).toBe(0)
+    writeFileSync(
+      file,
+      JSON.stringify({
+        version: 1,
+        items: { [`${ID}/assignment-01`]: { spentMs: -1, estimateMinutes: 'x' }, [`${ID}/assignment-02`]: { spentMs: 5000, estimateMinutes: 0.5 }, bad: null }
+      })
+    )
+    const a = byDir(await listAssignments(testContext(root)))
+    expect(a['assignment-01'].time).toMatchObject({ spentMs: 0, manualMinutes: null })
+    expect(a['assignment-02'].time).toMatchObject({ spentMs: 5000, manualMinutes: null })
+  })
+})

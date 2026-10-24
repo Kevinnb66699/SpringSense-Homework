@@ -28,6 +28,7 @@ export function createAppApi(ctx: AppContext, updater: Updater): Api['app'] {
     getUpdateState: async () => updater.getState(),
     checkForUpdates: () => updater.check(),
     restartToUpdate: async () => updater.restart(),
-    reportReady: async () => updater.reportReady()
+    reportReady: async () => updater.reportReady(),
+    idleMs: async () => ctx.shell.idleMs()
   }
 }
