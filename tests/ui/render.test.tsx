@@ -134,12 +134,19 @@ describe('AssignmentCard', () => {
     expect(out).toMatch(/class="[^"]*urgent/)
   })
   it('同学的提交：查到了显示「已提交 x/N」，查不了显示入口，隐藏的作业不显示', () => {
-    const card = (classmates: { submitted: number; total: number | null; unavailable?: boolean }, item = phy1): string =>
+    const card = (classmates: { submitted: number; total: number | null; unavailable?: boolean; checking?: boolean; unchecked?: number }, item = phy1): string =>
       html(<AssignmentCard item={item} now={NOW} onOpen={noop} onAction={noop} classmates={classmates} onOpenClassmates={noop} />)
     expect(card({ submitted: 3, total: 12 })).toContain('已提交 3/12')
     expect(card({ submitted: 3, total: 12 })).toContain('12 位同学里有 3 位在这个文件夹里提交了改动')
     expect(card({ submitted: 0, total: null, unavailable: true })).toContain('同学的提交')
     expect(card({ submitted: 0, total: null, unavailable: true })).toContain('点开看原因')
+    // 正在查 / 上次没查到（比如 Token 失效）
+    expect(card({ submitted: 0, total: null, checking: true })).toContain('正在查询同学的提交情况')
+    expect(card({ submitted: 0, total: null, checking: false })).toContain('上次没有查到同学的提交情况，点开看原因')
+    // 有同学这次没查到：数字可能偏少，灰色
+    expect(card({ submitted: 3, total: 12, unchecked: 9 })).toContain('还有 9 位同学这次没查到，数字可能偏少')
+    expect(card({ submitted: 3, total: 12, unchecked: 9 })).toMatch(/class="[^"]*classmatesMuted/)
+    expect(card({ submitted: 3, total: 12 })).not.toMatch(/class="[^"]*classmatesMuted/)
     expect(card({ submitted: 3, total: 12 }, { ...phy1, hidden: true })).not.toContain('已提交 3/12')
     expect(html(<AssignmentCard item={phy1} now={NOW} onOpen={noop} onAction={noop} />)).not.toContain('同学的提交')
   })

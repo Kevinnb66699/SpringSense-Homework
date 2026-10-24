@@ -18,6 +18,8 @@ import { githubGet, TOKEN_INVALID } from './githubApi'
 export const CLASSMATES_TTL_MS = 30 * 60_000
 /** 上次没查完（网络等原因）时，过这么久再试 */
 const RETRY_MS = 2 * 60_000
+/** 连着这么多位同学都连不上（每位已经重试过一次）：多半是网络断了，这次先不查了 */
+const NET_FAILS_MAX = 3
 /** 同时进行的 GitHub 请求数（所有课程共用） */
 const CONCURRENCY = 4
 const FORK_PAGES_MAX = 10
@@ -48,8 +50,10 @@ interface ForkRecord {
   /** fork 的默认分支 */
   branch: string
   pushedAt: string | null
-  /** 相对课程库有改动的顶层文件夹；null = 查不到（没有权限、仓库是空的、被限流还没查） */
+  /** 相对课程库有改动的顶层文件夹；null = 查不到 */
   dirs: string[] | null
+  /** dirs 为 null 时：true = 这次没查成（网络不稳定、被限流停下了），下次再查；否则是 GitHub 说没有权限、仓库是空的 */
+  failed?: boolean
 }
 
 interface CourseCache {
@@ -61,6 +65,8 @@ interface CourseCache {
   checkedAt: string | null
   forks: ForkRecord[]
   error: string | null
+  /** 上次失败是因为 Token 无效或已过期（界面给「去设置」；换了 Token 马上重新查） */
+  tokenInvalid?: boolean
 }
 
 interface CacheFile {
@@ -78,6 +84,8 @@ interface Runtime {
   queue: (() => void)[]
   /** 预览过的图片 / PDF（PDF 阅读器会多次请求同一个地址） */
   blobs: Map<string, { at: number; data: Buffer }>
+  /** 被 GitHub 说无效的 Token（只在内存里）：换成别的 Token 后不用等 RETRY_MS */
+  invalidToken: string | null
 }
 
 interface Target {
@@ -117,7 +125,7 @@ function loadFile(ctx: AppContext): CacheFile {
 
 function state(ctx: AppContext): Runtime {
   let s = runtimes.get(ctx)
-  if (!s) runtimes.set(ctx, (s = { file: loadFile(ctx), checking: new Map(), active: 0, queue: [], blobs: new Map() }))
+  if (!s) runtimes.set(ctx, (s = { file: loadFile(ctx), checking: new Map(), active: 0, queue: [], blobs: new Map(), invalidToken: null }))
   return s
 }
 
@@ -188,6 +196,16 @@ function assertNotLimited(ctx: AppContext): void {
   if (until > ctx.now().getTime()) throw new RateLimitError(limitMessage(until))
 }
 
+/** 这个模块的所有 GitHub 请求：被限流的时间里一个都不发（GitHub 会封一直请求的应用），直接抛 RateLimitError */
+function ghGet(ctx: AppContext, path: string, token: string, opts?: { accept?: string; timeoutMs?: number }): Promise<Response> {
+  assertNotLimited(ctx)
+  return githubGet(ctx, path, token, opts)
+}
+
+const isTokenInvalid = (err: unknown): boolean => err instanceof UserError && err.message === TOKEN_INVALID
+/** 限流、Token 失效：之后的请求也不会成功，这次查询停下 */
+const stopsCheck = (err: unknown): boolean => err instanceof RateLimitError || isTokenInvalid(err)
+
 /** GitHub 的"次级限流"（短时间内请求太多）有时只回 403 和一句说明，没有限流的响应头：按说明认出来，等一分钟 */
 export function secondaryLimited(status: number, body: string, now: number): number | null {
   return status === 403 && /rate limit/i.test(body) ? now + 60_000 : null
@@ -202,6 +220,12 @@ async function checkResponse(ctx: AppContext, res: Response): Promise<boolean> {
   else await discard(res)
   if (until !== null) {
     state(ctx).file.limitedUntil = new Date(until).toISOString()
+    // 看同学文件时被限流也马上存下来：重启应用后也不会马上再请求
+    try {
+      saveFile(ctx)
+    } catch (err) {
+      console.error('[classmates] save', err)
+    }
     throw new RateLimitError(limitMessage(until))
   }
   if (res.status === 401) throw new UserError(TOKEN_INVALID)
@@ -250,7 +274,7 @@ async function listForks(ctx: AppContext, token: string, t: Target): Promise<For
   const forks: ForkRecord[] = []
   for (let page = 1; page <= FORK_PAGES_MAX; page++) {
     const list = await limited(ctx, async () => {
-      const res = await githubGet(ctx, `${repoPath(t.owner, t.repo)}/forks?per_page=100&page=${page}`, token)
+      const res = await ghGet(ctx, `${repoPath(t.owner, t.repo)}/forks?per_page=100&page=${page}`, token)
       if (!(await checkResponse(ctx, res)))
         throw new UserError(
           res.status === 404
@@ -271,14 +295,25 @@ async function listForks(ctx: AppContext, token: string, t: Target): Promise<For
   return forks
 }
 
-/** 同学的 fork 相对课程库改动了哪些顶层文件夹；这一个查不到（没有权限、是空仓库、分支不存在）返回 null */
-async function compareFork(ctx: AppContext, token: string, t: Target, f: ForkRecord): Promise<string[] | null> {
+interface CompareFile {
+  filename?: string
+  previous_filename?: string
+}
+
+/**
+ * 同学的 fork 相对课程库改动的文件。GitHub 说这一个查不到（没有权限、是空仓库、分支不存在）返回 null；
+ * GitHub 自己出错（5xx）、连不上、超时抛错（调用方可以重试）
+ */
+async function compareFiles(ctx: AppContext, token: string, t: Target, f: ForkRecord): Promise<CompareFile[] | null> {
   const head = [f.login, f.repo, f.branch].map(enc).join(':')
   // per_page=1：提交列表只要一条，改动的文件列表照样是完整的（最多 300 个）
-  const res = await githubGet(ctx, `${repoPath(t.owner, t.repo)}/compare/${enc(t.branch)}...${head}?per_page=1`, token, { timeoutMs: 30_000 })
-  if (!(await checkResponse(ctx, res))) return null
-  const json = (await res.json()) as { files?: { filename?: string; previous_filename?: string }[] }
-  return foldersTouched(Array.isArray(json.files) ? json.files : [])
+  const res = await ghGet(ctx, `${repoPath(t.owner, t.repo)}/compare/${enc(t.branch)}...${head}?per_page=1`, token, { timeoutMs: 30_000 })
+  if (!(await checkResponse(ctx, res))) {
+    if (res.status >= 500) throw new UserError(`GitHub 暂时出错（返回 ${res.status}）`)
+    return null
+  }
+  const json = (await res.json()) as { files?: CompareFile[] }
+  return Array.isArray(json.files) ? json.files : []
 }
 
 function messageOf(err: unknown): string {
@@ -298,8 +333,12 @@ async function checkCourse(ctx: AppContext, course: Course, target: Target, toke
     const self = new Set([course.owner, ctx.config.get().github.login ?? ''].filter(Boolean).map((l) => l.toLowerCase()))
     const forks = (await listForks(ctx, token, target)).filter((f) => !self.has(f.login.toLowerCase()))
     const before = new Map((old?.forks ?? []).map((f) => [f.login.toLowerCase(), f]))
-    // 第一个限流 / 网络 / Token 失效的错误：之后的不再请求，沿用上次的结果
+    // 限流、Token 失效：停下，之后的不再请求。某一位同学连不上、超时、GitHub 出错：再试一次，还不行就算他这次没查成，接着查别人；
+    // 连着 NET_FAILS_MAX 位都这样，多半是网络断了，也停下
     let stop: unknown = null
+    let failure: unknown = null
+    let netFails = 0
+    let missed = 0
     await Promise.all(
       forks.map(async (f) => {
         const was = before.get(f.login.toLowerCase())
@@ -307,27 +346,43 @@ async function checkCourse(ctx: AppContext, course: Course, target: Target, toke
           f.dirs = was.dirs
           return
         }
-        // 没查成：沿用上次的结果，连同上次的 pushed_at（下次就会重新比较）
-        const keepOld = (): void => {
-          f.dirs = was?.dirs ?? null
-          f.pushedAt = was?.pushedAt ?? null
-        }
-        await limited(ctx, async () => {
-          if (stop) return keepOld()
-          try {
-            f.dirs = await compareFork(ctx, token, target, f)
-          } catch (err) {
-            stop ??= err
-            keepOld()
+        const done = await limited(ctx, async () => {
+          for (let tries = 1; !stop; tries++) {
+            try {
+              const files = await compareFiles(ctx, token, target, f)
+              f.dirs = files && foldersTouched(files)
+              netFails = 0
+              return true
+            } catch (err) {
+              if (stopsCheck(err)) stop ??= err
+              else if (tries >= 2) {
+                failure = err
+                if (++netFails >= NET_FAILS_MAX) stop ??= err
+                return false
+              }
+            }
           }
+          return false
         })
+        if (done) return
+        // 没查成：沿用上次的结果，连同上次的 pushed_at（下次就会重新比较）；从没查到过的记为"这次没查成"，不算成没有权限
+        missed++
+        f.dirs = was?.dirs ?? null
+        f.pushedAt = was?.pushedAt ?? null
+        f.failed = was ? was.failed : true
       })
     )
     forks.sort((a, b) => a.login.localeCompare(b.login, 'en', { sensitivity: 'base' }))
-    next = { key: target.key, attemptAt, checkedAt: attemptAt, forks, error: stop ? `${messageOf(stop)}，部分同学的情况可能不是最新的` : null }
+    const error = stop
+      ? `${messageOf(stop)}，部分同学的情况可能不是最新的`
+      : missed
+        ? `${missed} 位同学这次没查成（${messageOf(failure)}），过几分钟会自动再查`
+        : null
+    next = { key: target.key, attemptAt, checkedAt: attemptAt, forks, error, tokenInvalid: isTokenInvalid(stop) }
   } catch (err) {
-    next = { key: target.key, attemptAt, checkedAt: old?.checkedAt ?? null, forks: old?.forks ?? [], error: messageOf(err) }
+    next = { key: target.key, attemptAt, checkedAt: old?.checkedAt ?? null, forks: old?.forks ?? [], error: messageOf(err), tokenInvalid: isTokenInvalid(err) }
   }
+  if (next.tokenInvalid) s.invalidToken = token
   // 查询期间课程被移除了
   if (!ctx.config.course(course.id)) return
   s.file.courses[course.id] = next
@@ -340,6 +395,8 @@ function needsCheck(ctx: AppContext, courseId: string, key: string): boolean {
   if (Date.parse(s.file.limitedUntil ?? '') > now) return false
   const c = s.file.courses[courseId]
   if (!c || c.key !== key) return true
+  // 上次 Token 无效，现在换了一个：马上重新查
+  if (c.tokenInvalid && getGithubToken(ctx) !== s.invalidToken) return true
   // 时间读不出来（NaN）也算过期
   return !(now - Date.parse(c.attemptAt) < (c.error ? RETRY_MS : CLASSMATES_TTL_MS))
 }
@@ -364,7 +421,7 @@ function startCheck(ctx: AppContext, course: Course, force: boolean): Promise<vo
 
 function viewOf(ctx: AppContext, course: Course): CourseClassmates {
   const s = state(ctx)
-  const empty = { courseId: course.id, total: null, unknown: 0, submitted: {}, checkedAt: null, error: null }
+  const empty = { courseId: course.id, total: null, unknown: 0, unchecked: 0, submitted: {}, checkedAt: null, error: null }
   const r = targetOf(ctx, course)
   if ('reason' in r) return { ...empty, unavailable: r.reason, ...(r.needsToken ? { needsToken: true } : {}), checking: false }
   const checking = s.checking.has(course.id)
@@ -372,15 +429,19 @@ function viewOf(ctx: AppContext, course: Course): CourseClassmates {
   if (!c || c.key !== r.target.key) return { ...empty, unavailable: null, checking }
   const submitted = new Map<string, string[]>()
   let unknown = 0
+  let unchecked = 0
   for (const f of c.forks) {
-    if (!f.dirs) unknown++
-    else for (const d of f.dirs) submitted.set(d, [...(submitted.get(d) ?? []), f.login])
+    if (f.dirs) for (const d of f.dirs) submitted.set(d, [...(submitted.get(d) ?? []), f.login])
+    else if (f.failed) unchecked++
+    else unknown++
   }
   return {
     courseId: course.id,
     unavailable: null,
+    ...(c.tokenInvalid ? { needsToken: true } : {}),
     total: c.checkedAt ? c.forks.length : null,
     unknown: c.checkedAt ? unknown : 0,
+    unchecked: c.checkedAt ? unchecked : 0,
     // Object.fromEntries 建的是自有属性：名叫 __proto__ 的文件夹也不会出问题
     submitted: c.checkedAt ? Object.fromEntries(submitted) : {},
     checkedAt: c.checkedAt,
@@ -404,7 +465,7 @@ export async function refreshClassmates(ctx: AppContext, courseId?: string): Pro
 }
 
 /** 查到过的某位同学的作业库（只能读课程库 fork 列表里的同学，Token 不会被拿去读别的仓库） */
-function requireFork(ctx: AppContext, courseId: string, login: string): { token: string; fork: ForkRecord } {
+function requireFork(ctx: AppContext, courseId: string, login: string): { token: string; fork: ForkRecord; target: Target } {
   const course = requireCourse(ctx, courseId)
   const r = targetOf(ctx, course)
   if ('reason' in r) throw new UserError(r.reason)
@@ -412,7 +473,7 @@ function requireFork(ctx: AppContext, courseId: string, login: string): { token:
   const name = String(login).toLowerCase()
   const fork = c?.key === r.target.key ? c.forks.find((f) => f.login.toLowerCase() === name) : undefined
   if (!fork) throw new UserError('找不到这位同学的作业库，请刷新同学的提交情况后再试')
-  return { token: getGithubToken(ctx) ?? '', fork }
+  return { token: getGithubToken(ctx) ?? '', fork, target: r.target }
 }
 
 async function readFailure(ctx: AppContext, res: Response, what: string): Promise<UserError> {
@@ -429,11 +490,16 @@ interface ContentJson {
   sha?: string
 }
 
-/** 某位同学作业库里这个作业文件夹下的所有文件（只读，最多 FOLDER_FILES_MAX 个） */
+/** 某位同学作业库里这个作业文件夹下的所有文件（只读，最多 FOLDER_FILES_MAX 个）；标出哪些是他新加或改过的 */
 export async function classmateFolder(ctx: AppContext, courseId: string, login: string, dir: string): Promise<ClassmateFolder> {
-  const { token, fork } = requireFork(ctx, courseId, login)
+  const { token, fork, target } = requireFork(ctx, courseId, login)
   const d = normalizeRepoPath(dir)
   if (d.includes('/')) throw new UserError('非法路径')
+  // 和看板上的统计同一个比较，现查（缓存里只记了文件夹）：作业文件夹里常有老师放的题目、代码，要和同学自己的改动分开；查不到就都不标
+  const changed = limited(ctx, () => compareFiles(ctx, token, target, fork), true).then(
+    (files) => new Set((files ?? []).map((f) => f.filename ?? '').filter((p) => p.startsWith(`${d}/`))),
+    () => new Set<string>()
+  )
   const base = repoPath(fork.login, fork.repo)
   const ref = `ref=${enc(fork.branch)}`
   const result: ClassmateFolder = {
@@ -447,7 +513,7 @@ export async function classmateFolder(ctx: AppContext, courseId: string, login: 
     truncated: false
   }
   const entries = await limited(ctx, async () => {
-    const res = await githubGet(ctx, `${base}/contents/${encPath(d)}?${ref}`, token)
+    const res = await ghGet(ctx, `${base}/contents/${encPath(d)}?${ref}`, token)
     if (res.status === 404) {
       await discard(res)
       return null
@@ -459,7 +525,7 @@ export async function classmateFolder(ctx: AppContext, courseId: string, login: 
   if (!entries) return { ...result, exists: false }
   const subdirs: ContentJson[] = []
   for (const e of entries) {
-    if (e.type === 'file' && typeof e.path === 'string') result.files.push({ path: e.path, size: e.size ?? 0 })
+    if (e.type === 'file' && typeof e.path === 'string') result.files.push({ path: e.path, size: e.size ?? 0, changed: false })
     else if (e.type === 'dir' && e.path && e.sha) subdirs.push(e)
   }
   if (subdirs.length > SUBDIRS_MAX) result.truncated = true
@@ -467,15 +533,18 @@ export async function classmateFolder(ctx: AppContext, courseId: string, login: 
   await Promise.all(
     subdirs.slice(0, SUBDIRS_MAX).map((sd) =>
       limited(ctx, async () => {
-        const res = await githubGet(ctx, `${base}/git/trees/${enc(sd.sha ?? '')}?recursive=1`, token)
+        const res = await ghGet(ctx, `${base}/git/trees/${enc(sd.sha ?? '')}?recursive=1`, token)
         if (!res.ok) throw await readFailure(ctx, res, '读取同学的文件列表')
         const json = (await res.json()) as { tree?: { path?: string; type?: string; size?: number }[]; truncated?: boolean }
         if (json.truncated) result.truncated = true
-        for (const t of json.tree ?? []) if (t.type === 'blob' && t.path) result.files.push({ path: `${sd.path}/${t.path}`, size: t.size ?? 0 })
+        for (const t of json.tree ?? []) if (t.type === 'blob' && t.path) result.files.push({ path: `${sd.path}/${t.path}`, size: t.size ?? 0, changed: false })
       }, true)
     )
   )
-  result.files.sort((a, b) => a.path.localeCompare(b.path, 'zh-CN', { numeric: true }))
+  const mine = await changed
+  for (const f of result.files) f.changed = mine.has(f.path)
+  // 他改过的在前（文件太多被截断时也先留下这些）
+  result.files.sort((a, b) => Number(b.changed) - Number(a.changed) || a.path.localeCompare(b.path, 'zh-CN', { numeric: true }))
   if (result.files.length > FOLDER_FILES_MAX) {
     result.files = result.files.slice(0, FOLDER_FILES_MAX)
     result.truncated = true
@@ -508,7 +577,7 @@ async function readLimited(res: Response, limit: number): Promise<Buffer | null>
 
 async function fetchRaw(ctx: AppContext, token: string, fork: ForkRecord, path: string, limit: number): Promise<{ res: Response; data: Buffer | null }> {
   return limited(ctx, async () => {
-    const res = await githubGet(ctx, `${repoPath(fork.login, fork.repo)}/contents/${encPath(path)}?ref=${enc(fork.branch)}`, token, {
+    const res = await ghGet(ctx, `${repoPath(fork.login, fork.repo)}/contents/${encPath(path)}?ref=${enc(fork.branch)}`, token, {
       accept: RAW,
       timeoutMs: 120_000
     })
@@ -568,11 +637,16 @@ export async function serveClassmateFile(ctx: AppContext, url: string): Promise<
   let got: { res: Response; data: Buffer | null }
   try {
     got = await fetchRaw(ctx, found.token, found.fork, path, CLASSMATE_PREVIEW_MAX)
-  } catch {
-    return new Response('unreachable', { status: 502 })
+  } catch (err) {
+    return err instanceof RateLimitError ? new Response('rate limited', { status: 429 }) : new Response('unreachable', { status: 502 })
   }
   if (!got.res.ok) {
-    await discard(got.res)
+    try {
+      // 图片被限流也要记下来，之后的请求先不发
+      await checkResponse(ctx, got.res)
+    } catch (err) {
+      if (err instanceof RateLimitError) return new Response('rate limited', { status: 429 })
+    }
     return new Response('not found', { status: got.res.status === 404 ? 404 : 502 })
   }
   if (!got.data) return new Response('too large', { status: 413 })

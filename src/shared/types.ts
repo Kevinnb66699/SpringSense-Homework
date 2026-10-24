@@ -288,12 +288,14 @@ export interface CourseClassmates {
   courseId: string
   /** 查不了的原因（没有 Token、课程库不在 GitHub 上、没有课程库）；null = 可以查 */
   unavailable: string | null
-  /** 查不了是因为缺少可用的 GitHub Token（界面给「去设置」） */
+  /** 查不了（或上次查询失败）是因为缺少可用的 GitHub Token、Token 失效（界面给「去设置」） */
   needsToken?: boolean
   /** 同学的作业库数（课程库的 fork，不含自己的）；还没查到过为 null */
   total: number | null
-  /** 查不到改动的作业库数（没有权限、仓库是空的、被限流还没查到） */
+  /** 查不到改动的作业库数（GitHub 说没有权限、仓库是空的） */
   unknown: number
+  /** 这次还没查到的作业库数（网络不稳定、被限流停下了）：「已提交」的人数可能偏少，过一会儿会再查 */
+  unchecked: number
   /** 作业文件夹 → 在这个文件夹里有改动的同学（GitHub 用户名） */
   submitted: Record<string, string[]>
   /** 显示的结果是什么时候查的 */
@@ -316,8 +318,11 @@ export interface ClassmateFolder {
   webUrl: string
   /** false = 同学的作业库里没有这个文件夹 */
   exists: boolean
-  /** 仓库内路径（以 dir/ 开头），按路径排序 */
-  files: { path: string; size: number }[]
+  /**
+   * 仓库内路径（以 dir/ 开头）。changed = 同学相对课程库新加或改过的文件（其余是课程库里原有的，比如老师给的题目）；
+   * 改过的排在前面，各自按路径排序。查不到他改了哪些文件时都是 false
+   */
+  files: { path: string; size: number; changed: boolean }[]
   /** 文件太多，只列出了一部分 */
   truncated: boolean
 }

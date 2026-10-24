@@ -1,5 +1,6 @@
-// 同学的提交情况（离线）：看板卡片「已提交 x/N」→ 同学列表 → 只读查看某位同学的作业文件（Markdown + 图片、PDF）→ 重新查询；
-// 断开 Token 后说明需要 Token。课程库 / 作业库是本地裸库（url.insteadOf），GitHub API 由本地桩扮演（SPRINGSENSE_GITHUB_API_BASE）。
+// 同学的提交情况（离线）：看板卡片「已提交 x/N」→ 同学列表 → 只读查看某位同学的作业文件（Markdown + 图片、PDF；他改过的标出来，
+// 外部图片不加载）→ 重新查询 → 换同学、读文件失败重试 → 有同学连不上时卡片变灰 → Token 失效给「去设置」；断开 Token 后说明需要 Token。
+// 课程库 / 作业库是本地裸库（url.insteadOf），GitHub API 由本地桩扮演（SPRINGSENSE_GITHUB_API_BASE）。
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
@@ -26,10 +27,17 @@ trailer<</Root 1 0 R>>
 `
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64')
 
-/** alice 的作业库里的文件 */
+/** 同学 Markdown 里指向外部服务器的图片（端口 1 上没有服务）：不能被请求 */
+const TRACKER = '127.0.0.1:1'
+
+/** alice 的作业库里的文件：A0_task.md、README.md 是老师放的（她没改过），按名字排在她的答案前面 */
 const ALICE_FILES: Record<string, string | Buffer> = {
+  'assignment-01/A0_task.md': '# 第一题（老师给的题目）\n',
   'assignment-01/README.md': '# 作业 1\n',
-  'assignment-01/answer.md': '# Alice 的答案\n\n第一题：用能量守恒。\n\n![受力图](assets/fig.png)\n',
+  'assignment-01/answer.md':
+    '# Alice 的答案\n\n第一题：用能量守恒。\n\n![受力图](assets/fig.png)\n\n' +
+    `![t](https://${TRACKER}/track.png?viewer=1) ![p](//${TRACKER}/pr.png)\n\n` +
+    `<span style="background-image:url(https://${TRACKER}/bg.png)">背景</span> <img src="https://${TRACKER}/raw.png" srcset="https://${TRACKER}/2x.png 2x">\n`,
   'assignment-01/report.pdf': PDF,
   'assignment-01/assets/fig.png': PNG
 }
@@ -43,8 +51,12 @@ let page: Page
 let githubStub: Server
 /** 应用发给 GitHub API 桩的请求 */
 const calls: { method: string; url: string; auth: string | undefined }[] = []
-/** 每位同学的 fork：pushed_at 和改动的文件（null = 查不到） */
-const forks: Record<string, { pushedAt: string; files: string[] | null }> = {
+/** 渲染进程发出的请求 */
+const pageRequests: string[] = []
+/** 桩的开关：Token 失效（fork 列表回 401）、bob 的文件下一次读取失败 */
+const stub = { badToken: false, bobReadFails: 0 }
+/** 每位同学的 fork：pushed_at 和改动的文件（null = 查不到，drop = 连接断开） */
+const forks: Record<string, { pushedAt: string; files: string[] | null | 'drop' }> = {
   'e2e-student': { pushedAt: '2026-10-01T00:00:00Z', files: ['assignment-01/mine.md'] },
   alice: { pushedAt: '2026-10-01T00:00:00Z', files: ['assignment-01/answer.md', 'assignment-01/assets/fig.png', 'assignment-01/report.pdf'] },
   bob: { pushedAt: '2026-10-01T00:00:00Z', files: ['assignment-02/notes.md'] },
@@ -72,6 +84,7 @@ async function startGithubStub(): Promise<string> {
         default_branch: 'main',
         parent: { name: '2026-CLASS', owner: { login: 'e2e-teacher' }, default_branch: 'main' }
       })
+    if (p === '/repos/e2e-teacher/2026-CLASS/forks' && stub.badToken) return send(401, { message: 'Bad credentials' })
     if (p === '/repos/e2e-teacher/2026-CLASS/forks')
       return send(
         200,
@@ -81,11 +94,19 @@ async function startGithubStub(): Promise<string> {
       )
     if ((m = /^\/repos\/e2e-teacher\/2026-CLASS\/compare\/main\.\.\.([^:]+):2026-CLASS:main$/.exec(p))) {
       const files = forks[m[1]]?.files
+      if (files === 'drop') return req.socket.destroy()
       return files ? send(200, { ahead_by: 1, files: files.map((filename) => ({ filename })) }) : send(404, { message: 'Not Found' })
+    }
+    if (p === '/repos/bob/2026-CLASS/contents/assignment-01')
+      return send(200, [{ type: 'file', name: 'bob.md', path: 'assignment-01/bob.md', size: 20, sha: 'bob' }])
+    if (p === '/repos/bob/2026-CLASS/contents/assignment-01/bob.md') {
+      if (stub.bobReadFails > 0 && stub.bobReadFails--) return send(502, { message: 'Server Error' })
+      res.statusCode = 200
+      return res.end('# Bob 的答案\n')
     }
     if (p === '/repos/alice/2026-CLASS/contents/assignment-01')
       return send(200, [
-        ...['README.md', 'answer.md', 'report.pdf'].map((name) => ({
+        ...['A0_task.md', 'README.md', 'answer.md', 'report.pdf'].map((name) => ({
           type: 'file',
           name,
           path: `assignment-01/${name}`,
@@ -145,6 +166,7 @@ test.beforeAll(async () => {
   launched = await launchApp({ userData, env: { GIT_CONFIG_GLOBAL: gitconfig, SPRINGSENSE_NO_AUTO_REFRESH: '1', SPRINGSENSE_GITHUB_API_BASE: githubApi } })
   page = launched.page
   page.on('pageerror', (e) => console.log('[pageerror]', e.message))
+  page.on('request', (r) => void pageRequests.push(r.url()))
   await addCourseViaUi(page, STUDENT_URL, null, /已自动设为课程库/)
   await nav(page, '作业看板').click()
 })
@@ -172,13 +194,24 @@ test('同学列表 → 只读查看 alice 的文件：Markdown（含相对路径
 
   await dialog.getByRole('button', { name: 'alice', exact: true }).click()
   const files = dialog.getByRole('region', { name: 'alice 的文件' })
-  for (const name of ['answer.md', 'assets/fig.png', 'report.pdf', 'README.md'])
-    await expect(files.getByRole('button', { name: new RegExp(`^${name.replace('.', '\\.')}`) })).toBeVisible()
-  // 先打开他自己写的 Markdown；里面的相对路径图片也从他的作业库读
+  // 她改过的标着「改动」排在前面，老师放的题目、README 在后面
+  await expect(files.getByRole('button')).toHaveText([/^answer\.md改动/, /^assets\/fig\.png改动/, /^report\.pdf改动/, /^A0_task\.md\d/, /^README\.md\d/])
+  await expect(files.getByText(/标着「改动」的是他新加或改过的文件/)).toBeVisible()
+  // 先打开她改过的 Markdown（不是老师的 A0_task.md）；里面的相对路径图片也从她的作业库读
   await expect(dialog.getByRole('heading', { name: 'Alice 的答案' })).toBeVisible()
+  await expect(files.getByRole('button', { name: /^answer\.md/ })).toHaveAttribute('aria-pressed', 'true')
   const img = dialog.locator('.vditor-reset img').first()
   await expect(img).toHaveAttribute('src', /^hwfile:\/\/classmate\//)
   await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0)).toBe(true)
+  // 外部图片（可以用来知道谁在什么时候看了）不加载，换成说明；内联样式里的外部地址也去掉
+  await expect(dialog.getByText('外部图片没有加载：t')).toBeVisible()
+  await expect(dialog.getByText('外部图片没有加载：p')).toBeVisible()
+  expect(await dialog.locator('.vditor-reset img').evaluateAll((list) => list.map((i) => (i as HTMLImageElement).src))).toEqual([
+    expect.stringMatching(/^hwfile:\/\/classmate\//)
+  ])
+  expect(await dialog.locator('.vditor-reset').innerHTML()).not.toContain(TRACKER)
+  await page.waitForTimeout(300)
+  expect(pageRequests.filter((u) => u.includes(TRACKER))).toEqual([])
   await page.waitForFunction(() => !document.querySelector('[class*="ant-zoom"]'))
   await page.screenshot({ path: 'test-results/classmates-viewer.png', animations: 'disabled' })
 
@@ -207,8 +240,58 @@ test('重新查询：bob 在 assignment-01 里也提交了 → 已提交 2/3', a
     '/repos/e2e-teacher/2026-CLASS/compare/main...bob:2026-CLASS:main?per_page=1',
     '/repos/e2e-teacher/2026-CLASS/compare/main...carol:2026-CLASS:main?per_page=1'
   ])
+})
+
+test('换同学：不会拿上一位同学打开的文件路径去读新同学的仓库；读文件失败可以重试', async () => {
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'alice', exact: true }).click()
+  await dialog.getByRole('region', { name: 'alice 的文件' }).getByRole('button', { name: /^assets\/fig\.png/ }).click()
+  await expect(dialog.locator('img[alt="fig.png"]')).toBeVisible()
+  stub.bobReadFails = 1
+  const before = calls.length
+  await dialog.getByRole('button', { name: 'bob', exact: true }).click()
+  await expect(dialog.getByText('读取同学的文件失败（GitHub 返回 502）')).toBeVisible()
+  await dialog.getByRole('button', { name: '重试' }).click()
+  await expect(dialog.getByRole('heading', { name: 'Bob 的答案' })).toBeVisible()
+  const bobCalls = calls.slice(before).map((c) => c.url).filter((u) => u.startsWith('/repos/bob/'))
+  expect(bobCalls).toEqual([
+    '/repos/bob/2026-CLASS/contents/assignment-01?ref=main',
+    '/repos/bob/2026-CLASS/contents/assignment-01/bob.md?ref=main',
+    '/repos/bob/2026-CLASS/contents/assignment-01/bob.md?ref=main'
+  ])
+  expect(pageRequests.some((u) => u.includes('/bob/assignment-01/assets/'))).toBe(false)
   await dialog.getByRole('button', { name: '关闭' }).last().click()
   await expect(card('assignment-01').getByRole('button', { name: '已提交 2/3' })).toBeVisible()
+})
+
+test('有同学这次没查到（连接断了）：其他同学照查，卡片变灰并说明数字可能偏少', async () => {
+  forks.dave = { pushedAt: '2026-10-20T00:00:00Z', files: 'drop' }
+  const before = calls.length
+  await card('assignment-01').getByRole('button', { name: '已提交 2/3' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: '重新查询同学的提交情况' }).click()
+  await expect(dialog.getByText('1 位同学这次还没查到，过几分钟会自动再查，也可以点右上角重新查询')).toBeVisible()
+  await expect(dialog.getByText(/1 位同学这次没查成（无法连接 GitHub/)).toBeVisible()
+  await expect(dialog.getByText(/已提交 2\/4/)).toBeVisible()
+  // 只有查不到权限的 carol 算「查不到」
+  await expect(dialog.getByText('1 位同学的作业库查不到（没有权限，或者仓库是空的）')).toBeVisible()
+  // dave 重试过一次
+  expect(calls.slice(before).filter((c) => c.url.includes('compare/main...dave:')).length).toBeGreaterThanOrEqual(2)
+  await dialog.getByRole('button', { name: '关闭' }).last().click()
+  const entry = card('assignment-01').getByRole('button', { name: '已提交 2/4' })
+  await expect(entry).toHaveAttribute('title', /还有 1 位同学这次没查到，数字可能偏少/)
+  await expect(entry).toHaveClass(/classmatesMuted/)
+})
+
+test('Token 失效：说明原因，可以去设置', async () => {
+  stub.badToken = true
+  await card('assignment-01').getByRole('button', { name: /已提交 2\/4/ }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: '重新查询同学的提交情况' }).click()
+  await expect(dialog.getByRole('status')).toContainText('GitHub Token 无效或已过期，请在设置中重新设置')
+  await expect(dialog.getByRole('status').getByRole('button', { name: '去设置' })).toBeVisible()
+  stub.badToken = false
+  await dialog.getByRole('button', { name: '关闭' }).last().click()
 })
 
 test('只读、Token 不进渲染进程：只发 GET，都带 Token；页面里找不到 Token', async () => {

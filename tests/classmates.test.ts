@@ -403,14 +403,132 @@ describe('同学的提交情况', () => {
     expect(classmatesOverview(fresh)[0].checking).toBe(false)
   })
 
+  it('第一次查询时某位同学连不上：再试一次，还不行只算他这次没查到，其他同学照查', async () => {
+    const { ctx, gh } = setup()
+    gh.forks = Array.from({ length: 12 }, (_, i) => ({ login: `s${String(i).padStart(2, '0')}`, files: [{ filename: 'assignment-01/a.md' }] }))
+    gh.override = (path) => {
+      if (path.includes('compare/main...s00:')) throw new TypeError('fetch failed')
+      return null
+    }
+    const [v] = await refreshClassmates(ctx)
+    expect(v).toMatchObject({ total: 12, unknown: 0, unchecked: 1 })
+    expect(v.submitted['assignment-01']).toHaveLength(11)
+    expect(v.error).toBe('1 位同学这次没查成（无法连接 GitHub，请检查网络后重试），过几分钟会自动再查')
+    // s00 试了两次，其他人都查了
+    expect(comparePaths(gh.calls)).toHaveLength(13)
+    expect(comparePaths(gh.calls).filter((p) => p.includes('...s00:'))).toHaveLength(2)
+
+    // 过 2 分钟自动再查：只比较上次没查成的 s00
+    gh.override = null
+    gh.calls.length = 0
+    now = new Date(now.getTime() + 2 * 60_000 + 1000)
+    expect(classmatesOverview(ctx)[0].checking).toBe(true)
+    await expect.poll(() => classmatesOverview(ctx)[0].checking).toBe(false)
+    expect(comparePaths(gh.calls)).toEqual(['/repos/teacher-org/2026-PHY1/compare/main...s00:2026-PHY1:main?per_page=1'])
+    expect(classmatesOverview(ctx)[0]).toMatchObject({ unchecked: 0, error: null })
+    expect(classmatesOverview(ctx)[0].submitted['assignment-01']).toHaveLength(12)
+  })
+
+  it('偶尔一次超时：重试成功就不算失败', async () => {
+    const { ctx, gh } = setup()
+    gh.forks = [
+      { login: 'alice', files: [{ filename: 'assignment-01/a.md' }] },
+      { login: 'bob', files: [] }
+    ]
+    let failed = false
+    gh.override = (path) => {
+      if (!path.includes('...alice:') || failed) return null
+      failed = true
+      throw new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+    }
+    const [v] = await refreshClassmates(ctx)
+    expect(v).toMatchObject({ total: 2, unknown: 0, unchecked: 0, error: null, submitted: { 'assignment-01': ['alice'] } })
+  })
+
+  it('第一次查询就被限流：没来得及查的同学算「还没查到」，不算没有权限', async () => {
+    const { ctx, gh } = setup()
+    gh.forks = Array.from({ length: 12 }, (_, i) => ({ login: `s${String(i).padStart(2, '0')}`, files: [{ filename: 'assignment-01/a.md' }] }))
+    const reset = String(Math.floor(now.getTime() / 1000) + 600)
+    gh.override = (path) =>
+      path.includes('...s00:') ? json(403, { message: 'API rate limit exceeded' }, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': reset }) : null
+    const [v] = await refreshClassmates(ctx)
+    expect(v.error).toMatch(/请求次数已达上限.*部分同学的情况可能不是最新的/)
+    expect(v.unknown).toBe(0)
+    expect(v.unchecked).toBeGreaterThanOrEqual(8)
+    expect(v.unchecked + (v.submitted['assignment-01']?.length ?? 0)).toBe(12)
+    // 限流的那个不重试，之后的不再请求（已经在路上的最多 3 个）
+    expect(comparePaths(gh.calls).length).toBeLessThanOrEqual(4)
+  })
+
+  it('连着几位同学都连不上（网络断了）：停下，不再一个一个重试', async () => {
+    const { ctx, gh } = setup()
+    gh.forks = Array.from({ length: 12 }, (_, i) => ({ login: `s${String(i).padStart(2, '0')}`, files: [] }))
+    gh.override = (path) => {
+      if (path.includes('/compare/')) throw new TypeError('fetch failed')
+      return null
+    }
+    const [v] = await refreshClassmates(ctx)
+    expect(v).toMatchObject({ total: 12, unknown: 0, unchecked: 12, error: '无法连接 GitHub，请检查网络后重试，部分同学的情况可能不是最新的' })
+    expect(comparePaths(gh.calls).length).toBeLessThan(12)
+  })
+
+  it('GitHub 出错（5xx）：重试一次，还不行算这次没查到；404 是没有权限或空仓库，不重试', async () => {
+    const { ctx, gh } = setup()
+    gh.forks = [
+      { login: 'alice', files: [{ filename: 'assignment-01/a.md' }] },
+      { login: 'bob', files: [] },
+      { login: 'carol', files: null }
+    ]
+    gh.override = (path) => (path.includes('...bob:') ? json(502, { message: 'Server Error' }) : null)
+    const [v] = await refreshClassmates(ctx)
+    expect(v).toMatchObject({ total: 3, unknown: 1, unchecked: 1, submitted: { 'assignment-01': ['alice'] } })
+    expect(v.error).toMatch(/1 位同学这次没查成（GitHub 暂时出错（返回 502））/)
+    expect(comparePaths(gh.calls).filter((p) => p.includes('...bob:'))).toHaveLength(2)
+    expect(comparePaths(gh.calls).filter((p) => p.includes('...carol:'))).toHaveLength(1)
+  })
+
+  it('Token 失效：说明原因并给「去设置」；没换 Token 不马上重试，换了马上重新查', async () => {
+    const { ctx, gh } = setup()
+    gh.forks = [{ login: 'alice', files: [{ filename: 'assignment-01/a.md' }] }]
+    gh.override = (path) => (path.includes('/forks') ? json(401, { message: 'Bad credentials' }) : null)
+    const [v] = await refreshClassmates(ctx)
+    expect(v).toMatchObject({ total: null, checking: false, unavailable: null, needsToken: true, error: 'GitHub Token 无效或已过期，请在设置中重新设置' })
+    gh.calls.length = 0
+    expect(classmatesOverview(ctx)[0].checking).toBe(false)
+    expect(gh.calls).toEqual([])
+
+    // 同一个账号重新设置了 Token
+    gh.override = null
+    ctx.config.update((c) => {
+      c.github.tokenEnc = ctx.secrets.encrypt('ghp_new_token')
+    })
+    expect(classmatesOverview(ctx)[0].checking).toBe(true)
+    await expect.poll(() => classmatesOverview(ctx)[0].checking).toBe(false)
+    expect(gh.calls[0].auth).toBe('Bearer ghp_new_token')
+    const after = classmatesOverview(ctx)[0]
+    expect(after).toMatchObject({ total: 1, error: null, submitted: { 'assignment-01': ['alice'] } })
+    expect(after.needsToken).toBeUndefined()
+  })
+
   describe('只读查看同学的文件', () => {
     async function withAlice() {
       const s = setup()
-      s.gh.forks = [{ login: 'alice', files: [{ filename: 'assignment-01/answer.md' }] }]
+      s.gh.forks = [
+        {
+          login: 'alice',
+          files: [
+            { filename: 'assignment-01/answer.md' },
+            { filename: 'assignment-01/assets/fig.png' },
+            { filename: 'assignment-02/other.md' },
+            { filename: 'README.md' }
+          ]
+        }
+      ]
       s.gh.files.set(
         'alice',
         new Map<string, Buffer | string>([
           ['assignment-01/answer.md', '# 我的答案\n\n![图](assets/fig.png)\n'],
+          ['assignment-01/A0_task.md', '# 老师给的题目\n'],
           ['assignment-01/README.md', '# 作业 1\n'],
           ['assignment-01/assets/fig.png', Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 1, 2])],
           ['assignment-01/assets/sub/deep.txt', 'deep'],
@@ -423,24 +541,66 @@ describe('同学的提交情况', () => {
       return s
     }
 
-    it('列出作业文件夹下的所有文件（含子文件夹），只读', async () => {
+    it('列出作业文件夹下的所有文件（含子文件夹），只读；他改过的标出来排在前面，老师原有的文件在后面', async () => {
       const { ctx, gh } = await withAlice()
       const folder = await classmateFolder(ctx, COURSE.id, 'Alice', 'assignment-01')
       expect(folder).toMatchObject({ login: 'alice', repo: 'alice/2026-PHY1', branch: 'main', exists: true, truncated: false })
       expect(folder.webUrl).toBe('https://github.com/alice/2026-PHY1/tree/main/assignment-01')
-      expect(folder.files.map((f) => f.path)).toEqual([
-        'assignment-01/answer.md',
-        'assignment-01/assets/fig.png',
-        'assignment-01/assets/sub/deep.txt',
-        'assignment-01/page.html',
-        'assignment-01/README.md'
+      expect(folder.files.map((f) => [f.path, f.changed])).toEqual([
+        ['assignment-01/answer.md', true],
+        ['assignment-01/assets/fig.png', true],
+        ['assignment-01/A0_task.md', false],
+        ['assignment-01/assets/sub/deep.txt', false],
+        ['assignment-01/page.html', false],
+        ['assignment-01/README.md', false]
       ])
       expect(gh.calls.every((c) => c.method === 'GET')).toBe(true)
-      expect(gh.calls.map((c) => c.path)).toEqual([
+      expect(gh.calls.map((c) => c.path).sort()).toEqual([
         '/repos/alice/2026-PHY1/contents/assignment-01?ref=main',
-        '/repos/alice/2026-PHY1/git/trees/tree%3Aassignment-01%2Fassets?recursive=1'
+        '/repos/alice/2026-PHY1/git/trees/tree%3Aassignment-01%2Fassets?recursive=1',
+        '/repos/teacher-org/2026-PHY1/compare/main...alice:2026-PHY1:main?per_page=1'
       ])
       expect((await classmateFolder(ctx, COURSE.id, 'alice', 'assignment-09')).exists).toBe(false)
+    })
+
+    it('查不到他改了哪些文件（比较失败）：文件照样列出来，只是不标', async () => {
+      const { ctx, gh } = await withAlice()
+      gh.override = (path) => (path.includes('/compare/') ? json(404, { message: 'Not Found' }) : null)
+      const folder = await classmateFolder(ctx, COURSE.id, 'alice', 'assignment-01')
+      expect(folder.files).toHaveLength(6)
+      expect(folder.files.every((f) => !f.changed)).toBe(true)
+      expect(folder.files[0].path).toBe('assignment-01/A0_task.md')
+    })
+
+    it('看同学的文件时被限流：记下来（存到磁盘），到时间之前不再请求', async () => {
+      const { ctx, gh } = await withAlice()
+      const reset = Math.floor(now.getTime() / 1000) + 600
+      const limit = { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(reset) }
+      gh.override = (path) => (path.startsWith('/repos/alice/') ? json(403, { message: 'API rate limit exceeded' }, limit) : null)
+      await expect(classmateFolder(ctx, COURSE.id, 'alice', 'assignment-01')).rejects.toThrow(/请求次数已达上限/)
+      gh.override = null
+      gh.calls.length = 0
+      await expect(classmateFolder(ctx, COURSE.id, 'alice', 'assignment-01')).rejects.toThrow(/请求次数已达上限/)
+      await expect(readClassmateFile(ctx, COURSE.id, 'alice', 'assignment-01/answer.md')).rejects.toThrow(/请求次数已达上限/)
+      expect((await serveClassmateFile(ctx, toClassmateFileUrl(COURSE.id, 'alice', 'assignment-01/assets/fig.png'))).status).toBe(429)
+      expect(gh.calls).toEqual([])
+      // 重启应用后也记得
+      const { ctx: again, gh: gh2 } = setup()
+      expect((await refreshClassmates(again))[0].error).toMatch(/请求次数已达上限/)
+      expect(gh2.calls).toEqual([])
+      // 到时间就能看了
+      now = new Date(reset * 1000 + 1000)
+      expect((await classmateFolder(ctx, COURSE.id, 'alice', 'assignment-01')).files.length).toBeGreaterThan(0)
+    })
+
+    it('图片被限流：返回 429，之后的请求先不发', async () => {
+      const { ctx, gh } = await withAlice()
+      gh.override = (path) => (path.includes('fig.png') ? json(429, { message: 'Too many requests' }, { 'retry-after': '60' }) : null)
+      const url = toClassmateFileUrl(COURSE.id, 'alice', 'assignment-01/assets/fig.png')
+      expect((await serveClassmateFile(ctx, url)).status).toBe(429)
+      gh.calls.length = 0
+      await expect(readClassmateFile(ctx, COURSE.id, 'alice', 'assignment-01/answer.md')).rejects.toThrow(/请求次数已达上限/)
+      expect(gh.calls).toEqual([])
     })
 
     it('后台正在比较很多同学时，打开同学的文件不用排在它们后面', async () => {
@@ -457,7 +617,8 @@ describe('同学的提交情况', () => {
       // 只等已经在路上的几个（最多 4 个），不等排队的几十个
       expect(comparePaths(gh.calls.slice(0, at)).length).toBeLessThanOrEqual(8)
       await checking
-      expect(comparePaths(gh.calls)).toHaveLength(41)
+      // 40 位同学 + alice（后台）+ 打开 alice 的文件夹时现查的一次
+      expect(comparePaths(gh.calls)).toHaveLength(42)
     })
 
     it('只能看 fork 列表里的同学，路径要合法', async () => {

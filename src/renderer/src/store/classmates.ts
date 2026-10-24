@@ -51,12 +51,16 @@ export interface AssignmentClassmates {
   submitted: string[]
   /** 同学总数（不含自己）；还没查到为 null */
   total: number | null
+  /** GitHub 说没有权限、仓库是空的 */
   unknown: number
+  /** 这次还没查到（网络、限流），已提交的人数可能偏少 */
+  unchecked: number
   checking: boolean
   checkedAt: string | null
   error: string | null
   /** 查不了的原因 */
   unavailable: string | null
+  /** 缺少可用的 Token，或 Token 失效：给「去设置」 */
   needsToken: boolean
 }
 
@@ -66,6 +70,7 @@ export function classmatesFor(view: CourseClassmates | undefined, dir: string): 
     submitted: Object.hasOwn(view.submitted, dir) ? view.submitted[dir] : [],
     total: view.total,
     unknown: view.unknown,
+    unchecked: view.unchecked,
     checking: view.checking,
     checkedAt: view.checkedAt,
     error: view.error,
@@ -77,5 +82,11 @@ export function classmatesFor(view: CourseClassmates | undefined, dir: string): 
 /** 卡片上的「已提交 x/N」：课程库不在 GitHub 上、没有课程库时不显示；缺 Token 时显示灰色入口，点开看说明 */
 export function cardClassmates(c: AssignmentClassmates | null): CardClassmates | null {
   if (!c || (c.unavailable && !c.needsToken)) return null
-  return { submitted: c.submitted.length, total: c.unavailable ? null : c.total, unavailable: !!c.unavailable, checking: c.checking }
+  return {
+    submitted: c.submitted.length,
+    total: c.unavailable ? null : c.total,
+    unavailable: !!c.unavailable,
+    checking: c.checking,
+    unchecked: c.unavailable || c.total === null ? 0 : c.unchecked
+  }
 }

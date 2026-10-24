@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import Vditor from 'vditor'
 import { cx } from '../../ui/format'
 import { openLink } from './openLink'
+import { untrustedNodes } from './untrustedHtml'
 import md from './markdown.module.css'
 import styles from './MarkdownPreview.module.css'
 
@@ -13,6 +14,8 @@ interface Props {
   size?: 'normal' | 'compact'
   /** 渲染完成后调用（如标出截止时间那句话） */
   onRendered?(el: HTMLElement): void
+  /** 同学写的内容：不自动加载外部图片等远程地址（见 untrustedHtml.ts） */
+  untrusted?: boolean
   className?: string
 }
 
@@ -22,7 +25,7 @@ const CDN = './vditor'
  * 只读的 Markdown 渲染（和编辑器同一个 Lute 引擎）。只渲染 KaTeX 公式；
  * 代码块不做 mermaid / echarts 等预览——这些渲染器会执行文件里的代码。
  */
-export default function MarkdownPreview({ markdown, linkBase, size = 'normal', onRendered, className }: Props): React.JSX.Element {
+export default function MarkdownPreview({ markdown, linkBase, size = 'normal', onRendered, untrusted = false, className }: Props): React.JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
   const after = useRef(onRendered)
   after.current = onRendered
@@ -40,7 +43,8 @@ export default function MarkdownPreview({ markdown, linkBase, size = 'normal', o
     })
       .then((html) => {
         if (cancelled) return
-        el.innerHTML = html
+        if (untrusted) el.replaceChildren(...untrustedNodes(html, styles.blocked))
+        else el.innerHTML = html
         Vditor.mathRender(el, { cdn: CDN, math: { engine: 'KaTeX', inlineDigit: false, macros: {} } })
         after.current?.(el)
       })
@@ -52,7 +56,7 @@ export default function MarkdownPreview({ markdown, linkBase, size = 'normal', o
     return () => {
       cancelled = true
     }
-  }, [markdown, linkBase])
+  }, [markdown, linkBase, untrusted])
 
   // 链接只交给系统浏览器打开，窗口本身从不跳转
   const onClick = (e: React.MouseEvent<HTMLDivElement>): void => {

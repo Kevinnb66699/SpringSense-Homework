@@ -32,6 +32,17 @@ export interface CardClassmates {
   /** 查不了（如没有 GitHub Token）：显示灰色的「同学的提交」，点开看原因 */
   unavailable?: boolean
   checking?: boolean
+  /** 还有几位同学这次没查到（网络、限流）：数字可能偏少，显示成灰色 */
+  unchecked?: number
+}
+
+function classmatesTitle(c: CardClassmates): string {
+  if (c.total !== null)
+    return (
+      `${c.total} 位同学里有 ${c.submitted} 位在这个文件夹里提交了改动` + (c.unchecked ? `；还有 ${c.unchecked} 位同学这次没查到，数字可能偏少，点开看原因` : '')
+    )
+  if (c.unavailable) return '暂时查不到同学的提交情况，点开看原因'
+  return c.checking ? '正在查询同学的提交情况' : '上次没有查到同学的提交情况，点开看原因'
 }
 
 export interface AssignmentCardProps {
@@ -217,14 +228,8 @@ export default function AssignmentCard({
         {!item.hidden && classmates && onOpenClassmates && (
           <button
             type="button"
-            className={cx(styles.classmates, classmates.total === null && styles.classmatesMuted)}
-            title={
-              classmates.total !== null
-                ? `${classmates.total} 位同学里有 ${classmates.submitted} 位在这个文件夹里提交了改动`
-                : classmates.unavailable
-                  ? '暂时查不到同学的提交情况，点开看原因'
-                  : '正在查询同学的提交情况'
-            }
+            className={cx(styles.classmates, (classmates.total === null || !!classmates.unchecked) && styles.classmatesMuted)}
+            title={classmatesTitle(classmates)}
             onClick={() => onOpenClassmates(item)}
           >
             {classmates.total === null && classmates.checking ? <IconSpinner size={12} className={styles.spin} /> : <IconUsers size={14} />}

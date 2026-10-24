@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ClassmateFolder, CourseClassmates } from '@shared/types'
 import { CLASSMATE_PREVIEW_MAX, fromClassmateFileUrl, toClassmateFileUrl } from '@shared/fileUrl'
+import { isLocalSource, styleLoads } from '../../src/renderer/src/components/workspace/untrustedHtml'
 import { classmatePreviewKind, firstFileOf } from '../../src/renderer/src/hooks/useClassmateViewer'
 import { cardClassmates, classmatesFor } from '../../src/renderer/src/store/classmates'
 
@@ -10,6 +11,7 @@ const view = (patch: Partial<CourseClassmates> = {}): CourseClassmates => ({
   unavailable: null,
   total: 5,
   unknown: 1,
+  unchecked: 0,
   submitted: { 'assignment-01': ['alice', 'bob'] },
   checkedAt: '2026-10-20T02:00:00.000Z',
   checking: false,
@@ -24,7 +26,17 @@ describe('classmatesFor / cardClassmates', () => {
     // 原型链上的名字不算
     expect(classmatesFor(view(), 'constructor')?.submitted).toEqual([])
     expect(classmatesFor(undefined, 'assignment-01')).toBeNull()
-    expect(cardClassmates(classmatesFor(view(), 'assignment-01'))).toEqual({ submitted: 2, total: 5, unavailable: false, checking: false })
+    expect(cardClassmates(classmatesFor(view(), 'assignment-01'))).toEqual({ submitted: 2, total: 5, unavailable: false, checking: false, unchecked: 0 })
+  })
+
+  it('有同学这次没查到（网络、限流）：卡片知道数字可能偏少', () => {
+    expect(cardClassmates(classmatesFor(view({ unchecked: 2 }), 'assignment-01'))).toMatchObject({ submitted: 2, total: 5, unchecked: 2 })
+  })
+
+  it('Token 失效（查过但失败）：不是"查不了"，卡片照常显示，弹窗给「去设置」', () => {
+    const c = classmatesFor(view({ total: null, submitted: {}, needsToken: true, error: 'GitHub Token 无效或已过期，请在设置中重新设置' }), 'assignment-01')
+    expect(c).toMatchObject({ needsToken: true, unavailable: null })
+    expect(cardClassmates(c)).toEqual({ submitted: 0, total: null, unavailable: false, checking: false, unchecked: 0 })
   })
 
   it('缺 Token 显示入口；课程库不在 GitHub 上、没有课程库时不显示', () => {
@@ -32,7 +44,8 @@ describe('classmatesFor / cardClassmates', () => {
       submitted: 0,
       total: null,
       unavailable: true,
-      checking: false
+      checking: false,
+      unchecked: 0
     })
     expect(cardClassmates(classmatesFor(view({ unavailable: '课程库不在 GitHub 上', total: null }), 'a'))).toBeNull()
   })
@@ -42,12 +55,14 @@ describe('classmatesFor / cardClassmates', () => {
       submitted: 0,
       total: null,
       unavailable: false,
-      checking: true
+      checking: true,
+      unchecked: 0
     })
   })
 })
 
 describe('同学文件的查看', () => {
+  /** 路径前加 * 表示同学改过的文件 */
   const folder = (paths: string[]): ClassmateFolder => ({
     login: 'alice',
     dir: 'a1',
@@ -55,15 +70,37 @@ describe('同学文件的查看', () => {
     branch: 'main',
     webUrl: '',
     exists: true,
-    files: paths.map((path) => ({ path, size: 1 })),
+    files: paths.map((p) => ({ path: p.replace(/^\*/, ''), size: 1, changed: p.startsWith('*') })),
     truncated: false
   })
 
-  it('先打开他自己写的 Markdown，其次 README，再其次第一个文件', () => {
-    expect(firstFileOf(folder(['a1/README.md', 'a1/answer.md', 'a1/x.png']))).toBe('a1/answer.md')
-    expect(firstFileOf(folder(['a1/data.csv', 'a1/README.md']))).toBe('a1/README.md')
-    expect(firstFileOf(folder(['a1/data.csv']))).toBe('a1/data.csv')
+  it('先打开他改过的 Markdown，其次他改过的代码，再其次他改过的其它文件；老师放的 Markdown 不当成他的作业', () => {
+    // 他改过的排在前面（主进程排好的）
+    expect(firstFileOf(folder(['*a1/fig.png', '*a1/answer.md', 'a1/Q1_word_tokenizer.md', 'a1/README.md']))).toBe('a1/answer.md')
+    expect(firstFileOf(folder(['*a1/fig.png', '*a1/main.py', 'a1/Q1_word_tokenizer.md', 'a1/README.md']))).toBe('a1/main.py')
+    expect(firstFileOf(folder(['*a1/fig.png', 'a1/Q1_word_tokenizer.md', 'a1/README.md']))).toBe('a1/fig.png')
+    // 他直接把答案写在 README 里
+    expect(firstFileOf(folder(['*a1/README.md', 'a1/Q1_word_tokenizer.md']))).toBe('a1/README.md')
+  })
+
+  it('查不到他改了什么：先看 README，再其次第一个文件（不挑老师放的 Markdown）', () => {
+    expect(firstFileOf(folder(['a1/Q1_word_tokenizer.md', 'a1/README.md', 'a1/x.png']))).toBe('a1/README.md')
+    expect(firstFileOf(folder(['a1/data.csv', 'a1/Q1.md']))).toBe('a1/data.csv')
     expect(firstFileOf(folder([]))).toBeNull()
+  })
+
+  it('同学的 Markdown 只加载他作业库里的文件和内嵌图片，外部地址一律不加载', () => {
+    expect(isLocalSource('hwfile://classmate/me__2026-PHY1/alice/a1/fig.png')).toBe(true)
+    expect(isLocalSource('data:image/png;base64,AAAA')).toBe(true)
+    expect(isLocalSource('https://tracker.example/pixel.png?viewer=1')).toBe(false)
+    expect(isLocalSource('//tracker.example/pixel.png')).toBe(false)
+    expect(isLocalSource('http://127.0.0.1:1/x.png')).toBe(false)
+    // 自己的作业库（hwfile://repo/）也不让同学的内容引用
+    expect(isLocalSource('hwfile://repo/me__2026-PHY1/secret.png')).toBe(false)
+    expect(styleLoads('background-image:url(https://tracker.example/bg.png)')).toBe(true)
+    expect(styleLoads('background: -webkit-image-set("https://tracker.example/a.png" 1x)')).toBe(true)
+    expect(styleLoads('background:\\75 rl(https://tracker.example/a.png)')).toBe(true)
+    expect(styleLoads('color: red; text-align: center')).toBe(false)
   })
 
   it('文本读内容；图片、PDF 用地址显示（太大就去 GitHub 看）；视频等去 GitHub 看', () => {

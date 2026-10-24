@@ -10,11 +10,19 @@ export interface Loaded<T> {
   error?: string
 }
 
-/** 打开同学的文件夹时先看哪个文件：他自己写的 Markdown（不是 README），其次 README，再其次第一个 */
+/**
+ * 打开同学的文件夹时先看哪个文件：他改过的 Markdown，其次他改过的代码 / 文本，再其次他改过的其它文件；
+ * 都没有（或查不到他改了什么）时看 README，最后第一个。老师放在作业文件夹里的题目、代码不当成他的作业
+ */
 export function firstFileOf(folder: ClassmateFolder): string | null {
-  const md = folder.files.filter((f) => isMarkdownPath(f.path))
-  const own = md.find((f) => !/^readme\./i.test(baseName(f.path)))
-  return (own ?? md[0] ?? folder.files[0])?.path ?? null
+  const mine = folder.files.filter((f) => f.changed)
+  const pick =
+    mine.find((f) => isMarkdownPath(f.path)) ??
+    mine.find((f) => classmatePreviewKind(f.path, f.size) === 'text') ??
+    mine[0] ??
+    folder.files.find((f) => /^readme\./i.test(baseName(f.path))) ??
+    folder.files[0]
+  return pick?.path ?? null
 }
 
 /**
@@ -30,72 +38,84 @@ export function classmatePreviewKind(path: string, size: number): 'text' | 'imag
 /**
  * 只读查看同学的作业：选一位同学 → 读他这个作业文件夹下的文件列表 → 选一个文件预览。
  * target 为 null 表示弹窗关闭。文件内容都由主进程从 GitHub 读取，这里只拿到结果。
+ * 选中的同学、文件列表、打开的文件、文件内容都记着属于哪位同学（key）：换同学的那一刻不会拿上一位同学的文件路径去读新同学的仓库
  */
 export function useClassmateViewer(target: { courseId: string; dir: string } | null) {
   const courseId = target?.courseId ?? null
   const dir = target?.dir ?? null
-  const [login, setLogin] = useState<string | null>(null)
-  const [folder, setFolder] = useState<Loaded<ClassmateFolder> | null>(null)
-  const [path, setPath] = useState<string | null>(null)
-  const [content, setContent] = useState<Loaded<FileContent> | null>(null)
-  // 「重试」读取文件列表
+  const scope = courseId && dir ? `${courseId}\0${dir}` : null
+  const [picked, setPicked] = useState<{ scope: string; login: string } | null>(null)
+  const login = scope && picked?.scope === scope ? picked.login : null
+  const key = scope && login ? `${scope}\0${login}` : null
+  const [folderOf, setFolderOf] = useState<{ key: string; value: Loaded<ClassmateFolder> } | null>(null)
+  const [opened, setOpened] = useState<{ key: string; path: string | null } | null>(null)
+  const [contentOf, setContentOf] = useState<{ key: string; value: Loaded<FileContent> } | null>(null)
+  // 「重试」读取文件列表 / 文件内容
   const [attempt, setAttempt] = useState(0)
+  const [fileAttempt, setFileAttempt] = useState(0)
+
+  // 关掉弹窗再打开时从同学列表开始
+  useEffect(() => {
+    if (!scope) setPicked(null)
+  }, [scope])
 
   useEffect(() => {
-    setLogin(null)
-  }, [courseId, dir])
-
-  useEffect(() => {
-    setPath(null)
-    if (!courseId || !dir || !login) {
-      setFolder(null)
-      return
-    }
+    if (!courseId || !dir || !login || !key) return
     let cancelled = false
-    setFolder({ loading: true })
+    setFolderOf({ key, value: { loading: true } })
     api.classmates
       .files(courseId, login, dir)
       .then((data) => {
         if (cancelled) return
-        setFolder({ loading: false, data })
-        setPath(firstFileOf(data))
+        setFolderOf({ key, value: { loading: false, data } })
+        setOpened({ key, path: firstFileOf(data) })
       })
-      .catch((err) => !cancelled && setFolder({ loading: false, error: errorText(err) }))
+      .catch((err) => !cancelled && setFolderOf({ key, value: { loading: false, error: errorText(err) } }))
     return () => {
       cancelled = true
     }
-  }, [courseId, dir, login, attempt])
+  }, [courseId, dir, login, key, attempt])
 
+  const folder: Loaded<ClassmateFolder> | null = key ? (folderOf?.key === key ? folderOf.value : { loading: true }) : null
+  const path = key && opened?.key === key ? opened.path : null
   const file = path ? folder?.data?.files.find((f) => f.path === path) : undefined
   const kind = file ? classmatePreviewKind(file.path, file.size) : null
+  const contentKey = key && file && kind === 'text' ? `${key}\0${file.path}\0${fileAttempt}` : null
+  const content: Loaded<FileContent> | null = contentKey ? (contentOf?.key === contentKey ? contentOf.value : { loading: true }) : null
 
   useEffect(() => {
-    if (!courseId || !login || !path || kind !== 'text') {
-      setContent(null)
-      return
-    }
+    if (!courseId || !login || !path || !contentKey) return
     let cancelled = false
-    setContent({ loading: true })
+    setContentOf({ key: contentKey, value: { loading: true } })
     api.classmates
       .read(courseId, login, path)
-      .then((data) => !cancelled && setContent({ loading: false, data }))
-      .catch((err) => !cancelled && setContent({ loading: false, error: errorText(err) }))
+      .then((data) => !cancelled && setContentOf({ key: contentKey, value: { loading: false, data } }))
+      .catch((err) => !cancelled && setContentOf({ key: contentKey, value: { loading: false, error: errorText(err) } }))
     return () => {
       cancelled = true
     }
-  }, [courseId, login, path, kind])
+  }, [courseId, login, path, contentKey])
 
+  const retryFile = (): void => setFileAttempt((n) => n + 1)
   const repo = folder?.data
   return {
     login,
-    select: setLogin,
+    select: (l: string): void => {
+      if (scope) setPicked({ scope, login: l })
+    },
     folder,
     retry: () => setAttempt((n) => n + 1),
     path,
-    open: setPath,
+    /** 打开一个文件；再点一下读取失败的那个文件就是重试 */
+    open: (p: string): void => {
+      if (!key) return
+      if (p === path && content?.error) retryFile()
+      else setOpened({ key, path: p })
+    },
     file,
     kind,
     content,
+    retryFile,
     /** 图片 / PDF 的预览地址 */
     fileUrl: (p: string): string => (courseId && login ? toClassmateFileUrl(courseId, login, p) : ''),
     /** Markdown 里相对路径的前缀（同学的图片也从他的作业库读） */

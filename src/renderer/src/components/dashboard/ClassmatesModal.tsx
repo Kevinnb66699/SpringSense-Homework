@@ -38,7 +38,7 @@ export default function ClassmatesModal(props: Props): React.JSX.Element {
   const now = new Date()
   const busy = refreshing || info.checking
   const known = info.total !== null
-  const others = known ? Math.max(0, (info.total ?? 0) - info.submitted.length - info.unknown) : 0
+  const others = known ? Math.max(0, (info.total ?? 0) - info.submitted.length - info.unknown - info.unchecked) : 0
   const folder = v.folder?.data
   const sub = [
     courseCode(courseId),
@@ -87,12 +87,20 @@ export default function ClassmatesModal(props: Props): React.JSX.Element {
       case 'text': {
         const c = v.content
         if (!c || c.loading) return <Spin className={styles.spin} />
-        if (c.error) return <p className={cx(styles.muted, styles.error)}>{c.error}</p>
+        if (c.error)
+          return (
+            <div className={styles.muted}>
+              <p className={cx(styles.para, styles.error)}>{c.error}</p>
+              <Button size="small" onClick={v.retryFile}>
+                重试
+              </Button>
+            </div>
+          )
         if (!c.data || c.data.kind === 'binary') return external(`${name} · ${formatSize(file.size)}，不能在应用里预览`)
         if (isMarkdownPath(file.path))
           return (
             <div className={styles.scroll}>
-              <MarkdownPreview markdown={c.data.content} linkBase={v.linkBase(file.path)} size="compact" />
+              <MarkdownPreview markdown={c.data.content} linkBase={v.linkBase(file.path)} size="compact" untrusted />
             </div>
           )
         return (
@@ -119,6 +127,7 @@ export default function ClassmatesModal(props: Props): React.JSX.Element {
       )
     if (!folder?.exists) return <p className={styles.muted}>{v.login} 的作业库里没有这个文件夹</p>
     if (!folder.files.length) return <p className={styles.muted}>这个文件夹是空的</p>
+    const mixed = folder.files.some((f) => f.changed) && folder.files.some((f) => !f.changed)
     return (
       <>
         {folder.files.map((f) => (
@@ -127,13 +136,15 @@ export default function ClassmatesModal(props: Props): React.JSX.Element {
             type="button"
             className={cx(styles.file, v.path === f.path && styles.on)}
             aria-pressed={v.path === f.path}
-            title={f.path}
+            title={f.changed ? `${f.path}（${v.login} 新加或改过）` : f.path}
             onClick={() => v.open(f.path)}
           >
             <span className={styles.fileName}>{f.path.slice(dir.length + 1)}</span>
+            {f.changed && <span className={styles.mark}>改动</span>}
             <span className={styles.size}>{formatSize(f.size)}</span>
           </button>
         ))}
+        {mixed && <p className={styles.muted}>标着「改动」的是他新加或改过的文件，其余是课程库里原有的（比如老师给的题目）</p>}
         {folder.truncated && <p className={styles.muted}>文件太多，这里只列出了一部分，完整内容请到 GitHub 上看</p>}
       </>
     )
@@ -151,11 +162,23 @@ export default function ClassmatesModal(props: Props): React.JSX.Element {
       )
     if (!known) {
       if (busy) return empty('正在查询同学的提交情况…', <Spin />)
-      return empty(
-        info.error ?? '还没有查到同学的提交情况',
+      const retry = (
         <Button icon={<IconRefresh size={14} />} onClick={onRefresh}>
           重试
         </Button>
+      )
+      return empty(
+        info.error ?? '还没有查到同学的提交情况',
+        info.needsToken ? (
+          <div className={styles.actions}>
+            <Button type="primary" icon={<IconKey size={14} />} onClick={onConfigure}>
+              去设置
+            </Button>
+            {retry}
+          </div>
+        ) : (
+          retry
+        )
       )
     }
     if (info.total === 0) return empty('还没有同学 fork 这门课的课程库')
@@ -183,6 +206,7 @@ export default function ClassmatesModal(props: Props): React.JSX.Element {
           )}
           <div className={styles.notes}>
             {others > 0 && <p className={styles.para}>另外 {others} 位同学还没在这个文件夹里提交改动</p>}
+            {info.unchecked > 0 && <p className={styles.para}>{info.unchecked} 位同学这次还没查到，过几分钟会自动再查，也可以点右上角重新查询</p>}
             {info.unknown > 0 && <p className={styles.para}>{info.unknown} 位同学的作业库查不到（没有权限，或者仓库是空的）</p>}
           </div>
         </aside>
@@ -237,7 +261,12 @@ export default function ClassmatesModal(props: Props): React.JSX.Element {
         {known && info.error && (
           <div className={styles.warn} role="status">
             <IconAlertTriangle size={14} className={styles.hintIcon} />
-            {info.error}
+            <span className={styles.warnText}>{info.error}</span>
+            {info.needsToken && (
+              <Button size="small" type="link" className={styles.warnAction} onClick={onConfigure}>
+                去设置
+              </Button>
+            )}
           </div>
         )}
 

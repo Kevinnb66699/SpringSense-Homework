@@ -78,6 +78,17 @@
   line-height: 18px;
 }
 
+.warnText {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.warnAction {
+  flex: none;
+  height: 18px;
+  padding: 0;
+  font-size: 12px;
+}
+
 .content {
   flex: 1 1 auto;
   min-height: 0;
@@ -176,6 +187,15 @@
   font-family: var(--ss-font-mono);
   font-size: 12px;
 }
+.mark {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--ss-primary-tint);
+  color: var(--ss-primary-text);
+  font-size: 11px;
+  line-height: 16px;
+}
 .size {
   flex: none;
   font-size: 11px;
@@ -233,6 +253,10 @@
   justify-content: center;
   background: var(--ss-surface-sunken);
   color: var(--ss-text-3);
+}
+.actions {
+  display: flex;
+  gap: 8px;
 }
 .emptyText {
   max-width: 460px;

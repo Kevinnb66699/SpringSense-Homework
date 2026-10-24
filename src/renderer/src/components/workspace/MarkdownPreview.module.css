@@ -9,3 +9,14 @@
   max-width: 620px;
   padding: 22px 32px 40px;
 }
+
+/* 同学 Markdown 里没有加载的外部图片 */
+.blocked {
+  display: inline-block;
+  padding: 2px 8px;
+  border: 1px dashed var(--ss-border);
+  border-radius: 6px;
+  color: var(--ss-text-3);
+  font-size: 12px;
+  line-height: 18px;
+}
