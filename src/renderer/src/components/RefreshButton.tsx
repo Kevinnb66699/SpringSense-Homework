@@ -40,6 +40,7 @@ export default function GlobalRefresh(): React.JSX.Element {
   const fb = useFeedback()
   const statuses = useCourses((s) => s.statuses)
   const state = useRefresh((s) => s.state)
+  const nextAt = useRefresh((s) => s.auto?.nextAt ?? null)
   const results = useRefresh((s) => s.results)
   const finished = useRefresh((s) => s.finished)
   const [retrying, setRetrying] = useState<string[]>([])
@@ -130,6 +131,7 @@ export default function GlobalRefresh(): React.JSX.Element {
       running={state.running}
       progress={state.progress}
       lastAt={state.lastAt}
+      nextAt={nextAt}
       problems={rows}
       okCount={okIds.length}
       okSummary={okSummary}

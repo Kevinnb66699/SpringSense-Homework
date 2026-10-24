@@ -36,6 +36,8 @@ export interface RefreshButtonProps {
   progress?: { done: number; total: number }
   /** 上次刷新完成的时间（ISO）；从没刷新过为 null */
   lastAt: string | null
+  /** 下一次自动刷新的时间（ISO），鼠标停在「上次刷新」上时显示；没开定时刷新或还没排上为 null */
+  nextAt?: string | null
   /** 上次刷新里有问题的课（失败、冲突、有补充说明）；没有就传 [] */
   problems: RefreshProblem[]
   /** 上次刷新成功的课程数 */
@@ -184,7 +186,9 @@ export default function RefreshButton(p: RefreshButtonProps): React.JSX.Element 
           </button>
         </Popover>
       ) : (
-        <span className={styles.status}>{time ? `上次刷新 ${time}` : '还没有刷新过'}</span>
+        <span className={styles.status} title={p.nextAt ? `下次自动刷新 ${formatShortTime(p.nextAt, now)}` : undefined}>
+          {time ? `上次刷新 ${time}` : '还没有刷新过'}
+        </span>
       )}
       <button type="button" className={styles.refresh} disabled={p.running} aria-busy={p.running || undefined} onClick={p.onRefresh}>
         {p.running ? <IconSpinner size={16} className={cx(styles.spin, styles.spinPrimary)} /> : <IconRefresh size={16} className={styles.refreshIcon} />}

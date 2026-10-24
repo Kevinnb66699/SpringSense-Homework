@@ -26,6 +26,9 @@ export function connectStores(): () => void {
       case 'refresh-state':
         useRefresh.getState().setState(e.state)
         break
+      case 'auto-refresh-state':
+        useRefresh.getState().setAuto(e.state)
+        break
       case 'settings-changed':
         void useSettings.getState().load()
         break

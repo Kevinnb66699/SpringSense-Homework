@@ -100,7 +100,8 @@ function makeElectron(userData: string, lock: boolean) {
 
   const ipcMain = Object.assign(new EventEmitter(), { handle: vi.fn() })
   const dialog = { showMessageBox: vi.fn(async (..._args: unknown[]) => ({ response: 2, checkboxChecked: false })) }
-  const net = { fetch: vi.fn(async (url: string, _init?: unknown) => new Response(url)) }
+  const net = { fetch: vi.fn(async (url: string, _init?: unknown) => new Response(url)), isOnline: vi.fn(() => true) }
+  const powerMonitor = new EventEmitter()
   const session = { defaultSession: { setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn() } }
   const protocolHandlers = new Map<string, ProtocolHandler>()
   const protocol = {
@@ -113,6 +114,7 @@ function makeElectron(userData: string, lock: boolean) {
     ipcMain,
     dialog,
     net,
+    powerMonitor,
     protocol,
     session,
     safeStorage: { isEncryptionAvailable: () => false },
@@ -124,6 +126,7 @@ function makeElectron(userData: string, lock: boolean) {
     ipcMain,
     dialog,
     net,
+    powerMonitor,
     session,
     protocolHandlers,
     windows,
@@ -280,6 +283,51 @@ describe('打开即刷新', () => {
     expect(e.alive()).toHaveLength(1)
     e.alive()[0].webContents.emit('did-finish-load')
     expect(refreshAll).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('定时自动刷新', () => {
+  // 一"分钟"按 4 毫秒算：默认的 30 分钟 = 120 毫秒
+  beforeEach(() => vi.stubEnv('SPRINGSENSE_AUTO_REFRESH_MINUTE_MS', '4'))
+  const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+  const waitCalled = (n: number): Promise<void> => vi.waitFor(() => expect(refreshAll.mock.calls.length).toBeGreaterThanOrEqual(n), { timeout: 3000 })
+
+  it('应用开着时按间隔自动刷新；电脑睡眠时停下，醒来后补上', async () => {
+    const e = await loadMain()
+    await waitCalled(1)
+    e.powerMonitor.emit('suspend')
+    const n = refreshAll.mock.calls.length
+    await sleep(300)
+    expect(refreshAll).toHaveBeenCalledTimes(n)
+    e.powerMonitor.emit('resume')
+    await waitCalled(n + 1)
+    e.powerMonitor.emit('suspend')
+  })
+
+  it('离线、编辑器里有没保存的修改、没有打开的窗口时先不刷新，条件好了再刷新', async () => {
+    const e = await loadMain()
+    e.net.isOnline.mockReturnValue(false)
+    await sleep(300)
+    expect(refreshAll).not.toHaveBeenCalled()
+    e.net.isOnline.mockReturnValue(true)
+    markUnsaved(e, e.windows[0])
+    await sleep(300)
+    expect(refreshAll).not.toHaveBeenCalled()
+    markUnsaved(e, e.windows[0], false)
+    e.windows[0].close()
+    await sleep(300)
+    expect(refreshAll).not.toHaveBeenCalled()
+    e.app.emit('activate')
+    await waitCalled(1)
+    e.powerMonitor.emit('suspend')
+  })
+
+  it('SPRINGSENSE_NO_AUTO_REFRESH：不定时刷新，打开窗口时也不刷新', async () => {
+    vi.stubEnv('SPRINGSENSE_NO_AUTO_REFRESH', '1')
+    const e = await loadMain()
+    e.windows[0].webContents.emit('did-finish-load')
+    await sleep(300)
+    expect(refreshAll).not.toHaveBeenCalled()
   })
 })
 

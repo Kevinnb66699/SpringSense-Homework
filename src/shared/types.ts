@@ -245,6 +245,8 @@ export interface SettingsView {
   /** 新课程默认放在这里；reposRootDefault = 用的是应用自带的位置（没改过） */
   reposRoot: string
   reposRootDefault: boolean
+  /** 每隔多少分钟自动刷新一次；0 = 关闭（可选值见 shared/autoRefresh.ts） */
+  autoRefreshMinutes: number
 }
 
 export interface RefreshState {
@@ -255,6 +257,14 @@ export interface RefreshState {
   lastError?: string
   /** 最近一次完成的刷新里每门课的结果（启动时的自动刷新和手动刷新都算）；刷新中、本次启动后还没刷新完成过时没有 */
   results?: SyncResult[]
+}
+
+/** 定时自动刷新（距离上次刷新满设置的间隔就再刷新一次） */
+export interface AutoRefreshState {
+  /** 间隔（分钟）；0 = 关闭 */
+  minutes: number
+  /** 下一次自动刷新的大概时间（ISO）；没排上（关闭、电脑睡眠中、测试时没开定时刷新等）时为 null */
+  nextAt: string | null
 }
 
 /** 当前运行的版本：code = 应用代码版本；shell = 安装包版本；source：builtin = 安装包自带的代码，hot = 热更新下载的代码，dev = 开发/测试运行 */
@@ -285,6 +295,7 @@ export type AppEvent =
   | { type: 'courses-changed' }
   | { type: 'assignments-changed' }
   | { type: 'refresh-state'; state: RefreshState }
+  | { type: 'auto-refresh-state'; state: AutoRefreshState }
   | { type: 'settings-changed' }
   | { type: 'update-state'; state: UpdateState }
   /** 动态壁纸（第三方脚本）拿到了键盘焦点：按键已拦下，界面把焦点还给原来的输入框 */

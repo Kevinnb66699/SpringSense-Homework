@@ -7,12 +7,13 @@ import { realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { app, BrowserWindow, dialog, ipcMain, net, protocol, safeStorage, session, shell, type WebContents } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, net, powerMonitor, protocol, safeStorage, session, shell, type WebContents } from 'electron'
 import type { Api } from '@shared/api'
 import { FILE_SCHEME, fromFileUrl } from '@shared/fileUrl'
 import type { AppEvent, AppVersionInfo } from '@shared/types'
 import type { ShellInfo } from '../boot/hot'
 import { createApi } from './api'
+import { createAutoRefresh } from './core/autoRefresh'
 import { createContext, type AppContext, type SecretCodec } from './core/context'
 import { createUpdater, updateBaseFromEnv } from './core/updater'
 import { registerApi } from './ipc'
@@ -268,6 +269,25 @@ function createWindow(api: Api): void {
 }
 
 /**
+ * 定时自动刷新（间隔在设置里选，默认 30 分钟）。离线、编辑器里有没保存的修改（合并进来的更新会被没保存的旧内容盖掉）、
+ * 没有打开的窗口时晚一点再刷新；跟着系统睡眠停下，醒来后补上。SPRINGSENSE_NO_AUTO_REFRESH 时和打开窗口时的刷新一起关掉；
+ * SPRINGSENSE_AUTO_REFRESH_MINUTE_MS：E2E 测试用，一"分钟"按多少毫秒算
+ */
+function startAutoRefresh(ctx: AppContext, api: Api): void {
+  if (process.env.SPRINGSENSE_NO_AUTO_REFRESH) return
+  const minuteMs = Number(process.env.SPRINGSENSE_AUTO_REFRESH_MINUTE_MS)
+  const auto = createAutoRefresh({
+    ctx,
+    minuteMs: minuteMs > 0 ? minuteMs : undefined,
+    refresh: () => api.app.refreshAll(),
+    shouldWait: () => !net.isOnline() || unsavedContents.size > 0 || BrowserWindow.getAllWindows().length === 0
+  })
+  auto.start()
+  powerMonitor.on('suspend', () => auto.suspend())
+  powerMonitor.on('resume', () => auto.resume())
+}
+
+/**
  * 当前运行的代码版本。经过启动器（src/boot）的打包版才有热更新：启动器通过环境变量告诉应用代码安装包信息和代码来源；
  * 开发运行、直接运行 out/main/index.js 的测试都算 dev，不检查更新。
  */
@@ -339,6 +359,7 @@ async function start(): Promise<void> {
   registerApi(api)
   createWindow(api)
   updater.start()
+  startAutoRefresh(ctx, api)
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow(api)

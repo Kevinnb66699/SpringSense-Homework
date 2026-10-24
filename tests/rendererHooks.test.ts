@@ -110,7 +110,7 @@ class FakeApiError extends Error {
 let rt: ReturnType<typeof createHookRuntime>
 let saveHandlers: Set<() => Promise<boolean>>
 let api: {
-  app: Record<'getRefreshState' | 'refreshAll', ReturnType<typeof vi.fn>>
+  app: Record<'getRefreshState' | 'getAutoRefreshState' | 'refreshAll', ReturnType<typeof vi.fn>>
   conflicts: Record<'get' | 'versions' | 'abort' | 'complete', ReturnType<typeof vi.fn>>
   courses: Record<'list', ReturnType<typeof vi.fn>>
   files: Record<'read' | 'write', ReturnType<typeof vi.fn>>
@@ -139,7 +139,7 @@ beforeEach(() => {
   rt = createHookRuntime()
   saveHandlers = new Set()
   api = {
-    app: { getRefreshState: vi.fn(), refreshAll: vi.fn() },
+    app: { getRefreshState: vi.fn(), getAutoRefreshState: vi.fn(), refreshAll: vi.fn() },
     conflicts: { get: vi.fn(), versions: vi.fn(), abort: vi.fn(), complete: vi.fn() },
     courses: { list: vi.fn(async () => []) },
     files: { read: vi.fn(), write: vi.fn(async () => {}) },
@@ -348,6 +348,36 @@ describe('全局刷新：启动时自动刷新的结果也显示在顶栏刷新�
     const next = [{ courseId: 'A', ok: true, newCommits: 1 }]
     useRefresh.getState().setState({ running: false, lastAt: 't1', results: next })
     expect(useRefresh.getState()).toMatchObject({ state: { running: false, lastAt: 't1' }, results: next, finished: 1 })
+  })
+
+  it('刷新 store：读到定时自动刷新的状态，之后跟着事件更新；读取期间先到的事件不被旧的覆盖', async () => {
+    const { useRefresh } = await load('store/refresh')
+    api.app.getRefreshState.mockResolvedValue({ running: false, lastAt: null })
+    api.app.getAutoRefreshState.mockResolvedValueOnce({ minutes: 30, nextAt: 't1' })
+    await useRefresh.getState().load()
+    expect(useRefresh.getState().auto).toEqual({ minutes: 30, nextAt: 't1' })
+    useRefresh.getState().setAuto({ minutes: 15, nextAt: null })
+    expect(useRefresh.getState().auto).toEqual({ minutes: 15, nextAt: null })
+
+    vi.resetModules()
+    const fresh = (await load('store/refresh')).useRefresh
+    let reply!: (v: unknown) => void
+    api.app.getAutoRefreshState.mockReturnValueOnce(new Promise((r) => (reply = r)))
+    const loading = fresh.getState().load()
+    fresh.getState().setAuto({ minutes: 60, nextAt: 't3' })
+    await flush()
+    reply({ minutes: 30, nextAt: 't2' })
+    await loading
+    expect(fresh.getState().auto).toEqual({ minutes: 60, nextAt: 't3' })
+  })
+
+  it('顶栏把下一次自动刷新的时间交给刷新按钮', async () => {
+    const refresh = { state: { running: false, lastAt: null }, results: null, finished: 0, auto: { minutes: 30, nextAt: '2026-10-17T03:00:00.000Z' } }
+    vi.doMock(R + 'store/refresh', () => ({ useRefresh: Object.assign((sel: (s: unknown) => unknown) => sel(refresh), { getState: () => refresh }) }))
+    vi.doMock('react-router-dom', () => ({ useNavigate: () => vi.fn() }))
+    const { default: GlobalRefresh } = await load('components/RefreshButton')
+    const h = rt.mount(() => GlobalRefresh())
+    expect(h.current.props.nextAt).toBe('2026-10-17T03:00:00.000Z')
   })
 
   it('刷新结束：notice 用警告提示 10 秒；弹层列出冲突（附 notice）和只有 notice 的课，成功汇总也用这次的结果', async () => {

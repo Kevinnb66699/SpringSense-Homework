@@ -7,15 +7,27 @@ import { verifySshInBackground } from './ssh'
 import { syncCourse } from './sync'
 
 const inflight = new WeakMap<AppContext, Promise<SyncResult[]>>()
+const doneListeners = new WeakMap<AppContext, Set<() => void>>()
 
 /** 已在运行时返回同一个 Promise。sync 参数仅供测试替换。 */
 export function refreshAll(ctx: AppContext, sync: typeof syncCourse = syncCourse): Promise<SyncResult[]> {
   let p = inflight.get(ctx)
   if (!p) {
-    p = runRefresh(ctx, sync).finally(() => inflight.delete(ctx))
+    p = runRefresh(ctx, sync).finally(() => {
+      inflight.delete(ctx)
+      for (const fn of doneListeners.get(ctx) ?? []) fn()
+    })
     inflight.set(ctx, p)
   }
   return p
+}
+
+/** 每次刷新结束（打开窗口时的、手动的、定时的，成功与否）都调用 fn；返回取消函数。定时自动刷新据此从这次刷新算起排下一次 */
+export function onRefreshDone(ctx: AppContext, fn: () => void): () => void {
+  const set = doneListeners.get(ctx) ?? new Set<() => void>()
+  doneListeners.set(ctx, set)
+  set.add(fn)
+  return () => set.delete(fn)
 }
 
 function setRefreshState(ctx: AppContext, state: RefreshState): void {

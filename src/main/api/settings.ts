@@ -1,4 +1,5 @@
 import type { Api } from '@shared/api'
+import { updateAutoRefreshMinutes } from '../core/autoRefresh'
 import type { AppContext } from '../core/context'
 import { listAiModels, testDeepseek } from '../core/extractor'
 import {
@@ -25,6 +26,10 @@ export function createSettingsApi(ctx: AppContext): Api['settings'] {
     },
     async setReposRoot(path) {
       updateReposRoot(ctx, path)
+      return settingsView(ctx)
+    },
+    async setAutoRefresh(minutes) {
+      updateAutoRefreshMinutes(ctx, minutes)
       return settingsView(ctx)
     },
     async setDeepseek(opts) {

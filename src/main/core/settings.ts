@@ -7,6 +7,7 @@ import { readFile } from 'node:fs/promises'
 import { delimiter, isAbsolute, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import type { AIProviderUpdate } from '@shared/aiProvider'
+import { normalizeAutoRefreshMinutes } from '@shared/autoRefresh'
 import type { GitSource, SettingsView } from '@shared/types'
 import { activeAiProvider, aiFingerprint, aiProviders, decryptProviderKey, normalizeAiBaseUrl, OFFICIAL_ID } from './aiProvider'
 import type { AppConfig } from './config'
@@ -125,7 +126,8 @@ export async function settingsView(ctx: AppContext): Promise<SettingsView> {
     deepseek: deepseekView(ctx),
     identity: await identityView(ctx),
     reposRoot: reposRoot(ctx),
-    reposRootDefault: c.reposRoot === null
+    reposRootDefault: c.reposRoot === null,
+    autoRefreshMinutes: normalizeAutoRefreshMinutes(c.autoRefreshMinutes)
   }
 }
 

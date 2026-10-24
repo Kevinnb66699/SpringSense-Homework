@@ -21,6 +21,7 @@ import {
   SubmissionStatusTag,
   SubmitPanel
 } from '../../src/renderer/src/ui'
+import AutoRefreshSection, { intervalLabel } from '../../src/renderer/src/components/settings/AutoRefreshSection'
 import type { AssignmentInfo, ChangedFile, CommitInfo, ConflictFile, FileNode } from '@shared/types'
 
 dayjs.locale('zh-cn')
@@ -173,6 +174,29 @@ describe('RefreshButton', () => {
       />
     )
     expect(partial).toContain('2 门课需要处理')
+  })
+  it('鼠标停在「上次刷新」上时显示下一次自动刷新的时间；没排上就不显示', () => {
+    const last = '2026-10-16T10:32:00+08:00'
+    expect(html(<RefreshButton running={false} lastAt={last} nextAt="2026-10-16T11:02:00+08:00" problems={[]} now={NOW} onRefresh={noop} />)).toContain(
+      'title="下次自动刷新 11:02"'
+    )
+    expect(html(<RefreshButton running={false} lastAt={last} nextAt={null} problems={[]} now={NOW} onRefresh={noop} />)).not.toContain('title=')
+  })
+})
+
+describe('AutoRefreshSection', () => {
+  const save = async (): Promise<boolean> => true
+  it('选中的间隔、上次和下次刷新的时间；关闭时说明什么时候还会刷新', () => {
+    const on = html(<AutoRefreshSection minutes={30} nextAt="2026-10-16T11:05:00+08:00" lastAt="2026-10-16T10:35:00+08:00" running={false} now={NOW} onChange={save} />)
+    expect(on).toContain('多久刷新一次')
+    expect(on).toContain('每 30 分钟（推荐）')
+    expect(on).toContain('上次刷新 10:35 · 下次大约 11:05')
+    expect(on).toContain('会晚一点再刷新')
+    const off = html(<AutoRefreshSection minutes={0} nextAt={null} lastAt={null} running={false} now={NOW} onChange={save} />)
+    expect(off).toContain('还没有刷新过')
+    expect(off).toContain('已关闭：只在打开窗口和点顶栏「刷新」时刷新。')
+    expect(html(<AutoRefreshSection minutes={60} nextAt={null} lastAt={null} running now={NOW} onChange={save} />)).toContain('正在刷新…')
+    expect([0, 15, 30, 60, 180].map(intervalLabel)).toEqual(['关闭', '每 15 分钟', '每 30 分钟', '每 1 小时', '每 3 小时'])
   })
 })
 
