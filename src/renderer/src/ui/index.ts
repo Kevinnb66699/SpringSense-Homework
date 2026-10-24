@@ -1,6 +1,6 @@
 export { default as AppLayout, type AppLayoutProps, type NavKey } from './AppLayout'
 export { default as RefreshButton, type RefreshButtonProps, type RefreshProblem } from './RefreshButton'
-export { default as AssignmentCard, type AssignmentCardProps, type AssignmentCardAction } from './AssignmentCard'
+export { default as AssignmentCard, type AssignmentCardProps, type AssignmentCardAction, type CardClassmates } from './AssignmentCard'
 export { default as DeadlineCountdown, type DeadlineCountdownProps } from './DeadlineCountdown'
 export { default as SubmissionStatusTag, submissionStatusLabel, type SubmissionStatusTagProps } from './SubmissionStatusTag'
 export { default as CourseTag, type CourseTagProps } from './CourseTag'

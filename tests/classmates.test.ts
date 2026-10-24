@@ -1,0 +1,464 @@
+// 同学的提交情况：fork 列表 + 和课程库的比较 → 每个作业文件夹谁有改动；缓存、限流、并发；只读查看同学的文件。
+// GitHub 由假的 fetch 扮演，不访问网络。
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import type { Course } from '@shared/types'
+import { toClassmateFileUrl } from '@shared/fileUrl'
+import {
+  CLASSMATES_TTL_MS,
+  classmateFolder,
+  classmatesOverview,
+  foldersTouched,
+  rateLimitedUntil,
+  readClassmateFile,
+  refreshClassmates,
+  serveClassmateFile
+} from '../src/main/core/classmates'
+import { UserError } from '../src/main/core/errors'
+import { makeTempDir, removeDir, testContext, type TestContext } from './helpers/fixtures'
+
+const TOKEN = 'ghp_classmates_secret'
+
+const COURSE: Course = {
+  id: 'me__2026-PHY1',
+  name: '物理 I',
+  originUrl: 'https://github.com/me/2026-PHY1.git',
+  protocol: 'https',
+  owner: 'me',
+  repo: '2026-PHY1',
+  upstreamUrl: 'https://github.com/teacher-org/2026-PHY1.git',
+  upstreamSource: 'auto',
+  branch: 'main',
+  upstreamBranch: 'main',
+  localPath: '/nonexistent/me__2026-PHY1',
+  addedAt: '2026-09-20T00:00:00.000Z'
+}
+
+interface Fork {
+  login: string
+  repo?: string
+  branch?: string
+  pushedAt?: string
+  /** compare 返回的文件；null = 404 */
+  files: { filename: string; previous_filename?: string }[] | null
+}
+
+interface Call {
+  method: string
+  path: string
+  auth: string | undefined
+  accept: string | undefined
+}
+
+function json(status: number, body: unknown, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } })
+}
+
+/** 假的 GitHub：课程库 teacher-org/2026-PHY1 的 fork 列表、compare、同学仓库的 contents / trees */
+function fakeGithub() {
+  const gh = {
+    forks: [] as Fork[],
+    /** 同学仓库里的文件：login → 路径 → 内容 */
+    files: new Map<string, Map<string, Buffer | string>>(),
+    /** 让某个请求返回指定响应（按路径前缀匹配） */
+    override: null as null | ((path: string) => Response | null),
+    calls: [] as Call[],
+    inFlight: 0,
+    maxInFlight: 0
+  }
+  const handle = (path: string, accept: string | undefined): Response => {
+    const o = gh.override?.(path)
+    if (o) return o
+    const url = new URL(path, 'http://x')
+    let m = /^\/repos\/teacher-org\/2026-PHY1\/forks$/.exec(url.pathname)
+    if (m) {
+      const per = Number(url.searchParams.get('per_page'))
+      const page = Number(url.searchParams.get('page'))
+      const slice = gh.forks.slice((page - 1) * per, page * per)
+      return json(
+        200,
+        slice.map((f) => ({
+          name: f.repo ?? '2026-PHY1',
+          owner: { login: f.login },
+          default_branch: f.branch ?? 'main',
+          pushed_at: f.pushedAt ?? '2026-10-01T00:00:00Z'
+        }))
+      )
+    }
+    m = /^\/repos\/teacher-org\/2026-PHY1\/compare\/main\.\.\.([^:]+):([^:]+):(.+)$/.exec(url.pathname)
+    if (m) {
+      const fork = gh.forks.find((f) => f.login === decodeURIComponent(m![1]))
+      if (!fork?.files) return json(404, { message: 'Not Found' })
+      return json(200, { ahead_by: fork.files.length, commits: [{}], files: fork.files })
+    }
+    m = /^\/repos\/([^/]+)\/([^/]+)\/contents\/(.+)$/.exec(url.pathname)
+    if (m) {
+      const repo = gh.files.get(decodeURIComponent(m[1]))
+      const p = m[3].split('/').map(decodeURIComponent).join('/')
+      if (!repo) return json(404, { message: 'Not Found' })
+      const file = repo.get(p)
+      if (file !== undefined) {
+        if (accept !== 'application/vnd.github.raw+json') return json(415, { message: 'raw only in this fake' })
+        return new Response(typeof file === 'string' ? file : new Uint8Array(file), { status: 200 })
+      }
+      const prefix = p + '/'
+      const entries = new Map<string, { type: string; path: string; size: number; sha: string }>()
+      for (const [k, v] of repo) {
+        if (!k.startsWith(prefix)) continue
+        const rest = k.slice(prefix.length)
+        const slash = rest.indexOf('/')
+        if (slash < 0) entries.set(k, { type: 'file', path: k, size: v.length, sha: 'blob' })
+        else entries.set(prefix + rest.slice(0, slash), { type: 'dir', path: prefix + rest.slice(0, slash), size: 0, sha: `tree:${prefix}${rest.slice(0, slash)}` })
+      }
+      return entries.size ? json(200, [...entries.values()]) : json(404, { message: 'Not Found' })
+    }
+    m = /^\/repos\/([^/]+)\/([^/]+)\/git\/trees\/(.+)$/.exec(url.pathname)
+    if (m) {
+      const repo = gh.files.get(decodeURIComponent(m[1]))
+      const base = decodeURIComponent(m[3]).replace(/^tree:/, '') + '/'
+      const tree = [...(repo ?? [])].filter(([k]) => k.startsWith(base)).map(([k, v]) => ({ path: k.slice(base.length), type: 'blob', size: v.length }))
+      return json(200, { tree, truncated: false })
+    }
+    return json(404, { message: 'Not Found' })
+  }
+  const fetchFn = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
+    const url = new URL(String(input))
+    const headers = init.headers as Record<string, string>
+    gh.calls.push({ method: init.method ?? 'GET', path: url.pathname + url.search, auth: headers.Authorization, accept: headers.Accept })
+    gh.inFlight++
+    gh.maxInFlight = Math.max(gh.maxInFlight, gh.inFlight)
+    try {
+      await new Promise((r) => setTimeout(r, 2))
+      return handle(url.pathname + url.search, headers.Accept)
+    } finally {
+      gh.inFlight--
+    }
+  }
+  return { gh, fetch: fetchFn as typeof fetch }
+}
+
+const forkPaths = (calls: Call[]): string[] => calls.filter((c) => c.path.includes('/forks')).map((c) => c.path)
+const comparePaths = (calls: Call[]): string[] => calls.filter((c) => c.path.includes('/compare/')).map((c) => c.path)
+
+describe('同学的提交情况', () => {
+  let root = ''
+  let now = new Date('2026-10-20T10:00:00+08:00')
+  afterEach(() => removeDir(root))
+
+  function setup(opts: { token?: string | null; course?: Partial<Course> } = {}): { ctx: TestContext; gh: ReturnType<typeof fakeGithub>['gh'] } {
+    root ||= makeTempDir('classmates-')
+    const { gh, fetch } = fakeGithub()
+    const ctx = testContext(root, { fetch, now: () => now })
+    const token = opts.token === undefined ? TOKEN : opts.token
+    ctx.config.update((c) => {
+      c.courses = [{ ...COURSE, ...opts.course }]
+      if (token) c.github = { tokenEnc: ctx.secrets.encrypt(token), tokenSource: 'manual', login: 'me', scopes: ['repo'] }
+    })
+    return { ctx, gh }
+  }
+
+  afterEach(() => {
+    root = ''
+    now = new Date('2026-10-20T10:00:00+08:00')
+  })
+
+  it('改动的文件按顶层文件夹归到作业（区分大小写；根目录的文件不算；改名两边都算）', () => {
+    expect(
+      foldersTouched([
+        { filename: 'assignment-01/answer.md' },
+        { filename: 'assignment-01/assets/a.png' },
+        { filename: 'Assignment-02/x.md' },
+        { filename: 'README.md' },
+        { filename: 'project-1/new.md', previous_filename: 'assignment-03/old.md' }
+      ])
+    ).toEqual(['Assignment-02', 'assignment-01', 'assignment-03', 'project-1'])
+  })
+
+  it('限流：剩余次数为 0 时按 reset 时间，Retry-After 优先，其它 403 不算', () => {
+    const t = 1_000_000
+    expect(rateLimitedUntil(new Response('', { status: 403, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '2000' } }), t)).toBe(2_000_000)
+    expect(rateLimitedUntil(new Response('', { status: 403, headers: { 'retry-after': '30' } }), t)).toBe(t + 30_000)
+    expect(rateLimitedUntil(new Response('', { status: 429 }), t)).toBe(t + 60_000)
+    expect(rateLimitedUntil(new Response('', { status: 403 }), t)).toBeNull()
+    expect(rateLimitedUntil(new Response('', { status: 404 }), t)).toBeNull()
+  })
+
+  it('没有 Token：说明需要 Token，不发任何请求', async () => {
+    const { ctx, gh } = setup({ token: null })
+    const [v] = classmatesOverview(ctx)
+    expect(v.unavailable).toMatch(/需要 GitHub Token/)
+    expect(v.needsToken).toBe(true)
+    expect(v.total).toBeNull()
+    expect((await refreshClassmates(ctx))[0].unavailable).toMatch(/需要 GitHub Token/)
+    expect(gh.calls).toEqual([])
+  })
+
+  it('Token 读不出来、课程库不在 GitHub 上、没有课程库：都不请求', () => {
+    let { ctx, gh } = setup()
+    // 有密文但解不开（装了新版本后钥匙串不让读）
+    ctx.secrets.decrypt = () => {
+      throw new Error('cannot decrypt')
+    }
+    expect(classmatesOverview(ctx)[0]).toMatchObject({ needsToken: true, unavailable: expect.stringMatching(/读不出来/) })
+    expect(gh.calls).toEqual([])
+    ;({ ctx, gh } = setup({ course: { upstreamUrl: 'https://gitee.com/teacher-org/2026-PHY1.git' } }))
+    expect(classmatesOverview(ctx)[0].unavailable).toMatch(/不在 GitHub 上/)
+    ;({ ctx, gh } = setup({ course: { upstreamUrl: 'https://github.school.edu/teacher-org/2026-PHY1.git' } }))
+    expect(classmatesOverview(ctx)[0].unavailable).toMatch(/不在 GitHub 上/)
+    ;({ ctx, gh } = setup({ course: { upstreamUrl: null } }))
+    expect(classmatesOverview(ctx)[0].unavailable).toMatch(/没有关联课程库/)
+    expect(gh.calls).toEqual([])
+  })
+
+  it('SSH 主机别名的课程库也算 GitHub', async () => {
+    const { ctx, gh } = setup({ course: { upstreamUrl: 'git@github-school:teacher-org/2026-PHY1.git' } })
+    gh.forks = [{ login: 'alice', files: [{ filename: 'assignment-01/a.md' }] }]
+    const [v] = await refreshClassmates(ctx)
+    expect(v.unavailable).toBeNull()
+    expect(v.submitted).toEqual({ 'assignment-01': ['alice'] })
+  })
+
+  it('不卡住看板：先返回"查询中"，后台查完发 classmates-changed；不含自己的作业库，查不到的单独计数', async () => {
+    const { ctx, gh } = setup()
+    gh.forks = [
+      { login: 'me', files: [{ filename: 'assignment-01/mine.md' }] },
+      { login: 'bob', files: [{ filename: 'assignment-02/notes.md' }, { filename: 'README.md' }] },
+      { login: 'Alice', repo: 'phy1-renamed', branch: 'master', files: [{ filename: 'assignment-01/answer.md' }, { filename: 'assignment-02/x.md' }] },
+      { login: 'carol', files: null },
+      { login: 'dave', files: [] }
+    ]
+    const [first] = classmatesOverview(ctx)
+    expect(first).toMatchObject({ unavailable: null, total: null, checking: true })
+    await expect.poll(() => ctx.events.filter((e) => e.type === 'classmates-changed').length).toBe(1)
+    const [v] = classmatesOverview(ctx)
+    expect(v).toMatchObject({ total: 4, unknown: 1, checking: false, error: null, checkedAt: now.toISOString() })
+    expect(v.submitted).toEqual({ 'assignment-01': ['Alice'], 'assignment-02': ['Alice', 'bob'] })
+    // 全部是只读的 GET，都带着 Token
+    expect(gh.calls.every((c) => c.method === 'GET' && c.auth === `Bearer ${TOKEN}`)).toBe(true)
+    expect(forkPaths(gh.calls)).toEqual(['/repos/teacher-org/2026-PHY1/forks?per_page=100&page=1'])
+    // 自己的作业库不比较；fork 改过名、换过默认分支的按它自己的
+    expect(comparePaths(gh.calls).sort()).toEqual([
+      '/repos/teacher-org/2026-PHY1/compare/main...Alice:phy1-renamed:master?per_page=1',
+      '/repos/teacher-org/2026-PHY1/compare/main...bob:2026-PHY1:main?per_page=1',
+      '/repos/teacher-org/2026-PHY1/compare/main...carol:2026-PHY1:main?per_page=1',
+      '/repos/teacher-org/2026-PHY1/compare/main...dave:2026-PHY1:main?per_page=1'
+    ])
+    // 结果里没有 Token
+    expect(JSON.stringify(v)).not.toContain(TOKEN)
+  })
+
+  it('fork 很多：分页取完，同时最多 4 个请求', async () => {
+    const { ctx, gh } = setup()
+    gh.forks = Array.from({ length: 130 }, (_, i) => ({ login: `s${String(i).padStart(3, '0')}`, files: i % 2 ? [{ filename: 'assignment-01/a.md' }] : [] }))
+    const [v] = await refreshClassmates(ctx)
+    expect(v.total).toBe(130)
+    expect(v.submitted['assignment-01']).toHaveLength(65)
+    expect(forkPaths(gh.calls)).toEqual(['/repos/teacher-org/2026-PHY1/forks?per_page=100&page=1', '/repos/teacher-org/2026-PHY1/forks?per_page=100&page=2'])
+    expect(gh.maxInFlight).toBeLessThanOrEqual(4)
+    expect(gh.maxInFlight).toBeGreaterThan(1)
+  })
+
+  it('缓存：30 分钟内不再请求；过期后重新列 fork，pushed_at 没变的不再比较；结果存在磁盘上，重启后马上能看到', async () => {
+    const { ctx, gh } = setup()
+    gh.forks = [
+      { login: 'alice', pushedAt: '2026-10-01T00:00:00Z', files: [{ filename: 'assignment-01/a.md' }] },
+      { login: 'bob', pushedAt: '2026-10-01T00:00:00Z', files: [] }
+    ]
+    await refreshClassmates(ctx)
+    gh.calls.length = 0
+    now = new Date(now.getTime() + CLASSMATES_TTL_MS - 1000)
+    expect(classmatesOverview(ctx)[0].checking).toBe(false)
+    expect(gh.calls).toEqual([])
+
+    // 过期：bob 推送了新的改动
+    gh.forks[1] = { login: 'bob', pushedAt: '2026-10-20T01:00:00Z', files: [{ filename: 'assignment-01/b.md' }] }
+    now = new Date(now.getTime() + 2000)
+    expect(classmatesOverview(ctx)[0].checking).toBe(true)
+    await refreshClassmates(ctx, COURSE.id)
+    expect(forkPaths(gh.calls)).toHaveLength(1)
+    expect(comparePaths(gh.calls)).toEqual(['/repos/teacher-org/2026-PHY1/compare/main...bob:2026-PHY1:main?per_page=1'])
+    expect(classmatesOverview(ctx)[0].submitted).toEqual({ 'assignment-01': ['alice', 'bob'] })
+
+    // 重新启动（新的上下文、同一个数据目录）：不用等网络
+    gh.calls.length = 0
+    const { ctx: again } = setup()
+    expect(classmatesOverview(again)[0]).toMatchObject({ total: 2, checking: false, submitted: { 'assignment-01': ['alice', 'bob'] } })
+    expect(gh.calls).toEqual([])
+  })
+
+  it('缓存文件损坏：当成没查过，重新查', async () => {
+    const { ctx, gh } = setup()
+    mkdirSync(ctx.paths.cache, { recursive: true })
+    const broken = { key: 'teacher-org/2026-phy1|main|me/2026-phy1|me', attemptAt: 'garbage', forks: [{ login: 1 }] }
+    writeFileSync(join(ctx.paths.cache, 'classmates.json'), JSON.stringify({ version: 1, courses: { [COURSE.id]: broken } }))
+    gh.forks = [{ login: 'alice', files: [] }]
+    expect(classmatesOverview(ctx)[0]).toMatchObject({ total: null, checking: true })
+    expect((await refreshClassmates(ctx))[0].total).toBe(1)
+    writeFileSync(join(ctx.paths.cache, 'classmates.json'), '{not json')
+    const { ctx: again } = setup()
+    expect(classmatesOverview(again)[0].checking).toBe(true)
+  })
+
+  it('手动刷新：不管有没有过期都重新列 fork；之前查不到的再试一次', async () => {
+    const { ctx, gh } = setup()
+    gh.forks = [{ login: 'carol', files: null }]
+    expect((await refreshClassmates(ctx))[0].unknown).toBe(1)
+    gh.forks = [{ login: 'carol', files: [{ filename: 'assignment-01/a.md' }] }]
+    const [v] = await refreshClassmates(ctx, COURSE.id)
+    expect(v).toMatchObject({ unknown: 0, submitted: { 'assignment-01': ['carol'] } })
+    expect(comparePaths(gh.calls)).toHaveLength(2)
+  })
+
+  it('换了课程库或 GitHub 账号：之前的结果作废', async () => {
+    const { ctx, gh } = setup()
+    gh.forks = [{ login: 'alice', files: [{ filename: 'assignment-01/a.md' }] }]
+    await refreshClassmates(ctx)
+    ctx.config.update((c) => {
+      c.github.login = 'someone-else'
+    })
+    gh.calls.length = 0
+    expect(classmatesOverview(ctx)[0]).toMatchObject({ total: null, checking: true })
+    await refreshClassmates(ctx)
+    expect(comparePaths(gh.calls)).toHaveLength(1)
+  })
+
+  it('限流：停下不再请求，沿用之前的结果并说明；到时间之前手动刷新也不请求', async () => {
+    const { ctx, gh } = setup()
+    gh.forks = [
+      { login: 'alice', pushedAt: 'a1', files: [{ filename: 'assignment-01/a.md' }] },
+      { login: 'bob', pushedAt: 'b1', files: [] },
+      { login: 'carol', pushedAt: 'c1', files: [] }
+    ]
+    await refreshClassmates(ctx)
+    const reset = Math.floor(now.getTime() / 1000) + 600
+    gh.forks = gh.forks.map((f) => ({ ...f, pushedAt: f.pushedAt + 'x', files: [{ filename: 'assignment-02/new.md' }] }))
+    gh.override = (path) =>
+      path.includes('/compare/') ? json(403, { message: 'API rate limit exceeded' }, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(reset) }) : null
+    gh.calls.length = 0
+    const [v] = await refreshClassmates(ctx)
+    // 第一个被限流后不再发新的比较请求（已经在路上的最多 4 个）
+    expect(comparePaths(gh.calls).length).toBeLessThanOrEqual(3)
+    expect(v.error).toMatch(/请求次数已达上限/)
+    expect(v.submitted).toEqual({ 'assignment-01': ['alice'] })
+    expect(v.unknown).toBe(0)
+
+    gh.calls.length = 0
+    gh.override = null
+    expect((await refreshClassmates(ctx))[0].error).toMatch(/请求次数已达上限/)
+    expect(classmatesOverview(ctx)[0].checking).toBe(false)
+    expect(gh.calls).toEqual([])
+
+    // 过了 reset 时间就能再查
+    now = new Date(reset * 1000 + 1000)
+    const [after] = await refreshClassmates(ctx)
+    expect(after.error).toBeNull()
+    expect(after.submitted).toEqual({ 'assignment-02': ['alice', 'bob', 'carol'] })
+  })
+
+  it('fork 列表失败（Token 失效、网络）：说明原因，保留之前的结果', async () => {
+    const { ctx, gh } = setup()
+    gh.forks = [{ login: 'alice', files: [{ filename: 'assignment-01/a.md' }] }]
+    await refreshClassmates(ctx)
+    gh.override = (path) => (path.includes('/forks') ? json(401, { message: 'Bad credentials' }) : null)
+    const [v] = await refreshClassmates(ctx)
+    expect(v.error).toMatch(/Token 无效或已过期/)
+    expect(v.total).toBe(1)
+    expect(v.submitted).toEqual({ 'assignment-01': ['alice'] })
+
+    const { ctx: fresh, gh: gh2 } = setup()
+    gh2.override = () => {
+      throw new TypeError('fetch failed')
+    }
+    removeDir(fresh.paths.cache)
+    const [n] = await refreshClassmates(fresh)
+    expect(n).toMatchObject({ total: null, error: '无法连接 GitHub，请检查网络后重试' })
+    // 2 分钟内不自动重试
+    expect(classmatesOverview(fresh)[0].checking).toBe(false)
+  })
+
+  describe('只读查看同学的文件', () => {
+    async function withAlice() {
+      const s = setup()
+      s.gh.forks = [{ login: 'alice', files: [{ filename: 'assignment-01/answer.md' }] }]
+      s.gh.files.set(
+        'alice',
+        new Map<string, Buffer | string>([
+          ['assignment-01/answer.md', '# 我的答案\n\n![图](assets/fig.png)\n'],
+          ['assignment-01/README.md', '# 作业 1\n'],
+          ['assignment-01/assets/fig.png', Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 1, 2])],
+          ['assignment-01/assets/sub/deep.txt', 'deep'],
+          ['assignment-01/page.html', '<script>alert(1)</script>'],
+          ['assignment-02/other.md', 'x']
+        ])
+      )
+      await refreshClassmates(s.ctx)
+      s.gh.calls.length = 0
+      return s
+    }
+
+    it('列出作业文件夹下的所有文件（含子文件夹），只读', async () => {
+      const { ctx, gh } = await withAlice()
+      const folder = await classmateFolder(ctx, COURSE.id, 'Alice', 'assignment-01')
+      expect(folder).toMatchObject({ login: 'alice', repo: 'alice/2026-PHY1', branch: 'main', exists: true, truncated: false })
+      expect(folder.webUrl).toBe('https://github.com/alice/2026-PHY1/tree/main/assignment-01')
+      expect(folder.files.map((f) => f.path)).toEqual([
+        'assignment-01/answer.md',
+        'assignment-01/assets/fig.png',
+        'assignment-01/assets/sub/deep.txt',
+        'assignment-01/page.html',
+        'assignment-01/README.md'
+      ])
+      expect(gh.calls.every((c) => c.method === 'GET')).toBe(true)
+      expect(gh.calls.map((c) => c.path)).toEqual([
+        '/repos/alice/2026-PHY1/contents/assignment-01?ref=main',
+        '/repos/alice/2026-PHY1/git/trees/tree%3Aassignment-01%2Fassets?recursive=1'
+      ])
+      expect((await classmateFolder(ctx, COURSE.id, 'alice', 'assignment-09')).exists).toBe(false)
+    })
+
+    it('只能看 fork 列表里的同学，路径要合法', async () => {
+      const { ctx, gh } = await withAlice()
+      await expect(classmateFolder(ctx, COURSE.id, 'mallory', 'assignment-01')).rejects.toThrow(/找不到这位同学的作业库/)
+      await expect(classmateFolder(ctx, COURSE.id, 'alice', '../x')).rejects.toBeInstanceOf(UserError)
+      await expect(classmateFolder(ctx, COURSE.id, 'alice', 'a/b')).rejects.toThrow(/非法路径/)
+      await expect(readClassmateFile(ctx, COURSE.id, 'alice', '/etc/passwd')).rejects.toThrow(/非法路径/)
+      expect(gh.calls).toEqual([])
+    })
+
+    it('读文本文件（原始内容）；二进制只给大小', async () => {
+      const { ctx, gh } = await withAlice()
+      expect(await readClassmateFile(ctx, COURSE.id, 'alice', 'assignment-01/answer.md')).toEqual({ kind: 'text', content: '# 我的答案\n\n![图](assets/fig.png)\n' })
+      expect(gh.calls[0]).toMatchObject({ path: '/repos/alice/2026-PHY1/contents/assignment-01/answer.md?ref=main', accept: 'application/vnd.github.raw+json' })
+      expect(await readClassmateFile(ctx, COURSE.id, 'alice', 'assignment-01/assets/fig.png')).toEqual({ kind: 'binary', size: 8 })
+      await expect(readClassmateFile(ctx, COURSE.id, 'alice', 'assignment-01/gone.md')).rejects.toThrow(/找不到/)
+    })
+
+    it('hwfile://classmate/ 只提供图片和 PDF，内容由主进程读取，短时间内重复请求用缓存', async () => {
+      const { ctx, gh } = await withAlice()
+      const png = await serveClassmateFile(ctx, toClassmateFileUrl(COURSE.id, 'alice', 'assignment-01/assets/fig.png'))
+      expect(png.status).toBe(200)
+      expect(png.headers.get('content-type')).toBe('image/png')
+      expect(Buffer.from(await png.arrayBuffer())).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 1, 2]))
+      expect((await serveClassmateFile(ctx, toClassmateFileUrl(COURSE.id, 'alice', 'assignment-01/assets/fig.png'))).status).toBe(200)
+      expect(gh.calls).toHaveLength(1)
+      expect(gh.calls[0].auth).toBe(`Bearer ${TOKEN}`)
+
+      // 网页之类的不提供；不在 fork 列表里的人、越界路径、不存在的文件
+      expect((await serveClassmateFile(ctx, toClassmateFileUrl(COURSE.id, 'alice', 'assignment-01/page.html'))).status).toBe(415)
+      expect((await serveClassmateFile(ctx, toClassmateFileUrl(COURSE.id, 'mallory', 'assignment-01/a.png'))).status).toBe(404)
+      expect((await serveClassmateFile(ctx, 'hwfile://classmate/me__2026-PHY1/alice/../../etc/x.png')).status).toBe(404)
+      expect((await serveClassmateFile(ctx, toClassmateFileUrl(COURSE.id, 'alice', 'assignment-01/missing.png'))).status).toBe(404)
+      expect((await serveClassmateFile(ctx, 'hwfile://classmate/')).status).toBe(400)
+      expect(gh.calls).toHaveLength(2)
+    })
+
+    it('太大的预览不下载完', async () => {
+      const { ctx, gh } = await withAlice()
+      gh.override = (path) => (path.includes('big.pdf') ? new Response('x', { status: 200, headers: { 'content-length': String(26 * 1024 * 1024) } }) : null)
+      expect((await serveClassmateFile(ctx, toClassmateFileUrl(COURSE.id, 'alice', 'assignment-01/big.pdf'))).status).toBe(413)
+      gh.override = (path) => (path.includes('big.md') ? new Response('x', { status: 200, headers: { 'content-length': String(6 * 1024 * 1024) } }) : null)
+      expect(await readClassmateFile(ctx, COURSE.id, 'alice', 'assignment-01/big.md')).toEqual({ kind: 'binary', size: 6 * 1024 * 1024 })
+    })
+  })
+})

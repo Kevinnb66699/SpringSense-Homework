@@ -8,8 +8,10 @@ import type {
   AssignmentInfo,
   AssignmentOverride,
   ChangedFile,
+  ClassmateFolder,
   CommitInfo,
   ConflictChoice,
+  CourseClassmates,
   ConflictState,
   CourseInspectResult,
   CourseStatus,
@@ -109,6 +111,17 @@ export interface Api {
     /** 整体替换该作业的手动设置（不是合并）；传 {} 即清除所有手动设置 */
     setOverride(key: string, override: AssignmentOverride): Promise<AssignmentInfo>
     reextract(key: string): Promise<AssignmentInfo>
+  }
+  /** 同学的提交情况（只读，数据来自 GitHub 接口；需要 GitHub Token） */
+  classmates: {
+    /** 各门课的结果：立即返回缓存；过期（30 分钟）或还没查过的在后台重新查，查完发 classmates-changed */
+    overview(): Promise<CourseClassmates[]>
+    /** 马上重新查（不传 = 所有课程），查完返回所有课程的结果 */
+    refresh(courseId?: string): Promise<CourseClassmates[]>
+    /** 某位同学的作业库里这个作业文件夹下的文件 */
+    files(courseId: string, login: string, dir: string): Promise<ClassmateFolder>
+    /** 读同学的一个文件：文本返回内容；二进制只给大小（图片 / PDF 用 toClassmateFileUrl 的地址显示） */
+    read(courseId: string, login: string, path: string): Promise<FileContent>
   }
   files: {
     tree(courseId: string, dir: string): Promise<FileNode>

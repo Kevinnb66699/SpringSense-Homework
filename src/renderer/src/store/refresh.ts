@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type { RefreshState, SyncResult } from '@shared/types'
 import { api } from '../lib/api'
+import { useClassmates } from './classmates'
 
 interface RefreshStore {
   state: RefreshState
@@ -32,6 +33,8 @@ export const useRefresh = create<RefreshStore>()((set) => ({
   async refreshAll() {
     const results = await api.app.refreshAll()
     set({ results })
+    // 手动刷新时同学的提交情况也重新查（后台进行，不等它）
+    void useClassmates.getState().refresh()
     return results
   }
 }))
