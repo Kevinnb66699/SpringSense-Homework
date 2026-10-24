@@ -18,6 +18,11 @@ export interface ShellOps {
   openExternal(url: string): Promise<void>
   /** 弹出选择文件夹的对话框；取消返回 null */
   pickFolder(opts: { title: string; defaultPath?: string }): Promise<string | null>
+  /**
+   * 系统通知（主进程的 Electron Notification，不经过渲染进程，所以不受网页通知权限的限制；macOS 第一次发时会问用户要不要允许）。
+   * 点了通知回到应用，带 open 的同时打开这个作业。这台电脑不支持系统通知时返回 false
+   */
+  notify(n: { title: string; body: string; open?: { courseId: string; dir: string } }): boolean
 }
 
 export interface BusyInfo {

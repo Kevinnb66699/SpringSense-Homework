@@ -1,6 +1,6 @@
 // 主进程入口 src/main/index.ts：用假的 electron 模块驱动窗口、协议、IPC 事件
 import { EventEmitter } from 'node:events'
-import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -32,6 +32,7 @@ function makeElectron(userData: string, lock: boolean) {
     id = nextId++
     sent: unknown[][] = []
     reload = vi.fn()
+    isLoading = vi.fn(() => false)
     send(...args: unknown[]): void {
       this.sent.push(args)
     }
@@ -81,6 +82,7 @@ function makeElectron(userData: string, lock: boolean) {
   const app = Object.assign(new EventEmitter(), {
     isPackaged: false,
     setName: vi.fn(),
+    setAppUserModelId: vi.fn(),
     setPath: vi.fn(),
     getPath: () => userData,
     requestSingleInstanceLock: vi.fn(() => lock),
@@ -98,6 +100,19 @@ function makeElectron(userData: string, lock: boolean) {
       if (!w.destroyed) return
     }
   })
+
+  /** 系统通知：只记录，不弹出 */
+  class FakeNotification extends EventEmitter {
+    static supported = true
+    static isSupported = (): boolean => FakeNotification.supported
+    static shown: FakeNotification[] = []
+    constructor(public opts: { title: string; body: string }) {
+      super()
+    }
+    show(): void {
+      FakeNotification.shown.push(this)
+    }
+  }
 
   const ipcMain = Object.assign(new EventEmitter(), { handle: vi.fn() })
   const dialog = { showMessageBox: vi.fn(async (..._args: unknown[]) => ({ response: 2, checkboxChecked: false })) }
@@ -119,10 +134,12 @@ function makeElectron(userData: string, lock: boolean) {
     protocol,
     session,
     safeStorage: { isEncryptionAvailable: () => false },
-    shell: { openExternal: vi.fn() }
+    shell: { openExternal: vi.fn() },
+    Notification: FakeNotification
   }
   return {
     module,
+    Notification: FakeNotification,
     app,
     ipcMain,
     dialog,
@@ -145,14 +162,14 @@ let userData: string
 /** 打开窗口时的刷新（api.app.refreshAll）和定时刷新（core 的 refreshAll）都记在这里 */
 let refreshAll: ReturnType<typeof vi.fn>
 /** 传给 createApi 的上下文 */
-let apiCtx: { githubApiBase: string } | undefined
+let apiCtx: { githubApiBase: string; shell: { notify(n: { title: string; body: string; open?: { courseId: string; dir: string } }): boolean } } | undefined
 
 async function loadMain(opts: { lock?: boolean } = {}): Promise<Electron> {
   vi.resetModules()
   const e = makeElectron(userData, opts.lock ?? true)
   vi.doMock('electron', () => e.module)
   vi.doMock('../src/main/api', () => ({
-    createApi: (ctx: { githubApiBase: string }) => {
+    createApi: (ctx: NonNullable<typeof apiCtx>) => {
       apiCtx = ctx
       return { app: { refreshAll } }
     }
@@ -189,6 +206,8 @@ beforeEach(() => {
   vi.stubEnv('SPRINGSENSE_NO_AUTO_REFRESH', '')
   vi.stubEnv('SPRINGSENSE_USER_DATA', '')
   vi.stubEnv('SPRINGSENSE_GITHUB_API_BASE', '')
+  vi.stubEnv('SPRINGSENSE_HIDE_WINDOW', '')
+  vi.stubEnv('SPRINGSENSE_FAKE_NOTIFICATIONS', '')
   apiCtx = undefined
 })
 
@@ -339,6 +358,68 @@ describe('定时自动刷新', () => {
     e.windows[0].webContents.emit('did-finish-load')
     await sleep(300)
     expect(refreshAll).not.toHaveBeenCalled()
+  })
+})
+
+describe('截止提醒的通知', () => {
+  it('用主进程的 Notification 发；点了回到窗口并打开那个作业', async () => {
+    const e = await loadMain()
+    const win = e.windows[0]
+    expect(apiCtx!.shell.notify({ title: '还有 2 小时截止：作业 4', body: 'PHY1 · 还没提交', open: { courseId: 'me__2026-PHY1', dir: 'assignment 04' } })).toBe(true)
+    const [note] = e.Notification.shown
+    expect(note.opts).toEqual({ title: '还有 2 小时截止：作业 4', body: 'PHY1 · 还没提交' })
+    note.emit('click')
+    expect(win.show).toHaveBeenCalled()
+    expect(win.focus).toHaveBeenCalled()
+    expect(win.webContents.sent).toContainEqual(['app-event', { type: 'open-assignment', courseId: 'me__2026-PHY1', dir: 'assignment 04' }])
+  })
+
+  it('窗口已经关了：新开一个窗口，直接打开那个作业；测试提醒只回到应用', async () => {
+    const e = await loadMain()
+    e.windows[0].close()
+    apiCtx!.shell.notify({ title: 't', body: 'b', open: { courseId: 'me__hw', dir: 'a/b' } })
+    e.Notification.shown.at(-1)!.emit('click')
+    expect(e.alive()).toHaveLength(1)
+    expect(e.alive()[0].loadFile).toHaveBeenCalledWith(expect.stringContaining('index.html'), { hash: '/assignment/me__hw/a%2Fb' })
+    apiCtx!.shell.notify({ title: '截止提醒测试', body: 'b' })
+    e.Notification.shown.at(-1)!.emit('click')
+    expect(e.alive()).toHaveLength(1)
+    expect(e.alive()[0].focus).toHaveBeenCalled()
+    expect(e.alive()[0].webContents.sent.filter(([ch]) => ch === 'app-event')).toEqual([])
+  })
+
+  it('窗口刚建好、页面还没加载完（macOS 点通知时先触发了 activate）：直接加载那个作业的页面', async () => {
+    const e = await loadMain()
+    e.windows[0].close()
+    e.app.emit('activate')
+    const win = e.alive()[0]
+    win.webContents.isLoading.mockReturnValue(true)
+    apiCtx!.shell.notify({ title: 't', body: 'b', open: { courseId: 'me__hw', dir: 'assignment-01' } })
+    e.Notification.shown.at(-1)!.emit('click')
+    expect(e.alive()).toHaveLength(1)
+    expect(win.loadFile).toHaveBeenLastCalledWith(expect.stringContaining('index.html'), { hash: '/assignment/me__hw/assignment-01' })
+    expect(win.webContents.sent).toEqual([])
+  })
+
+  it('Windows：用安装包的 appId 作为 AppUserModelID（不一致时系统不显示通知）；其它系统不设', async () => {
+    expect((await loadMain()).app.setAppUserModelId).not.toHaveBeenCalled()
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    Object.defineProperty(process, 'platform', { value: 'win32' })
+    try {
+      const e = await loadMain()
+      const appId = /^appId: (\S+)$/m.exec(readFileSync(join(__dirname, '..', 'electron-builder.yml'), 'utf8'))?.[1]
+      expect(appId).toBe('com.springsense.homework')
+      expect(e.app.setAppUserModelId).toHaveBeenCalledWith(appId)
+    } finally {
+      Object.defineProperty(process, 'platform', platform)
+    }
+  })
+
+  it('不支持系统通知时返回 false', async () => {
+    const e = await loadMain()
+    e.Notification.supported = false
+    expect(apiCtx!.shell.notify({ title: 't', body: 'b' })).toBe(false)
+    expect(e.Notification.shown).toHaveLength(0)
   })
 })
 

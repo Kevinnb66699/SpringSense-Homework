@@ -1,5 +1,6 @@
 // 作业看板：扫描课程库的顶层文件夹，结合提交记录、未提交改动、AI/规则提取结果和手动设置生成 AssignmentInfo
 import { topDirOf } from '@shared/fileUrl'
+import { MEMO_MAX_LENGTH } from '@shared/reminders'
 import type { AssignmentInfo, AssignmentOverride, Course, SubmissionStatus } from '@shared/types'
 import { aiFingerprint } from './aiProvider'
 import { getDeepseekKey, type AppContext } from './context'
@@ -233,7 +234,7 @@ export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: stri
 
   const now = ctx.now()
   const hasKey = !!getDeepseekKey(ctx)
-  const overrides = ctx.config.get().overrides
+  const { overrides, memos = {} } = ctx.config.get()
   const failed = extractionFailures(ctx)
 
   return dirs.map((dir, i) => {
@@ -296,6 +297,7 @@ export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: stri
       override: { ...ov }
     }
     if (extractionError) info.extractionError = extractionError
+    if (typeof memos[key] === 'string' && memos[key]) info.memo = memos[key]
     return { info, input }
   })
 }
@@ -451,6 +453,24 @@ export async function setAssignmentOverride(ctx: AppContext, key: string, overri
   ctx.config.update((c) => {
     if (Object.keys(clean).length) c.overrides[key] = clean
     else delete c.overrides[key]
+  })
+  ctx.emit({ type: 'assignments-changed' })
+  const info = await getAssignment(ctx, key)
+  if (!info) throw new UserError('找不到该作业')
+  return info
+}
+
+/** 写备忘（去掉首尾空白）；空的 = 删掉。单独存在 config.memos，和手动设置互不影响 */
+export async function setAssignmentMemo(ctx: AppContext, key: string, memo: string): Promise<AssignmentInfo> {
+  if (typeof memo !== 'string') throw new UserError('备忘的格式不对')
+  const text = memo.trim()
+  if (text.length > MEMO_MAX_LENGTH) throw new UserError(`备忘最多 ${MEMO_MAX_LENGTH} 个字`)
+  if (!(await findScanned(ctx, key))) throw new UserError('找不到该作业')
+  ctx.config.update((c) => {
+    const memos = { ...c.memos }
+    if (text) memos[key] = text
+    else delete memos[key]
+    c.memos = memos
   })
   ctx.emit({ type: 'assignments-changed' })
   const info = await getAssignment(ctx, key)

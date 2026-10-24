@@ -5,6 +5,7 @@ import type { ChangedFile, CommitInfo } from '@shared/types'
 import EditorTabs from '../components/workspace/EditorTabs'
 import FileHistoryModal from '../components/workspace/FileHistoryModal'
 import FileTree, { CollapsedFiles } from '../components/workspace/FileTree'
+import MemoModal from '../components/dashboard/MemoModal'
 import NewFileModal from '../components/workspace/NewFileModal'
 import ResizeHandle from '../components/workspace/ResizeHandle'
 import RevertConfirm from '../components/workspace/RevertConfirm'
@@ -178,7 +179,7 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
   const dialog = tree.dialog
   return (
     <div className={styles.page}>
-      <WorkspaceHeader info={info} onBack={back} onReveal={ws.reveal} />
+      <WorkspaceHeader info={info} onBack={back} onReveal={ws.reveal} onEditMemo={() => ws.memo.open(info)} />
       {ws.conflict && <ConflictBanner conflict={ws.conflict} courseId={courseId} onGoConflict={ws.goConflict} />}
       <div className={styles.cols}>
         {layout.leftOpen ? (
@@ -280,6 +281,7 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
           onClose={fileHistory.close}
         />
       )}
+      {ws.memo.editing && <MemoModal item={ws.memo.editing} onOk={ws.memo.save} onCancel={ws.memo.close} />}
       <RevertConfirm
         commit={revertTarget}
         onCancel={() => setRevertTarget(null)}

@@ -136,6 +136,12 @@ describe('AssignmentCard', () => {
     expect(out).toContain('取消隐藏')
     expect(out).not.toContain('还剩')
   })
+  it('备忘：卡片上显示（最多两行），点一下编辑；没写备忘就没有', () => {
+    const out = html(<AssignmentCard item={{ ...phy1, memo: '第 3 题还没做完\n周五问助教' }} now={NOW} onOpen={noop} onAction={noop} />)
+    expect(out).toContain('aria-label="备忘：第 3 题还没做完\n周五问助教（点击编辑）"')
+    expect(out).toMatch(/class="[^"]*memoText[^"]*">第 3 题还没做完\n周五问助教</)
+    expect(html(<AssignmentCard item={phy1} now={NOW} onOpen={noop} onAction={noop} />)).not.toContain('memoText')
+  })
   it('不到 24 小时：卡片描边变红', () => {
     const out = html(<AssignmentCard item={{ ...phy1, deadline: '2026-10-16T23:59:00+08:00' }} now={NOW} onOpen={noop} onAction={noop} />)
     expect(out).toMatch(/class="[^"]*urgent/)

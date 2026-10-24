@@ -10,6 +10,7 @@ import DeepseekSection from '../components/settings/DeepseekSection'
 import GitSection from '../components/settings/GitSection'
 import GithubSection, { type Outcome } from '../components/settings/GithubSection'
 import IdentitySection from '../components/settings/IdentitySection'
+import ReminderSection from '../components/settings/ReminderSection'
 import SshSection from '../components/settings/SshSection'
 import StorageSection from '../components/settings/StorageSection'
 import UpdateSection from '../components/settings/UpdateSection'
@@ -161,6 +162,11 @@ export default function SettingsPage(): React.JSX.Element {
             onUpload={() => check(() => api.ssh.uploadKey())}
             onTest={() => check(() => api.ssh.test())}
             onOpenUrl={openUrl}
+          />
+          <ReminderSection
+            reminders={view.reminders}
+            onChange={(patch) => apply(() => api.settings.setReminders(patch), '已保存')}
+            onTest={() => check(() => api.settings.testReminder())}
           />
         </div>
         <div className={styles.col}>

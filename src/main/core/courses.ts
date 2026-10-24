@@ -671,7 +671,7 @@ export async function relocateCourse(ctx: AppContext, courseId: string, folder: 
   return requireCourse(ctx, courseId)
 }
 
-/** 从配置中移除课程及其手动设置、运行状态；deleteLocal 时把本地副本移到废纸篓（复用的、你自己的仓库永远不删） */
+/** 从配置中移除课程及其手动设置、备忘、运行状态；deleteLocal 时把本地副本移到废纸篓（复用的、你自己的仓库永远不删） */
 export async function removeCourse(ctx: AppContext, courseId: string, opts: { deleteLocal: boolean }): Promise<void> {
   requireCourse(ctx, courseId)
   await ctx.withCourseLock(courseId, async () => {
@@ -682,6 +682,8 @@ export async function removeCourse(ctx: AppContext, courseId: string, opts: { de
       ctx.config.update((c) => {
         c.courses = c.courses.filter((x) => x.id !== courseId)
         for (const key of Object.keys(c.overrides)) if (key.startsWith(`${courseId}/`)) delete c.overrides[key]
+        // 发过的截止提醒留着（截止后自动清掉）：马上重新添加这门课也不会再提醒一遍
+        if (c.memos) c.memos = Object.fromEntries(Object.entries(c.memos).filter(([key]) => !key.startsWith(`${courseId}/`)))
         delete c.courseState[courseId]
       })
     })

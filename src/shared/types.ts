@@ -130,6 +130,8 @@ export interface AssignmentInfo {
   extractionError?: string
   /** 当前的手动设置（setOverride 是整体替换，渲染进程基于它修改后再传回） */
   override: AssignmentOverride
+  /** 学生自己写的备忘（assignments.setMemo）；没写过就没有这一项 */
+  memo?: string
 }
 
 export interface AssignmentOverride {
@@ -278,6 +280,13 @@ export interface SettingsView {
   reposRootDefault: boolean
   /** 每隔多少分钟自动刷新一次；0 = 关闭（可选值见 shared/autoRefresh.ts） */
   autoRefreshMinutes: number
+  reminders: ReminderSettings
+}
+
+/** 截止提醒：enabled = 总开关；leadMinutes = 截止前多少分钟提醒（可以选几个，从大到小） */
+export interface ReminderSettings {
+  enabled: boolean
+  leadMinutes: number[]
 }
 
 export interface RefreshState {
@@ -336,3 +345,5 @@ export type AppEvent =
   | { type: 'update-state'; state: UpdateState }
   /** 动态壁纸（第三方脚本）拿到了键盘焦点：按键已拦下，界面把焦点还给原来的输入框 */
   | { type: 'wallpaper-focus' }
+  /** 点了截止提醒的系统通知：打开这个作业 */
+  | { type: 'open-assignment'; courseId: string; dir: string }

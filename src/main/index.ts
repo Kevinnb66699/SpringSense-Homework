@@ -7,19 +7,23 @@ import { realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { app, BrowserWindow, dialog, ipcMain, net, powerMonitor, protocol, safeStorage, session, shell, type WebContents } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, net, Notification, powerMonitor, protocol, safeStorage, session, shell, type WebContents } from 'electron'
 import type { Api } from '@shared/api'
 import { FILE_SCHEME, fromFileUrl } from '@shared/fileUrl'
 import type { AppEvent, AppVersionInfo } from '@shared/types'
 import type { ShellInfo } from '../boot/hot'
 import { createApi } from './api'
 import { createAutoRefresh } from './core/autoRefresh'
-import { createContext, type AppContext, type SecretCodec } from './core/context'
+import { createContext, type AppContext, type SecretCodec, type ShellOps } from './core/context'
 import { importPaths } from './core/files'
+import { createReminderScheduler, type ReminderScheduler } from './core/reminders'
 import { createUpdater, updateBaseFromEnv } from './core/updater'
 import { registerApi, registerFileImport } from './ipc'
+import { keepNotification } from './notifications'
 
 app.setName('SpringSense Homework')
+// Windows：系统通知（截止提醒）要和安装包建的开始菜单快捷方式用同一个 AppUserModelID 才显示，就是 electron-builder.yml 的 appId
+if (process.platform === 'win32') app.setAppUserModelId('com.springsense.homework')
 // E2E 测试用独立的数据目录
 if (process.env.SPRINGSENSE_USER_DATA) app.setPath('userData', process.env.SPRINGSENSE_USER_DATA)
 
@@ -57,8 +61,37 @@ const secrets: SecretCodec = {
   }
 }
 
+/** 截止提醒的定时器：主进程的事件也交给它（刷新结束、作业有变化时重新检查） */
+let reminders: ReminderScheduler | null = null
+
 function emit(event: AppEvent): void {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('app-event', event)
+  reminders?.onEvent(event)
+}
+
+type NotifyRequest = Parameters<ShellOps['notify']>[0]
+
+// E2E 测试：不弹真的系统通知，记在主进程的 globalThis.__ssNotifications 上（测试用 electronApp.evaluate 读取、模拟点击）
+const FAKE_NOTIFICATIONS = process.env.SPRINGSENSE_FAKE_NOTIFICATIONS === '1'
+/** 发出去的通知要留着引用：被垃圾回收之后，再在通知中心里点它就收不到 click 了。只留最近的这么多条 */
+const KEEP_NOTIFICATIONS = 30
+const shownNotifications = new Set<Notification>()
+
+/** 用主进程的 Notification 发系统通知（渲染进程的网页通知权限一律拒绝，见 denyPermissions） */
+function showNotification(n: NotifyRequest, onClick: () => void): boolean {
+  if (FAKE_NOTIFICATIONS) {
+    const g = globalThis as { __ssNotifications?: unknown[] }
+    const list = (g.__ssNotifications ??= [])
+    list.push({ title: n.title, body: n.body, open: n.open ?? null, click: onClick })
+    return true
+  }
+  if (!Notification.isSupported()) return false
+  const note = new Notification({ title: n.title, body: n.body })
+  note.on('click', onClick)
+  note.on('failed', (_e, error) => console.error('[notify] 通知没有发出去:', error))
+  keepNotification(shownNotifications, note, KEEP_NOTIFICATIONS)
+  note.show()
+  return true
 }
 
 const isInside = (root: string, p: string): boolean => p === root || p.startsWith(root + sep)
@@ -210,7 +243,8 @@ function guardUnsaved(win: BrowserWindow): void {
 // 自动化测试用：窗口不显示、不占 Dock、不抢焦点（页面照常渲染，截图和操作都不受影响）
 const HIDE_WINDOW = process.env.SPRINGSENSE_HIDE_WINDOW === '1'
 
-function createWindow(api: Api): void {
+/** route：直接打开的页面（如点通知时窗口已经关了，新窗口直接打开那个作业） */
+function createWindow(api: Api, route?: string): void {
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 820,
@@ -265,8 +299,29 @@ function createWindow(api: Api): void {
       api.app.refreshAll().catch((err) => console.error('[auto refresh]', err))
     })
   }
-  if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL)
-  else void win.loadFile(join(__dirname, '../renderer/index.html'))
+  loadPage(win, route)
+}
+
+/** 加载界面；route：直接打开的页面（HashRouter 的路径） */
+function loadPage(win: BrowserWindow, route?: string): void {
+  if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL + (route ? `#${route}` : ''))
+  else void win.loadFile(join(__dirname, '../renderer/index.html'), route ? { hash: route } : undefined)
+}
+
+/** 点了通知：回到应用，带作业的打开这个作业（窗口关掉了就新开一个，直接打开它） */
+function openFromNotification(api: Api, open: NotifyRequest['open']): void {
+  const route = open ? `/assignment/${encodeURIComponent(open.courseId)}/${encodeURIComponent(open.dir)}` : undefined
+  const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null
+  if (!win) return createWindow(api, route)
+  if (!HIDE_WINDOW) {
+    if (win.isMinimized()) win.restore()
+    win.show()
+    win.focus()
+  }
+  if (!open) return
+  // 页面还没加载完（如 macOS 上点通知会先触发 activate，刚新建了窗口）：界面还收不到事件，直接加载那个作业的页面
+  if (win.webContents.isLoading()) loadPage(win, route)
+  else emit({ type: 'open-assignment', courseId: open.courseId, dir: open.dir })
 }
 
 /**
@@ -330,7 +385,9 @@ async function start(): Promise<void> {
         const opts: Electron.OpenDialogOptions = { title, defaultPath, buttonLabel: '选择', properties: ['openDirectory', 'createDirectory'] }
         const r = mainWindow && !mainWindow.isDestroyed() ? await dialog.showOpenDialog(mainWindow, opts) : await dialog.showOpenDialog(opts)
         return r.canceled ? null : (r.filePaths[0] ?? null)
-      }
+      },
+      // 通知只会在下面建好 api 之后才发出（定时器在那之后才开始）
+      notify: (n) => showNotification(n, () => openFromNotification(api, n.open))
     }
   })
   denyPermissions()
@@ -359,9 +416,14 @@ async function start(): Promise<void> {
   const api = createApi(ctx, updater, createWallpaperApi(library))
   registerApi(api)
   registerFileImport((courseId, destDir, paths) => importPaths(ctx, courseId, destDir, paths))
+  reminders = createReminderScheduler(ctx)
   createWindow(api)
   updater.start()
   startAutoRefresh(ctx)
+  reminders.start()
+  // 睡眠时计时器会停：醒来马上看看有没有该发的提醒
+  powerMonitor.on('resume', () => reminders?.poke())
+  if (FAKE_NOTIFICATIONS) (globalThis as { __ssReminderCheck?: () => Promise<void> }).__ssReminderCheck = () => reminders!.check()
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow(api)
