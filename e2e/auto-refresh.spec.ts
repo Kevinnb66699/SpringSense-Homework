@@ -1,8 +1,9 @@
 // 定时自动刷新的端到端流程（离线）：本地裸仓库扮演课程库 / 作业库（git 的 url.insteadOf），GitHub API 指向不可达的本地端口。
 // SPRINGSENSE_AUTO_REFRESH_MINUTE_MS 让一"分钟"只有 200 毫秒（每 15 分钟 = 3 秒、每 30 分钟 = 6 秒），不用真等。
 // 覆盖：设置页默认「每 30 分钟」并显示上次 / 下次刷新的时间，顶栏「上次刷新」的提示里有下次时间；关闭后老师发了新作业也不会自动拉；
-//      改成每 15 分钟马上生效（已经超过间隔就马上刷新），之后到点自动拉到新作业；离线时不刷新；拉取失败不弹提示，只在顶栏显示，
-//      恢复后下一次自动好；重启后设置还在。
+//      改成每 15 分钟马上生效（已经超过间隔就马上刷新），之后到点自动拉到新作业；离线时不刷新，顶栏和设置页说在等联网；
+//      拉取失败不弹提示，只在顶栏显示（「N 门课需要处理」和弹层里也有下次时间），恢复后下一次自动好；重启后设置还在。
+// 主进程的 net.isOnline 固定为 true（离线那一步再改成 false）：测试机没联网也不影响，整个测试本来就不访问网络。
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -55,6 +56,13 @@ async function start(): Promise<void> {
   })
   page = launched.page
   page.on('pageerror', (e) => console.log('[pageerror]', e.message))
+  await setOnline(true)
+}
+
+async function setOnline(online: boolean): Promise<void> {
+  await launched.app.evaluate(({ net }, online) => {
+    net.isOnline = () => online
+  }, online)
 }
 
 const section = (): ReturnType<Page['getByRole']> => page.getByRole('region', { name: '自动刷新' })
@@ -127,29 +135,36 @@ test('改成每 15 分钟马上生效：已经超过间隔就马上刷新，之�
   await expect(card('第三周作业')).toBeVisible({ timeout: 15_000 })
 })
 
-test('离线时不自动刷新，联网后再刷新', async () => {
-  await launched.app.evaluate(({ net }) => {
-    const g = globalThis as { __isOnline?: typeof net.isOnline }
-    g.__isOnline = net.isOnline
-    net.isOnline = () => false
-  })
+test('离线时不自动刷新，顶栏和设置页说在等联网（不显示一直往后挪的时间）；联网后再刷新', async () => {
+  await setOnline(false)
   teacherPublishes('assignment-04', '第四周作业')
-  await page.waitForTimeout(30 * MINUTE_MS)
+  await expect(page.getByRole('banner').getByText(/^上次刷新 /)).toHaveAttribute('title', '没联网，联网后再自动刷新', { timeout: 15_000 })
+  await page.waitForTimeout(10 * MINUTE_MS)
   await expect(card('第四周作业')).toHaveCount(0)
-  await launched.app.evaluate(({ net }) => {
-    net.isOnline = (globalThis as { __isOnline?: typeof net.isOnline }).__isOnline!
-  })
+  await nav(page, '设置').click()
+  await expect(section().getByRole('status')).toHaveText(/^上次刷新 \d\d:\d\d · 没联网，联网后再自动刷新$/)
+  await nav(page, '作业看板').click()
+  await setOnline(true)
   await expect(card('第四周作业')).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByRole('banner').getByText(/^上次刷新 /)).toHaveAttribute('title', /^下次自动刷新 \d\d:\d\d$/)
 })
 
 test('拉取失败不弹提示，只在顶栏显示需要处理；恢复后下一次自动刷新就好了', async () => {
   const banner = page.getByRole('banner')
   renameSync(upstreamBare, `${upstreamBare}.gone`)
   try {
-    await expect(banner.getByRole('button', { name: /1 门课需要处理/ })).toBeVisible({ timeout: 15_000 })
+    const problems = banner.getByRole('button', { name: /1 门课需要处理/ })
+    await expect(problems).toBeVisible({ timeout: 15_000 })
+    // 有问题时也看得到什么时候再自动试一次：按钮的提示和弹层底部（弹层可能被下一次自动刷新关掉，关了就再点开）
+    await expect(problems).toHaveAttribute('title', /^下次自动刷新 \d\d:\d\d$/)
+    await expect(async () => {
+      if (!(await page.getByRole('dialog', { name: '刷新结果' }).isVisible())) await problems.click({ timeout: 1000 })
+      await expect(page.getByRole('dialog', { name: '刷新结果' })).toContainText(/直到下次刷新\s*下次自动刷新 \d\d:\d\d/, { timeout: 1000 })
+    }).toPass({ timeout: 10_000 })
+    await page.keyboard.press('Escape')
     // 再过两次自动刷新：一直失败也不弹提示
     await page.waitForTimeout(35 * MINUTE_MS)
-    await expect(banner.getByRole('button', { name: /1 门课需要处理/ })).toBeVisible()
+    await expect(problems).toBeVisible()
     await expect(problemToasts()).toHaveCount(0)
   } finally {
     renameSync(`${upstreamBare}.gone`, upstreamBare)

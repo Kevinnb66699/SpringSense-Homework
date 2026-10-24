@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import type { ConflictState, CourseStatus } from '@shared/types'
 import RefreshButton, { type RefreshProblem } from '../ui/RefreshButton'
 import { formatShortTime } from '../ui/format'
+import { waitingLabel } from './settings/AutoRefreshSection'
 import { ApiError } from '../lib/api'
 import { openErrorDetail, useFeedback } from '../lib/feedback'
 import { useCourses } from '../store/courses'
@@ -41,6 +42,7 @@ export default function GlobalRefresh(): React.JSX.Element {
   const statuses = useCourses((s) => s.statuses)
   const state = useRefresh((s) => s.state)
   const nextAt = useRefresh((s) => s.auto?.nextAt ?? null)
+  const waiting = useRefresh((s) => s.auto?.waiting)
   const results = useRefresh((s) => s.results)
   const finished = useRefresh((s) => s.finished)
   const [retrying, setRetrying] = useState<string[]>([])
@@ -132,6 +134,7 @@ export default function GlobalRefresh(): React.JSX.Element {
       progress={state.progress}
       lastAt={state.lastAt}
       nextAt={nextAt}
+      nextWaiting={waiting && waitingLabel(waiting)}
       problems={rows}
       okCount={okIds.length}
       okSummary={okSummary}

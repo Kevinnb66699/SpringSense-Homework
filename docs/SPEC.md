@@ -188,10 +188,10 @@ tests/               vitest（node 环境），tests/helpers/fixtures.ts 提供�
 
 - `refreshAll(ctx)`：已在运行则返回同一个 Promise。`runtime.refresh = { running: true, lastAt }` → emit `refresh-state`。
   1. 逐个课程 `syncCourse`（串行，避免同时打满网络），每个结束 emit `assignments-changed`。
-  2. 有 DeepSeek Key 时：对所有 `extraction === 'pending'` 的作业（含隐藏的）以并发 3 调用 `extractAssignment`，每完成一个 emit `assignments-changed`（节流 500ms）。提取失败记录到内存 `Map<key, error>`，`listAssignments` 中表现为 `extraction='failed'` + `extractionError`（下次 refresh 重试）。
+  2. 有 DeepSeek Key 时：对所有 `extraction === 'pending'` 的作业（含隐藏的）以并发 3 调用 `extractAssignment`，每完成一个 emit `assignments-changed`（节流 500ms）。提取失败记录到内存 `Map<key, error>`，`listAssignments` 中表现为 `extraction='failed'` + `extractionError`（下次 refresh 重试；定时自动刷新传 `retryFailedExtractions: false` 不重试，进行中时又有要重试的刷新加入则照常重试）。
   3. 结束：`lastAt = now`，写 `config.lastRefreshAt`；有课程失败时 `lastError = '<n> 门课同步失败'`；`results` = 本次每门课的 `SyncResult`（启动时的自动刷新没有调用方，渲染进程靠它显示 notice / 冲突 / 失败）；emit `refresh-state`。返回所有 `SyncResult`。
 - `api/app.ts`：`refreshAll`、`getRefreshState`（返回 `ctx.runtime.refresh`）、`openExternal`（仅 https）。
-- 定时自动刷新（`core/autoRefresh.ts`，间隔见 `shared/autoRefresh.ts`：关闭 / 15 / 30 / 60 / 180 分钟，默认 30）：距离上次刷新（任何一次 `refreshAll` 结束，`onRefreshDone`）满间隔就调用 `refreshAll`；本次启动之前的那次按启动时间算。始终只有一个定时器；到点时正在刷新、有课程在忙（`runtime.busy`），或入口说现在不合适（离线、编辑器有未保存的修改、没有窗口）就 1 分钟后再看。`powerMonitor` 的 suspend 停下、resume 后至少等半分钟。配置 `autoRefreshMinutes`（可选，没有 = 默认值，旧版本原样保留）；`settings.setAutoRefresh` 改了马上重排；`app.getAutoRefreshState` + `auto-refresh-state` 事件给界面下次刷新的时间。`SPRINGSENSE_NO_AUTO_REFRESH` 时不启动；`SPRINGSENSE_AUTO_REFRESH_MINUTE_MS` 供 E2E 缩短"一分钟"。
+- 定时自动刷新（`core/autoRefresh.ts`，间隔见 `shared/autoRefresh.ts`：关闭 / 15 / 30 / 60 / 180 分钟，默认 30）：距离上次刷新（任何一次 `refreshAll` 结束，`onRefreshDone`）满间隔就调用 `refreshAll`；本次启动之前的那次按启动时间算。始终只有一个定时器；到点时正在刷新、有课程在忙（`runtime.busy`），或入口说现在不合适（离线、编辑器有未保存的修改、没有窗口）就 1 分钟后再看，状态里带 `waiting` 原因，`nextAt` 保持原来该刷新的时间（界面显示原因，不显示往后挪的时间）。定时刷新不重试 AI 提取失败的作业。`powerMonitor` 的 suspend 停下、resume 后至少等半分钟；没收到 resume 时，之后任何一次刷新结束或改间隔也会重新排。配置 `autoRefreshMinutes`（可选，没有 = 默认值，旧版本原样保留）；`settings.setAutoRefresh` 改了马上重排；`app.getAutoRefreshState` + `auto-refresh-state` 事件给界面下次刷新的时间。`SPRINGSENSE_NO_AUTO_REFRESH` 时不启动；`SPRINGSENSE_AUTO_REFRESH_MINUTE_MS` 供 E2E 缩短"一分钟"。
 - `api/assignments.ts`：`reextract(key)` = `extractAssignment(force)` 后返回 `getAssignment`。
 
 ---

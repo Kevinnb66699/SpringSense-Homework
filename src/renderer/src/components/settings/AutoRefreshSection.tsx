@@ -1,5 +1,6 @@
 import { Select } from 'antd'
 import { AUTO_REFRESH_CHOICES, DEFAULT_AUTO_REFRESH_MINUTES } from '@shared/autoRefresh'
+import type { AutoRefreshWait } from '@shared/types'
 import { formatShortTime } from '../../ui/format'
 import { IconRefresh } from '../../ui/icons'
 import Section from './Section'
@@ -11,6 +12,8 @@ interface Props {
   minutes: number
   /** 下一次自动刷新的时间（ISO）；没排上（关闭、正在刷新、测试时没开）为 null */
   nextAt: string | null
+  /** 到点了但先不刷新的原因；有它时代替下次的时间显示 */
+  waiting?: AutoRefreshWait
   /** 上次刷新完成的时间（ISO）；从没刷新过为 null */
   lastAt: string | null
   running: boolean
@@ -24,11 +27,20 @@ export function intervalLabel(minutes: number): string {
   return minutes % 60 === 0 ? `每 ${minutes / 60} 小时` : `每 ${minutes} 分钟`
 }
 
-/** 设置页「自动刷新」：多久自动同步一次所有课程，上次和下次的时间 */
-export default function AutoRefreshSection({ minutes, nextAt, lastAt, running, now, onChange }: Props): React.JSX.Element {
+/** 到点了但先不自动刷新时，告诉学生在等什么（设置页和顶栏都用） */
+export function waitingLabel(waiting: AutoRefreshWait): string {
+  if (waiting === 'offline') return '没联网，联网后再自动刷新'
+  if (waiting === 'unsaved') return '编辑器里有没保存的修改，保存后再自动刷新'
+  if (waiting === 'busy') return '正在同步或提交，完成后再自动刷新'
+  return '打开窗口后再自动刷新'
+}
+
+/** 设置页「自动刷新」：多久自动同步一次所有课程，上次和下次的时间（推迟时显示在等什么） */
+export default function AutoRefreshSection({ minutes, nextAt, waiting, lastAt, running, now, onChange }: Props): React.JSX.Element {
   const [busy, run] = useBusy()
   const last = lastAt ? `上次刷新 ${formatShortTime(lastAt, now)}` : '还没有刷新过'
-  const status = running ? '正在刷新…' : nextAt ? `${last} · 下次大约 ${formatShortTime(nextAt, now)}` : last
+  const next = waiting ? waitingLabel(waiting) : nextAt ? `下次大约 ${formatShortTime(nextAt, now)}` : null
+  const status = running ? '正在刷新…' : next ? `${last} · ${next}` : last
   return (
     <Section icon={<IconRefresh size={18} />} title="自动刷新" desc="应用开着的时候，每隔一段时间自动同步所有课程、拉取新作业。打开窗口时总会先刷新一次。">
       <div className={styles.field}>

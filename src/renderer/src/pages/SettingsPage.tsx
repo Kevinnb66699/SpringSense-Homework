@@ -40,6 +40,7 @@ export default function SettingsPage(): React.JSX.Element {
   const lastRefreshAt = useRefresh((s) => s.state.lastAt)
   const refreshing = useRefresh((s) => s.state.running)
   const nextRefreshAt = useRefresh((s) => s.auto?.nextAt ?? null)
+  const refreshWaiting = useRefresh((s) => s.auto?.waiting)
   const [keys, setKeys] = useState<SshKeyInfo[]>([])
   // 进入页面时还没连接 GitHub：连接成功后提示去添加课程
   const firstRun = useRef<boolean | null>(null)
@@ -175,6 +176,7 @@ export default function SettingsPage(): React.JSX.Element {
           <AutoRefreshSection
             minutes={view.autoRefreshMinutes}
             nextAt={nextRefreshAt}
+            waiting={refreshWaiting}
             lastAt={lastRefreshAt}
             running={refreshing}
             now={new Date()}

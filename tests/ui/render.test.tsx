@@ -21,7 +21,7 @@ import {
   SubmissionStatusTag,
   SubmitPanel
 } from '../../src/renderer/src/ui'
-import AutoRefreshSection, { intervalLabel } from '../../src/renderer/src/components/settings/AutoRefreshSection'
+import AutoRefreshSection, { intervalLabel, waitingLabel } from '../../src/renderer/src/components/settings/AutoRefreshSection'
 import type { AssignmentInfo, ChangedFile, CommitInfo, ConflictFile, FileNode } from '@shared/types'
 
 dayjs.locale('zh-cn')
@@ -182,6 +182,20 @@ describe('RefreshButton', () => {
     )
     expect(html(<RefreshButton running={false} lastAt={last} nextAt={null} problems={[]} now={NOW} onRefresh={noop} />)).not.toContain('title=')
   })
+  it('有课需要处理时，「N 门课需要处理」上也显示下一次自动刷新；推迟时显示在等什么', () => {
+    const last = '2026-10-16T10:32:00+08:00'
+    const problems = [{ courseId: 'Kevinnb66699__2026-AIM', courseName: '2026-AIM', kind: 'error' as const, message: '同步失败：网络错误' }]
+    const out = html(<RefreshButton running={false} lastAt={last} nextAt="2026-10-16T11:02:00+08:00" problems={problems} now={NOW} onRefresh={noop} />)
+    expect(out).toContain('1 门课需要处理')
+    expect(out).toContain('title="下次自动刷新 11:02"')
+    const waiting = '没联网，联网后再自动刷新'
+    const next = { nextAt: '2026-10-16T11:02:00+08:00', nextWaiting: waiting }
+    for (const list of [problems, []]) {
+      const out = html(<RefreshButton running={false} lastAt={last} {...next} problems={list} now={NOW} onRefresh={noop} />)
+      expect(out).toContain(`title="${waiting}"`)
+      expect(out).not.toContain('11:02')
+    }
+  })
 })
 
 describe('AutoRefreshSection', () => {
@@ -197,6 +211,18 @@ describe('AutoRefreshSection', () => {
     expect(off).toContain('已关闭：只在打开窗口和点顶栏「刷新」时刷新。')
     expect(html(<AutoRefreshSection minutes={60} nextAt={null} lastAt={null} running now={NOW} onChange={save} />)).toContain('正在刷新…')
     expect([0, 15, 30, 60, 180].map(intervalLabel)).toEqual(['关闭', '每 15 分钟', '每 30 分钟', '每 1 小时', '每 3 小时'])
+  })
+  it('到点了但先不刷新：显示在等什么，不显示（会一直往后挪的）时间', () => {
+    const at = { nextAt: '2026-10-16T11:05:00+08:00', lastAt: '2026-10-16T10:35:00+08:00' }
+    const out = html(<AutoRefreshSection minutes={30} {...at} waiting="unsaved" running={false} now={NOW} onChange={save} />)
+    expect(out).toContain('上次刷新 10:35 · 编辑器里有没保存的修改，保存后再自动刷新')
+    expect(out).not.toContain('11:05')
+    expect((['offline', 'unsaved', 'busy', 'no-window'] as const).map(waitingLabel)).toEqual([
+      '没联网，联网后再自动刷新',
+      '编辑器里有没保存的修改，保存后再自动刷新',
+      '正在同步或提交，完成后再自动刷新',
+      '打开窗口后再自动刷新'
+    ])
   })
 })
 

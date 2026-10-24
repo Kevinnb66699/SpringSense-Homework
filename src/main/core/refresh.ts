@@ -7,18 +7,30 @@ import { verifySshInBackground } from './ssh'
 import { syncCourse } from './sync'
 
 const inflight = new WeakMap<AppContext, Promise<SyncResult[]>>()
+/** 正在运行的这次刷新要不要重试上次 AI 提取失败的作业 */
+const retryingFailed = new WeakMap<AppContext, boolean>()
 const doneListeners = new WeakMap<AppContext, Set<() => void>>()
 
-/** 已在运行时返回同一个 Promise。sync 参数仅供测试替换。 */
-export function refreshAll(ctx: AppContext, sync: typeof syncCourse = syncCourse): Promise<SyncResult[]> {
+export interface RefreshOptions {
+  /**
+   * 重试上次 AI 提取失败的作业，默认是（打开窗口时的、手动的刷新）。定时自动刷新传 false：一直失败的作业（额度用完、限流、返回的内容解析不了）
+   * 不会每隔一段时间就用学生自己的 Key 再发一次，卡片也不会在「提取中」和「失败」之间来回跳
+   */
+  retryFailedExtractions?: boolean
+}
+
+/** 已在运行时返回同一个 Promise（要重试提取失败的作业时，正在运行的这次也改为重试）。sync 参数仅供测试替换。 */
+export function refreshAll(ctx: AppContext, sync: typeof syncCourse = syncCourse, opts: RefreshOptions = {}): Promise<SyncResult[]> {
+  const retry = opts.retryFailedExtractions ?? true
   let p = inflight.get(ctx)
   if (!p) {
+    retryingFailed.set(ctx, retry)
     p = runRefresh(ctx, sync).finally(() => {
       inflight.delete(ctx)
       for (const fn of doneListeners.get(ctx) ?? []) fn()
     })
     inflight.set(ctx, p)
-  }
+  } else if (retry) retryingFailed.set(ctx, true)
   return p
 }
 
@@ -54,8 +66,8 @@ async function runRefresh(ctx: AppContext, sync: typeof syncCourse): Promise<Syn
       ctx.emit({ type: 'assignments-changed' })
     }
     if (getDeepseekKey(ctx)) {
-      // 上次失败的这次重试；正在运行的后台提取会在结束后再扫描一轮，带上刚同步进来的作业
-      extractionFailures(ctx).clear()
+      // 上次失败的这次重试（定时刷新不重试，见 RefreshOptions）；正在运行的后台提取会在结束后再扫描一轮，带上刚同步进来的作业
+      if (retryingFailed.get(ctx)) extractionFailures(ctx).clear()
       await scheduleExtraction(ctx)
     }
   } finally {

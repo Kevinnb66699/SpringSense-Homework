@@ -36,8 +36,10 @@ export interface RefreshButtonProps {
   progress?: { done: number; total: number }
   /** 上次刷新完成的时间（ISO）；从没刷新过为 null */
   lastAt: string | null
-  /** 下一次自动刷新的时间（ISO），鼠标停在「上次刷新」上时显示；没开定时刷新或还没排上为 null */
+  /** 下一次自动刷新的时间（ISO），鼠标停在「上次刷新」或「N 门课需要处理」上时、弹层底部显示；没开定时刷新或还没排上为 null */
   nextAt?: string | null
+  /** 到点了但先不自动刷新时在等什么，如「没联网，联网后再自动刷新」；有它时代替下次的时间显示 */
+  nextWaiting?: string
   /** 上次刷新里有问题的课（失败、冲突、有补充说明）；没有就传 [] */
   problems: RefreshProblem[]
   /** 上次刷新成功的课程数 */
@@ -62,6 +64,7 @@ export default function RefreshButton(p: RefreshButtonProps): React.JSX.Element 
   const active = p.problems.filter((x) => !x.recovered)
   const showProblems = !p.running && active.length > 0
   const time = p.lastAt ? formatShortTime(p.lastAt, now) : null
+  const next = p.nextWaiting ?? (p.nextAt ? `下次自动刷新 ${formatShortTime(p.nextAt, now)}` : undefined)
 
   // Esc 关闭弹层（焦点在按钮或弹层里时）
   const onKeyDown = (e: React.KeyboardEvent): void => {
@@ -146,7 +149,10 @@ export default function RefreshButton(p: RefreshButtonProps): React.JSX.Element 
         </div>
       )}
       <div className={styles.popFoot}>
-        <span>没处理的会留在这里，直到下次刷新</span>
+        <span>
+          没处理的会留在这里，直到下次刷新
+          {next && <span className={styles.popNext}>{next}</span>}
+        </span>
         {p.onManageCourses && (
           <button
             type="button"
@@ -179,14 +185,21 @@ export default function RefreshButton(p: RefreshButtonProps): React.JSX.Element 
           content={content}
           styles={{ container: { padding: 0 } }}
         >
-          <button type="button" className={cx(styles.problems, open && styles.problemsOpen)} aria-haspopup="dialog" aria-expanded={open} onKeyDown={onKeyDown}>
+          <button
+            type="button"
+            className={cx(styles.problems, open && styles.problemsOpen)}
+            title={next}
+            aria-haspopup="dialog"
+            aria-expanded={open}
+            onKeyDown={onKeyDown}
+          >
             <IconAlertCircle size={16} className={styles.problemsIcon} />
             {active.length} 门课需要处理
             <IconChevronDown size={14} className={cx(styles.chevron, open && styles.chevronUp)} />
           </button>
         </Popover>
       ) : (
-        <span className={styles.status} title={p.nextAt ? `下次自动刷新 ${formatShortTime(p.nextAt, now)}` : undefined}>
+        <span className={styles.status} title={next}>
           {time ? `上次刷新 ${time}` : '还没有刷新过'}
         </span>
       )}

@@ -1,5 +1,6 @@
 // 渲染层数据/逻辑 hooks：用一个极简的 hooks 运行时代替 React（项目没有 DOM 测试环境），api / antd / 反馈全部换成假的
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { AutoRefreshState } from '@shared/types'
 
 interface Cell {
   state?: unknown
@@ -371,13 +372,18 @@ describe('全局刷新：启动时自动刷新的结果也显示在顶栏刷新�
     expect(fresh.getState().auto).toEqual({ minutes: 60, nextAt: 't3' })
   })
 
-  it('顶栏把下一次自动刷新的时间交给刷新按钮', async () => {
-    const refresh = { state: { running: false, lastAt: null }, results: null, finished: 0, auto: { minutes: 30, nextAt: '2026-10-17T03:00:00.000Z' } }
+  it('顶栏把下一次自动刷新的时间（推迟时在等什么）交给刷新按钮', async () => {
+    const auto: AutoRefreshState = { minutes: 30, nextAt: '2026-10-17T03:00:00.000Z' }
+    const refresh = { state: { running: false, lastAt: null }, results: null, finished: 0, auto }
     vi.doMock(R + 'store/refresh', () => ({ useRefresh: Object.assign((sel: (s: unknown) => unknown) => sel(refresh), { getState: () => refresh }) }))
     vi.doMock('react-router-dom', () => ({ useNavigate: () => vi.fn() }))
     const { default: GlobalRefresh } = await load('components/RefreshButton')
     const h = rt.mount(() => GlobalRefresh())
     expect(h.current.props.nextAt).toBe('2026-10-17T03:00:00.000Z')
+    expect(h.current.props.nextWaiting).toBeUndefined()
+    refresh.auto = { ...refresh.auto, waiting: 'offline' }
+    h.rerender()
+    expect(h.current.props.nextWaiting).toBe('没联网，联网后再自动刷新')
   })
 
   it('刷新结束：notice 用警告提示 10 秒；弹层列出冲突（附 notice）和只有 notice 的课，成功汇总也用这次的结果', async () => {

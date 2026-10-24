@@ -273,14 +273,14 @@ function createWindow(api: Api): void {
  * 没有打开的窗口时晚一点再刷新；跟着系统睡眠停下，醒来后补上。SPRINGSENSE_NO_AUTO_REFRESH 时和打开窗口时的刷新一起关掉；
  * SPRINGSENSE_AUTO_REFRESH_MINUTE_MS：E2E 测试用，一"分钟"按多少毫秒算
  */
-function startAutoRefresh(ctx: AppContext, api: Api): void {
+function startAutoRefresh(ctx: AppContext): void {
   if (process.env.SPRINGSENSE_NO_AUTO_REFRESH) return
   const minuteMs = Number(process.env.SPRINGSENSE_AUTO_REFRESH_MINUTE_MS)
   const auto = createAutoRefresh({
     ctx,
     minuteMs: minuteMs > 0 ? minuteMs : undefined,
-    refresh: () => api.app.refreshAll(),
-    shouldWait: () => !net.isOnline() || unsavedContents.size > 0 || BrowserWindow.getAllWindows().length === 0
+    waitReason: () =>
+      !net.isOnline() ? 'offline' : unsavedContents.size > 0 ? 'unsaved' : BrowserWindow.getAllWindows().length === 0 ? 'no-window' : null
   })
   auto.start()
   powerMonitor.on('suspend', () => auto.suspend())
@@ -359,7 +359,7 @@ async function start(): Promise<void> {
   registerApi(api)
   createWindow(api)
   updater.start()
-  startAutoRefresh(ctx, api)
+  startAutoRefresh(ctx)
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow(api)

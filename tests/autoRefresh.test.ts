@@ -3,8 +3,9 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { normalizeAutoRefreshMinutes } from '@shared/autoRefresh'
-import type { AutoRefreshState, SyncResult } from '@shared/types'
+import type { AutoRefreshState, AutoRefreshWait, SyncResult } from '@shared/types'
 import { createSettingsApi } from '../src/main/api/settings'
+import { extractionFailures } from '../src/main/core/assignments'
 import { autoRefreshMinutes, autoRefreshState, createAutoRefresh, updateAutoRefreshMinutes, type AutoRefresh } from '../src/main/core/autoRefresh'
 import { setBusy, type AppContext } from '../src/main/core/context'
 import { ConfigStore } from '../src/main/core/config'
@@ -33,8 +34,8 @@ const nextIn = (auto: AutoRefresh): number | null => {
 }
 const autoEvents = (): AutoRefreshState[] => ctx.events.flatMap((e) => (e.type === 'auto-refresh-state' ? [e.state] : []))
 
-function startAuto(opts: { shouldWait?: () => boolean; refresh?: () => Promise<unknown> } = {}): AutoRefresh {
-  const auto = createAutoRefresh({ ctx, refresh: opts.refresh ?? realRefresh, shouldWait: opts.shouldWait })
+function startAuto(opts: { waitReason?: () => AutoRefreshWait | null; refresh?: () => Promise<unknown> } = {}): AutoRefresh {
+  const auto = createAutoRefresh({ ctx, refresh: opts.refresh ?? realRefresh, waitReason: opts.waitReason })
   stop = auto.start()
   return auto
 }
@@ -116,25 +117,36 @@ describe('定时自动刷新', () => {
     expect(runs).toEqual([])
   })
 
-  it('到点时有课程在同步 / 提交，或者现在不合适（离线、有没保存的修改）：过 1 分钟再看，不叠加定时器', async () => {
-    let wait = false
-    const auto = startAuto({ shouldWait: () => wait })
+  it('到点时有课程在同步 / 提交，或者现在不合适（离线、有没保存的修改）：过 1 分钟再看，不叠加定时器；界面上显示在等什么，时间不跟着往后挪', async () => {
+    let wait: AutoRefreshWait | null = null
+    const auto = startAuto({ waitReason: () => wait })
+    const due = new Date(T0 + 30 * MIN).toISOString()
     const busy = setBusy(ctx, 'a', { phase: 'push', message: '正在推送到作业库' })
     await vi.advanceTimersByTimeAsync(30 * MIN)
     expect(runs).toEqual([])
-    expect(nextIn(auto)).toBe(1)
+    expect(auto.getState()).toEqual({ minutes: 30, nextAt: due, waiting: 'busy' })
     expect(vi.getTimerCount()).toBe(1)
+    const events = autoEvents().length
     await vi.advanceTimersByTimeAsync(3 * MIN)
     expect(runs).toEqual([])
     expect(vi.getTimerCount()).toBe(1)
+    // 一直在等同一件事：不每分钟发一次事件（读屏软件也不会每分钟念一遍）
+    expect(autoEvents()).toHaveLength(events)
     busy.release()
-    wait = true
+    wait = 'unsaved'
     await vi.advanceTimersByTimeAsync(1 * MIN)
     expect(runs).toEqual([])
-    wait = false
+    expect(auto.getState()).toEqual({ minutes: 30, nextAt: due, waiting: 'unsaved' })
+    expect(autoEvents()).toHaveLength(events + 1)
+    wait = 'offline'
+    await vi.advanceTimersByTimeAsync(5 * MIN)
+    expect(auto.getState()).toEqual({ minutes: 30, nextAt: due, waiting: 'offline' })
+    expect(autoEvents()).toHaveLength(events + 2)
+    wait = null
     await vi.advanceTimersByTimeAsync(1 * MIN)
-    expect(runs).toEqual([35])
+    expect(runs).toEqual([40])
     expect(nextIn(auto)).toBe(30)
+    expect(auto.getState().waiting).toBeUndefined()
   })
 
   it('改间隔马上生效，不用重启；关闭后不再刷新；已经超过新的间隔就马上刷新', async () => {
@@ -185,6 +197,41 @@ describe('定时自动刷新', () => {
     expect(runs).toHaveLength(1)
     expect(nextIn(auto)).toBe(30)
     expect(vi.getTimerCount()).toBe(1)
+  })
+
+  it('没收到醒来的通知：改间隔、手动刷新照常重新排，不会从此不再自动刷新', async () => {
+    const auto = startAuto()
+    await vi.advanceTimersByTimeAsync(10 * MIN)
+    auto.suspend()
+    updateAutoRefreshMinutes(ctx, 15)
+    expect(nextIn(auto)).toBe(5)
+    await vi.advanceTimersByTimeAsync(5 * MIN)
+    expect(runs).toEqual([15])
+    auto.suspend()
+    await vi.advanceTimersByTimeAsync(5 * 3600e3)
+    expect(runs).toEqual([15])
+    await refreshAll(ctx, okSync)
+    expect(nextIn(auto)).toBe(15)
+    await vi.advanceTimersByTimeAsync(15 * MIN)
+    expect(runs).toEqual([15, 330])
+    expect(vi.getTimerCount()).toBe(1)
+  })
+
+  it('定时刷新不重试上次 AI 提取失败的作业（不会每隔一段时间再发给 AI 一次）；打开窗口时的、手动的刷新照常重试', async () => {
+    ctx.config.update((c) => {
+      c.deepseek.apiKeyEnc = ctx.secrets.encrypt('sk-test')
+    })
+    extractionFailures(ctx).set('a/assignment-01', 'DeepSeek 账户余额不足')
+    // 默认的刷新：真正的 refreshAll（没有课程，不用 git）
+    const auto = createAutoRefresh({ ctx })
+    stop = auto.start()
+    await vi.advanceTimersByTimeAsync(30 * MIN)
+    expect(ctx.runtime.refresh.lastAt).toBe(new Date(T0 + 30 * MIN).toISOString())
+    expect(extractionFailures(ctx).get('a/assignment-01')).toBe('DeepSeek 账户余额不足')
+    await vi.advanceTimersByTimeAsync(30 * MIN)
+    expect(extractionFailures(ctx).size).toBe(1)
+    await refreshAll(ctx)
+    expect(extractionFailures(ctx).size).toBe(0)
   })
 
   it('刷新出错（没能更新上次刷新时间）也不会接连重试，等下一个间隔', async () => {
