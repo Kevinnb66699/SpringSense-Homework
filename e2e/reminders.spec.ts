@@ -6,7 +6,7 @@ import { checkReminders, clickNotification, launchApp, nav, notifications } from
 
 const ID = 'student__2026-TEST'
 
-test('截止提醒（启动时补发、点通知打开作业、重启不重复）+ 作业备忘', async () => {
+test('截止提醒（启动时补发、点通知打开作业、重启不重复）', async () => {
   const root = makeTempDir('reminders-e2e-')
   const userData = join(root, 'userData')
   const ctx = testContext(root)
@@ -41,6 +41,7 @@ test('截止提醒（启动时补发、点通知打开作业、重启不重复�
     expect(note.title).toMatch(/^还有 1 小时 \d+ 分钟截止：牛顿定律$/)
     expect(note.body).toContain('2026-TEST · 还没提交')
     expect(note.open).toEqual({ courseId: ID, dir: 'assignment-01' })
+    expect(note.openMemo).toBeNull()
     await checkReminders(app)
     expect(await notifications(app)).toHaveLength(1)
 
@@ -50,42 +51,6 @@ test('截止提醒（启动时补发、点通知打开作业、重启不重复�
     // 工作区顶栏里的作业标题（README 预览里也有一个同名的标题）
     const header = page.getByRole('banner')
     await expect(header.getByRole('heading', { level: 1, name: '牛顿定律' })).toBeVisible()
-
-    // 在工作区写备忘
-    await page.getByRole('button', { name: '写备忘', exact: true }).click()
-    const dialog = page.getByRole('dialog')
-    await expect(dialog.getByText('写备忘', { exact: true })).toBeVisible()
-    await dialog.getByLabel('备忘', { exact: true }).fill('第 3 题还没做完\n周五前问助教')
-    await dialog.getByRole('button', { name: '保存', exact: true }).click()
-    await expect(page.getByText('备忘已保存')).toBeVisible()
-    await expect(dialog).toHaveCount(0)
-    await expect(page.getByRole('button', { name: /^备忘：第 3 题还没做完/ })).toBeVisible()
-    await page.screenshot({ path: 'test-results/memo-workspace.png', animations: 'disabled' })
-    // 窗口最窄时备忘按钮只剩图标，不挤掉标题和提交状态
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1024, 680))
-    await expect(header.getByRole('heading', { level: 1, name: '牛顿定律' })).toBeVisible()
-    await expect(header.getByText('未开始', { exact: true })).toBeVisible()
-    await page.screenshot({ path: 'test-results/memo-workspace-narrow.png', animations: 'disabled' })
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1280, 820))
-
-    // 看板卡片上显示备忘，点一下改
-    await nav(page, '作业看板').click()
-    const card = page.locator('article', { hasText: '牛顿定律' })
-    const memoOnCard = card.getByRole('button', { name: /^备忘：第 3 题还没做完/ })
-    await expect(memoOnCard).toBeVisible()
-    await page.screenshot({ path: 'test-results/memo-dashboard.png', animations: 'disabled' })
-    await memoOnCard.click()
-    await expect(dialog.getByText('编辑备忘', { exact: true })).toBeVisible()
-    await expect(dialog.getByLabel('备忘', { exact: true })).toHaveValue('第 3 题还没做完\n周五前问助教')
-    await dialog.getByLabel('备忘', { exact: true }).fill('第 3 题做完了，还差附图')
-    await dialog.getByRole('button', { name: '保存', exact: true }).click()
-    await expect(card.getByRole('button', { name: '备忘：第 3 题做完了，还差附图（点击编辑）' })).toBeVisible()
-    // 「…」菜单里也能改
-    await card.getByRole('button', { name: '更多操作' }).click()
-    await page.getByRole('menuitem', { name: '编辑备忘' }).click()
-    await expect(dialog.getByText('编辑备忘', { exact: true })).toBeVisible()
-    await dialog.getByRole('button', { name: '取消', exact: true }).click()
-    await expect(dialog).toHaveCount(0)
 
     // 设置：改提前量、发测试提醒
     await nav(page, '设置').click()
@@ -104,17 +69,16 @@ test('截止提醒（启动时补发、点通知打开作业、重启不重复�
 
     const file = JSON.parse(readFileSync(join(userData, 'config.json'), 'utf8'))
     expect(file.reminders).toEqual({ enabled: true, leadMinutes: [1440] })
-    expect(file.memos).toEqual({ [`${ID}/assignment-01`]: '第 3 题做完了，还差附图' })
     expect(file.overrides[`${ID}/assignment-01`]).toEqual({ deadline: soon })
     expect(file.remindersSent).toEqual({ [`${ID}/assignment-01`]: { deadline: soon, leads: [1440, 120] } })
   } finally {
     await app.close()
   }
 
-  // 重启：提醒不重复，备忘还在
+  // 重启：提醒不重复
   const again = await launchApp({ userData, env })
   try {
-    await expect(again.page.locator('article', { hasText: '牛顿定律' }).getByRole('button', { name: /^备忘：第 3 题做完了/ })).toBeVisible()
+    await expect(again.page.getByRole('button', { name: '牛顿定律', exact: true })).toBeVisible()
     await checkReminders(again.app)
     expect(await notifications(again.app)).toEqual([])
   } finally {

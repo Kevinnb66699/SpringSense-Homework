@@ -9,6 +9,7 @@ import { createCoursesApi } from './courses'
 import { createFilesApi } from './files'
 import { createGitApi } from './git'
 import { createGithubApi } from './github'
+import { createMemosApi } from './memos'
 import { createSettingsApi } from './settings'
 import { createSshApi } from './ssh'
 
@@ -22,6 +23,7 @@ export function createApi(ctx: AppContext, updater: Updater, wallpaper: Api['wal
     courses: createCoursesApi(ctx),
     assignments: createAssignmentsApi(ctx),
     classmates: createClassmatesApi(ctx),
+    memos: createMemosApi(ctx),
     files: createFilesApi(ctx),
     git: createGitApi(ctx),
     conflicts: createConflictsApi(ctx)

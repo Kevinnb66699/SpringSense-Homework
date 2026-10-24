@@ -30,7 +30,7 @@ export default function ReminderSection({ reminders, onChange, onTest }: Props):
     <Section
       icon={<IconAlarm size={18} />}
       title="截止提醒"
-      desc="作业快截止还没提交时，用系统通知提醒你，点通知直接打开这个作业。已提交、隐藏或归档的作业不提醒。"
+      desc="作业快截止还没提交时，用系统通知提醒你，点通知直接打开这个作业。已提交、隐藏或归档的作业不提醒。备忘录里给备忘设的提醒不受这个开关影响。"
       badge={!enabled ? { text: '已关闭', tone: 'neutral' } : leadMinutes.length > 0 ? { text: '已开启', tone: 'ok' } : { text: '没选提前量', tone: 'warn' }}
     >
       <div className={styles.row}>

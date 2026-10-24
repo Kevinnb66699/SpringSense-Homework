@@ -15,6 +15,7 @@ import WallpaperLayer from './wallpaper/WallpaperLayer'
 function pageOf(pathname: string): { title: string; navKey: NavKey | null; fullBleed: boolean } {
   if (pathname.startsWith('/assignment/')) return { title: '作业工作区', navKey: '/', fullBleed: true }
   if (pathname.startsWith('/conflicts/')) return { title: '解决冲突', navKey: null, fullBleed: true }
+  if (pathname === '/memos') return { title: '备忘录', navKey: '/memos', fullBleed: false }
   if (pathname === '/courses') return { title: '课程管理', navKey: '/courses', fullBleed: false }
   if (pathname === '/appearance') return { title: '外观与壁纸', navKey: '/appearance', fullBleed: false }
   if (pathname === '/settings') return { title: '设置', navKey: '/settings', fullBleed: false }
@@ -59,9 +60,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }): 
   const [claims, setClaims] = useState(0)
 
   useEffect(() => connectStores(), [])
-  // 点了截止提醒的系统通知：打开那个作业（工作区里没保存的修改离开页面时会自动保存）
-  useAppEvent(['open-assignment'], (e) => {
+  // 点了截止提醒的系统通知：打开那个作业；点了备忘提醒：打开备忘录、定位到那条备忘（工作区里没保存的修改离开页面时会自动保存）
+  useAppEvent(['open-assignment', 'open-memo'], (e) => {
     if (e.type === 'open-assignment') navigate(`/assignment/${encodeURIComponent(e.courseId)}/${encodeURIComponent(e.dir)}`)
+    else if (e.type === 'open-memo') navigate(`/memos?memo=${encodeURIComponent(e.id)}`)
   })
   // 界面已经正常显示：告诉主进程这个版本启动成功（热更新的新版本据此确认可用，否则会退回旧版本）
   useEffect(() => {

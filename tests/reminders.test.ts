@@ -138,6 +138,22 @@ describe('提醒设置', () => {
     ctx.shell.notify = () => false
     expect(await api.testReminder()).toEqual({ ok: false, message: '这台电脑不支持系统通知，没法发截止提醒' })
   })
+
+  it('旧版本的配置（没有 reminders）照常读；新字段和旧版本的作业备忘（memos）在重新读配置后还在', () => {
+    ctx.config.update((c) => {
+      c.memos = { [`${ID}/assignment-01`]: '旧版本写的备忘' }
+    })
+    expect(reminderSettings(testContext(root))).toEqual({ enabled: true, leadMinutes: [1440, 120] })
+    const fresh = testContext(root)
+    fresh.config.update((c) => {
+      c.reminders = { enabled: false, leadMinutes: [30] }
+      c.remindersSent = { [`${ID}/assignment-01`]: { deadline: at(NOW + H), leads: [1440] } }
+    })
+    const reread = testContext(root)
+    expect(reminderSettings(reread)).toEqual({ enabled: false, leadMinutes: [30] })
+    expect(reread.config.get().remindersSent).toEqual({ [`${ID}/assignment-01`]: { deadline: at(NOW + H), leads: [1440] } })
+    expect(reread.config.get().memos).toEqual({ [`${ID}/assignment-01`]: '旧版本写的备忘' })
+  })
 })
 
 describe('定时提醒', () => {

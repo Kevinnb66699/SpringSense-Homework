@@ -11,10 +11,8 @@ import DashboardFilters from '../components/dashboard/DashboardFilters'
 import { CardGridSkeleton, EmptyAssignments } from '../components/dashboard/DashboardStates'
 import DeadlineModal from '../components/dashboard/DeadlineModal'
 import EstimateModal from '../components/dashboard/EstimateModal'
-import MemoModal from '../components/dashboard/MemoModal'
 import OnboardingChecklist from '../components/dashboard/OnboardingChecklist'
 import { useRestoreStash, useSyncCourse } from '../components/courses/useSyncCourse'
-import { useMemoEditor } from '../hooks/useMemoEditor'
 import { useClassmateViewer } from '../hooks/useClassmateViewer'
 import { api, ApiError } from '../lib/api'
 import { openErrorDetail, useFeedback } from '../lib/feedback'
@@ -41,7 +39,6 @@ export default function DashboardPage(): React.JSX.Element {
   const [editing, setEditing] = useState<AssignmentInfo | null>(null)
   const [estimating, setEstimating] = useState<AssignmentInfo | null>(null)
   const [extracting, setExtracting] = useState<string[]>([])
-  const memo = useMemoEditor(upsert)
   const classmates = useClassmates((s) => s.byCourse)
   const classmatesRefreshing = useClassmates((s) => s.refreshing > 0)
   // 正在看哪个作业的同学提交情况
@@ -113,9 +110,6 @@ export default function DashboardPage(): React.JSX.Element {
       case 'clearDeadline':
         delete o.deadline
         void save(a, o, '已清除手动设置的截止时间')
-        break
-      case 'editMemo':
-        memo.open(a)
         break
       case 'editEstimate':
         setEstimating(a)
@@ -245,7 +239,6 @@ export default function DashboardPage(): React.JSX.Element {
           }}
         />
       )}
-      {memo.editing && <MemoModal item={memo.editing} onOk={memo.save} onCancel={memo.close} />}
       {estimating && (
         <EstimateModal
           item={estimating}

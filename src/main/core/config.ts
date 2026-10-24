@@ -49,7 +49,10 @@ export interface AppConfig {
   reminders?: ReminderSettings
   /** 已经发过的截止提醒：key = 作业 key；deadline = 当时的截止时间（改了就按新的重新提醒）；leads = 发过的提前量（分钟） */
   remindersSent?: Record<string, { deadline: string; leads: number[] }>
-  /** 作业备忘：key = `${courseId}/${dir}` */
+  /**
+   * 旧版本（0.2.5）的作业备忘：key = `${courseId}/${dir}`。现在的备忘录存在 memos.json（memos.ts），这些已经搬过去；
+   * 不再写新的，也不因为搬过就删（热更新退回 0.2.5 时它还读这一项；移除课程时照旧删掉那门课的）
+   */
   memos?: Record<string, string>
   /** 同意过把作业文件发送给哪些 AI 供应商（AI 检查，见 aiCheck.ts 的 consentId）；旧版本不认识，原样保留 */
   aiCheckConsent?: string[]

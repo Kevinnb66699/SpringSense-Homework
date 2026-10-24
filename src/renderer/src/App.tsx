@@ -5,12 +5,14 @@ import ConflictPage from './pages/ConflictPage'
 import CoursesPage from './pages/CoursesPage'
 import DashboardPage from './pages/DashboardPage'
 import AppearancePage from './pages/AppearancePage'
+import MemosPage from './pages/MemosPage'
 import SettingsPage from './pages/SettingsPage'
 import WorkspacePage from './pages/WorkspacePage'
 
 // 路由（固定，页面由各自模块实现）：
 //   /                                作业看板
 //   /assignment/:courseId/:dir       作业工作区（dir 需 encodeURIComponent）
+//   /memos                           备忘录（?memo=<id>：定位到这条，点了备忘提醒时）
 //   /courses                         课程管理
 //   /settings                        设置
 //   /conflicts/:courseId             解决冲突
@@ -20,6 +22,7 @@ export default function App(): React.JSX.Element {
       <Routes>
         <Route path="/" element={<DashboardPage />} />
         <Route path="/assignment/:courseId/:dir" element={<WorkspacePage />} />
+        <Route path="/memos" element={<MemosPage />} />
         <Route path="/courses" element={<CoursesPage />} />
         <Route path="/appearance" element={<AppearancePage />} />
         <Route path="/settings" element={<SettingsPage />} />

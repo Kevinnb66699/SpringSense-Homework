@@ -20,6 +20,8 @@ import type {
   CourseStatus,
   LocalChanges,
   LocalFolderPlan,
+  Memo,
+  MemoInput,
   FileContent,
   FileNode,
   GitSource,
@@ -126,8 +128,6 @@ export interface Api {
     get(key: string): Promise<AssignmentInfo | null>
     /** 整体替换该作业的手动设置（不是合并）；传 {} 即清除所有手动设置 */
     setOverride(key: string, override: AssignmentOverride): Promise<AssignmentInfo>
-    /** 写备忘（最多 500 字）；空字符串 = 删掉 */
-    setMemo(key: string, memo: string): Promise<AssignmentInfo>
     reextract(key: string): Promise<AssignmentInfo>
     /** 你自己的预计用时（分钟）；null = 清除，改回 AI 的预计 */
     setEstimate(key: string, minutes: number | null): Promise<AssignmentInfo>
@@ -139,6 +139,17 @@ export interface Api {
     check(key: string, opts: { consent?: boolean }): Promise<AiCheckResult>
     /** 取消进行中的 AI 检查（check 会以「已取消」失败） */
     cancelCheck(key: string): Promise<void>
+  }
+  /** 备忘录（存在这台电脑上的 memos.json；每次有变化发 memos-changed） */
+  memos: {
+    /** 没完成的在前（按提醒时间，再按新建时间），已完成的在后 */
+    list(): Promise<Memo[]>
+    /** 标题必填、最多 200 字，内容最多 2 万字；remindAt：带时区的 ISO 时间，null = 不提醒 */
+    create(input: MemoInput): Promise<Memo>
+    /** 只改传了的项；改了提醒时间就按新的时间重新提醒 */
+    update(id: string, patch: Partial<MemoInput> & { done?: boolean }): Promise<Memo>
+    /** 已经删掉了也算成功 */
+    delete(id: string): Promise<void>
   }
   /** 同学的提交情况（只读，数据来自 GitHub 接口；需要 GitHub Token） */
   classmates: {

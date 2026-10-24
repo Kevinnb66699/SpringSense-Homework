@@ -162,7 +162,7 @@ let userData: string
 /** 打开窗口时的刷新（api.app.refreshAll）和定时刷新（core 的 refreshAll）都记在这里 */
 let refreshAll: ReturnType<typeof vi.fn>
 /** 传给 createApi 的上下文 */
-let apiCtx: { githubApiBase: string; shell: { notify(n: { title: string; body: string; open?: { courseId: string; dir: string } }): boolean } } | undefined
+let apiCtx: { githubApiBase: string; shell: { notify(n: { title: string; body: string; open?: { courseId: string; dir: string }; openMemo?: string }): boolean } } | undefined
 
 async function loadMain(opts: { lock?: boolean } = {}): Promise<Electron> {
   vi.resetModules()
@@ -424,6 +424,24 @@ describe('截止提醒的通知', () => {
     } finally {
       Object.defineProperty(process, 'platform', platform)
     }
+  })
+
+  it('备忘提醒：点了回到窗口并打开备忘录、定位到那条备忘；窗口关了就新开一个直接打开；页面还没加载完就直接加载', async () => {
+    const e = await loadMain()
+    const win = e.windows[0]
+    apiCtx!.shell.notify({ title: '备忘提醒：问助教', body: 'b', openMemo: 'm 1' })
+    e.Notification.shown.at(-1)!.emit('click')
+    expect(win.focus).toHaveBeenCalled()
+    expect(win.webContents.sent).toContainEqual(['app-event', { type: 'open-memo', id: 'm 1' }])
+
+    win.webContents.isLoading.mockReturnValue(true)
+    e.Notification.shown.at(-1)!.emit('click')
+    expect(win.loadFile).toHaveBeenLastCalledWith(expect.stringContaining('index.html'), { hash: '/memos?memo=m%201' })
+
+    win.close()
+    e.Notification.shown.at(-1)!.emit('click')
+    expect(e.alive()).toHaveLength(1)
+    expect(e.alive()[0].loadFile).toHaveBeenCalledWith(expect.stringContaining('index.html'), { hash: '/memos?memo=m%201' })
   })
 
   it('不支持系统通知时返回 false', async () => {

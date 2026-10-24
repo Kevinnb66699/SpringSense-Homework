@@ -1,12 +1,13 @@
 import { cx } from './format'
-import { IconBoard, IconGithub, IconLibrary, IconSettings, IconSprout, IconPicture } from './icons'
+import { IconBoard, IconGithub, IconLibrary, IconNote, IconSettings, IconSprout, IconPicture } from './icons'
 import styles from './AppLayout.module.css'
 
-/** 和程序的路由一致：/ 作业看板、/courses 课程管理、/settings 设置 */
-export type NavKey = '/' | '/courses' | '/appearance' | '/settings'
+/** 和程序的路由一致：/ 作业看板、/memos 备忘录、/courses 课程管理、/settings 设置 */
+export type NavKey = '/' | '/memos' | '/courses' | '/appearance' | '/settings'
 
 const NAV: { key: NavKey; label: string; icon: React.ReactNode }[] = [
   { key: '/', label: '作业看板', icon: <IconBoard size={20} /> },
+  { key: '/memos', label: '备忘录', icon: <IconNote size={20} /> },
   { key: '/courses', label: '课程管理', icon: <IconLibrary size={20} /> },
   { key: '/appearance', label: '外观壁纸', icon: <IconPicture size={20} /> },
   { key: '/settings', label: '设置', icon: <IconSettings size={20} /> }

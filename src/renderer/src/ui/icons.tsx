@@ -347,6 +347,16 @@ export const IconPencil = make(
   2.4
 )
 
+/** 便签（备忘录） */
+export const IconNote = make(
+  <>
+    <path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z" />
+    <path d="M15 3v4a2 2 0 0 0 2 2h4" />
+    <path d="M7 13h6" />
+    <path d="M7 17h4" />
+  </>
+)
+
 export const IconGitMerge = make(
   <>
     <circle cx="18" cy="18" r="3" />

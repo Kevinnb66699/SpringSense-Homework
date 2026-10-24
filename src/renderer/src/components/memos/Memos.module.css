@@ -1,0 +1,233 @@
+/* 备忘录页：顶部计数 + 新建，没完成的一列卡片，已完成的收在下面 */
+
+.page {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  color: var(--ss-text);
+  font-family: var(--ss-font);
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+.count {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.countMain {
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+}
+.countSub {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+}
+.newBtn {
+  padding: 0 16px 0 12px;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.allDone {
+  margin: 0;
+  padding: 18px 20px;
+  border-radius: var(--ss-radius-card);
+  border: 1.5px dashed var(--ss-border-dashed);
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ss-text-3);
+  text-align: center;
+}
+
+/* 「已完成（3）」：点一下展开 / 收起 */
+.doneToggle {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 4px 8px 4px 4px;
+  border: 0;
+  border-radius: var(--ss-radius-control);
+  background: none;
+  color: var(--ss-text-2);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.doneToggle:hover {
+  background: var(--ss-hover-soft);
+}
+.doneToggle:focus-visible {
+  outline: none;
+  box-shadow: var(--ss-focus-ring);
+}
+.doneToggle svg {
+  color: var(--ss-chevron);
+}
+
+/* ---- 一条备忘 ---- */
+
+.card {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 18px 12px;
+  background: var(--ss-surface);
+  border: 1px solid var(--ss-border);
+  border-radius: var(--ss-radius-card);
+  box-shadow: var(--ss-shadow-card);
+  scroll-margin: 24px;
+}
+
+/* 点了备忘提醒打开的那条：描边闪两下后淡出 */
+.highlight {
+  animation: memoFlash 2.4s ease-out;
+}
+@keyframes memoFlash {
+  0%,
+  40% {
+    border-color: var(--ss-primary);
+    box-shadow: var(--ss-focus-ring);
+  }
+  100% {
+    border-color: var(--ss-border);
+    box-shadow: var(--ss-shadow-card);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .highlight {
+    animation: none;
+    border-color: var(--ss-primary);
+  }
+}
+
+.head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.remind {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 8px;
+  border-radius: var(--ss-radius-tag);
+  background: var(--ss-primary-tint);
+  color: var(--ss-primary-text);
+  font-size: 12px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+.remindQuiet {
+  background: var(--ss-surface-sunken);
+  color: var(--ss-text-3);
+}
+
+/* 内容：保留换行；一行不要太长，很长时在卡片里滚动 */
+.content {
+  margin: 0;
+  max-width: 860px;
+  max-height: 360px;
+  overflow: auto;
+  font-size: 13px;
+  line-height: 21px;
+  color: var(--ss-text-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+.meta {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+}
+.grow {
+  flex: 1 1 auto;
+}
+
+.done .title {
+  color: var(--ss-text-3);
+  text-decoration: line-through;
+}
+.done .content {
+  color: var(--ss-text-3);
+}
+
+/* ---- 空 / 加载中 ---- */
+
+.empty {
+  flex: 1 1 auto;
+  min-height: 360px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--ss-text-3);
+  text-align: center;
+}
+.emptyArt {
+  width: 120px;
+  height: 84px;
+  box-sizing: border-box;
+  border-radius: 12px;
+  border: 1.5px dashed var(--ss-border-dashed);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ss-file-muted);
+}
+.emptyTitle {
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--ss-text-2);
+}
+.emptyText {
+  max-width: 420px;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.loading {
+  display: flex;
+  justify-content: center;
+  padding: 80px 0;
+}
