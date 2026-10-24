@@ -66,6 +66,11 @@ export function useWorkspace(courseId: string, dir: string) {
     onTrashed: (path) => {
       tabs.closeUnder(path)
       void submit.reload()
+    },
+    // 只复制进来一个文件（如粘贴的截图）时直接打开它
+    onImported: (items) => {
+      if (items.length === 1 && items[0].type === 'file') void tabs.open(items[0].path)
+      void submit.reload()
     }
   })
   const submit = useSubmitPanel(courseId, dir, {

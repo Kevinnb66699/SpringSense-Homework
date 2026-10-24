@@ -1,7 +1,10 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Dropdown, type MenuProps } from 'antd'
 import type { FileNode } from '@shared/types'
+import { baseName, parentDir } from '../../hooks/fileKind'
+import { useFileDrop, usePasteFiles } from '../../hooks/useFileDrop'
 import FileTreeRow from '../../ui/FileTreeRow'
+import { cx } from '../../ui/format'
 import { IconChevronDown, IconExternal, IconFolder, IconFolderOpen, IconPencil, IconRefresh } from '../../ui/icons'
 import { IconFilePlus, IconFolderPlus, IconHistory, IconPanelLeftClose, IconPanelLeftOpen, IconTrash } from './icons'
 import IconButton from './IconButton'
@@ -29,6 +32,10 @@ interface Props {
   onHistory(node: FileNode): void
   onReveal(node: FileNode): void
   onOpenExternal(node: FileNode): void
+  /** 从 Finder 拖进来的文件：复制到 dir（文件夹行 = 这个文件夹，文件行 = 它所在的文件夹，空白处 = 作业文件夹） */
+  onDropFiles(dir: string, files: File[]): void
+  /** 焦点在文件栏里时粘贴（⌘V）：剪贴板里的文件、截图 */
+  onPaste(files: File[]): void
 }
 
 interface Row {
@@ -55,6 +62,9 @@ function visibleRows(nodes: FileNode[], expanded: Set<string>, depth: number, ou
 export default function FileTree(props: Props): React.JSX.Element {
   const { root, loading, error } = props
   const [menuFor, setMenuFor] = useState<string | null>(null)
+  const paneRef = useRef<HTMLDivElement>(null)
+  const drop = useFileDrop(props.dir, props.onDropFiles)
+  usePasteFiles(paneRef, props.onPaste)
   const expanded = new Set(props.expandedKeys)
   const rows = root ? visibleRows(root.children ?? [], expanded, 1, []) : []
 
@@ -143,14 +153,15 @@ export default function FileTree(props: Props): React.JSX.Element {
             autoFocus
             classNames={{ root: styles.menu }}
           >
-            <div className={styles.rowWrap}>
+            <div className={styles.rowWrap} data-drop-dir={n.type === 'dir' ? n.path : parentDir(n.path) || props.dir}>
               <FileTreeRow
                 node={n}
                 depth={depth}
                 expanded={expanded.has(n.path)}
                 selected={n.type === 'file' ? props.activePath === n.path : props.selectedPath === n.path}
-                active={menuFor === n.path}
+                active={menuFor === n.path || drop.target === n.path}
                 hasChangesInside={changed}
+                className={drop.target === n.path ? styles.dropInto : undefined}
                 onClick={(node) => {
                   if (node.type === 'dir') toggle(node)
                   props.onClick(node)
@@ -165,7 +176,7 @@ export default function FileTree(props: Props): React.JSX.Element {
   }
 
   return (
-    <div className={styles.pane}>
+    <div ref={paneRef} className={styles.pane}>
       <div className={styles.toolbar}>
         <span className={styles.title}>文件</span>
         <IconButton label="新建文件" onClick={props.onNewFile}>
@@ -181,7 +192,15 @@ export default function FileTree(props: Props): React.JSX.Element {
           <IconPanelLeftClose size={16} />
         </IconButton>
       </div>
-      <div className={styles.scroll}>{body}</div>
+      {/* tabIndex：点空白处也让焦点留在文件栏里，好在这里粘贴 */}
+      <div className={cx(styles.scroll, drop.target === props.dir && styles.dropRoot)} tabIndex={-1} {...drop.handlers}>
+        {body}
+      </div>
+      {drop.target !== null && (
+        <div className={styles.dropHint} aria-hidden="true">
+          松开鼠标，复制到「{baseName(drop.target)}」文件夹
+        </div>
+      )}
     </div>
   )
 }

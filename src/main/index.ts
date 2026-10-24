@@ -14,8 +14,9 @@ import type { AppEvent, AppVersionInfo } from '@shared/types'
 import type { ShellInfo } from '../boot/hot'
 import { createApi } from './api'
 import { createContext, type AppContext, type SecretCodec } from './core/context'
+import { importPaths } from './core/files'
 import { createUpdater, updateBaseFromEnv } from './core/updater'
-import { registerApi } from './ipc'
+import { registerApi, registerFileImport } from './ipc'
 
 app.setName('SpringSense Homework')
 // E2E 测试用独立的数据目录
@@ -337,6 +338,7 @@ async function start(): Promise<void> {
   registerWallpaperProtocol(library)
   const api = createApi(ctx, updater, createWallpaperApi(library))
   registerApi(api)
+  registerFileImport((courseId, destDir, paths) => importPaths(ctx, courseId, destDir, paths))
   createWindow(api)
   updater.start()
 

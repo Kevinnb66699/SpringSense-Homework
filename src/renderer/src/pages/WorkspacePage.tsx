@@ -209,6 +209,8 @@ function Workspace({ courseId, dir }: { courseId: string; dir: string }): React.
                 onHistory={(n) => fileHistory.open(n.path)}
                 onReveal={(n) => tree.reveal(n.path)}
                 onOpenExternal={(n) => tree.openExternal(n.path)}
+                onDropFiles={(d, files) => void tree.importFiles(d, files)}
+                onPaste={tree.paste}
               />
             </div>
             <ResizeHandle label="拖动调整文件栏宽度" side="left" value={layout.leftW} min={180} max={420} onChange={(w) => patchLayout({ leftW: w })} />

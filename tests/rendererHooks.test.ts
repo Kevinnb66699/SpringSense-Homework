@@ -113,10 +113,12 @@ let api: {
   app: Record<'getRefreshState' | 'refreshAll', ReturnType<typeof vi.fn>>
   conflicts: Record<'get' | 'versions' | 'abort' | 'complete', ReturnType<typeof vi.fn>>
   courses: Record<'list', ReturnType<typeof vi.fn>>
-  files: Record<'read' | 'write', ReturnType<typeof vi.fn>>
+  files: Record<'read' | 'write' | 'tree' | 'importData', ReturnType<typeof vi.fn>>
   git: Record<'changes' | 'submit' | 'push' | 'log' | 'revertCommit', ReturnType<typeof vi.fn>>
 }
 let setUnsaved: ReturnType<typeof vi.fn>
+/** bridge.importFiles（拖进来 / 粘贴的本地文件）与 pathForFile */
+let importFiles: ReturnType<typeof vi.fn>
 let feedback: Record<'success' | 'warning' | 'error' | 'confirm', ReturnType<typeof vi.fn>>
 let message: Record<'info' | 'success' | 'warning' | 'error', ReturnType<typeof vi.fn>>
 let store: Record<'sync' | 'restoreStash', ReturnType<typeof vi.fn>>
@@ -142,10 +144,11 @@ beforeEach(() => {
     app: { getRefreshState: vi.fn(), refreshAll: vi.fn() },
     conflicts: { get: vi.fn(), versions: vi.fn(), abort: vi.fn(), complete: vi.fn() },
     courses: { list: vi.fn(async () => []) },
-    files: { read: vi.fn(), write: vi.fn(async () => {}) },
+    files: { read: vi.fn(), write: vi.fn(async () => {}), tree: vi.fn(async () => ({ name: 'a1', path: 'a1', type: 'dir', children: [] })), importData: vi.fn() },
     git: { changes: vi.fn(async () => []), submit: vi.fn(), push: vi.fn(), log: vi.fn(async () => []), revertCommit: vi.fn() }
   }
   setUnsaved = vi.fn()
+  importFiles = vi.fn()
   feedback = { success: vi.fn(), warning: vi.fn(), error: vi.fn(), confirm: vi.fn(async () => true) }
   message = { info: vi.fn(), success: vi.fn(), warning: vi.fn(), error: vi.fn() }
   store = { sync: vi.fn(), restoreStash: vi.fn() }
@@ -157,6 +160,9 @@ beforeEach(() => {
     api,
     ApiError: FakeApiError,
     setUnsaved,
+    importFiles,
+    // 测试里的「File」带着 path 字段时算有本地路径（Finder 里的文件），和 preload 的 webUtils.getPathForFile 一样
+    pathForFile: (f: { path?: string }) => f.path ?? '',
     onSaveAllRequest: (h: () => Promise<boolean>) => {
       saveHandlers.add(h)
       return () => saveHandlers.delete(h)
@@ -456,5 +462,165 @@ describe('离开页面时的自动保存', () => {
     finishWrite()
     await flush()
     expect(lastUnsaved()).toBe(false)
+  })
+})
+
+/** 测试用的 File：path = 有本地路径（Finder 里的文件），没有 path 的按内容保存 */
+const fakeFile = (name: string, opts: { path?: string; type?: string; size?: number } = {}): File =>
+  ({ name, type: opts.type ?? '', size: opts.size ?? 3, path: opts.path, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer }) as unknown as File
+
+describe('文件树：从 Finder 拖进来 / 粘贴文件', () => {
+  async function mountTree(onImported = vi.fn()) {
+    const { useFileTree } = await load('hooks/useFileTree')
+    const h = rt.mount(() => useFileTree('c1', 'a1', { onImported }))
+    await flush()
+    return h
+  }
+
+  it('本地文件走 bridge.importFiles，没有路径的按内容保存；提示复制到哪里，展开目标文件夹，刷新文件树', async () => {
+    const onImported = vi.fn()
+    const h = await mountTree(onImported)
+    importFiles.mockResolvedValue({ items: [{ path: 'a1/data/答案.md', type: 'file' }, { path: 'a1/data/资料', type: 'dir' }], skipped: [] })
+    api.files.importData.mockResolvedValue({ items: [{ path: 'a1/data/web.png', type: 'file' }], skipped: [] })
+    api.files.tree.mockClear()
+    const local = [fakeFile('答案.md', { path: '/Users/me/答案.md' }), fakeFile('资料', { path: '/Users/me/资料' })]
+    await h.current.importFiles('a1/data', [local[0], fakeFile('web.png', { type: 'image/png' }), local[1]])
+    expect(importFiles).toHaveBeenCalledWith('c1', 'a1/data', local)
+    expect(api.files.importData).toHaveBeenCalledWith('c1', 'a1/data', 'web.png', new Uint8Array([1, 2, 3]))
+    expect(feedback.success).toHaveBeenCalledWith('已复制 3 项到 a1/data/')
+    expect(feedback.warning).not.toHaveBeenCalled()
+    expect(onImported).toHaveBeenCalledWith([
+      { path: 'a1/data/答案.md', type: 'file' },
+      { path: 'a1/data/资料', type: 'dir' },
+      { path: 'a1/data/web.png', type: 'file' }
+    ])
+    expect(api.files.tree).toHaveBeenCalled()
+    await flush()
+    expect(h.current.expanded).toEqual(['a1/data'])
+  })
+
+  it('重名改名、跳过的项目都说清楚', async () => {
+    const h = await mountTree()
+    importFiles.mockResolvedValue({ items: [{ path: 'a1/图（2）.png', type: 'file', renamedFrom: '图.png' }], skipped: ['资料/替身', '资料/.git'] })
+    await h.current.importFiles('a1', [fakeFile('图.png', { path: '/Users/me/图.png' })])
+    expect(feedback.success).toHaveBeenCalledWith('已复制到 a1/：那里已经有「图.png」了，复制进来的叫「图（2）.png」')
+    expect(feedback.warning).toHaveBeenCalledWith(expect.stringMatching(/^有 2 项没有复制：「资料\/替身」、「资料\/\.git」。符号链接/))
+    // 复制到作业文件夹本身：不用展开
+    await flush()
+    expect(h.current.expanded).toEqual([])
+  })
+
+  it('粘贴：截图（浏览器叫它 image.png）按时间起名，复制到选中文件所在的文件夹；剪贴板里没有文件时提醒', async () => {
+    const onImported = vi.fn()
+    const h = await mountTree(onImported)
+    h.current.select({ name: 'x.md', path: 'a1/notes/x.md', type: 'file' })
+    await flush()
+    api.files.importData.mockImplementation(async (_c: string, dir: string, name: string) => ({ items: [{ path: `${dir}/${name}`, type: 'file' }], skipped: [] }))
+    h.current.paste([fakeFile('image.png', { type: 'image/png' })])
+    await flush()
+    const [, dir, name] = api.files.importData.mock.calls[0]
+    expect(dir).toBe('a1/notes')
+    expect(name).toMatch(/^截图 \d{4}-\d\d-\d\d \d\d\.\d\d\.png$/)
+    expect(onImported).toHaveBeenCalledWith([{ path: `a1/notes/${name}`, type: 'file' }])
+
+    // 拖进来的同名图片不改名
+    api.files.importData.mockClear()
+    await h.current.importFiles('a1', [fakeFile('image.png', { type: 'image/png' })])
+    expect(api.files.importData.mock.calls[0][2]).toBe('image.png')
+
+    h.current.paste([])
+    expect(feedback.warning).toHaveBeenCalledWith(expect.stringContaining('剪贴板里没有文件或图片'))
+  })
+
+  it('复制失败：提示错误，已经复制好的照样提示并刷新；超过 100MB 的没有路径的文件不读进内存', async () => {
+    const onImported = vi.fn()
+    const h = await mountTree(onImported)
+    importFiles.mockResolvedValue({ items: [{ path: 'a1/a.md', type: 'file' }], skipped: [] })
+    const big = fakeFile('big.mov', { size: 100 * 1024 * 1024 + 1 })
+    big.arrayBuffer = vi.fn()
+    await h.current.importFiles('a1', [fakeFile('a.md', { path: '/Users/me/a.md' }), big])
+    expect(big.arrayBuffer).not.toHaveBeenCalled()
+    expect(feedback.error).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('「big.mov」超过了 GitHub 单个文件 100MB 的上限') }), '复制失败')
+    expect(feedback.success).toHaveBeenCalledWith('已复制「a.md」到 a1/')
+    expect(onImported).toHaveBeenCalledTimes(1)
+
+    importFiles.mockRejectedValue(new FakeApiError('没有权限读取「资料/b.txt」'))
+    await h.current.importFiles('a1', [fakeFile('资料', { path: '/Users/me/资料' })])
+    expect(feedback.error).toHaveBeenLastCalledWith(expect.objectContaining({ message: '没有权限读取「资料/b.txt」' }), '复制失败')
+    expect(onImported).toHaveBeenCalledTimes(1)
+  })
+
+  it('useFileDrop：松手位置 = 最近的 data-drop-dir（文件夹行 / 文件所在的文件夹），空白处 = 作业文件夹；拖出去后清掉', async () => {
+    const { useFileDrop } = await load('hooks/useFileDrop')
+    const onDrop = vi.fn()
+    const h = rt.mount(() => useFileDrop('a1', onDrop))
+    const el = (dir?: string) => ({ closest: () => (dir === undefined ? null : { dataset: { dropDir: dir } }) })
+    const ev = (target: unknown, types = ['Files'], files: unknown[] = []) => ({
+      target,
+      dataTransfer: { types, files, dropEffect: 'none' },
+      preventDefault: vi.fn()
+    })
+    const folderRow = el('a1/data')
+    const blank = el()
+
+    // 不是文件（拖的是文字）：不管
+    const text = ev(folderRow, ['text/plain'])
+    h.current.handlers.onDragEnter(text)
+    expect(text.preventDefault).not.toHaveBeenCalled()
+    expect(h.current.target).toBe(null)
+
+    h.current.handlers.onDragEnter(ev(blank))
+    await flush()
+    expect(h.current.target).toBe('a1')
+    const over = ev(folderRow)
+    h.current.handlers.onDragEnter(over)
+    h.current.handlers.onDragLeave(ev(blank))
+    h.current.handlers.onDragOver(over)
+    await flush()
+    expect(over.preventDefault).toHaveBeenCalled()
+    expect(over.dataTransfer.dropEffect).toBe('copy')
+    expect(h.current.target).toBe('a1/data')
+    h.current.handlers.onDragLeave(ev(folderRow))
+    await flush()
+    expect(h.current.target).toBe(null)
+
+    const files = [fakeFile('a.md', { path: '/Users/me/a.md' })]
+    h.current.handlers.onDragEnter(ev(folderRow))
+    h.current.handlers.onDrop(ev(folderRow, ['Files'], files))
+    await flush()
+    expect(onDrop).toHaveBeenCalledWith('a1/data', files)
+    expect(h.current.target).toBe(null)
+  })
+
+  it('usePasteFiles：焦点在文件栏里时接管粘贴（不再传给编辑器），焦点在别处时不管', async () => {
+    const { usePasteFiles } = await load('hooks/useFileDrop')
+    const onPaste = vi.fn()
+    const inside = {}
+    const outside = {}
+    const doc = { activeElement: inside as unknown }
+    vi.stubGlobal('document', doc)
+    const pane = { contains: (n: unknown) => n === inside }
+    const h = rt.mount(() => usePasteFiles({ current: pane }, onPaste))
+    // beforeEach 换上的假 window（这个测试文件按 node 类型检查，没有 DOM 的 window 类型）
+    const win = (globalThis as unknown as { window: Record<'addEventListener' | 'removeEventListener', ReturnType<typeof vi.fn>> }).window
+    const [type, handler, capture] = win.addEventListener.mock.calls.find((c) => c[0] === 'paste')!
+    expect([type, capture]).toEqual(['paste', true])
+    const files = [fakeFile('image.png', { type: 'image/png' })]
+    const ev = () => ({ clipboardData: { files }, preventDefault: vi.fn(), stopPropagation: vi.fn() })
+
+    const e1 = ev()
+    handler(e1)
+    expect(onPaste).toHaveBeenCalledWith(files)
+    expect(e1.preventDefault).toHaveBeenCalled()
+    expect(e1.stopPropagation).toHaveBeenCalled()
+
+    doc.activeElement = outside
+    const e2 = ev()
+    handler(e2)
+    expect(onPaste).toHaveBeenCalledTimes(1)
+    expect(e2.preventDefault).not.toHaveBeenCalled()
+
+    h.unmount()
+    expect(win.removeEventListener).toHaveBeenCalledWith('paste', handler, true)
   })
 })

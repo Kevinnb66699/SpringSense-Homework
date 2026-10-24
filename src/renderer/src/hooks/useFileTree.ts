@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { FileNode } from '@shared/types'
-import { api } from '../lib/api'
+import type { FileNode, ImportResult } from '@shared/types'
+import { api, importFiles as importLocalFiles, pathForFile } from '../lib/api'
 import { useFeedback } from '../lib/feedback'
-import { errorText, isUnder, joinPath, parentDir } from './fileKind'
+import { baseName, errorText, isUnder, joinPath, parentDir } from './fileKind'
 
 /** 输入名称的弹窗：新建文件 / 新建文件夹（建在 parent 下）/ 重命名 */
 export type NameDialog = { mode: 'file' | 'dir'; parent: string } | { mode: 'rename'; node: FileNode }
@@ -11,6 +11,33 @@ interface Options {
   onCreated?(path: string, type: 'file' | 'dir'): void
   onRenamed?(from: string, to: string): void
   onTrashed?(path: string): void
+  /** 拖进来 / 粘贴的文件复制好了（每个拖进来的文件或文件夹一条） */
+  onImported?(items: ImportResult['items']): void
+}
+
+/** GitHub 单个文件的上限（主进程复制时也按这个检查）；没有本地路径的文件先在这里挡住，不把大文件读进内存 */
+const MAX_FILE_SIZE = 100 * 1024 * 1024
+
+/** 剪贴板里的截图没有名字（浏览器叫它 image.png）：按时间起名「截图 2026-10-23 14.05.png」 */
+function screenshotName(d: Date): string {
+  const p = (n: number): string => String(n).padStart(2, '0')
+  return `截图 ${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}.${p(d.getMinutes())}.png`
+}
+
+/** 复制好了的提示：已复制「a.png」到 assignment-01/data/；和已有的重名、改了名字的说一下 */
+function importMessage(items: ImportResult['items'], dir: string): string {
+  const renamed = items.filter((i) => i.renamedFrom)
+  if (items.length === 1) {
+    const [it] = items
+    return it.renamedFrom ? `已复制到 ${dir}/：那里已经有「${it.renamedFrom}」了，复制进来的叫「${baseName(it.path)}」` : `已复制「${baseName(it.path)}」到 ${dir}/`
+  }
+  return `已复制 ${items.length} 项到 ${dir}/${renamed.length ? `，其中 ${renamed.length} 项和已有的重名，名字后面加了（2）这样的编号` : ''}`
+}
+
+/** 没有复制的项目（符号链接、.git 文件夹等） */
+function skippedMessage(skipped: string[]): string {
+  const list = skipped.slice(0, 3).map((p) => `「${p}」`).join('、')
+  return `有 ${skipped.length} 项没有复制：${list}${skipped.length > 3 ? ' 等' : ''}。符号链接（替身）、.git 文件夹这类不会复制进作业库`
 }
 
 /** 里面有改动的文件夹（第一次打开时展开它们） */
@@ -31,7 +58,7 @@ function validateName(name: string): string | null {
   return null
 }
 
-/** 作业文件夹的文件树：加载、选中、展开、新建/重命名/删除 */
+/** 作业文件夹的文件树：加载、选中、展开、新建/重命名/删除、从 Finder 拖进来 / 粘贴文件 */
 export function useFileTree(courseId: string, dir: string, opts: Options = {}) {
   const feedback = useFeedback()
   const optsRef = useRef(opts)
@@ -121,6 +148,42 @@ export function useFileTree(courseId: string, dir: string, opts: Options = {}) {
     }
   }
 
+  /**
+   * 把拖进来 / 粘贴的文件复制到 destDir：有本地路径的（Finder 里的文件和文件夹）整个复制；
+   * 没有的（截图、从网页拖来的图片）按内容保存。重名的自动改名，不覆盖已有的文件
+   */
+  const importFiles = async (destDir: string, files: File[], pasted = false): Promise<void> => {
+    const result: ImportResult = { items: [], skipped: [] }
+    try {
+      const local = files.filter((f) => !!pathForFile(f))
+      if (local.length) {
+        const r = await importLocalFiles(courseId, destDir, local)
+        result.items.push(...r.items)
+        result.skipped.push(...r.skipped)
+      }
+      for (const f of files.filter((x) => !local.includes(x))) {
+        if (f.size > MAX_FILE_SIZE) throw new Error(`「${f.name}」超过了 GitHub 单个文件 100MB 的上限，复制进来也提交不了`)
+        const name = pasted && /^image\.png$/i.test(f.name) ? screenshotName(new Date()) : f.name
+        result.items.push(...(await api.files.importData(courseId, destDir, name, new Uint8Array(await f.arrayBuffer()))).items)
+      }
+    } catch (err) {
+      feedback.error(err, pasted ? '粘贴失败' : '复制失败')
+    }
+    if (result.items.length) {
+      if (destDir !== dir) setExpanded((keys) => (keys.includes(destDir) ? keys : [...keys, destDir]))
+      optsRef.current.onImported?.(result.items)
+      feedback.success(importMessage(result.items, destDir))
+    }
+    if (result.skipped.length) feedback.warning(skippedMessage(result.skipped))
+    void reload()
+  }
+
+  /** 在文件树里粘贴（⌘V）：复制到选中的文件夹（选中的是文件时是它所在的文件夹，没选时是作业文件夹） */
+  const paste = (files: File[]): void => {
+    if (!files.length) return feedback.warning('剪贴板里没有文件或图片。可以先在 Finder 里拷贝文件，或者截图到剪贴板，再到这里粘贴')
+    void importFiles(targetDir(), files, true)
+  }
+
   const reveal = (path: string): void => {
     api.files.reveal(courseId, path).catch((err) => feedback.error(err))
   }
@@ -145,6 +208,8 @@ export function useFileTree(courseId: string, dir: string, opts: Options = {}) {
     closeDialog: () => setDialog(null),
     submitDialog,
     trash,
+    importFiles,
+    paste,
     reveal,
     openExternal
   }

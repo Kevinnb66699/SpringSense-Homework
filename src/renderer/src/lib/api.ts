@@ -1,5 +1,5 @@
 import type { Api, Bridge } from '@shared/api'
-import type { AppEvent } from '@shared/types'
+import type { AppEvent, ImportResult } from '@shared/types'
 
 declare global {
   interface Window {
@@ -41,6 +41,13 @@ export function onAppEvent(listener: (event: AppEvent) => void): () => void {
 
 export function pathForFile(file: File): string {
   return window.bridge.pathForFile(file)
+}
+
+/** 把拖进来 / 粘贴的本地文件和文件夹（有本地路径的 File）复制到课程仓库的 destDir */
+export async function importFiles(courseId: string, destDir: string, files: File[]): Promise<ImportResult> {
+  const r = await window.bridge.importFiles(courseId, destDir, files)
+  if (!r.ok) throw new ApiError(r.error, r.detail)
+  return r.value as ImportResult
 }
 
 /** 告诉主进程当前是否有未保存的编辑（关闭窗口 / 退出 / 重新加载前据此询问是否保存） */
