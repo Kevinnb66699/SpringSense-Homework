@@ -77,6 +77,12 @@
 .btn:hover {
   border-color: var(--ss-border-hover);
 }
+/* 备忘按钮里的文字：窗口窄时跟着变短，最窄（1024）时只剩图标，不挤掉标题和提交状态；全文在悬停提示里 */
+.memoText {
+  max-width: clamp(0px, 100vw - 1100px, 220px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 /* 冲突横幅 */
 .banner {

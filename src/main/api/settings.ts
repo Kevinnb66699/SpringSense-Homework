@@ -1,6 +1,7 @@
 import type { Api } from '@shared/api'
 import type { AppContext } from '../core/context'
 import { listAiModels, testDeepseek } from '../core/extractor'
+import { sendTestReminder, updateReminders } from '../core/reminders'
 import {
   addAiProvider,
   removeAiProvider,
@@ -45,6 +46,11 @@ export function createSettingsApi(ctx: AppContext): Api['settings'] {
       return settingsView(ctx)
     },
     // 指定编辑中的供应商；未保存草稿必须带自己的 Key
-    listAiModels: (opts) => listAiModels(ctx, opts)
+    listAiModels: (opts) => listAiModels(ctx, opts),
+    async setReminders(patch) {
+      updateReminders(ctx, patch)
+      return settingsView(ctx)
+    },
+    testReminder: async () => sendTestReminder(ctx)
   }
 }

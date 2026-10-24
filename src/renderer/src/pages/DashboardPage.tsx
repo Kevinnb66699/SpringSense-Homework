@@ -9,8 +9,10 @@ import CourseBanners from '../components/dashboard/CourseBanners'
 import DashboardFilters from '../components/dashboard/DashboardFilters'
 import { CardGridSkeleton, EmptyAssignments } from '../components/dashboard/DashboardStates'
 import DeadlineModal from '../components/dashboard/DeadlineModal'
+import MemoModal from '../components/dashboard/MemoModal'
 import OnboardingChecklist from '../components/dashboard/OnboardingChecklist'
 import { useRestoreStash, useSyncCourse } from '../components/courses/useSyncCourse'
+import { useMemoEditor } from '../hooks/useMemoEditor'
 import { api, ApiError } from '../lib/api'
 import { openErrorDetail, useFeedback } from '../lib/feedback'
 import { useAssignments } from '../store/assignments'
@@ -31,6 +33,7 @@ export default function DashboardPage(): React.JSX.Element {
   const refreshing = useRefresh((s) => s.state.running)
   const [editing, setEditing] = useState<AssignmentInfo | null>(null)
   const [extracting, setExtracting] = useState<string[]>([])
+  const memo = useMemoEditor(upsert)
 
   if (coursesLoaded && !coursesError && statuses.length === 0) {
     return (
@@ -78,6 +81,9 @@ export default function DashboardPage(): React.JSX.Element {
       case 'clearDeadline':
         delete o.deadline
         void save(a, o, '已清除手动设置的截止时间')
+        break
+      case 'editMemo':
+        memo.open(a)
         break
       case 'reextract':
         void reextract(a)
@@ -182,6 +188,7 @@ export default function DashboardPage(): React.JSX.Element {
           }}
         />
       )}
+      {memo.editing && <MemoModal item={memo.editing} onOk={memo.save} onCancel={memo.close} />}
     </div>
   )
 }

@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
-import type { AssignmentOverride, ConflictKind, Course, GitSource, SshMode } from '@shared/types'
+import type { AssignmentOverride, ConflictKind, Course, GitSource, ReminderSettings, SshMode } from '@shared/types'
 
 export interface CourseRuntimeState {
   /** 应用为了合并而自动暂存（stash）了未提交修改、尚未恢复 */
@@ -39,6 +39,16 @@ export interface AppConfig {
   overrides: Record<string, AssignmentOverride>
   courseState: Record<string, CourseRuntimeState>
   lastRefreshAt: string | null
+  /*
+   * 下面三项是后来加的，都可以没有（旧版本读写配置时原样保留它不认识的顶层字段）。
+   * 备忘不放进 overrides：旧版本的 setOverride 会按它认识的字段重建手动设置，热更新退回旧版本后改一下截止时间备忘就没了。
+   */
+  /** 截止提醒的设置；没有 = 默认（开，提前 1 天和 2 小时，见 reminders.ts） */
+  reminders?: ReminderSettings
+  /** 已经发过的截止提醒：key = 作业 key；deadline = 当时的截止时间（改了就按新的重新提醒）；leads = 发过的提前量（分钟） */
+  remindersSent?: Record<string, { deadline: string; leads: number[] }>
+  /** 作业备忘：key = `${courseId}/${dir}` */
+  memos?: Record<string, string>
 }
 
 export function defaultConfig(): AppConfig {

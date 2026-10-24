@@ -25,12 +25,41 @@ export async function launchApp(opts: { userData?: string; env?: Record<string, 
       SPRINGSENSE_UPDATE_URL: 'off',
       // 测试时不弹出窗口；要看着它跑就设 E2E_SHOW=1
       ...(process.env.E2E_SHOW ? {} : { SPRINGSENSE_HIDE_WINDOW: '1' }),
+      // 截止提醒不弹真的系统通知，记在主进程里（见 notifications()）
+      SPRINGSENSE_FAKE_NOTIFICATIONS: '1',
       ...opts.env
     } as Record<string, string>
   })
   const page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
   return { app, page, userData }
+}
+
+export interface FakeNotification {
+  title: string
+  body: string
+  open: { courseId: string; dir: string } | null
+}
+
+/** 到现在为止发出的系统通知（SPRINGSENSE_FAKE_NOTIFICATIONS：主进程只记录、不弹出） */
+export function notifications(app: ElectronApplication): Promise<FakeNotification[]> {
+  return app.evaluate(() => {
+    const list = (globalThis as unknown as { __ssNotifications?: FakeNotification[] }).__ssNotifications ?? []
+    return list.map(({ title, body, open }) => ({ title, body, open }))
+  })
+}
+
+/** 模拟点第 i 条通知 */
+export function clickNotification(app: ElectronApplication, i: number): Promise<void> {
+  return app.evaluate((_electron, index) => {
+    const list = (globalThis as unknown as { __ssNotifications: { click(): void }[] }).__ssNotifications
+    list[index].click()
+  }, i)
+}
+
+/** 马上检查一次截止提醒（等它检查完） */
+export function checkReminders(app: ElectronApplication): Promise<void> {
+  return app.evaluate(() => (globalThis as unknown as { __ssReminderCheck: () => Promise<void> }).__ssReminderCheck())
 }
 
 /** 左侧导航栏的按钮（作业看板 / 课程管理 / 设置） */

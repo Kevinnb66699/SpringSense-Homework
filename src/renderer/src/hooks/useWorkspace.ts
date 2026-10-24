@@ -10,6 +10,7 @@ import { useDebouncedCallback } from './useDebounced'
 import { isDirty, useEditorTabs } from './useEditorTabs'
 import { useFileHistory } from './useFileHistory'
 import { useFileTree } from './useFileTree'
+import { useMemoEditor } from './useMemoEditor'
 import { useSubmitPanel } from './useSubmitPanel'
 
 const README_RE = /^readme(\.(md|markdown|txt))?$/i
@@ -42,6 +43,8 @@ export function useWorkspace(courseId: string, dir: string) {
       console.error('[workspace] conflicts.get', err)
     }
   }, [courseId])
+
+  const memo = useMemoEditor(setInfo)
 
   const goConflict = (): void => {
     void navigate(`/conflicts/${encodeURIComponent(courseId)}`)
@@ -164,6 +167,7 @@ export function useWorkspace(courseId: string, dir: string) {
     conflict,
     goConflict,
     refresh,
+    memo,
     reveal: () => {
       api.files.reveal(courseId, dir).catch((err) => feedback.error(err))
     },

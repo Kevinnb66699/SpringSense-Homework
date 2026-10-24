@@ -15,6 +15,7 @@ import { UserError } from './errors'
 import { getAuthenticatedUser } from './githubApi'
 import { createGitRunner } from './gitRunner'
 import { isInside, sameDir } from './localFolder'
+import { reminderSettings } from './reminders'
 
 const execFileAsync = promisify(execFile)
 
@@ -125,7 +126,8 @@ export async function settingsView(ctx: AppContext): Promise<SettingsView> {
     deepseek: deepseekView(ctx),
     identity: await identityView(ctx),
     reposRoot: reposRoot(ctx),
-    reposRootDefault: c.reposRoot === null
+    reposRootDefault: c.reposRoot === null,
+    reminders: reminderSettings(ctx)
   }
 }
 

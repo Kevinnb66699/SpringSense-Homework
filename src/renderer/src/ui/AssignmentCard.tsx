@@ -15,12 +15,13 @@ import {
   IconEye,
   IconEyeOff,
   IconMore,
+  IconPencil,
   IconSparkles,
   IconSpinner
 } from './icons'
 import styles from './AssignmentCard.module.css'
 
-export type AssignmentCardAction = 'editDeadline' | 'clearDeadline' | 'reextract' | 'toggleArchived' | 'toggleHidden'
+export type AssignmentCardAction = 'editDeadline' | 'clearDeadline' | 'editMemo' | 'reextract' | 'toggleArchived' | 'toggleHidden'
 
 export interface AssignmentCardProps {
   item: AssignmentInfo
@@ -40,6 +41,7 @@ export interface AssignmentCardProps {
 /**
  * 作业卡片。整张卡可点（进入作业工作区），右上角「…」菜单；
  * 状态：AI 提取中（骨架屏）/ 提取失败（警告 + 重试）/ 已隐藏（虚线框）/ 不到 24 小时（描边变红）。
+ * 写了备忘的显示前两行，点一下编辑。
  */
 export default function AssignmentCard({
   item,
@@ -62,6 +64,7 @@ export default function AssignmentCard({
     items: [
       { key: 'editDeadline', label: '修改截止时间', icon: <IconCalendarClock /> },
       ...(item.deadlineSource === 'manual' ? [{ key: 'clearDeadline', label: '清除手动截止时间', icon: <IconCalendar strokeWidth={1.75} /> }] : []),
+      { key: 'editMemo', label: item.memo ? '编辑备忘' : '写备忘', icon: <IconPencil strokeWidth={2} /> },
       { key: 'reextract', label: '重新 AI 提取', icon: <IconSparkles />, disabled: !canReextract || pending },
       { key: 'toggleArchived', label: item.archived ? '取消归档' : '归档', icon: <IconArchive /> },
       { type: 'divider' as const },
@@ -166,6 +169,13 @@ export default function AssignmentCard({
             </>
           )}
         </div>
+      )}
+
+      {item.memo && (
+        <button type="button" className={styles.memo} title={item.memo} aria-label={`备忘：${item.memo}（点击编辑）`} onClick={() => act('editMemo')}>
+          <IconPencil size={12} strokeWidth={2} className={styles.memoIcon} />
+          <span className={styles.memoText}>{item.memo}</span>
+        </button>
       )}
 
       <div className={styles.grow} />

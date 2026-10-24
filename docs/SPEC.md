@@ -193,6 +193,14 @@ tests/               vitest（node 环境），tests/helpers/fixtures.ts 提供�
 - `api/app.ts`：`refreshAll`、`getRefreshState`（返回 `ctx.runtime.refresh`）、`openExternal`（仅 https）。
 - `api/assignments.ts`：`reextract(key)` = `extractAssignment(force)` 后返回 `getAssignment`。
 
+### 2.5 备忘 + 截止提醒（assignments.ts、reminders.ts）
+
+- 备忘：`assignments.setMemo(key, memo)`，去掉首尾空白、最多 500 字（`@shared/reminders` 的 `MEMO_MAX_LENGTH`），空 = 删除；存在 `config.memos[key]`（不放进 `overrides`：旧版本的 setOverride 会按它认识的字段重建手动设置），`AssignmentInfo.memo` 没写过时没有这一项。
+- 提醒设置：`config.reminders`（没有 = `{ enabled: true, leadMinutes: [1440, 120] }`），`settings.setReminders(patch)` 只改传了的项，提前量为 1 分钟到 14 天的整数分钟；`SettingsView.reminders`；`settings.testReminder()` 发一条测试通知。
+- 定时器 `createReminderScheduler(ctx)`（主进程入口创建，入口的 `emit` 把每个事件交给它）：第一次检查等启动刷新结束（`refresh-state` 且 `running: false`，最多 60 秒）；之后定时到下一条提醒的时间（最多隔 15 分钟），作业 / 课程有变化 30 秒内、改了提醒设置或电脑醒来 1 秒后重新检查。
+- 要提醒的作业：有截止时间、没隐藏、没归档、不是 `extraction: 'pending'`、状态是 `not_submitted` / `editing` / 从没推送成功过的 `unpushed`。到了 `截止时间 - 提前量` 且还没截止就发；几个提前量同时到了（包括应用没开着时错过的）只发一条。发之前先记到 `config.remindersSent[key] = { deadline, leads }`：截止时刻没变就不重复（重启也一样），截止时间变了按新的重新提醒；截止时间已过的记录在检查时清掉。
+- 通知走 `ctx.shell.notify({ title, body, open })`（主进程的 Electron Notification）；点了回到窗口并 emit `open-assignment`，窗口已关就新开一个直接打开 `#/assignment/<courseId>/<dir>`。E2E 设 `SPRINGSENSE_FAKE_NOTIFICATIONS=1`：不弹真的通知，记在主进程的 `globalThis.__ssNotifications`，`globalThis.__ssReminderCheck()` 立即检查一次（见 `e2e/app.ts`）。
+
 ---
 
 ## 3. settings-auth 模块（owner: settings-auth agent）

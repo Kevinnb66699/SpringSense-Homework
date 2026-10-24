@@ -27,6 +27,8 @@ export function removeDir(dir: string): void {
 export interface TestContext extends AppContext {
   events: AppEvent[]
   trashed: string[]
+  /** shell.notify 发出的通知（只记录，不弹真的系统通知） */
+  notifications: Parameters<AppContext['shell']['notify']>[0][]
 }
 
 /** 测试用 AppContext：配置写在 root/userData，密钥明文编码，shell 操作只记录不执行 */
@@ -36,6 +38,7 @@ export function testContext(
 ): TestContext {
   const events: AppEvent[] = []
   const trashed: string[] = []
+  const notifications: TestContext['notifications'] = []
   const ctx = createContext({
     userData: join(root, 'userData'),
     home: join(root, 'home'),
@@ -48,7 +51,11 @@ export function testContext(
       reveal: () => {},
       openPath: async () => {},
       openExternal: async () => {},
-      pickFolder: async () => null
+      pickFolder: async () => null,
+      notify: (n) => {
+        notifications.push(n)
+        return true
+      }
     },
     emit: (e) => events.push(e),
     fetch: opts.fetch,
@@ -59,6 +66,7 @@ export function testContext(
   }) as TestContext
   ctx.events = events
   ctx.trashed = trashed
+  ctx.notifications = notifications
   ctx.config.update((c) => {
     c.identity = { ...TEST_IDENTITY }
   })

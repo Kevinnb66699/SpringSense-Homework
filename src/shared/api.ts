@@ -18,6 +18,7 @@ import type {
   FileNode,
   GitSource,
   RefreshState,
+  ReminderSettings,
   SettingsView,
   SshKeyInfo,
   SubmitResult,
@@ -72,6 +73,10 @@ export interface Api {
     removeAiProvider(id: string): Promise<SettingsView>
     /** 列出可用模型：不传 baseUrl = 当前供应商；传 baseUrl = 还没保存的新供应商，这时必须带 apiKey */
     listAiModels(opts?: { providerId?: string; baseUrl?: string; apiKey?: string }): Promise<{ ok: boolean; models: string[]; message: string }>
+    /** 截止提醒的开关和提前量（只改传了的项） */
+    setReminders(patch: Partial<ReminderSettings>): Promise<SettingsView>
+    /** 发一条测试提醒（第一次发通知时 macOS 会问要不要允许） */
+    testReminder(): Promise<{ ok: boolean; message: string }>
   }
   github: {
     /** 校验 Token（GET /user）后加密保存；无效则抛错 */
@@ -108,6 +113,8 @@ export interface Api {
     get(key: string): Promise<AssignmentInfo | null>
     /** 整体替换该作业的手动设置（不是合并）；传 {} 即清除所有手动设置 */
     setOverride(key: string, override: AssignmentOverride): Promise<AssignmentInfo>
+    /** 写备忘（最多 500 字）；空字符串 = 删掉 */
+    setMemo(key: string, memo: string): Promise<AssignmentInfo>
     reextract(key: string): Promise<AssignmentInfo>
   }
   files: {

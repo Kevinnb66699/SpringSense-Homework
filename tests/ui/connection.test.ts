@@ -11,7 +11,8 @@ const view = (hasToken: boolean, login: string | null, verifiedLogin: string | n
   deepseek: { ...OFFICIAL, providerId: 'official', providerName: 'DeepSeek 官方', providers: [OFFICIAL] },
   identity: { name: null, email: null, source: null },
   reposRoot: '/r',
-  reposRootDefault: true
+  reposRootDefault: true,
+  reminders: { enabled: true, leadMinutes: [1440, 120] }
 })
 
 describe('githubConnection', () => {
