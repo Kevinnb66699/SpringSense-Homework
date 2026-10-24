@@ -20,7 +20,7 @@ import {
 import { errorDetail, UserError } from './errors'
 import { getRepo, NETWORK_UNREACHABLE, TOKEN_INVALID } from './githubApi'
 import { isEmptyDir, isInside, OS_JUNK, planLocalFolder, remoteUrl, resolveReusedUpstream, sameDir, sameRepo } from './localFolder'
-import { countCommits, courseRepoProblem, currentBranch, isRepo, statusEntries } from './repo'
+import { countCommits, countMyUnpushed, courseRepoProblem, currentBranch, isRepo, statusEntries } from './repo'
 import { findAutostash, mergeIncoming, withFetchLock } from './sync'
 
 /** Windows 上杀毒软件/索引服务会短暂占用刚写完的文件夹，改名偶尔 EPERM/EBUSY：重试几次 */
@@ -501,6 +501,7 @@ export async function getCourseStatus(ctx: AppContext, courseId: string): Promis
     state: { kind: 'ok' },
     lastSyncAt: st.lastSyncAt ?? null,
     unpushedCommits: 0,
+    myUnpushedCommits: 0,
     behindUpstream: 0,
     dirtyFiles: 0,
     stashPending: !!st.stashPending
@@ -512,14 +513,16 @@ export async function getCourseStatus(ctx: AppContext, courseId: string): Promis
     return status
   }
   try {
-    const [unpushed, behind, entries, conflict, problem] = await Promise.all([
+    const [unpushed, mine, behind, entries, conflict, problem] = await Promise.all([
       countCommits(ctx, cwd, `origin/${course.branch}..HEAD`),
+      countMyUnpushed(ctx, course),
       course.upstreamUrl ? countCommits(ctx, cwd, `HEAD..upstream/${course.upstreamBranch}`) : Promise.resolve(0),
       statusEntries(ctx, cwd),
       getConflictState(ctx, course),
       courseRepoProblem(ctx, course)
     ])
     status.unpushedCommits = unpushed
+    status.myUnpushedCommits = mine
     status.behindUpstream = behind
     status.dirtyFiles = entries.length
     if (busy) status.state = { kind: 'busy', ...busy }

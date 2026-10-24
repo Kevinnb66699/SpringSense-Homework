@@ -72,7 +72,7 @@ tests/               vitest（node 环境），tests/helpers/fixtures.ts 提供�
   - 课程 URL 可以是本地路径（测试用），本函数不解析 URL。
 - `getCourseStatus(ctx, id)`：
   - `state`：目录不存在或非仓库 → `not_cloned`；`ctx.runtime.busy` 有记录 → `busy`；`getConflictState` 非空 → `conflict`；`courseState.lastError` → `error`；否则 `ok`。
-  - `unpushedCommits = countCommits('origin/<branch>..HEAD')`；`behindUpstream = countCommits('HEAD..upstream/<upstreamBranch>')`（无 upstream 为 0）；`dirtyFiles = statusEntries().length`；`stashPending`、`lastSyncAt` 来自 `courseState`。not_cloned 时数字均为 0。
+  - `unpushedCommits = countCommits('origin/<branch>..HEAD')`；`myUnpushedCommits` = 其中学生自己的（`rev-list --count --no-merges HEAD --not origin/<branch> upstream/<upstreamBranch>`，合并进来的老师的提交和合并提交不算；界面上「没推送、老师还看不到」只用它）；`behindUpstream = countCommits('HEAD..upstream/<upstreamBranch>')`（无 upstream 为 0）；`dirtyFiles = statusEntries().length`；`stashPending`、`lastSyncAt` 来自 `courseState`。not_cloned 时数字均为 0。
 - `listCourseStatuses(ctx)`：按配置顺序。
 - `emitCourseStatus(ctx, id)`：计算并 `emit({ type: 'course-status', status })`；内部吞掉错误（只 console.error）。
 - `updateCourse(ctx, id, patch)`（加锁）：改名；upstreamUrl 变化 → 校验，`git remote set-url upstream`（无则 add；传 null 则 `git remote remove upstream`），`upstreamSource='manual'`，fetch 并探测 upstreamBranch。emit `courses-changed`。
@@ -236,6 +236,7 @@ tests/               vitest（node 环境），tests/helpers/fixtures.ts 提供�
 ### 4.2 submit.ts
 
 - `listChanges(ctx, course, dir?)`：`statusEntries` 全仓库 → `ChangedFile[]`，`inAssignment = !!dir && (path === dir || path.startsWith(dir + '/'))`。
+- `localChanges(ctx, course)`（`api.git.localChanges`，课程卡片「查看是哪些」点开时才调用）：`statusEntries` 前 30 个（`dir` = 所在的课程库顶层文件夹，能在工作区打开）+ 我还没推送的提交前 10 个（同 `myUnpushedCommits`），`totalFiles` / `totalCommits` 是总数；`pushDir` = 最近一次没推送的提交改到的作业，否则第一个顶层文件夹。
 - `submit(ctx, courseId, { paths, message })`（加锁）：
   - 有冲突 → `UserError('请先解决冲突再提交')`；paths 为空 / message 为空 → `UserError`；每个 path 过 `resolveInRepo`。
   - `git add -A -- <paths>`；`git diff --cached --quiet -- <paths>` 退出码 0 → `UserError('所选文件没有改动')`。

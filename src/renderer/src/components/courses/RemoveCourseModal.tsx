@@ -23,9 +23,10 @@ export default function RemoveCourseModal({ status, onOk, onCancel }: Props): Re
   const cancelRef = useRef<HTMLButtonElement>(null)
   const { token } = theme.useToken()
 
+  // 合并进来、还没推送的老师的提交不算：课程库里有，删了也不会丢
   const local: string[] = []
-  if (status.unpushedCommits > 0) local.push(`${status.unpushedCommits} 个未推送的提交`)
-  if (status.dirtyFiles > 0) local.push(`${status.dirtyFiles} 个文件未提交`)
+  if (status.myUnpushedCommits > 0) local.push(`${status.myUnpushedCommits} 次没推送到 GitHub 的提交`)
+  if (status.dirtyFiles > 0) local.push(`${status.dirtyFiles} 个改了没提交的文件`)
   if (status.stashPending) local.push('被自动暂存、尚未恢复的修改')
 
   const confirm = async (): Promise<void> => {
@@ -72,7 +73,7 @@ export default function RemoveCourseModal({ status, onOk, onCancel }: Props): Re
           <div className={styles.warnBox} role="alert">
             <IconAlertTriangle size={14} />
             <span>
-              本地还有 {local.join('、')}。
+              这台电脑上还有 {local.join('、')}，老师都还看不到。
               {deleteLocal ? '移到废纸篓后，只能从废纸篓里找回。' : own ? '这些改动会留在你的文件夹里。' : '只从应用里移除的话，这些改动会留在本地副本里。'}
             </span>
           </div>

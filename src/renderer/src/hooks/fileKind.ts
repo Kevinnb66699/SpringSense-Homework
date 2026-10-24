@@ -1,4 +1,5 @@
 // 工作区用到的路径与文件类型小工具（纯函数）。路径均为仓库内 posix 相对路径。
+import type { FileNode } from '@shared/types'
 
 export type PreviewKind = 'image' | 'pdf' | 'video' | 'audio'
 /** 编辑区标签的内容类型；binary = 其它二进制文件 */
@@ -25,6 +26,16 @@ export function joinPath(dir: string, name: string): string {
 /** path 等于 base 或位于 base 之下 */
 export function isUnder(path: string, base: string): boolean {
   return path === base || path.startsWith(base + '/')
+}
+
+/** 文件树里 path 对应的节点 */
+export function findNode(root: FileNode | null, path: string): FileNode | undefined {
+  if (!root) return undefined
+  if (root.path === path) return root
+  for (const c of root.children ?? []) {
+    if (path === c.path || path.startsWith(c.path + '/')) return findNode(c, path)
+  }
+  return undefined
 }
 
 export function extOf(path: string): string {

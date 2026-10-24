@@ -3,7 +3,7 @@ import { parseRepoUrl } from '@shared/githubUrl'
 import { formatShortTime } from '../../lib/time'
 import { CourseTag } from '../../ui'
 import { cx } from '../../ui/format'
-import { IconAlertTriangle, IconArrowRight, IconCheckCircle, IconFolder, IconRefresh, IconSpinner, IconXCircle } from '../../ui/icons'
+import { IconAlertTriangle, IconArrowRight, IconCheckCircle, IconChevronDown, IconFolder, IconRefresh, IconSpinner, IconXCircle } from '../../ui/icons'
 import Btn from './Btn'
 import { repoWebUrl, shortPath } from './paths'
 import { IconEdit, IconTrash } from './icons'
@@ -22,6 +22,11 @@ interface Props {
   onShowError(): void
   /** 在浏览器里打开仓库页面 */
   onOpenUrl(url: string): void
+  /** 「查看是哪些」展开着 */
+  localOpen: boolean
+  onToggleLocal(): void
+  /** 展开后显示的列表（是哪些文件没提交、哪些提交没推送） */
+  localDetails?: React.ReactNode
 }
 
 /** 卡片右上角：同步状态 */
@@ -119,7 +124,10 @@ export default function CourseCard({
   onRemove,
   onResolveConflict,
   onShowError,
-  onOpenUrl
+  onOpenUrl,
+  localOpen,
+  onToggleLocal,
+  localDetails
 }: Props): React.JSX.Element {
   const { course, state } = status
   const cloning = state.kind === 'busy' && state.phase === 'clone'
@@ -128,9 +136,11 @@ export default function CourseCard({
   // 冲突时先去解决冲突；同步中会临时暂存，不提供恢复
   const canRestore = status.stashPending && !busy && (state.kind === 'ok' || state.kind === 'error')
 
+  // 只说学生自己的：合并进来、还没推送的老师的提交不算（老师那边本来就有）
   const local: string[] = []
-  if (status.unpushedCommits > 0) local.push(`${status.unpushedCommits} 个未推送的提交`)
-  if (status.dirtyFiles > 0) local.push(`${status.dirtyFiles} 个文件未提交`)
+  if (status.dirtyFiles > 0) local.push(`${status.dirtyFiles} 个文件改了还没提交`)
+  if (status.myUnpushedCommits > 0) local.push(`${status.myUnpushedCommits} 次提交还没推送到 GitHub，老师还看不到`)
+  const showLocal = local.length > 0 && !cloning && !notCloned
   const info = cloning
     ? '下载完会自动找出这门课的作业'
     : notCloned
@@ -138,8 +148,8 @@ export default function CourseCard({
         ? '文件夹可能被移动或删除了。移动过的话，点「编辑」→「换成已有文件夹…」重新选它'
         : '点「立即同步」重新下载到本地'
       : local.length > 0
-        ? `本地有 ${local.join('、')}`
-        : '本地没有未提交的改动'
+        ? `有 ${local.join('；')}`
+        : '没有还没提交的改动'
 
   const syncBlocked = state.kind === 'conflict' || cloning
   const syncTitle =
@@ -219,8 +229,14 @@ export default function CourseCard({
       </div>
 
       <div className={styles.foot}>
-        <span className={cx(styles.info, local.length > 0 && !cloning && !notCloned && styles.infoStrong)}>
+        <span className={cx(styles.info, showLocal && styles.infoStrong)}>
           {info}
+          {showLocal && (
+            <button type="button" className={styles.toggle} aria-expanded={localOpen} onClick={onToggleLocal}>
+              {localOpen ? '收起' : '查看是哪些'}
+              <IconChevronDown size={13} className={cx(styles.chevron, localOpen && styles.chevronOpen)} />
+            </button>
+          )}
           {status.stashPending && !cloning && (
             <>
               ；还有被自动暂存、尚未恢复的修改
@@ -256,6 +272,7 @@ export default function CourseCard({
           </Btn>
         </div>
       </div>
+      {showLocal && localOpen && localDetails}
     </article>
   )
 }

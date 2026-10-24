@@ -51,7 +51,7 @@ export function useCommitHistory(courseId: string, dir: string, opts: Options = 
       } else if (r.pushed) {
         feedback.success('已撤回，并推送到你的作业库')
       } else {
-        feedback.warning(`已在本地撤回，但推送失败：${r.pushError ?? '未知错误'}。可以在「提交」面板重试推送`)
+        feedback.warning(`已在这台电脑上撤回，但没能推送到 GitHub：${r.pushError ?? '未知错误'}。老师看到的还是撤回前的样子，可以在「提交」面板点「重试推送」`)
       }
       optsRef.current.onReverted?.()
     } catch (err) {

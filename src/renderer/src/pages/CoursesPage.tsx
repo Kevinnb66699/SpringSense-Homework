@@ -7,8 +7,10 @@ import Btn from '../components/courses/Btn'
 import CourseCard from '../components/courses/CourseCard'
 import EditCourseModal from '../components/courses/EditCourseModal'
 import { IconPlus } from '../components/courses/icons'
+import LocalChangesList from '../components/courses/LocalChangesList'
 import RemoveCourseModal from '../components/courses/RemoveCourseModal'
 import { useAddCourses } from '../components/courses/useAddCourses'
+import { useLocalChanges } from '../components/courses/useLocalChanges'
 import { useRestoreStash, useSyncCourse } from '../components/courses/useSyncCourse'
 import { api, ApiError } from '../lib/api'
 import { useFeedback } from '../lib/feedback'
@@ -26,6 +28,7 @@ export default function CoursesPage(): React.JSX.Element {
   const { statuses, loaded, error, syncing, restoring, load } = useCourses()
   const view = useSettings((s) => s.view)
   const add = useAddCourses(statuses.map((s) => s.course.id))
+  const local = useLocalChanges(statuses)
   const [editing, setEditing] = useState<Course | null>(null)
   const [removing, setRemoving] = useState<CourseStatus | null>(null)
 
@@ -42,6 +45,10 @@ export default function CoursesPage(): React.JSX.Element {
   }
   const openUrl = (url: string): void => {
     api.app.openExternal(url).catch((err) => fb.error(err))
+  }
+  /** 打开作业工作区；openPath：进去后打开这个文件 */
+  const openAssignment = (courseId: string, dir: string, openPath?: string): void => {
+    navigate(`/assignment/${encodeURIComponent(courseId)}/${encodeURIComponent(dir)}`, openPath ? { state: { openPath } } : undefined)
   }
 
   const addButton = (
@@ -98,6 +105,16 @@ export default function CoursesPage(): React.JSX.Element {
                 if (s.state.kind === 'error') fb.error(new ApiError(s.state.message, s.state.detail), '同步失败')
               }}
               onOpenUrl={openUrl}
+              localOpen={local.isOpen(s.course.id)}
+              onToggleLocal={() => local.toggle(s.course.id)}
+              localDetails={
+                <LocalChangesList
+                  view={local.view(s.course.id)}
+                  onOpenFile={(dir, path) => openAssignment(s.course.id, dir, path)}
+                  onGoPush={(dir) => openAssignment(s.course.id, dir)}
+                  onRetry={() => local.retry(s.course.id)}
+                />
+              }
             />
           ))}
         </>

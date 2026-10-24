@@ -76,6 +76,26 @@ export async function countCommits(ctx: AppContext, cwd: string, range: string, 
   return r.exitCode === 0 ? Number(r.stdout.trim()) || 0 : 0
 }
 
+/**
+ * 我还没推送的提交（rev-list / log 的参数）：本地有、作业库（origin）和课程库（upstream）里都没有的非合并提交。
+ * 从课程库合并进来的老师的提交、合并课程库更新产生的合并提交不算。作业库分支还没 fetch 过时为 null（和 unpushedCommits 一样算 0）
+ */
+export async function myUnpushedRevs(ctx: AppContext, course: Course): Promise<string[] | null> {
+  const cwd = course.localPath
+  const origin = `origin/${course.branch}`
+  const upstream = `upstream/${course.upstreamBranch}`
+  const [originSha, upstreamSha] = await Promise.all([revParse(ctx, cwd, origin), course.upstreamUrl ? revParse(ctx, cwd, upstream) : Promise.resolve(null)])
+  if (!originSha) return null
+  return ['--no-merges', 'HEAD', '--not', origin, ...(upstreamSha ? [upstream] : [])]
+}
+
+export async function countMyUnpushed(ctx: AppContext, course: Course): Promise<number> {
+  const revs = await myUnpushedRevs(ctx, course)
+  if (!revs) return 0
+  const r = await ctx.git.run(['rev-list', '--count', ...revs], { cwd: course.localPath })
+  return r.exitCode === 0 ? Number(r.stdout.trim()) || 0 : 0
+}
+
 /** 提交身份：设置里填了姓名和邮箱时，作为 `git -c user.name=.. -c user.email=.. <cmd>` 的前置参数 */
 export function identityArgs(ctx: AppContext): string[] {
   const { name, email } = ctx.config.get().identity

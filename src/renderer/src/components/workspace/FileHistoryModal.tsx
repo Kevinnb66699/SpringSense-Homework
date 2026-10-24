@@ -208,7 +208,7 @@ export default function FileHistoryModal(props: Props): React.JSX.Element {
                   <span className={cx(styles.verTitle, styles.clamp2)}>{c.subject}</span>
                   <span className={styles.verMeta}>
                     <span className={styles.mono}>{c.shortSha}</span>
-                    {c.isMine && !c.pushed && <span className={styles.unpushed}>未推送</span>}
+                    {c.isMine && !c.pushed && <span className={styles.unpushed} title="只在这台电脑上，老师还看不到">未推送</span>}
                   </span>
                 </button>
               ))

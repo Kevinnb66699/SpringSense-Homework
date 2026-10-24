@@ -13,6 +13,7 @@ import type {
   ConflictState,
   CourseInspectResult,
   CourseStatus,
+  LocalChanges,
   LocalFolderPlan,
   FileContent,
   FileNode,
@@ -125,6 +126,8 @@ export interface Api {
   git: {
     /** 全仓库的未提交改动；inAssignment 标记是否位于 dir 内 */
     changes(courseId: string, dir?: string): Promise<ChangedFile[]>
+    /** 课程卡片上点开看：改了还没提交的文件、我还没推送的提交（各有条数上限） */
+    localChanges(courseId: string): Promise<LocalChanges>
     /** add + commit 选中的路径（--only 语义），然后 push */
     submit(courseId: string, input: { paths: string[]; message: string }): Promise<SubmitResult>
     /** 重试推送尚未推送的提交 */

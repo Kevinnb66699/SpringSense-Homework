@@ -51,7 +51,7 @@ export default function EditCourseModal({ course, status, onOk, onCancel, onReve
   // 原来的文件夹已经找不到了（被移动了、在没插上的移动硬盘上）
   const oldGone = status?.state.kind === 'not_cloned'
   const leftBehind: string[] = []
-  if (status && status.unpushedCommits > 0) leftBehind.push(`${status.unpushedCommits} 个没推送的提交`)
+  if (status && status.myUnpushedCommits > 0) leftBehind.push(`${status.myUnpushedCommits} 次没推送到 GitHub 的提交`)
   if (status && status.dirtyFiles > 0) leftBehind.push(`${status.dirtyFiles} 个没提交的修改`)
   // 选的不是原来那个文件夹（移走的）的话，自动暂存的修改留在原来文件夹的 git stash 里
   if (status?.stashPending && oldGone) leftBehind.push('被自动暂存、尚未恢复的修改（选的不是原来那个文件夹的话，它们留在原来文件夹的 git stash「springsense-autostash」里）')

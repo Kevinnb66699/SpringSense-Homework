@@ -28,7 +28,7 @@ export interface SubmitPanelProps {
   error?: string | null
   /** 这门课有未解决的冲突：禁用提交 */
   inConflict?: boolean
-  /** 本地还有几次提交没推送成功（只在 idle 时提示） */
+  /** 我还有几次提交没推送到 GitHub（只在这台电脑上，老师看不到；只在 idle 时提示） */
   unpushedCount?: number
   /** 上次推送失败的原因，如「网络超时」 */
   lastPushError?: string | null
@@ -165,9 +165,10 @@ export default function SubmitPanel(p: SubmitPanelProps): React.JSX.Element {
           <div className={cx(styles.notice, styles.noticeDanger)} role="status">
             <IconCloudOff size={16} className={styles.noticeIcon} />
             <div className={styles.noticeBody}>
-              <strong className={styles.noticeTitle}>有 {p.unpushedCount} 次提交还没推送</strong>
+              <strong className={styles.noticeTitle}>有 {p.unpushedCount} 次提交还没推送到 GitHub</strong>
               <span>
-                {p.lastPushError ? `上次推送失败：${p.lastPushError}。` : ''}改动已经保存在这台电脑上。
+                {p.lastPushError ? `上次推送失败：${p.lastPushError}。` : ''}
+                {p.unpushedCount > 1 ? '这些提交' : '这次提交'}现在只在这台电脑上，老师还看不到。点「重试推送」上传到你的作业库。
               </span>
               <div className={styles.noticeActions}>
                 <button type="button" className={cx(styles.smallBtn, styles.smallDanger)} disabled={p.pushing} onClick={p.onPush}>
@@ -355,8 +356,8 @@ export default function SubmitPanel(p: SubmitPanelProps): React.JSX.Element {
             <div className={styles.resultRow}>
               <IconCloudOff size={20} className={styles.resultIcon} />
               <div className={styles.resultBody}>
-                <div className={styles.resultTitle}>已在本地提交，但推送失败{p.pushError ? `：${p.pushError}` : ''}</div>
-                <div className={styles.resultText}>改动已经保存在这台电脑上，不会丢。网络恢复后重试就行。</div>
+                <div className={styles.resultTitle}>已经提交在这台电脑上，但没能推送到 GitHub{p.pushError ? `：${p.pushError}` : ''}</div>
+                <div className={styles.resultText}>改动不会丢，但老师还看不到。网络恢复后点「重试推送」就行。</div>
               </div>
             </div>
             <div className={styles.resultActions}>
