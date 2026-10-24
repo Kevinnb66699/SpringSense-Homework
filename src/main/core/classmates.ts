@@ -131,8 +131,11 @@ function saveFile(ctx: AppContext): void {
   renameSync(`${file}.tmp`, file)
 }
 
-/** 所有课程共用的并发限制：最多 CONCURRENCY 个请求同时进行 */
-function limited<T>(ctx: AppContext, fn: () => Promise<T>): Promise<T> {
+/**
+ * 所有课程共用的并发限制：最多 CONCURRENCY 个请求同时进行。
+ * urgent：学生正在看的（同学的文件列表、文件内容）排到队伍最前面，不用等后台几百个比较请求
+ */
+function limited<T>(ctx: AppContext, fn: () => Promise<T>, urgent = false): Promise<T> {
   const s = state(ctx)
   return new Promise<T>((resolve, reject) => {
     const run = (): void => {
@@ -145,6 +148,7 @@ function limited<T>(ctx: AppContext, fn: () => Promise<T>): Promise<T> {
         })
     }
     if (s.active < CONCURRENCY) run()
+    else if (urgent) s.queue.unshift(run)
     else s.queue.push(run)
   })
 }
@@ -184,11 +188,18 @@ function assertNotLimited(ctx: AppContext): void {
   if (until > ctx.now().getTime()) throw new RateLimitError(limitMessage(until))
 }
 
+/** GitHub 的"次级限流"（短时间内请求太多）有时只回 403 和一句说明，没有限流的响应头：按说明认出来，等一分钟 */
+export function secondaryLimited(status: number, body: string, now: number): number | null {
+  return status === 403 && /rate limit/i.test(body) ? now + 60_000 : null
+}
+
 /** 限流 → 记下时间并抛 RateLimitError；Token 失效 → 抛 TOKEN_INVALID；其它失败返回 false（调用方自己决定怎么说） */
 async function checkResponse(ctx: AppContext, res: Response): Promise<boolean> {
   if (res.ok) return true
-  await discard(res)
-  const until = rateLimitedUntil(res, ctx.now().getTime())
+  const now = ctx.now().getTime()
+  let until = rateLimitedUntil(res, now)
+  if (until === null && res.status === 403) until = secondaryLimited(403, await res.text().catch(() => ''), now)
+  else await discard(res)
   if (until !== null) {
     state(ctx).file.limitedUntil = new Date(until).toISOString()
     throw new RateLimitError(limitMessage(until))
@@ -242,7 +253,11 @@ async function listForks(ctx: AppContext, token: string, t: Target): Promise<For
       const res = await githubGet(ctx, `${repoPath(t.owner, t.repo)}/forks?per_page=100&page=${page}`, token)
       if (!(await checkResponse(ctx, res)))
         throw new UserError(
-          res.status === 404 ? '找不到课程库，或者你的 GitHub Token 没有权限看到它的 fork 列表' : `查询同学的作业库失败（GitHub 返回 ${res.status}）`
+          res.status === 404
+            ? '找不到课程库，或者你的 GitHub Token 没有权限看到它的 fork 列表'
+            : res.status === 403
+              ? '你的 GitHub Token 没有权限查看课程库的 fork 列表'
+              : `查询同学的作业库失败（GitHub 返回 ${res.status}）`
         )
       const json = (await res.json()) as unknown
       return Array.isArray(json) ? (json as ForkJson[]) : []
@@ -440,7 +455,7 @@ export async function classmateFolder(ctx: AppContext, courseId: string, login: 
     if (!res.ok) throw await readFailure(ctx, res, '读取同学的文件列表')
     const json = (await res.json()) as unknown
     return Array.isArray(json) ? (json as ContentJson[]) : null
-  })
+  }, true)
   if (!entries) return { ...result, exists: false }
   const subdirs: ContentJson[] = []
   for (const e of entries) {
@@ -457,7 +472,7 @@ export async function classmateFolder(ctx: AppContext, courseId: string, login: 
         const json = (await res.json()) as { tree?: { path?: string; type?: string; size?: number }[]; truncated?: boolean }
         if (json.truncated) result.truncated = true
         for (const t of json.tree ?? []) if (t.type === 'blob' && t.path) result.files.push({ path: `${sd.path}/${t.path}`, size: t.size ?? 0 })
-      })
+      }, true)
     )
   )
   result.files.sort((a, b) => a.path.localeCompare(b.path, 'zh-CN', { numeric: true }))
@@ -499,7 +514,7 @@ async function fetchRaw(ctx: AppContext, token: string, fork: ForkRecord, path: 
     })
     if (!res.ok) return { res, data: null }
     return { res, data: await readLimited(res, limit) }
-  })
+  }, true)
 }
 
 /** 读同学的一个文件：文本返回内容；二进制（或超过 5MB）只返回大小，图片 / PDF 由界面用 hwfile://classmate/… 地址显示 */

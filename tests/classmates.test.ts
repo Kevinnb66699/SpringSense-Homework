@@ -13,6 +13,7 @@ import {
   rateLimitedUntil,
   readClassmateFile,
   refreshClassmates,
+  secondaryLimited,
   serveClassmateFile
 } from '../src/main/core/classmates'
 import { UserError } from '../src/main/core/errors'
@@ -356,6 +357,31 @@ describe('同学的提交情况', () => {
     expect(after.submitted).toEqual({ 'assignment-02': ['alice', 'bob', 'carol'] })
   })
 
+  it('次级限流（403，没有限流的响应头，只有说明）：也停下，一分钟内不再请求', async () => {
+    expect(secondaryLimited(403, '{"message":"You have exceeded a secondary rate limit."}', 1000)).toBe(61_000)
+    expect(secondaryLimited(403, '{"message":"Resource not accessible by personal access token"}', 1000)).toBeNull()
+    const { ctx, gh } = setup()
+    gh.forks = [
+      { login: 'alice', files: [{ filename: 'assignment-01/a.md' }] },
+      { login: 'bob', files: [] }
+    ]
+    gh.override = (path) => (path.includes('/compare/') ? json(403, { message: 'You have exceeded a secondary rate limit. Please wait.' }) : null)
+    const [v] = await refreshClassmates(ctx)
+    expect(v.error).toMatch(/请求次数已达上限/)
+    gh.calls.length = 0
+    gh.override = null
+    await refreshClassmates(ctx)
+    expect(gh.calls).toEqual([])
+    now = new Date(now.getTime() + 61_000)
+    expect((await refreshClassmates(ctx))[0]).toMatchObject({ error: null, submitted: { 'assignment-01': ['alice'] } })
+  })
+
+  it('fork 列表 403（不是限流）：说明 Token 没有权限', async () => {
+    const { ctx, gh } = setup()
+    gh.override = (path) => (path.includes('/forks') ? json(403, { message: 'Resource protected by organization SAML enforcement.' }) : null)
+    expect((await refreshClassmates(ctx))[0].error).toMatch(/没有权限查看课程库的 fork 列表/)
+  })
+
   it('fork 列表失败（Token 失效、网络）：说明原因，保留之前的结果', async () => {
     const { ctx, gh } = setup()
     gh.forks = [{ login: 'alice', files: [{ filename: 'assignment-01/a.md' }] }]
@@ -415,6 +441,23 @@ describe('同学的提交情况', () => {
         '/repos/alice/2026-PHY1/git/trees/tree%3Aassignment-01%2Fassets?recursive=1'
       ])
       expect((await classmateFolder(ctx, COURSE.id, 'alice', 'assignment-09')).exists).toBe(false)
+    })
+
+    it('后台正在比较很多同学时，打开同学的文件不用排在它们后面', async () => {
+      const { ctx, gh } = await withAlice()
+      gh.forks = [
+        { login: 'alice', pushedAt: 'new', files: [{ filename: 'assignment-01/answer.md' }] },
+        ...Array.from({ length: 40 }, (_, i) => ({ login: `s${i}`, files: [] }))
+      ]
+      const checking = refreshClassmates(ctx)
+      while (!comparePaths(gh.calls).length) await new Promise((r) => setImmediate(r))
+      const folder = await classmateFolder(ctx, COURSE.id, 'alice', 'assignment-01')
+      expect(folder.files.length).toBeGreaterThan(0)
+      const at = gh.calls.findIndex((c) => c.path.startsWith('/repos/alice/2026-PHY1/contents/assignment-01?'))
+      // 只等已经在路上的几个（最多 4 个），不等排队的几十个
+      expect(comparePaths(gh.calls.slice(0, at)).length).toBeLessThanOrEqual(8)
+      await checking
+      expect(comparePaths(gh.calls)).toHaveLength(41)
     })
 
     it('只能看 fork 列表里的同学，路径要合法', async () => {
