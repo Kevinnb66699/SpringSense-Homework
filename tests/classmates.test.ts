@@ -220,6 +220,44 @@ describe('同学的提交情况', () => {
     expect(v.submitted).toEqual({ 'assignment-01': ['alice'] })
   })
 
+  it('人数按班级统一：fork 了一半以上课程的账号算班级同学，各门课都是同一个 N；只 fork 了个别课的账号单独列出', () => {
+    const { ctx } = setup()
+    const course = (repo: string): Course => ({ ...COURSE, id: `me__${repo}`, repo, originUrl: `https://github.com/me/${repo}.git`, upstreamUrl: `https://github.com/teacher-org/${repo}.git` })
+    const courses = [course('2026-PHY1'), course('2026-Math1'), course('2026-CSF')]
+    const fork = (login: string, dirs: string[] | null, failed?: boolean) => ({ login, repo: 'x', branch: 'main', pushedAt: null, dirs, ...(failed ? { failed } : {}) })
+    const entry = (c: Course, forks: ReturnType<typeof fork>[]) => ({
+      key: [`teacher-org/${c.repo}`.toLowerCase(), 'main', `me/${c.repo}`.toLowerCase(), 'me'].join('|'),
+      attemptAt: now.toISOString(),
+      checkedAt: now.toISOString(),
+      forks,
+      error: null
+    })
+    ctx.config.update((c) => {
+      c.courses = courses
+    })
+    mkdirSync(ctx.paths.cache, { recursive: true })
+    writeFileSync(
+      join(ctx.paths.cache, 'classmates.json'),
+      JSON.stringify({
+        version: 1,
+        courses: {
+          // ta 只 fork 了物理（比如助教），也交了；c 这次没查到
+          [courses[0].id]: entry(courses[0], [fork('a', ['assignment-01']), fork('b', []), fork('c', null, true), fork('x', ['assignment-01']), fork('ta', ['assignment-01'])]),
+          // 用户名不分大小写
+          [courses[1].id]: entry(courses[1], [fork('A', []), fork('b', []), fork('c', []), fork('x', [])]),
+          // late 只 fork 了 CSF；x 没 fork CSF（但他 fork 了一半以上的课，还是班级同学）
+          [courses[2].id]: entry(courses[2], [fork('a', []), fork('b', ['assignment-1']), fork('c', []), fork('late', [])])
+        }
+      })
+    )
+    const [phy, math, csf] = classmatesOverview(ctx)
+    expect([phy.total, math.total, csf.total]).toEqual([4, 4, 4])
+    expect(phy).toMatchObject({ submitted: { 'assignment-01': ['a', 'x'] }, outside: { 'assignment-01': ['ta'] }, unchecked: 1, unknown: 0 })
+    expect(csf.submitted).toEqual({ 'assignment-1': ['b'] })
+    expect(csf.outside).toBeUndefined()
+    expect(math.outside).toBeUndefined()
+  })
+
   it('不卡住看板：先返回"查询中"，后台查完发 classmates-changed；不含自己的作业库，查不到的单独计数', async () => {
     const { ctx, gh } = setup()
     gh.forks = [

@@ -22,6 +22,11 @@
   padding: 2px 14px 14px;
 }
 
+/* 分组有 overflow: hidden（圆角）：在纵向 flex 里会被压扁、把内容裁掉，整栏就滚不动了。不让它们收缩，超出时整栏滚动 */
+.scroll > * {
+  flex-shrink: 0;
+}
+
 .grow {
   flex: 1 1 auto;
 }

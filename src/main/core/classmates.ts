@@ -421,7 +421,27 @@ function startCheck(ctx: AppContext, course: Course, force: boolean): Promise<vo
   return p
 }
 
-function viewOf(ctx: AppContext, course: Course): CourseClassmates {
+/**
+ * 班级：fork 了你一半以上课程（只算查到过结果的）的账号，不分大小写。各门课的「同学已提交 x/N」都用这一个 N；
+ * 只 fork 了个别课的账号（助教试用、别的班、只上一门课的）不算，刚加的新课还没几个人 fork 时也不会把所有课的 N 拉低。
+ * 一门都没查到过时为 null（各门课按自己的 fork 算）
+ */
+function classRoster(ctx: AppContext): Set<string> | null {
+  const s = state(ctx)
+  const lists: Set<string>[] = []
+  for (const course of ctx.config.get().courses) {
+    const r = targetOf(ctx, course)
+    const c = s.file.courses[course.id]
+    if ('reason' in r || !c || c.key !== r.target.key || !c.checkedAt) continue
+    lists.push(new Set(c.forks.map((f) => f.login.toLowerCase())))
+  }
+  if (!lists.length) return null
+  const count = new Map<string, number>()
+  for (const list of lists) for (const login of list) count.set(login, (count.get(login) ?? 0) + 1)
+  return new Set([...count].filter(([, n]) => n > lists.length / 2).map(([login]) => login))
+}
+
+function viewOf(ctx: AppContext, course: Course, roster: Set<string> | null): CourseClassmates {
   const s = state(ctx)
   const empty = { courseId: course.id, total: null, unknown: 0, unchecked: 0, submitted: {}, checkedAt: null, error: null }
   const r = targetOf(ctx, course)
@@ -430,10 +450,14 @@ function viewOf(ctx: AppContext, course: Course): CourseClassmates {
   const c = s.file.courses[course.id]
   if (!c || c.key !== r.target.key) return { ...empty, unavailable: null, checking }
   const submitted = new Map<string, string[]>()
+  const outside = new Map<string, string[]>()
   let unknown = 0
   let unchecked = 0
   for (const f of c.forks) {
-    if (f.dirs) for (const d of f.dirs) submitted.set(d, [...(submitted.get(d) ?? []), f.login])
+    const inClass = !roster || roster.has(f.login.toLowerCase())
+    const into = inClass ? submitted : outside
+    if (f.dirs) for (const d of f.dirs) into.set(d, [...(into.get(d) ?? []), f.login])
+    else if (!inClass) continue
     else if (f.failed) unchecked++
     else unknown++
   }
@@ -441,11 +465,12 @@ function viewOf(ctx: AppContext, course: Course): CourseClassmates {
     courseId: course.id,
     unavailable: null,
     ...(c.tokenInvalid ? { needsToken: true } : {}),
-    total: c.checkedAt ? c.forks.length : null,
+    total: c.checkedAt ? (roster ? roster.size : c.forks.length) : null,
     unknown: c.checkedAt ? unknown : 0,
     unchecked: c.checkedAt ? unchecked : 0,
     // Object.fromEntries 建的是自有属性：名叫 __proto__ 的文件夹也不会出问题
     submitted: c.checkedAt ? Object.fromEntries(submitted) : {},
+    ...(c.checkedAt && outside.size ? { outside: Object.fromEntries(outside) } : {}),
     checkedAt: c.checkedAt,
     checking,
     error: c.error
@@ -456,14 +481,16 @@ function viewOf(ctx: AppContext, course: Course): CourseClassmates {
 export function classmatesOverview(ctx: AppContext): CourseClassmates[] {
   const courses = ctx.config.get().courses
   for (const c of courses) void startCheck(ctx, c, false)
-  return courses.map((c) => viewOf(ctx, c))
+  const roster = classRoster(ctx)
+  return courses.map((c) => viewOf(ctx, c, roster))
 }
 
 /** 马上重新查（不传 courseId = 所有课程），查完返回结果。被限流时不请求，结果里说明什么时候可以再查 */
 export async function refreshClassmates(ctx: AppContext, courseId?: string): Promise<CourseClassmates[]> {
   const courses = courseId ? [requireCourse(ctx, courseId)] : ctx.config.get().courses
   await Promise.all(courses.map((c) => startCheck(ctx, c, true)))
-  return ctx.config.get().courses.map((c) => viewOf(ctx, c))
+  const roster = classRoster(ctx)
+  return ctx.config.get().courses.map((c) => viewOf(ctx, c, roster))
 }
 
 /** 查到过的某位同学的作业库（只能读课程库 fork 列表里的同学，Token 不会被拿去读别的仓库） */

@@ -49,6 +49,15 @@ export default function ClassmatesModal(props: Props): React.JSX.Element {
     .filter(Boolean)
     .join(' · ')
 
+  const person = (login: string): React.JSX.Element => (
+    <button key={login} type="button" className={cx(styles.person, v.login === login && styles.on)} aria-pressed={v.login === login} onClick={() => v.select(login)}>
+      <span className={styles.avatar} aria-hidden="true">
+        {login.slice(0, 1).toUpperCase()}
+      </span>
+      <span className={styles.login}>{login}</span>
+    </button>
+  )
+
   const openWeb = (url: string | null): void => {
     if (url) onOpenExternal(url)
   }
@@ -186,28 +195,20 @@ export default function ClassmatesModal(props: Props): React.JSX.Element {
       <div className={styles.main}>
         <aside className={styles.people} aria-label="已提交的同学">
           <span className={styles.listTitle}>已提交 · {info.submitted.length}</span>
-          {info.submitted.length === 0 ? (
-            <p className={styles.muted}>还没有同学在这个文件夹里提交改动</p>
-          ) : (
-            info.submitted.map((login) => (
-              <button
-                key={login}
-                type="button"
-                className={cx(styles.person, v.login === login && styles.on)}
-                aria-pressed={v.login === login}
-                onClick={() => v.select(login)}
-              >
-                <span className={styles.avatar} aria-hidden="true">
-                  {login.slice(0, 1).toUpperCase()}
-                </span>
-                <span className={styles.login}>{login}</span>
-              </button>
-            ))
+          {info.submitted.length === 0 ? <p className={styles.muted}>还没有同学在这个文件夹里提交改动</p> : info.submitted.map(person)}
+          {info.outside.length > 0 && (
+            <>
+              <span className={styles.listTitle}>不算在班级里 · {info.outside.length}</span>
+              {info.outside.map(person)}
+            </>
           )}
           <div className={styles.notes}>
             {others > 0 && <p className={styles.para}>另外 {others} 位同学还没在这个文件夹里提交改动</p>}
             {info.unchecked > 0 && <p className={styles.para}>{info.unchecked} 位同学这次还没查到，过几分钟会自动再查，也可以点右上角重新查询</p>}
             {info.unknown > 0 && <p className={styles.para}>{info.unknown} 位同学的作业库查不到（没有权限，或者仓库是空的）</p>}
+            {info.outside.length > 0 && (
+              <p className={styles.para}>「不算在班级里」的账号没有 fork 你大多数的课程（可能是助教、别的班，或者只上这门课的同学），不算在 {info.total} 人里</p>
+            )}
           </div>
         </aside>
         {v.login ? (
@@ -221,7 +222,7 @@ export default function ClassmatesModal(props: Props): React.JSX.Element {
             </section>
           </>
         ) : (
-          <section className={styles.preview}>{info.submitted.length > 0 && empty('在左边选一位同学，看看他在这个作业里提交了什么')}</section>
+          <section className={styles.preview}>{info.submitted.length + info.outside.length > 0 && empty('在左边选一位同学，看看他在这个作业里提交了什么')}</section>
         )}
       </div>
     )

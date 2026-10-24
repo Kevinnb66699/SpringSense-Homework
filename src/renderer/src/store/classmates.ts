@@ -47,8 +47,10 @@ export const useClassmates = create<ClassmatesStore>()((set) => ({
 
 /** 一个作业的同学提交情况（看板卡片和同学列表用） */
 export interface AssignmentClassmates {
-  /** 在这个作业文件夹里有改动的同学（GitHub 用户名） */
+  /** 在这个作业文件夹里有改动的同学（GitHub 用户名，班级里的） */
   submitted: string[]
+  /** 不算在班级里、但也在这个文件夹里提交了改动的账号 */
+  outside: string[]
   /** 同学总数（不含自己）；还没查到为 null */
   total: number | null
   /** GitHub 说没有权限、仓库是空的 */
@@ -68,6 +70,7 @@ export function classmatesFor(view: CourseClassmates | undefined, dir: string): 
   if (!view) return null
   return {
     submitted: Object.hasOwn(view.submitted, dir) ? view.submitted[dir] : [],
+    outside: view.outside && Object.hasOwn(view.outside, dir) ? view.outside[dir] : [],
     total: view.total,
     unknown: view.unknown,
     unchecked: view.unchecked,

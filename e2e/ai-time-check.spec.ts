@@ -29,7 +29,13 @@ const CHECK_REPLY = {
   summary: '两道题都写了，第 2 题缺少推导过程。',
   checklist: [
     { requirement: '推导开普勒第三定律', status: 'met', note: null },
-    { requirement: '计算同步卫星轨道半径', status: 'partly', note: '只有结果，没有过程' }
+    { requirement: '计算同步卫星轨道半径', status: 'partly', note: '只有结果，没有过程' },
+    // 结果比右栏高：用来检查整栏能滚动
+    ...Array.from({ length: 10 }, (_, i) => ({
+      requirement: `附加要求 ${i + 1}：写清楚每一步用到的公式、代入的数值和单位，最后用一句话说明结果的物理意义`,
+      status: 'missing',
+      note: `第 ${i + 1} 条还没有看到对应的内容`
+    }))
   ],
   suggestions: [{ file: 'answer.md', text: '第 2 题补上从向心力到轨道半径的推导。' }]
 }
@@ -146,6 +152,15 @@ test('预计用时：AI 的预计、自己改、清除，已花的时间（工�
     await expect(checklist.getByText('部分满足')).toBeVisible()
     await expect(checklist.getByText('只有结果，没有过程')).toBeVisible()
     await page.screenshot({ path: 'test-results/ai-check-result.png' })
+    // 结果比右栏高时整栏可以滚动；分组不会被压扁、把内容裁掉（滚到底能看到最后一条修改建议）
+    const scroller = panel.locator(':scope > div').first()
+    const size = await scroller.evaluate((el) => ({ scroll: el.scrollHeight, client: el.clientHeight }))
+    expect(size.scroll).toBeGreaterThan(size.client)
+    expect(await checklist.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1)
+    await scroller.evaluate((el) => el.scrollTo({ top: el.scrollHeight }))
+    await expect(panel.getByText('第 2 题补上从向心力到轨道半径的推导。')).toBeInViewport()
+    await expect(checklist.getByText('第 10 条还没有看到对应的内容')).toBeVisible()
+    await scroller.evaluate((el) => el.scrollTo({ top: 0 }))
     const check = seen.filter((s) => s.kind === 'check')
     expect(check).toHaveLength(1)
     expect(check[0].auth).toBe('Bearer sk-local')

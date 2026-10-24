@@ -404,14 +404,19 @@ export interface CourseClassmates {
   unavailable: string | null
   /** 查不了（或上次查询失败）是因为缺少可用的 GitHub Token、Token 失效（界面给「去设置」） */
   needsToken?: boolean
-  /** 同学的作业库数（课程库的 fork，不含自己的）；还没查到过为 null */
+  /**
+   * 班级的同学数（不含自己）：fork 了你一半以上课程的账号，各门课都用这一个数；只有一门课查到过时就是这门课的 fork 数。
+   * 还没查到过为 null
+   */
   total: number | null
   /** 查不到改动的作业库数（GitHub 说没有权限、仓库是空的） */
   unknown: number
   /** 这次还没查到的作业库数（网络不稳定、被限流停下了）：「已提交」的人数可能偏少，过一会儿会再查 */
   unchecked: number
-  /** 作业文件夹 → 在这个文件夹里有改动的同学（GitHub 用户名） */
+  /** 作业文件夹 → 在这个文件夹里有改动的同学（GitHub 用户名，只算班级里的） */
   submitted: Record<string, string[]>
+  /** 不算在班级里、但在这个文件夹里提交了改动的账号（只 fork 了你个别课程的：助教、别的班、只上这门课的同学）；没有就没有这一项 */
+  outside?: Record<string, string[]>
   /** 显示的结果是什么时候查的 */
   checkedAt: string | null
   /** 正在后台查询 */
