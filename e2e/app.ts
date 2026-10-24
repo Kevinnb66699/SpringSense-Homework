@@ -38,14 +38,17 @@ export async function launchApp(opts: { userData?: string; env?: Record<string, 
 export interface FakeNotification {
   title: string
   body: string
+  /** 截止提醒：点了打开的作业 */
   open: { courseId: string; dir: string } | null
+  /** 备忘提醒：点了定位到的备忘 */
+  openMemo: string | null
 }
 
 /** 到现在为止发出的系统通知（SPRINGSENSE_FAKE_NOTIFICATIONS：主进程只记录、不弹出） */
 export function notifications(app: ElectronApplication): Promise<FakeNotification[]> {
   return app.evaluate(() => {
     const list = (globalThis as unknown as { __ssNotifications?: FakeNotification[] }).__ssNotifications ?? []
-    return list.map(({ title, body, open }) => ({ title, body, open }))
+    return list.map(({ title, body, open, openMemo }) => ({ title, body, open, openMemo }))
   })
 }
 
@@ -57,13 +60,13 @@ export function clickNotification(app: ElectronApplication, i: number): Promise<
   }, i)
 }
 
-/** 马上检查一次截止提醒（等它检查完） */
+/** 马上检查一次截止提醒和备忘提醒（等它检查完） */
 export function checkReminders(app: ElectronApplication): Promise<void> {
   return app.evaluate(() => (globalThis as unknown as { __ssReminderCheck: () => Promise<void> }).__ssReminderCheck())
 }
 
-/** 左侧导航栏的按钮（作业看板 / 课程管理 / 设置） */
-export function nav(page: Page, name: '作业看板' | '课程管理' | '设置'): ReturnType<Page['locator']> {
+/** 左侧导航栏的按钮（作业看板 / 备忘录 / 课程管理 / 设置） */
+export function nav(page: Page, name: '作业看板' | '备忘录' | '课程管理' | '设置'): ReturnType<Page['locator']> {
   return page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name, exact: true })
 }
 

@@ -4,7 +4,7 @@ import CourseTag from '../../ui/CourseTag'
 import DeadlineCountdown from '../../ui/DeadlineCountdown'
 import SubmissionStatusTag from '../../ui/SubmissionStatusTag'
 import { courseCode } from '../../ui/courseColors'
-import { IconAlertTriangle, IconArrowRight, IconFolder, IconPencil } from '../../ui/icons'
+import { IconAlertTriangle, IconArrowRight, IconFolder } from '../../ui/icons'
 import { IconChevronLeft } from './icons'
 import styles from './WorkspaceHeader.module.css'
 
@@ -12,12 +12,10 @@ interface Props {
   info: AssignmentInfo
   onBack(): void
   onReveal(): void
-  /** 写 / 改备忘 */
-  onEditMemo(): void
 }
 
-/** 工作区顶栏（放进外壳的顶栏）：‹ 看板 | 课程 标题 倒计时 提交状态 …… 备忘 在 Finder 中打开 */
-export default function WorkspaceHeader({ info, onBack, onReveal, onEditMemo }: Props): React.JSX.Element {
+/** 工作区顶栏（放进外壳的顶栏）：‹ 看板 | 课程 标题 倒计时 提交状态 …… 在 Finder 中打开 */
+export default function WorkspaceHeader({ info, onBack, onReveal }: Props): React.JSX.Element {
   return (
     <PageHeader
       title={
@@ -41,23 +39,10 @@ export default function WorkspaceHeader({ info, onBack, onReveal, onEditMemo }: 
         </div>
       }
       extra={
-        <>
-          {/* 写了备忘的显示一行（悬停看全文），点一下编辑 */}
-          <button
-            type="button"
-            className={styles.btn}
-            title={info.memo ?? '写备忘'}
-            aria-label={info.memo ? `备忘：${info.memo}（点击编辑）` : '写备忘'}
-            onClick={onEditMemo}
-          >
-            <IconPencil size={14} strokeWidth={2} />
-            <span className={styles.memoText}>{info.memo ?? '写备忘'}</span>
-          </button>
-          <button type="button" className={styles.btn} onClick={onReveal}>
-            <IconFolder size={16} />
-            在 Finder 中打开
-          </button>
-        </>
+        <button type="button" className={styles.btn} onClick={onReveal}>
+          <IconFolder size={16} />
+          在 Finder 中打开
+        </button>
       }
     />
   )

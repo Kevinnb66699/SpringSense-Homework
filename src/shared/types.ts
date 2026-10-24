@@ -130,8 +130,6 @@ export interface AssignmentInfo {
   extractionError?: string
   /** 当前的手动设置（setOverride 是整体替换，渲染进程基于它修改后再传回） */
   override: AssignmentOverride
-  /** 学生自己写的备忘（assignments.setMemo）；没写过就没有这一项 */
-  memo?: string
   /** 预计用时和实际用时 */
   time: AssignmentTime
 }
@@ -342,6 +340,30 @@ export interface SettingsView {
   reminders: ReminderSettings
 }
 
+/** 备忘录里的一条备忘（存在 userData/memos.json，见 main/core/memos.ts） */
+export interface Memo {
+  id: string
+  title: string
+  /** 纯文本，可以换行 */
+  content: string
+  done: boolean
+  createdAt: string
+  updatedAt: string
+  /** 提醒时间（ISO）；null = 不提醒 */
+  remindAt: string | null
+  /** 已经按这个提醒时间发过通知（等于 remindAt = 这次的提醒发过了；改了提醒时间就清掉，到点再提醒） */
+  remindedFor?: string
+  /** 从旧版本的作业备忘搬过来的：那个作业（`${courseId}/${dir}`），备忘上有「打开作业」 */
+  assignmentKey?: string
+}
+
+/** 新建备忘时填的内容；修改时只传改了的项（另外可以改 done） */
+export interface MemoInput {
+  title: string
+  content: string
+  remindAt: string | null
+}
+
 /** 截止提醒：enabled = 总开关；leadMinutes = 截止前多少分钟提醒（可以选几个，从大到小） */
 export interface ReminderSettings {
   enabled: boolean
@@ -455,3 +477,7 @@ export type AppEvent =
   | { type: 'wallpaper-focus' }
   /** 点了截止提醒的系统通知：打开这个作业 */
   | { type: 'open-assignment'; courseId: string; dir: string }
+  /** 备忘录有变化（新建、修改、删除、发了提醒、搬进了旧版本的作业备忘）：重新取 memos.list */
+  | { type: 'memos-changed' }
+  /** 点了备忘提醒的系统通知：打开备忘录并定位到这条备忘 */
+  | { type: 'open-memo'; id: string }

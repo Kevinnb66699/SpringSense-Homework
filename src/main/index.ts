@@ -17,6 +17,8 @@ import { createAutoRefresh } from './core/autoRefresh'
 import { serveClassmateFile } from './core/classmates'
 import { createContext, type AppContext, type SecretCodec, type ShellOps } from './core/context'
 import { importPaths } from './core/files'
+import { createMemoReminderScheduler, type MemoReminderScheduler } from './core/memoReminders'
+import { ensureMemosMigrated } from './core/memos'
 import { createReminderScheduler, type ReminderScheduler } from './core/reminders'
 import { createUpdater, updateBaseFromEnv } from './core/updater'
 import { registerApi, registerFileImport } from './ipc'
@@ -64,10 +66,13 @@ const secrets: SecretCodec = {
 
 /** 截止提醒的定时器：主进程的事件也交给它（刷新结束、作业有变化时重新检查） */
 let reminders: ReminderScheduler | null = null
+/** 备忘提醒的定时器：备忘有变化时重新检查 */
+let memoReminders: MemoReminderScheduler | null = null
 
 function emit(event: AppEvent): void {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('app-event', event)
   reminders?.onEvent(event)
+  memoReminders?.onEvent(event)
 }
 
 type NotifyRequest = Parameters<ShellOps['notify']>[0]
@@ -83,7 +88,7 @@ function showNotification(n: NotifyRequest, onClick: () => void): boolean {
   if (FAKE_NOTIFICATIONS) {
     const g = globalThis as { __ssNotifications?: unknown[] }
     const list = (g.__ssNotifications ??= [])
-    list.push({ title: n.title, body: n.body, open: n.open ?? null, click: onClick })
+    list.push({ title: n.title, body: n.body, open: n.open ?? null, openMemo: n.openMemo ?? null, click: onClick })
     return true
   }
   if (!Notification.isSupported()) return false
@@ -311,9 +316,13 @@ function loadPage(win: BrowserWindow, route?: string): void {
   else void win.loadFile(join(__dirname, '../renderer/index.html'), route ? { hash: route } : undefined)
 }
 
-/** 点了通知：回到应用，带作业的打开这个作业（窗口关掉了就新开一个，直接打开它） */
-function openFromNotification(api: Api, open: NotifyRequest['open']): void {
-  const route = open ? `/assignment/${encodeURIComponent(open.courseId)}/${encodeURIComponent(open.dir)}` : undefined
+/** 点了通知：回到应用，带作业的打开这个作业，带备忘的打开备忘录、定位到这条备忘（窗口关掉了就新开一个，直接打开它） */
+function openFromNotification(api: Api, { open, openMemo }: NotifyRequest): void {
+  const route = openMemo
+    ? `/memos?memo=${encodeURIComponent(openMemo)}`
+    : open
+      ? `/assignment/${encodeURIComponent(open.courseId)}/${encodeURIComponent(open.dir)}`
+      : undefined
   const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null
   if (!win) return createWindow(api, route)
   if (!HIDE_WINDOW) {
@@ -321,10 +330,11 @@ function openFromNotification(api: Api, open: NotifyRequest['open']): void {
     win.show()
     win.focus()
   }
-  if (!open) return
-  // 页面还没加载完（如 macOS 上点通知会先触发 activate，刚新建了窗口）：界面还收不到事件，直接加载那个作业的页面
+  if (!route) return
+  // 页面还没加载完（如 macOS 上点通知会先触发 activate，刚新建了窗口）：界面还收不到事件，直接加载那个页面
   if (win.webContents.isLoading()) loadPage(win, route)
-  else emit({ type: 'open-assignment', courseId: open.courseId, dir: open.dir })
+  else if (openMemo) emit({ type: 'open-memo', id: openMemo })
+  else if (open) emit({ type: 'open-assignment', courseId: open.courseId, dir: open.dir })
 }
 
 /**
@@ -390,7 +400,7 @@ async function start(): Promise<void> {
         return r.canceled ? null : (r.filePaths[0] ?? null)
       },
       // 通知只会在下面建好 api 之后才发出（定时器在那之后才开始）
-      notify: (n) => showNotification(n, () => openFromNotification(api, n.open)),
+      notify: (n) => showNotification(n, () => openFromNotification(api, n)),
       idleMs: () => powerMonitor.getSystemIdleTime() * 1000
     }
   })
@@ -421,13 +431,23 @@ async function start(): Promise<void> {
   registerApi(api)
   registerFileImport((courseId, destDir, paths) => importPaths(ctx, courseId, destDir, paths))
   reminders = createReminderScheduler(ctx)
+  memoReminders = createMemoReminderScheduler(ctx)
+  // 旧版本的作业备忘搬进备忘录（只搬没搬过的；备忘录的接口也会先等它）
+  void ensureMemosMigrated(ctx)
   createWindow(api)
   updater.start()
   startAutoRefresh(ctx)
   reminders.start()
-  // 睡眠时计时器会停：醒来后等刷新结束（最多 1 分钟）看看有没有该发的提醒
-  powerMonitor.on('resume', () => reminders?.resumed())
-  if (FAKE_NOTIFICATIONS) (globalThis as { __ssReminderCheck?: () => Promise<void> }).__ssReminderCheck = () => reminders!.check()
+  memoReminders.start()
+  // 睡眠时计时器会停：截止提醒醒来后等刷新结束（最多 1 分钟）看看有没有该发的提醒；备忘提醒马上查
+  powerMonitor.on('resume', () => {
+    reminders?.resumed()
+    memoReminders?.resumed()
+  })
+  if (FAKE_NOTIFICATIONS)
+    (globalThis as { __ssReminderCheck?: () => Promise<void> }).__ssReminderCheck = async () => {
+      await Promise.all([reminders!.check(), memoReminders!.check()])
+    }
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow(api)

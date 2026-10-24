@@ -1,12 +1,9 @@
-// 截止提醒和备忘：主进程和界面共用的常量
+// 截止提醒：主进程和界面共用的常量
 
 /** 设置里可以选的提前量（分钟）：3 天、1 天、6 小时、2 小时、30 分钟 */
 export const REMINDER_LEAD_OPTIONS = [4320, 1440, 360, 120, 30]
 /** 没设置过时：提前 1 天和 2 小时 */
 export const DEFAULT_REMINDER_LEADS = [1440, 120]
-
-/** 备忘最多多少字 */
-export const MEMO_MAX_LENGTH = 500
 
 /** 提前 1 天 / 提前 6 小时 / 提前 30 分钟 */
 export function leadLabel(minutes: number): string {

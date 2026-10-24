@@ -116,6 +116,7 @@ let api: {
   courses: Record<'list', ReturnType<typeof vi.fn>>
   files: Record<'read' | 'write' | 'tree' | 'importData', ReturnType<typeof vi.fn>>
   git: Record<'changes' | 'localChanges' | 'submit' | 'push' | 'log' | 'revertCommit', ReturnType<typeof vi.fn>>
+  memos: Record<'list' | 'create' | 'update' | 'delete', ReturnType<typeof vi.fn>>
 }
 let setUnsaved: ReturnType<typeof vi.fn>
 /** bridge.importFiles（拖进来 / 粘贴的本地文件）与 pathForFile */
@@ -146,7 +147,8 @@ beforeEach(() => {
     conflicts: { get: vi.fn(), versions: vi.fn(), abort: vi.fn(), complete: vi.fn() },
     courses: { list: vi.fn(async () => []) },
     files: { read: vi.fn(), write: vi.fn(async () => {}), tree: vi.fn(async () => ({ name: 'a1', path: 'a1', type: 'dir', children: [] })), importData: vi.fn() },
-    git: { changes: vi.fn(async () => []), localChanges: vi.fn(), submit: vi.fn(), push: vi.fn(), log: vi.fn(async () => []), revertCommit: vi.fn() }
+    git: { changes: vi.fn(async () => []), localChanges: vi.fn(), submit: vi.fn(), push: vi.fn(), log: vi.fn(async () => []), revertCommit: vi.fn() },
+    memos: { list: vi.fn(async () => []), create: vi.fn(), update: vi.fn(), delete: vi.fn(async () => {}) }
   }
   setUnsaved = vi.fn()
   importFiles = vi.fn()
@@ -175,7 +177,8 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
-  for (const m of ['react', 'antd', 'react-router-dom', R + 'lib/api', R + 'lib/feedback', R + 'store/courses', R + 'store/refresh']) vi.doUnmock(m)
+  for (const m of ['react', 'antd', 'react-router-dom', R + 'lib/api', R + 'lib/feedback', R + 'store/courses', R + 'store/refresh', R + 'store/memos', R + 'store/assignments'])
+    vi.doUnmock(m)
 })
 
 const conflictState = {
@@ -965,5 +968,155 @@ describe('实际用时（useActiveTime）：窗口在前台、有操作的时间
     await flush()
     expect(reported()).toEqual([40 * S, 130 * S, 125 * S, 10 * S])
     expect(idleMs).toHaveBeenCalledTimes(5)
+  })
+})
+
+describe('备忘录：store（useMemos）和备忘录页（useMemoBoard）', () => {
+  const memo = (id: string, patch: Record<string, unknown> = {}) => ({
+    id,
+    title: `标题 ${id}`,
+    content: '',
+    done: false,
+    createdAt: '2026-10-24T01:00:00.000Z',
+    updatedAt: '2026-10-24T01:00:00.000Z',
+    remindAt: null,
+    ...patch
+  })
+  const ids = (list: { id: string }[]): string[] => list.map((m) => m.id)
+
+  it('store：读列表（后发的读取为准）；就地替换 / 新加一条后按备忘录的顺序排；删掉一条', async () => {
+    const { useMemos } = await load('store/memos')
+    let first!: (v: unknown) => void
+    api.memos.list.mockReturnValueOnce(new Promise((r) => (first = r))).mockResolvedValueOnce([memo('b')])
+    const slow = useMemos.getState().load()
+    await useMemos.getState().load()
+    first([memo('a')])
+    await slow
+    expect(useMemos.getState()).toMatchObject({ loaded: true, error: null, items: [{ id: 'b' }] })
+    useMemos.getState().upsert(memo('a', { remindAt: '2026-10-25T01:00:00.000Z' }))
+    expect(ids(useMemos.getState().items)).toEqual(['a', 'b'])
+    useMemos.getState().upsert(memo('a', { done: true }))
+    expect(ids(useMemos.getState().items)).toEqual(['b', 'a'])
+    useMemos.getState().drop('b')
+    expect(ids(useMemos.getState().items)).toEqual(['a'])
+    api.memos.list.mockRejectedValueOnce(new Error('读不出来'))
+    await useMemos.getState().load()
+    expect(useMemos.getState()).toMatchObject({ error: '读不出来', items: [{ id: 'a' }] })
+  })
+
+  describe('useMemoBoard', () => {
+    let state: { items: unknown[]; loaded: boolean; error: string | null; load: ReturnType<typeof vi.fn>; upsert: ReturnType<typeof vi.fn>; drop: ReturnType<typeof vi.fn> }
+    let assignments: { key: string; courseId: string; dir: string }[]
+    let location: { search: string; key: string }
+    let navigate: ReturnType<typeof vi.fn>
+
+    beforeEach(() => {
+      state = { items: [], loaded: false, error: null, load: vi.fn(), upsert: vi.fn(), drop: vi.fn() }
+      assignments = []
+      location = { search: '', key: 'k0' }
+      navigate = vi.fn()
+      vi.doMock('react-router-dom', () => ({ useNavigate: () => navigate, useLocation: () => location }))
+      vi.doMock(R + 'store/memos', () => ({
+        useMemos: Object.assign((sel?: (s: unknown) => unknown) => (sel ? sel(state) : state), { getState: () => state })
+      }))
+      vi.doMock(R + 'store/assignments', () => ({ useAssignments: (sel: (s: unknown) => unknown) => sel({ items: assignments }) }))
+    })
+
+    const board = async () => {
+      const { useMemoBoard } = await load('hooks/useMemoBoard')
+      return rt.mount(() => useMemoBoard())
+    }
+
+    it('没完成 / 已完成分两组；点了备忘提醒（?memo=）：读完列表后定位到那条，在已完成里的先展开；再点一次重新定位，不认识的不管', async () => {
+      state.items = [memo('a'), memo('b', { done: true })]
+      location = { search: '?memo=b', key: 'k1' }
+      const h = await board()
+      await flush()
+      expect(ids(h.current.active)).toEqual(['a'])
+      expect(ids(h.current.done)).toEqual(['b'])
+      expect(h.current.highlight).toBeNull()
+      expect(h.current.showDone).toBe(false)
+
+      state.loaded = true
+      h.rerender()
+      await flush()
+      expect(h.current.highlight).toEqual({ id: 'b', key: 'k1' })
+      expect(h.current.showDone).toBe(true)
+      h.current.toggleShowDone()
+      await flush()
+      expect(h.current.showDone).toBe(false)
+
+      location = { search: '?memo=b', key: 'k2' }
+      h.rerender()
+      await flush()
+      expect(h.current.highlight).toEqual({ id: 'b', key: 'k2' })
+      expect(h.current.showDone).toBe(true)
+
+      location = { search: '?memo=gone', key: 'k3' }
+      h.rerender()
+      await flush()
+      expect(h.current.highlight).toEqual({ id: 'b', key: 'k2' })
+    })
+
+    it('新建 / 编辑：保存成功关掉弹窗、更新列表、提示；失败提示，弹窗留着', async () => {
+      const h = await board()
+      h.current.startCreate()
+      await flush()
+      expect(h.current.editing).toBe('new')
+      const draft = { title: '问助教', content: '实验数据', remindAt: null }
+      api.memos.create.mockRejectedValueOnce(new FakeApiError('请填写标题'))
+      await h.current.save(draft)
+      expect(feedback.error).toHaveBeenCalledWith(expect.any(FakeApiError), '保存备忘失败')
+      expect(h.current.editing).toBe('new')
+      api.memos.create.mockResolvedValueOnce(memo('n'))
+      await h.current.save(draft)
+      await flush()
+      expect(api.memos.create).toHaveBeenLastCalledWith(draft)
+      expect(state.upsert).toHaveBeenCalledWith(memo('n'))
+      expect(feedback.success).toHaveBeenCalledWith('已新建备忘')
+      expect(h.current.editing).toBeNull()
+
+      const m = memo('m')
+      h.current.startEdit(m)
+      await flush()
+      api.memos.update.mockResolvedValueOnce({ ...m, title: '改了' })
+      await h.current.save({ title: '改了', content: '', remindAt: null })
+      await flush()
+      expect(api.memos.update).toHaveBeenCalledWith('m', { title: '改了', content: '', remindAt: null })
+      expect(feedback.success).toHaveBeenLastCalledWith('备忘已保存')
+      expect(h.current.editing).toBeNull()
+    })
+
+    it('标记完成 / 取消完成；删除先确认，取消就不删', async () => {
+      const h = await board()
+      api.memos.update.mockResolvedValueOnce(memo('a', { done: true }))
+      await h.current.toggleDone(memo('a'))
+      expect(api.memos.update).toHaveBeenCalledWith('a', { done: true })
+      expect(feedback.success).toHaveBeenLastCalledWith('已标记完成')
+      api.memos.update.mockResolvedValueOnce(memo('a'))
+      await h.current.toggleDone(memo('a', { done: true }))
+      expect(api.memos.update).toHaveBeenLastCalledWith('a', { done: false })
+      expect(feedback.success).toHaveBeenLastCalledWith('已取消完成')
+
+      feedback.confirm.mockResolvedValueOnce(false)
+      await h.current.remove(memo('a', { content: '第一行\n第二行' }))
+      expect(feedback.confirm).toHaveBeenLastCalledWith(expect.objectContaining({ danger: true, subject: { title: '标题 a', meta: '第一行' } }))
+      expect(api.memos.delete).not.toHaveBeenCalled()
+      await h.current.remove(memo('a'))
+      expect(api.memos.delete).toHaveBeenCalledWith('a')
+      expect(state.drop).toHaveBeenCalledWith('a')
+      expect(feedback.success).toHaveBeenLastCalledWith('已删除备忘')
+    })
+
+    it('搬自作业备忘的：作业还在就能打开它，不在了没有', async () => {
+      assignments = [{ key: 'me__2026-PHY1/assignment 04', courseId: 'me__2026-PHY1', dir: 'assignment 04' }]
+      const h = await board()
+      const a = h.current.assignmentOf(memo('a', { assignmentKey: 'me__2026-PHY1/assignment 04' }))
+      expect(a).toBe(assignments[0])
+      expect(h.current.assignmentOf(memo('b', { assignmentKey: 'me__2026-PHY1/gone' }))).toBeNull()
+      expect(h.current.assignmentOf(memo('c'))).toBeNull()
+      h.current.openAssignment(a)
+      expect(navigate).toHaveBeenCalledWith('/assignment/me__2026-PHY1/assignment%2004')
+    })
   })
 })

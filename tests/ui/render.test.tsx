@@ -25,7 +25,8 @@ import CourseCard from '../../src/renderer/src/components/courses/CourseCard'
 import LocalChangesList from '../../src/renderer/src/components/courses/LocalChangesList'
 import AutoRefreshSection, { intervalLabel, waitingLabel } from '../../src/renderer/src/components/settings/AutoRefreshSection'
 import ReminderSection from '../../src/renderer/src/components/settings/ReminderSection'
-import type { AssignmentInfo, ChangedFile, CommitInfo, ConflictFile, CourseStatus, FileNode, LocalChanges } from '@shared/types'
+import MemoCard from '../../src/renderer/src/components/memos/MemoCard'
+import type { AssignmentInfo, ChangedFile, CommitInfo, ConflictFile, CourseStatus, FileNode, LocalChanges, Memo } from '@shared/types'
 
 dayjs.locale('zh-cn')
 
@@ -138,11 +139,10 @@ describe('AssignmentCard', () => {
     expect(out).toContain('取消隐藏')
     expect(out).not.toContain('还剩')
   })
-  it('备忘：卡片上显示（最多两行），点一下编辑；没写备忘就没有', () => {
-    const out = html(<AssignmentCard item={{ ...phy1, memo: '第 3 题还没做完\n周五问助教' }} now={NOW} onOpen={noop} onAction={noop} />)
-    expect(out).toContain('aria-label="备忘：第 3 题还没做完\n周五问助教（点击编辑）"')
-    expect(out).toMatch(/class="[^"]*memoText[^"]*">第 3 题还没做完\n周五问助教</)
-    expect(html(<AssignmentCard item={phy1} now={NOW} onOpen={noop} onAction={noop} />)).not.toContain('memoText')
+  it('备忘不在卡片上（改到了「备忘录」页）：旧版本留下的 memo 字段也不显示', () => {
+    const out = html(<AssignmentCard item={{ ...phy1, memo: '第 3 题还没做完' } as AssignmentInfo} now={NOW} onOpen={noop} onAction={noop} />)
+    expect(out).not.toContain('备忘')
+    expect(out).not.toContain('第 3 题还没做完')
   })
   it('不到 24 小时：卡片描边变红', () => {
     const out = html(<AssignmentCard item={{ ...phy1, deadline: '2026-10-16T23:59:00+08:00' }} now={NOW} onOpen={noop} onAction={noop} />)
@@ -190,6 +190,9 @@ describe('AppLayout', () => {
     )
     expect(out).toContain('作业看板')
     expect(out).toContain('课程管理')
+    // 备忘录在作业看板和课程管理之间
+    expect(out.indexOf('作业看板')).toBeLessThan(out.indexOf('备忘录'))
+    expect(out.indexOf('备忘录')).toBeLessThan(out.indexOf('课程管理'))
     expect(out).toContain('aria-current="page"')
     expect(out).toContain('Kevinnb66699')
     expect(out).toContain('width:60%')
@@ -251,6 +254,52 @@ describe('ReminderSection', () => {
     expect(r(false, [1440])).toContain('已关闭')
     expect(r(true, [])).toContain('没选提前量')
     expect(r(true, [])).not.toContain('已关闭')
+    // 备忘的提醒不归这个开关管
+    expect(r(false, [1440])).toContain('备忘录里给备忘设的提醒不受这个开关影响')
+  })
+})
+
+describe('MemoCard', () => {
+  const memo: Memo = {
+    id: 'm1',
+    title: '问助教实验数据',
+    content: '第 3 题的数据\n周五之前',
+    done: false,
+    createdAt: '2026-10-16T09:00:00+08:00',
+    updatedAt: '2026-10-16T09:00:00+08:00',
+    remindAt: '2026-10-17T20:00:00+08:00'
+  }
+  const card = (m: Memo, extra: Partial<React.ComponentProps<typeof MemoCard>> = {}): string =>
+    plain(html(<MemoCard memo={m} now={NOW} onToggleDone={noop} onEdit={noop} onDelete={noop} {...extra} />))
+
+  it('标题、内容（保留换行）、提醒时间、创建时间；没完成的是「标记完成」', () => {
+    const out = card(memo)
+    expect(out).toContain('id="memo-m1"')
+    expect(out).toContain('问助教实验数据')
+    expect(out).toMatch(/<p class="[^"]*content[^"]*">第 3 题的数据\n周五之前<\/p>/)
+    expect(out).toContain('10月17日 周六 20:00 提醒')
+    expect(out).toContain('创建于 09:00')
+    expect(out).not.toContain('更新于')
+    expect(out).toContain('标记完成')
+    expect(out).not.toContain('取消完成')
+    expect(out).toContain('编辑')
+    expect(out).toContain('删除')
+    // 不是搬自作业备忘的：没有「打开作业」；没被提醒打开：不高亮
+    expect(out).not.toContain('打开作业')
+    expect(out).not.toContain('data-highlighted')
+  })
+
+  it('已提醒 / 已完成（不提醒、「取消完成」）/ 没有提醒时间和内容 / 搬自作业备忘 / 点提醒打开的高亮', () => {
+    expect(card({ ...memo, remindedFor: '2026-10-17T12:00:00.000Z', remindAt: '2026-10-17T12:00:00.000Z' })).toContain('10月17日 周六 20:00 已提醒')
+    const done = card({ ...memo, done: true, updatedAt: '2026-10-16T10:20:00+08:00' })
+    expect(done).toContain('已完成，不提醒')
+    expect(done).toContain('取消完成')
+    expect(done).toContain('更新于 10:20')
+    const bare = card({ ...memo, content: '', remindAt: null })
+    expect(bare).not.toContain('提醒')
+    expect(bare).not.toMatch(/class="[^"]*content/)
+    expect(card(memo, { onOpenAssignment: noop })).toContain('打开作业')
+    expect(card(memo, { highlighted: true })).toContain('data-highlighted="true"')
   })
 })
 
