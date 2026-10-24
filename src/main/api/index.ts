@@ -3,6 +3,7 @@ import type { AppContext } from '../core/context'
 import type { Updater } from '../core/updater'
 import { createAppApi } from './app'
 import { createAssignmentsApi } from './assignments'
+import { createClassmatesApi } from './classmates'
 import { createConflictsApi } from './conflicts'
 import { createCoursesApi } from './courses'
 import { createFilesApi } from './files'
@@ -20,6 +21,7 @@ export function createApi(ctx: AppContext, updater: Updater, wallpaper: Api['wal
     ssh: createSshApi(ctx),
     courses: createCoursesApi(ctx),
     assignments: createAssignmentsApi(ctx),
+    classmates: createClassmatesApi(ctx),
     files: createFilesApi(ctx),
     git: createGitApi(ctx),
     conflicts: createConflictsApi(ctx)

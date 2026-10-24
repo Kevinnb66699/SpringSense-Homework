@@ -317,6 +317,42 @@
   margin-top: 12px;
 }
 
+/* 同学们的提交情况（「已提交 x/N」）：在卡片的点击区域之上 */
+.classmates {
+  position: relative;
+  z-index: 2;
+  flex: none;
+  margin-left: auto;
+  height: 24px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  border: 1px solid var(--ss-border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ss-text-2);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.classmates:hover {
+  border-color: var(--ss-border-hover);
+  background: var(--ss-hover-soft);
+  color: var(--ss-text);
+}
+.classmates:focus-visible {
+  outline: none;
+  box-shadow: var(--ss-focus-ring);
+}
+.classmatesMuted {
+  color: var(--ss-text-3);
+}
+
 .unhide {
   position: relative;
   z-index: 2;

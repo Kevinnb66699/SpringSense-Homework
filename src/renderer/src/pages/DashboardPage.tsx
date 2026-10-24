@@ -1,10 +1,11 @@
 import { githubConnection } from '../lib/connection'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import type { AssignmentInfo, AssignmentOverride } from '@shared/types'
 import AssignmentCard, { type AssignmentCardAction } from '../ui/AssignmentCard'
 import { courseCode } from '../ui/courseColors'
 import { useNow } from '../ui/useNow'
+import ClassmatesModal from '../components/dashboard/ClassmatesModal'
 import CourseBanners from '../components/dashboard/CourseBanners'
 import DashboardFilters from '../components/dashboard/DashboardFilters'
 import { CardGridSkeleton, EmptyAssignments } from '../components/dashboard/DashboardStates'
@@ -13,13 +14,18 @@ import MemoModal from '../components/dashboard/MemoModal'
 import OnboardingChecklist from '../components/dashboard/OnboardingChecklist'
 import { useRestoreStash, useSyncCourse } from '../components/courses/useSyncCourse'
 import { useMemoEditor } from '../hooks/useMemoEditor'
+import { useClassmateViewer } from '../hooks/useClassmateViewer'
 import { api, ApiError } from '../lib/api'
 import { openErrorDetail, useFeedback } from '../lib/feedback'
 import { useAssignments } from '../store/assignments'
+import { cardClassmates, classmatesFor, useClassmates } from '../store/classmates'
 import { useCourses } from '../store/courses'
 import { useRefresh } from '../store/refresh'
 import { useSettings } from '../store/settings'
 import styles from '../components/dashboard/DashboardPage.module.css'
+
+/** 同学的提交情况多久重新看一次缓存（过期的主进程会在后台重新查） */
+const CLASSMATES_POLL_MS = 5 * 60_000
 
 export default function DashboardPage(): React.JSX.Element {
   const navigate = useNavigate()
@@ -34,6 +40,19 @@ export default function DashboardPage(): React.JSX.Element {
   const [editing, setEditing] = useState<AssignmentInfo | null>(null)
   const [extracting, setExtracting] = useState<string[]>([])
   const memo = useMemoEditor(upsert)
+  const classmates = useClassmates((s) => s.byCourse)
+  const classmatesRefreshing = useClassmates((s) => s.refreshing > 0)
+  // 正在看哪个作业的同学提交情况
+  const [peers, setPeers] = useState<AssignmentInfo | null>(null)
+  const viewer = useClassmateViewer(peers && { courseId: peers.courseId, dir: peers.dir })
+  const peersInfo = peers ? classmatesFor(classmates[peers.courseId], peers.dir) : null
+
+  // 打开看板时、之后每 5 分钟看一次：过期的在后台重新查，不卡住看板
+  useEffect(() => {
+    void useClassmates.getState().load()
+    const timer = setInterval(() => void useClassmates.getState().load(), CLASSMATES_POLL_MS)
+    return () => clearInterval(timer)
+  }, [])
 
   if (coursesLoaded && !coursesError && statuses.length === 0) {
     return (
@@ -175,9 +194,28 @@ export default function DashboardPage(): React.JSX.Element {
               onOpen={() => navigate(`/assignment/${encodeURIComponent(a.courseId)}/${encodeURIComponent(a.dir)}`)}
               onAction={onAction}
               onConfigureAi={() => navigate('/settings')}
+              classmates={cardClassmates(classmatesFor(classmates[a.courseId], a.dir))}
+              onOpenClassmates={setPeers}
             />
           ))}
         </div>
+      )}
+      {peers && peersInfo && (
+        <ClassmatesModal
+          courseId={peers.courseId}
+          dir={peers.dir}
+          title={peers.title || peers.dir}
+          info={peersInfo}
+          refreshing={classmatesRefreshing}
+          viewer={viewer}
+          onRefresh={() => void useClassmates.getState().refresh(peers.courseId)}
+          onConfigure={() => {
+            setPeers(null)
+            navigate('/settings')
+          }}
+          onOpenExternal={(url) => void api.app.openExternal(url).catch((err) => fb.error(err, '打开链接失败'))}
+          onClose={() => setPeers(null)}
+        />
       )}
       {editing && (
         <DeadlineModal

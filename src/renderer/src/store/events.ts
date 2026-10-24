@@ -1,5 +1,6 @@
 import { onAppEvent } from '../lib/api'
 import { useAssignments } from './assignments'
+import { useClassmates } from './classmates'
 import { useCourses } from './courses'
 import { useRefresh } from './refresh'
 import { useSettings } from './settings'
@@ -12,7 +13,14 @@ export function connectStores(): () => void {
   void useSettings.getState().load()
   void useRefresh.getState().load()
   void useUpdate.getState().load()
-  return onAppEvent((e) => {
+  void useClassmates.getState().load()
+  // 连接 / 断开 / 换了 GitHub Token：同学的提交情况要重新查（设置接口直接返回新的 SettingsView，没有事件）
+  const offSettings = useSettings.subscribe((s, prev) => {
+    const a = s.view?.github
+    const b = prev.view?.github
+    if (a?.hasToken !== b?.hasToken || a?.login !== b?.login) void useClassmates.getState().load()
+  })
+  const offEvents = onAppEvent((e) => {
     switch (e.type) {
       case 'assignments-changed':
         useAssignments.getState().scheduleLoad()
@@ -22,6 +30,10 @@ export function connectStores(): () => void {
         break
       case 'courses-changed':
         void useCourses.getState().load()
+        void useClassmates.getState().load()
+        break
+      case 'classmates-changed':
+        void useClassmates.getState().load()
         break
       case 'refresh-state':
         useRefresh.getState().setState(e.state)
@@ -37,4 +49,8 @@ export function connectStores(): () => void {
         break
     }
   })
+  return () => {
+    offEvents()
+    offSettings()
+  }
 }

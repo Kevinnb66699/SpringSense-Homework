@@ -22,12 +22,14 @@ interface Props {
   onOpenExternal(): void
   onReveal(): void
   onMeta?(meta: PreviewMeta): void
+  /** 「用系统程序打开」按钮的文字（同学的文件是「在 GitHub 上查看」） */
+  externalLabel?: string
 }
 
 const ZOOMS = [0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4]
 
 /** 图片：居中显示，可缩放；默认适应窗口 */
-function ImageView({ url, name, onOpenExternal, onMeta }: Pick<Props, 'url' | 'name' | 'onOpenExternal' | 'onMeta'>): React.JSX.Element {
+function ImageView({ url, name, onOpenExternal, onMeta, externalLabel }: Pick<Props, 'url' | 'name' | 'onOpenExternal' | 'onMeta' | 'externalLabel'>): React.JSX.Element {
   // null = 适应窗口
   const [scale, setScale] = useState<number | null>(null)
   const [fit, setFit] = useState(1)
@@ -70,7 +72,7 @@ function ImageView({ url, name, onOpenExternal, onMeta }: Pick<Props, 'url' | 'n
         <span className={styles.divider} aria-hidden="true" />
         <button type="button" className={styles.text} onClick={onOpenExternal}>
           <IconExternal size={14} />
-          用系统程序打开
+          {externalLabel}
         </button>
       </div>
       <div className={styles.checker}>
@@ -92,11 +94,11 @@ function ImageView({ url, name, onOpenExternal, onMeta }: Pick<Props, 'url' | 'n
 }
 
 /** 图片 / PDF / 视频 / 音频预览；其它文件显示信息和打开方式 */
-export default function FilePreview({ kind, url, name, size, onOpenExternal, onReveal, onMeta }: Props): React.JSX.Element {
+export default function FilePreview({ kind, url, name, size, onOpenExternal, onReveal, onMeta, externalLabel = '用系统程序打开' }: Props): React.JSX.Element {
   const ext = extOf(name).toUpperCase()
   switch (kind) {
     case 'image':
-      return <ImageView url={url} name={name} onOpenExternal={onOpenExternal} onMeta={onMeta} />
+      return <ImageView url={url} name={name} onOpenExternal={onOpenExternal} onMeta={onMeta} externalLabel={externalLabel} />
     case 'pdf':
       return (
         <>
@@ -106,7 +108,7 @@ export default function FilePreview({ kind, url, name, size, onOpenExternal, onR
             </span>
             <button type="button" className={styles.text} onClick={onOpenExternal}>
               <IconExternal size={14} />
-              用系统程序打开
+              {externalLabel}
             </button>
           </div>
           <iframe src={url} title={name} className={styles.pdf} />

@@ -38,9 +38,16 @@ interface RepoJson {
   parent?: { name: string; owner: { login: string }; default_branch: string }
 }
 
-async function request(ctx: AppContext, method: string, path: string, token: string | null, body?: unknown): Promise<Response> {
+async function request(
+  ctx: AppContext,
+  method: string,
+  path: string,
+  token: string | null,
+  body?: unknown,
+  opts: { accept?: string; timeoutMs?: number } = {}
+): Promise<Response> {
   const headers: Record<string, string> = {
-    Accept: 'application/vnd.github+json',
+    Accept: opts.accept ?? 'application/vnd.github+json',
     'X-GitHub-Api-Version': '2022-11-28',
     'User-Agent': 'SpringSense-Homework'
   }
@@ -51,7 +58,7 @@ async function request(ctx: AppContext, method: string, path: string, token: str
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(15000)
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 15000)
     })
   } catch (err) {
     throw new UserError(NETWORK_UNREACHABLE, err instanceof Error ? err.message : String(err))
@@ -76,6 +83,14 @@ export async function getAuthenticatedUser(ctx: AppContext, token: string): Prom
     .map((s) => s.trim())
     .filter(Boolean)
   return { login: json.login, id: json.id, name: json.name || null, email: json.email || null, scopes }
+}
+
+/**
+ * 只读的 GET（用传入的 token），状态码由调用方判断；连不上抛 UserError(NETWORK_UNREACHABLE)。
+ * accept：如 application/vnd.github.raw+json（直接取文件内容）；timeoutMs 含读取响应体的时间，默认 15 秒
+ */
+export function githubGet(ctx: AppContext, path: string, token: string | null, opts: { accept?: string; timeoutMs?: number } = {}): Promise<Response> {
+  return request(ctx, 'GET', path, token, undefined, opts)
 }
 
 export const TOKEN_INVALID = 'GitHub Token 无效或已过期，请在设置中重新设置'

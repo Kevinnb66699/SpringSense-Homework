@@ -249,6 +249,17 @@ describe('hwfile:// 协议', () => {
     expect((await get('inner-link.txt')).status).toBe(200)
     expect(e.net.fetch).toHaveBeenCalledTimes(2)
   })
+
+  it('hwfile://classmate/ 交给同学文件的处理：不读本地文件；不认识的同学 404，网页类型 415', async () => {
+    mkdirSync(userData, { recursive: true })
+    writeFileSync(join(userData, 'config.json'), JSON.stringify({ version: 1, courses: [{ id: 'me__hw', localPath: join(root, 'repo') }] }))
+    const e = await loadMain()
+    const handle = e.protocolHandlers.get('hwfile')!
+    const get = (url: string): Promise<Response> => handle({ url, headers: new Headers() })
+    expect((await get('hwfile://classmate/me__hw/alice/a1/fig.png')).status).toBe(404)
+    expect((await get('hwfile://classmate/me__hw/alice/a1/page.html')).status).toBe(415)
+    expect(e.net.fetch).not.toHaveBeenCalled()
+  })
 })
 
 describe('权限', () => {

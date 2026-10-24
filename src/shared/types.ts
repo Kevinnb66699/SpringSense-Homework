@@ -335,6 +335,53 @@ export interface UpdateState {
   checkedAt: string | null
 }
 
+/**
+ * 一门课里同学们的提交情况（classmates.overview）：课程库的 fork（不含自己的作业库）里，谁在哪个作业文件夹有改动。
+ * 只读，数据来自 GitHub 接口（同学自己的作业库，你的 GitHub 账号本来就能看到）
+ */
+export interface CourseClassmates {
+  courseId: string
+  /** 查不了的原因（没有 Token、课程库不在 GitHub 上、没有课程库）；null = 可以查 */
+  unavailable: string | null
+  /** 查不了（或上次查询失败）是因为缺少可用的 GitHub Token、Token 失效（界面给「去设置」） */
+  needsToken?: boolean
+  /** 同学的作业库数（课程库的 fork，不含自己的）；还没查到过为 null */
+  total: number | null
+  /** 查不到改动的作业库数（GitHub 说没有权限、仓库是空的） */
+  unknown: number
+  /** 这次还没查到的作业库数（网络不稳定、被限流停下了）：「已提交」的人数可能偏少，过一会儿会再查 */
+  unchecked: number
+  /** 作业文件夹 → 在这个文件夹里有改动的同学（GitHub 用户名） */
+  submitted: Record<string, string[]>
+  /** 显示的结果是什么时候查的 */
+  checkedAt: string | null
+  /** 正在后台查询 */
+  checking: boolean
+  /** 最近一次查询没有完成的原因（限流、网络、权限）；有 checkedAt 时显示的是那次查到的结果 */
+  error: string | null
+}
+
+/** 某位同学的作业库里一个作业文件夹下的文件（classmates.files，只读） */
+export interface ClassmateFolder {
+  login: string
+  dir: string
+  /** 同学的作业库 owner/repo（fork 可能改过名） */
+  repo: string
+  /** 读的是这个分支（同学作业库的默认分支） */
+  branch: string
+  /** GitHub 网页上的这个文件夹 */
+  webUrl: string
+  /** false = 同学的作业库里没有这个文件夹 */
+  exists: boolean
+  /**
+   * 仓库内路径（以 dir/ 开头）。changed = 同学相对课程库新加或改过的文件（其余是课程库里原有的，比如老师给的题目）；
+   * 改过的排在前面，各自按路径排序。查不到他改了哪些文件时都是 false
+   */
+  files: { path: string; size: number; changed: boolean }[]
+  /** 文件太多，只列出了一部分 */
+  truncated: boolean
+}
+
 export type AppEvent =
   | { type: 'course-status'; status: CourseStatus }
   | { type: 'courses-changed' }
@@ -343,6 +390,8 @@ export type AppEvent =
   | { type: 'auto-refresh-state'; state: AutoRefreshState }
   | { type: 'settings-changed' }
   | { type: 'update-state'; state: UpdateState }
+  /** 同学的提交情况查完了（重新取 classmates.overview） */
+  | { type: 'classmates-changed' }
   /** 动态壁纸（第三方脚本）拿到了键盘焦点：按键已拦下，界面把焦点还给原来的输入框 */
   | { type: 'wallpaper-focus' }
   /** 点了截止提醒的系统通知：打开这个作业 */

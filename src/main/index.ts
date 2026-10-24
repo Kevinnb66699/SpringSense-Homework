@@ -14,6 +14,7 @@ import type { AppEvent, AppVersionInfo } from '@shared/types'
 import type { ShellInfo } from '../boot/hot'
 import { createApi } from './api'
 import { createAutoRefresh } from './core/autoRefresh'
+import { serveClassmateFile } from './core/classmates'
 import { createContext, type AppContext, type SecretCodec, type ShellOps } from './core/context'
 import { importPaths } from './core/files'
 import { createReminderScheduler, type ReminderScheduler } from './core/reminders'
@@ -98,6 +99,8 @@ const isInside = (root: string, p: string): boolean => p === root || p.startsWit
 
 function registerFileProtocol(ctx: AppContext): void {
   protocol.handle(FILE_SCHEME, async (req) => {
+    // 同学作业库里的图片 / PDF（只读预览）：主进程从 GitHub 读取
+    if (req.url.startsWith(`${FILE_SCHEME}://classmate/`)) return serveClassmateFile(ctx, req.url)
     const parsed = fromFileUrl(req.url)
     if (!parsed) return new Response('bad request', { status: 400 })
     const course = ctx.config.course(parsed.courseId)
