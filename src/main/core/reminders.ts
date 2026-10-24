@@ -195,8 +195,10 @@ export function createReminderScheduler(ctx: AppContext, opts: { list?: () => Pr
   /** 最晚 ms 毫秒后检查（已经约了更早的就不变） */
   const later = (ms: number): void => {
     if (stopped) return
-    const at = Date.now() + ms
-    if (timer && timerAt <= at) return
+    const now = Date.now()
+    const at = now + ms
+    // 约好的时间已经过了还没检查：电脑睡眠时计时器停着，醒来后它还要等睡前剩下的时间，这样的不算数，重新约
+    if (timer && timerAt <= at && timerAt > now) return
     clear()
     timerAt = at
     timer = setTimeout(() => {

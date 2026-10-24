@@ -92,8 +92,8 @@ describe('要不要提醒', () => {
     const t = reminderText(item('assignment-01', { deadline: at(NOW + 2 * H) }), now)
     expect(t.title).toBe('还有 2 小时截止：标题 assignment-01')
     expect(t.body).toContain('2026-TEST · 还没提交')
-    // 本机时间（跑测试的电脑不一定在北京时间）
-    expect(t.body).toMatch(/截止时间 10月(19|20|21)日 周[一二三] \d\d:00/)
+    // 本机时间（跑测试的电脑不一定在北京时间，时区也不一定差整小时，如印度 +5:30）
+    expect(t.body).toMatch(/截止时间 10月(19|20|21)日 周[一二三] \d\d:\d\d/)
     if (-new Date(NOW).getTimezoneOffset() !== 480) expect(t.body).toContain('（北京时间 10月20日 14:00）')
     expect(reminderText(item('a', { deadline: at(NOW + H), status: 'editing', changedFiles: 2 }), now).body).toContain('有 2 个文件改了还没提交')
     expect(reminderText(item('a', { deadline: at(NOW + H), status: 'unpushed' }), now).body).toContain('还没推送到作业库')
@@ -249,6 +249,30 @@ describe('定时提醒', () => {
     list = [...list, item('assignment-03', { deadline: at(Date.now() + 5 * H) })]
     await sched.check()
     expect(ctx.notifications.map((n) => n.title).at(-1)).toBe('还有 5 小时截止：标题 assignment-03')
+    expect(ctx.notifications).toHaveLength(4)
+  })
+
+  it('电脑睡眠醒来：约好的检查还没到（睡眠时计时器停着），醒来 1 秒内也会检查，补上睡眠时错过的提醒', async () => {
+    list = [item('assignment-01', { deadline: at(NOW + 3 * H) })]
+    sched.start()
+    sched.onEvent(refreshDone)
+    await vi.advanceTimersByTimeAsync(1_000)
+    // 提前 1 天的已经错过：补一条；提前 2 小时的还要等将近 1 小时（最多 15 分钟检查一次）
+    expect(ctx.notifications.map((n) => n.title)).toEqual(['还有 3 小时截止：标题 assignment-01'])
+    // 睡了 2 小时 50 分钟：钟表时间往前走了，计时器没走，醒来时约好的检查还要将近 15 分钟
+    vi.setSystemTime(Date.now() + 170 * MIN)
+    sched.poke()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(ctx.notifications.map((n) => n.title)).toEqual(['还有 3 小时截止：标题 assignment-01', '还有 10 分钟截止：标题 assignment-01'])
+
+    // 醒来时没有收到通知（没有 poke），作业有变化也照样 30 秒内检查，不用等旧的计时器
+    list = [...list, item('assignment-02', { deadline: at(Date.now() + 3 * H + 30_000) })]
+    await sched.check()
+    expect(ctx.notifications).toHaveLength(3)
+    vi.setSystemTime(Date.now() + 170 * MIN)
+    sched.onEvent({ type: 'assignments-changed' })
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(ctx.notifications.map((n) => n.title).at(-1)).toBe('还有 10 分钟截止：标题 assignment-02')
     expect(ctx.notifications).toHaveLength(4)
   })
 

@@ -17,6 +17,7 @@ import { createContext, type AppContext, type SecretCodec, type ShellOps } from 
 import { createReminderScheduler, type ReminderScheduler } from './core/reminders'
 import { createUpdater, updateBaseFromEnv } from './core/updater'
 import { registerApi } from './ipc'
+import { keepNotification } from './notifications'
 
 app.setName('SpringSense Homework')
 // Windows：系统通知（截止提醒）要和安装包建的开始菜单快捷方式用同一个 AppUserModelID 才显示，就是 electron-builder.yml 的 appId
@@ -84,21 +85,9 @@ function showNotification(n: NotifyRequest, onClick: () => void): boolean {
   }
   if (!Notification.isSupported()) return false
   const note = new Notification({ title: n.title, body: n.body })
-  const forget = (): void => void shownNotifications.delete(note)
-  note.on('click', () => {
-    forget()
-    onClick()
-  })
-  note.on('close', forget)
-  note.on('failed', (_e, error) => {
-    forget()
-    console.error('[notify] 通知没有发出去:', error)
-  })
-  shownNotifications.add(note)
-  for (const old of shownNotifications) {
-    if (shownNotifications.size <= KEEP_NOTIFICATIONS) break
-    shownNotifications.delete(old)
-  }
+  note.on('click', onClick)
+  note.on('failed', (_e, error) => console.error('[notify] 通知没有发出去:', error))
+  keepNotification(shownNotifications, note, KEEP_NOTIFICATIONS)
   note.show()
   return true
 }
