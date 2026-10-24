@@ -231,8 +231,8 @@ tests/               vitest（node 环境），tests/helpers/fixtures.ts 提供�
 - `rename(from, to)`：目标已存在报错；`fs.rename`。
 - `trash`：`ctx.shell.trash(abs)`。
 - `saveImage(courseId, mdPath, fileName, data)`：图片目录 = `<topDirOf(mdPath)>/assets/`（md 在仓库根时为 `assets/`）；文件名清洗：保留字母/数字/中文/`._-`，其它（空格、括号等）替换为 `-`；无扩展名补 `.png`；名字是 `image.png`/`image`/`剪贴板` 这类通用名时改为 `image-YYYYMMDD-HHmmss.png`；重名追加 `-1`、`-2`。返回 `{ path: 仓库相对路径, relativePath: 相对 md 所在目录的 posix 路径 }`。
-- `importPaths(courseId, destDir, sources)`（不在 `Api` 里，只经 preload 的 `bridge.importFiles` → 专用 IPC 通道 `import-files`；本地路径由 preload 用 `webUtils.getPathForFile` 从拖进来 / 粘贴的 File 取得，渲染进程不能自己指定路径）：先整体扫描，符号链接、特殊文件、`.git`、名字含 `\` 的跳过（`skipped`），`.DS_Store` 忽略；单个文件 >100MB（GitHub 上限，与提交检查共用 `MAX_FILE_SIZE`）、一次 >2000 项或合计 >1GB 时一个都不复制；目标经 `resolveInRepo`，不存在就建出来；不能把文件夹复制到它自己里面；重名改名为 `名字（2）.ext`（文件夹不拆扩展名），从不覆盖；中途失败删掉这次新建的。返回 `ImportResult { items: { path, type, renamedFrom? }[], skipped }`。
-- `importData(courseId, destDir, fileName, data)`：没有本地路径的文件（截图、网页上拖来的图片）按内容保存，名字里的 `/ \` 和控制字符换成 `-`，重名同上。
+- `importPaths(courseId, destDir, sources)`（不在 `Api` 里，只经 preload 的 `bridge.importFiles` → 专用 IPC 通道 `import-files`；本地路径由 preload 用 `webUtils.getPathForFile` 从拖进来 / 粘贴的 File 取得，渲染进程不能自己指定路径）：先整体扫描，符号链接、Finder 的替身（以 `book\0\0\0\0mark\0\0\0\0` 开头的书签文件）、特殊文件、`.git`、名字含 `\` 的跳过（`skipped`），`.DS_Store` 忽略；单个文件 >100MB（GitHub 上限，与提交检查共用 `MAX_FILE_SIZE`）、一次 >2000 项或合计 >1GB 时一个都不复制；目标经 `resolveInRepo`，不存在就建出来；不能把文件夹复制到它自己里面；重名改名为 `名字（2）.ext`（文件夹不拆扩展名），从不覆盖；复制好的文件权限统一改成 0644（原来可执行的 0755），不带上只读；中途失败删掉这次新建的。之后用 `git ls-files -o -i --exclude-standard` 查出被 .gitignore 忽略的（提交时不会带上）。返回 `ImportResult { items: { path, type, renamedFrom? }[], skipped, ignored? }`。
+- `importData(courseId, destDir, fileName, data)`：没有本地路径的文件（截图、网页上拖来的图片）按内容保存，名字里的 `/ \` 和控制字符换成 `-`，重名、`ignored` 同上。
 - `reveal` / `openExternal`：`ctx.shell.reveal/openPath`。
 
 ### 4.2 submit.ts
@@ -285,7 +285,7 @@ tests/               vitest（node 环境），tests/helpers/fixtures.ts 提供�
 - 同上：视觉稍后替换，展示组件与逻辑分离，复用 `lib/*` 与 `components/{DeadlineCountdown,SubmissionStatusTag,CourseTag}`。
 - WorkspacePage：`useParams()` 得到 `courseId`、`dir`（decodeURIComponent）；`api.assignments.get(\`${courseId}/${dir}\`)` 取信息（订阅 `assignments-changed` 刷新）。头部：返回、CourseTag、标题、DeadlineCountdown、SubmissionStatusTag、"在 Finder 中打开"（`api.files.reveal(courseId, dir)`）、刷新。课程处于冲突状态时显示横幅链接到 `/conflicts/:courseId`。
 - 三栏（左右可折叠，宽度可拖动或固定宽度均可）：
-  - 左 FileTree：`api.files.tree(courseId, dir)`；状态标记 M/A(U)/D/!；工具条新建文件、新建文件夹（弹窗输入名称，建在选中目录或作业根目录下）、刷新；右键菜单：重命名、删除（确认 → `files.trash`）、查看版本历史、在 Finder 中显示、用系统程序打开。窗口重新获得焦点时刷新树。从 Finder 拖文件 / 文件夹进来（文件夹行 = 这个文件夹，文件行 = 它所在的文件夹，空白处 = 作业文件夹；拖着时高亮目标并提示）；焦点在文件栏里时 ⌘V 粘贴 Finder 里拷贝的文件或截图（`截图 YYYY-MM-DD HH.mm.png`），复制到选中的文件夹；只复制进来一个文件时直接打开。
+  - 左 FileTree：`api.files.tree(courseId, dir)`；状态标记 M/A(U)/D/!；工具条新建文件、新建文件夹（弹窗输入名称，建在选中目录或作业根目录下）、刷新；右键菜单：重命名、删除（确认 → `files.trash`）、查看版本历史、在 Finder 中显示、用系统程序打开。窗口重新获得焦点时刷新树。从 Finder 拖文件 / 文件夹进来（文件夹行 = 这个文件夹，文件行 = 它所在的文件夹，空白处 = 作业文件夹；拖着时高亮目标并提示）；焦点在文件栏里时 ⌘V 粘贴 Finder 里拷贝的文件或截图（`截图 YYYY-MM-DD HH.mm.png`），复制到哪里和拖进来一样按焦点所在的行算（点空白处后粘贴 = 作业文件夹）；只复制进来一个文件时直接打开；复制中底部显示「正在复制 N 项…」，这时再拖进来 / 粘贴的不处理；跳过的、被 .gitignore 忽略的分别提醒。
   - 中 EditorTabs：多标签，未保存显示 ●，⌘S/Ctrl+S 保存（`api.files.write`），关闭未保存标签需确认。默认打开作业 README。按类型：
     - `.md` → **MarkdownEditor（Vditor，IR 模式，Typora 式）**：`new Vditor(el, { mode: 'ir', cdn: './vditor', lang: 'zh_CN', cache: { enable: false }, value, preview: { math: { engine: 'KaTeX' }, markdown: { linkBase: <md 所在目录的 hwfile URL + '/'> } }, upload: { handler: async (files) => { 逐个 api.files.saveImage(courseId, mdPath, file.name, new Uint8Array(await file.arrayBuffer())) → vditor.insertValue(\`![](${relativePath})\`)；return null } }, input: 标记未保存 })`。资源已由 `scripts/copy-vditor.mjs` 复制到 `src/renderer/public/vditor/dist`。卸载时 `destroy()`。需验证粘贴图片、拖入图片、公式渲染、相对路径图片显示。
     - 其它文本 → CodeEditor（`@uiw/react-codemirror`，按扩展名选 `@codemirror/lang-python/javascript/markdown`）。

@@ -34,10 +34,18 @@ function importMessage(items: ImportResult['items'], dir: string): string {
   return `已复制 ${items.length} 项到 ${dir}/${renamed.length ? `，其中 ${renamed.length} 项和已有的重名，名字后面加了（2）这样的编号` : ''}`
 }
 
-/** 没有复制的项目（符号链接、.git 文件夹等） */
+/** 提示里列出前 3 个：「a」、「b」、「c」 等 */
+const listOf = (paths: string[]): string => paths.slice(0, 3).map((p) => `「${p}」`).join('、') + (paths.length > 3 ? ' 等' : '')
+
+/** 没有复制的项目（替身、符号链接、.git 文件夹等） */
 function skippedMessage(skipped: string[]): string {
-  const list = skipped.slice(0, 3).map((p) => `「${p}」`).join('、')
-  return `有 ${skipped.length} 项没有复制：${list}${skipped.length > 3 ? ' 等' : ''}。符号链接（替身）、.git 文件夹这类不会复制进作业库`
+  return `有 ${skipped.length} 项没有复制：${listOf(skipped)}。替身、符号链接、.git 文件夹这类不会复制进作业库，需要的话请直接拖原来的文件或文件夹`
+}
+
+/** 复制进来了、但被 .gitignore 忽略的文件（提交时不会带上）：路径相对复制到的文件夹显示 */
+function ignoredMessage(ignored: string[], dir: string): string {
+  const rel = ignored.map((p) => (p.startsWith(`${dir}/`) ? p.slice(dir.length + 1) : p))
+  return `有 ${ignored.length} 个文件被 .gitignore 忽略了，提交时不会带上：${listOf(rel)}。要交的话，请改一下 .gitignore 里的规则`
 }
 
 /** 里面有改动的文件夹（第一次打开时展开它们） */
@@ -70,6 +78,9 @@ export function useFileTree(courseId: string, dir: string, opts: Options = {}) {
   const [expanded, setExpanded] = useState<string[]>([])
   const [dialog, setDialog] = useState<NameDialog | null>(null)
   const [dialogBusy, setDialogBusy] = useState(false)
+  /** 正在复制拖进来 / 粘贴的文件（文件栏底部显示「正在复制 N 项…」）；这时再拖进来、粘贴的不处理，免得复制出两份 */
+  const [importing, setImporting] = useState<{ dir: string; count: number } | null>(null)
+  const importBusy = useRef(false)
   const firstLoad = useRef(true)
 
   const reload = useCallback(async () => {
@@ -153,35 +164,45 @@ export function useFileTree(courseId: string, dir: string, opts: Options = {}) {
    * 没有的（截图、从网页拖来的图片）按内容保存。重名的自动改名，不覆盖已有的文件
    */
   const importFiles = async (destDir: string, files: File[], pasted = false): Promise<void> => {
-    const result: ImportResult = { items: [], skipped: [] }
+    if (importBusy.current) return feedback.warning('上一次复制还没完成，等它完成后再拖进来或粘贴')
+    importBusy.current = true
+    setImporting({ dir: destDir, count: files.length })
+    const items: ImportResult['items'] = []
+    const skipped: string[] = []
+    const ignored: string[] = []
+    const add = (r: ImportResult): void => {
+      items.push(...r.items)
+      skipped.push(...r.skipped)
+      ignored.push(...(r.ignored ?? []))
+    }
     try {
       const local = files.filter((f) => !!pathForFile(f))
-      if (local.length) {
-        const r = await importLocalFiles(courseId, destDir, local)
-        result.items.push(...r.items)
-        result.skipped.push(...r.skipped)
-      }
+      if (local.length) add(await importLocalFiles(courseId, destDir, local))
       for (const f of files.filter((x) => !local.includes(x))) {
         if (f.size > MAX_FILE_SIZE) throw new Error(`「${f.name}」超过了 GitHub 单个文件 100MB 的上限，复制进来也提交不了`)
         const name = pasted && /^image\.png$/i.test(f.name) ? screenshotName(new Date()) : f.name
-        result.items.push(...(await api.files.importData(courseId, destDir, name, new Uint8Array(await f.arrayBuffer()))).items)
+        add(await api.files.importData(courseId, destDir, name, new Uint8Array(await f.arrayBuffer())))
       }
     } catch (err) {
       feedback.error(err, pasted ? '粘贴失败' : '复制失败')
+    } finally {
+      importBusy.current = false
+      setImporting(null)
     }
-    if (result.items.length) {
+    if (items.length) {
       if (destDir !== dir) setExpanded((keys) => (keys.includes(destDir) ? keys : [...keys, destDir]))
-      optsRef.current.onImported?.(result.items)
-      feedback.success(importMessage(result.items, destDir))
+      optsRef.current.onImported?.(items)
+      feedback.success(importMessage(items, destDir))
     }
-    if (result.skipped.length) feedback.warning(skippedMessage(result.skipped))
+    if (skipped.length) feedback.warning(skippedMessage(skipped))
+    if (ignored.length) feedback.warning(ignoredMessage(ignored, destDir))
     void reload()
   }
 
-  /** 在文件树里粘贴（⌘V）：复制到选中的文件夹（选中的是文件时是它所在的文件夹，没选时是作业文件夹） */
-  const paste = (files: File[]): void => {
+  /** 在文件树里粘贴（⌘V）：复制到 destDir（和拖进来一样按位置算：焦点在文件夹行 = 这个文件夹，在文件行 = 它所在的文件夹，其它 = 作业文件夹） */
+  const paste = (destDir: string, files: File[]): void => {
     if (!files.length) return feedback.warning('剪贴板里没有文件或图片。可以先在 Finder 里拷贝文件，或者截图到剪贴板，再到这里粘贴')
-    void importFiles(targetDir(), files, true)
+    void importFiles(destDir, files, true)
   }
 
   const reveal = (path: string): void => {
@@ -208,6 +229,7 @@ export function useFileTree(courseId: string, dir: string, opts: Options = {}) {
     closeDialog: () => setDialog(null),
     submitDialog,
     trash,
+    importing,
     importFiles,
     paste,
     reveal,

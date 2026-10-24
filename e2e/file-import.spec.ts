@@ -1,8 +1,9 @@
-// 把文件复制进文件树（离线）：从 Finder 拖到文件夹行 / 空白处、重名自动改名、在文件树里粘贴截图和拷贝的文件。
+// 把文件复制进文件树（离线）：从 Finder 拖到文件夹行 / 空白处、重名自动改名、在文件树里粘贴截图和拷贝的文件；
+// 替身不复制、被 .gitignore 忽略的文件有提示、只读的文件复制进来能改。
 // 「Finder 里的文件」用文件选择框拿到（和拖进来的一样带本地路径，preload 用 webUtils 取路径），再放进拖放 / 粘贴事件；
 // 截图是没有路径的 image.png。不碰系统剪贴板。本地裸仓库扮演 GitHub 上的作业库 / 课程库，GitHub API 由本地桩扮演。
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -103,6 +104,7 @@ test.beforeAll(async () => {
   mkdirSync(join(work, 'assignment-01', 'data'), { recursive: true })
   writeFileSync(join(work, 'assignment-01', 'README.md'), '# 作业 1\n\n截止时间：2099 年 1 月 1 日\n')
   writeFileSync(join(work, 'assignment-01', 'data', 'input.txt'), '1 2 3\n')
+  writeFileSync(join(work, '.gitignore'), '*.log\n')
   git(work, 'add', '-A')
   git(work, 'commit', '-qm', 'Publish assignment 01')
   git(work, 'push', '-q', upstream, 'HEAD:main')
@@ -111,6 +113,11 @@ test.beforeAll(async () => {
   mkdirSync(desk)
   writeFileSync(join(desk, '答案.md'), '# 我的答案\n')
   writeFileSync(join(desk, '实验数据.csv'), 'x,y\n1,2\n')
+  // Finder 的替身：不是符号链接，是以 book\0\0\0\0mark\0\0\0\0 开头的小书签文件
+  writeFileSync(join(desk, '资料 的替身'), Buffer.concat([Buffer.from('book\0\0\0\0mark\0\0\0\0', 'latin1'), Buffer.alloc(900, 7)]))
+  writeFileSync(join(desk, 'run.log'), 'step 1 ok\n')
+  writeFileSync(join(desk, '题目.md'), '# 题目\n')
+  chmodSync(join(desk, '题目.md'), 0o444) // 只读（从压缩包、光盘来的文件常这样）
 
   const githubApi = await startGithubStub()
   launched = await launchApp({
@@ -200,4 +207,38 @@ test('粘贴在 Finder 里拷贝的文件：复制到选中文件所在的文件
   await prepareFiles([])
   await paste()
   await expect(toast(/剪贴板里没有文件或图片/)).toBeVisible()
+})
+
+test('点了文件夹、再点文件栏空白处粘贴：复制到作业文件夹（和拖到空白处一样），不进之前点过的文件夹', async () => {
+  await row('data').click()
+  const scroll = page.getByRole('tree', { name: 'assignment-01 的文件' }).locator('xpath=..')
+  const box = (await scroll.boundingBox())!
+  await scroll.click({ position: { x: 24, y: box.height - 12 } })
+  await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute('role') ?? document.activeElement?.tagName)).not.toBe('treeitem')
+  await prepareFiles([], [{ name: 'image.png', type: 'image/png', base64: PNG }])
+  await paste()
+  const shown = toast(/^已复制「截图 \d{4}-\d\d-\d\d \d\d\.\d\d(（\d+）)?\.png」到 assignment-01\/$/)
+  await expect(shown).toBeVisible()
+  const name = /「(.+)」/.exec((await shown.textContent())!)![1]
+  expect(readFileSync(inRepo(`assignment-01/${name}`))).toEqual(Buffer.from(PNG, 'base64'))
+})
+
+test('替身不复制、被 .gitignore 忽略的文件单独提醒、只读的文件复制进来可以改', async () => {
+  const tree = page.getByRole('tree', { name: 'assignment-01 的文件' })
+  await prepareFiles([join(desk, '资料 的替身'), join(desk, 'run.log'), join(desk, '题目.md')])
+  await dragOver(tree)
+  await drop(tree)
+  await expect(toast('已复制 2 项到 assignment-01/')).toBeVisible()
+  await expect(toast(/^有 1 项没有复制：「资料 的替身」。替身、符号链接/)).toBeVisible()
+  await expect(toast('有 1 个文件被 .gitignore 忽略了，提交时不会带上：「run.log」')).toBeVisible()
+  await page.screenshot({ path: 'test-results/file-import-4-warnings.png', animations: 'disabled' })
+  expect(existsSync(inRepo('assignment-01/资料 的替身'))).toBe(false)
+
+  // 题目.md 是未提交的新文件，能勾选提交；run.log 没有标记，提交面板里也没有
+  await expect(row('题目.md')).toHaveAttribute('aria-description', '新文件')
+  await expect(row('run.log')).not.toHaveAttribute('aria-description', /.+/)
+  await expect(page.getByRole('checkbox', { name: '选择 assignment-01/题目.md' })).toBeVisible()
+  await expect(page.getByRole('checkbox', { name: '选择 assignment-01/run.log' })).toHaveCount(0)
+  // 原文件只读，复制进来的自己能写
+  expect(statSync(inRepo('assignment-01/题目.md')).mode & 0o777).toBe(0o644)
 })

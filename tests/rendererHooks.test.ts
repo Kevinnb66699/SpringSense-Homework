@@ -499,24 +499,31 @@ describe('文件树：从 Finder 拖进来 / 粘贴文件', () => {
     expect(h.current.expanded).toEqual(['a1/data'])
   })
 
-  it('重名改名、跳过的项目都说清楚', async () => {
+  it('重名改名、跳过的项目、被 .gitignore 忽略的文件都说清楚', async () => {
     const h = await mountTree()
-    importFiles.mockResolvedValue({ items: [{ path: 'a1/图（2）.png', type: 'file', renamedFrom: '图.png' }], skipped: ['资料/替身', '资料/.git'] })
+    importFiles.mockResolvedValue({
+      items: [{ path: 'a1/图（2）.png', type: 'file', renamedFrom: '图.png' }],
+      skipped: ['资料/替身', '资料/.git'],
+      ignored: ['a1/proj/data.csv', 'a1/proj/build/a.o', 'a1/x.log', 'a1/y.log']
+    })
     await h.current.importFiles('a1', [fakeFile('图.png', { path: '/Users/me/图.png' })])
     expect(feedback.success).toHaveBeenCalledWith('已复制到 a1/：那里已经有「图.png」了，复制进来的叫「图（2）.png」')
-    expect(feedback.warning).toHaveBeenCalledWith(expect.stringMatching(/^有 2 项没有复制：「资料\/替身」、「资料\/\.git」。符号链接/))
+    expect(feedback.warning).toHaveBeenCalledWith(expect.stringMatching(/^有 2 项没有复制：「资料\/替身」、「资料\/\.git」。替身、符号链接/))
+    expect(feedback.warning).toHaveBeenCalledWith(
+      '有 4 个文件被 .gitignore 忽略了，提交时不会带上：「proj/data.csv」、「proj/build/a.o」、「x.log」 等。要交的话，请改一下 .gitignore 里的规则'
+    )
     // 复制到作业文件夹本身：不用展开
     await flush()
     expect(h.current.expanded).toEqual([])
   })
 
-  it('粘贴：截图（浏览器叫它 image.png）按时间起名，复制到选中文件所在的文件夹；剪贴板里没有文件时提醒', async () => {
+  it('粘贴：截图（浏览器叫它 image.png）按时间起名，复制到交过来的文件夹（不看之前选中的）；剪贴板里没有文件时提醒', async () => {
     const onImported = vi.fn()
     const h = await mountTree(onImported)
-    h.current.select({ name: 'x.md', path: 'a1/notes/x.md', type: 'file' })
+    h.current.select({ name: 'x.md', path: 'a1/data/x.md', type: 'file' })
     await flush()
     api.files.importData.mockImplementation(async (_c: string, dir: string, name: string) => ({ items: [{ path: `${dir}/${name}`, type: 'file' }], skipped: [] }))
-    h.current.paste([fakeFile('image.png', { type: 'image/png' })])
+    h.current.paste('a1/notes', [fakeFile('image.png', { type: 'image/png' })])
     await flush()
     const [, dir, name] = api.files.importData.mock.calls[0]
     expect(dir).toBe('a1/notes')
@@ -528,8 +535,41 @@ describe('文件树：从 Finder 拖进来 / 粘贴文件', () => {
     await h.current.importFiles('a1', [fakeFile('image.png', { type: 'image/png' })])
     expect(api.files.importData.mock.calls[0][2]).toBe('image.png')
 
-    h.current.paste([])
+    h.current.paste('a1', [])
     expect(feedback.warning).toHaveBeenCalledWith(expect.stringContaining('剪贴板里没有文件或图片'))
+  })
+
+  it('还在复制时：显示「正在复制」，再拖进来 / 粘贴的不处理（不会复制出两份），完成后恢复', async () => {
+    const h = await mountTree()
+    let finish!: (r: unknown) => void
+    importFiles.mockImplementation(() => new Promise((r) => (finish = r)))
+    const first = h.current.importFiles('a1/data', [fakeFile('资料', { path: '/Users/me/资料' }), fakeFile('b.md', { path: '/Users/me/b.md' })])
+    await flush()
+    expect(h.current.importing).toEqual({ dir: 'a1/data', count: 2 })
+    await h.current.importFiles('a1', [fakeFile('资料', { path: '/Users/me/资料' })])
+    h.current.paste('a1', [fakeFile('image.png', { type: 'image/png' })])
+    expect(importFiles).toHaveBeenCalledTimes(1)
+    expect(api.files.importData).not.toHaveBeenCalled()
+    expect(feedback.warning).toHaveBeenCalledTimes(2)
+    expect(feedback.warning).toHaveBeenLastCalledWith('上一次复制还没完成，等它完成后再拖进来或粘贴')
+
+    finish({ items: [{ path: 'a1/data/资料', type: 'dir' }], skipped: [] })
+    await first
+    await flush()
+    expect(h.current.importing).toBe(null)
+    expect(feedback.success).toHaveBeenCalledWith('已复制「资料」到 a1/data/')
+    importFiles.mockResolvedValue({ items: [{ path: 'a1/b.md', type: 'file' }], skipped: [] })
+    await h.current.importFiles('a1', [fakeFile('b.md', { path: '/Users/me/b.md' })])
+    expect(importFiles).toHaveBeenCalledTimes(2)
+
+    // 复制失败也会恢复
+    importFiles.mockRejectedValue(new FakeApiError('找不到「c.md」'))
+    await h.current.importFiles('a1', [fakeFile('c.md', { path: '/Users/me/c.md' })])
+    await flush()
+    expect(h.current.importing).toBe(null)
+    importFiles.mockResolvedValue({ items: [{ path: 'a1/d.md', type: 'file' }], skipped: [] })
+    await h.current.importFiles('a1', [fakeFile('d.md', { path: '/Users/me/d.md' })])
+    expect(importFiles).toHaveBeenCalledTimes(4)
   })
 
   it('复制失败：提示错误，已经复制好的照样提示并刷新；超过 100MB 的没有路径的文件不读进内存', async () => {
@@ -592,15 +632,17 @@ describe('文件树：从 Finder 拖进来 / 粘贴文件', () => {
     expect(h.current.target).toBe(null)
   })
 
-  it('usePasteFiles：焦点在文件栏里时接管粘贴（不再传给编辑器），焦点在别处时不管', async () => {
+  it('usePasteFiles：焦点在文件栏里时接管粘贴（不再传给编辑器），文件夹和拖进来一样按焦点所在的行算；焦点在别处时不管', async () => {
     const { usePasteFiles } = await load('hooks/useFileDrop')
     const onPaste = vi.fn()
-    const inside = {}
+    // 焦点在文件行上（它所在的文件夹 a1/data）/ 在空白处（滚动区域本身）
+    const fileRow = { closest: () => ({ dataset: { dropDir: 'a1/data' } }) }
+    const blank = { closest: () => null }
     const outside = {}
-    const doc = { activeElement: inside as unknown }
+    const doc = { activeElement: fileRow as unknown }
     vi.stubGlobal('document', doc)
-    const pane = { contains: (n: unknown) => n === inside }
-    const h = rt.mount(() => usePasteFiles({ current: pane }, onPaste))
+    const pane = { contains: (n: unknown) => n === fileRow || n === blank }
+    const h = rt.mount(() => usePasteFiles({ current: pane }, 'a1', onPaste))
     // beforeEach 换上的假 window（这个测试文件按 node 类型检查，没有 DOM 的 window 类型）
     const win = (globalThis as unknown as { window: Record<'addEventListener' | 'removeEventListener', ReturnType<typeof vi.fn>> }).window
     const [type, handler, capture] = win.addEventListener.mock.calls.find((c) => c[0] === 'paste')!
@@ -610,14 +652,18 @@ describe('文件树：从 Finder 拖进来 / 粘贴文件', () => {
 
     const e1 = ev()
     handler(e1)
-    expect(onPaste).toHaveBeenCalledWith(files)
+    expect(onPaste).toHaveBeenCalledWith('a1/data', files)
     expect(e1.preventDefault).toHaveBeenCalled()
     expect(e1.stopPropagation).toHaveBeenCalled()
+
+    doc.activeElement = blank
+    handler(ev())
+    expect(onPaste).toHaveBeenLastCalledWith('a1', files)
 
     doc.activeElement = outside
     const e2 = ev()
     handler(e2)
-    expect(onPaste).toHaveBeenCalledTimes(1)
+    expect(onPaste).toHaveBeenCalledTimes(2)
     expect(e2.preventDefault).not.toHaveBeenCalled()
 
     h.unmount()

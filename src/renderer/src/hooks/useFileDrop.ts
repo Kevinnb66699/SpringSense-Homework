@@ -49,11 +49,12 @@ export function useFileDrop(rootDir: string, onDrop: (dir: string, files: File[]
 }
 
 /**
- * 焦点在 ref 里（文件树）时粘贴（⌘V / Ctrl+V）：交出剪贴板里的文件（Finder 里拷贝的文件和文件夹、截图）。
+ * 焦点在 ref 里（文件树）时粘贴（⌘V / Ctrl+V）：onPaste(文件夹, 剪贴板里的文件)。文件夹和拖进来一样算：
+ * 焦点在文件夹行 = 这个文件夹，在文件行 = 它所在的文件夹，在空白处等其它地方 = rootDir。
  * 焦点不在可编辑的地方时浏览器把粘贴事件发给 <html>，或者发给之前留着光标的编辑器，所以在 window 的捕获阶段听，
  * 并且不再往下传（不会同时粘贴进编辑器）
  */
-export function usePasteFiles(ref: React.RefObject<HTMLElement | null>, onPaste: (files: File[]) => void): void {
+export function usePasteFiles(ref: React.RefObject<HTMLElement | null>, rootDir: string, onPaste: (dir: string, files: File[]) => void): void {
   const latest = useRef(onPaste)
   latest.current = onPaste
   useEffect(() => {
@@ -63,9 +64,9 @@ export function usePasteFiles(ref: React.RefObject<HTMLElement | null>, onPaste:
       if (!pane || !active || !pane.contains(active)) return
       e.preventDefault()
       e.stopPropagation()
-      latest.current(Array.from(e.clipboardData?.files ?? []))
+      latest.current(dirAt(active, rootDir), Array.from(e.clipboardData?.files ?? []))
     }
     window.addEventListener('paste', handler, true)
     return () => window.removeEventListener('paste', handler, true)
-  }, [ref])
+  }, [ref, rootDir])
 }

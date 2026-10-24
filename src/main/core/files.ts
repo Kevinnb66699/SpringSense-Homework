@@ -287,7 +287,22 @@ export async function saveImage(
 // ---------------- 复制进文件树（从 Finder 拖进来、粘贴） ----------------
 
 const joinRel = (dir: string, name: string): string => (dir ? `${dir}/${name}` : name)
-const mb = (n: number): string => (n / 1024 / 1024).toFixed(1)
+/** 超过上限时显示的大小：往上取一位小数，刚过 100MB 的显示 100.1 而不是 100.0 */
+const mb = (n: number): string => (Math.ceil((n / 1024 / 1024) * 10) / 10).toFixed(1)
+
+/** Finder 的替身（alias）不是符号链接，是一个以这 16 个字节开头的小书签文件；复制进来只是一个打不开的文件，原来的文件并没有过来 */
+const ALIAS_MAGIC = Buffer.from('book\0\0\0\0mark\0\0\0\0', 'latin1')
+
+async function isFinderAlias(src: string, size: number): Promise<boolean> {
+  if (size < ALIAS_MAGIC.length) return false
+  const fh = await fsp.open(src, 'r')
+  try {
+    const { bytesRead, buffer } = await fh.read(Buffer.alloc(ALIAS_MAGIC.length), 0, ALIAS_MAGIC.length, 0)
+    return bytesRead === ALIAS_MAGIC.length && buffer.equals(ALIAS_MAGIC)
+  } finally {
+    await fh.close()
+  }
+}
 
 /** 名字能不能放进仓库（normalizeRepoPath 不收反斜杠和 .git） */
 const repoSafeName = (name: string): boolean => !!name && name !== '.' && name !== '..' && !/[\\\0]/.test(name) && name.toLowerCase() !== '.git'
@@ -312,15 +327,15 @@ function readError(err: unknown, display: string): unknown {
   return err
 }
 
-/** 要复制的一个项目（拖进来的一个文件或文件夹）：entries 先父后子，rel 以项目名开头 */
+/** 要复制的一个项目（拖进来的一个文件或文件夹）：entries 先父后子，rel 以项目名开头；exec = 原文件可执行 */
 interface ImportItem {
   name: string
   type: 'file' | 'dir'
-  entries: { src: string; rel: string; dir: boolean }[]
+  entries: { src: string; rel: string; dir: boolean; exec?: boolean }[]
 }
 
 /**
- * 复制之前先整个看一遍：符号链接、特殊文件、名字放不进仓库的（含 .git）跳过，.DS_Store 直接忽略；
+ * 复制之前先整个看一遍：符号链接、Finder 的替身、特殊文件、名字放不进仓库的（含 .git）跳过，.DS_Store 直接忽略；
  * 有超过 100MB 的文件、一次太多或加起来太大，就一个都不复制
  */
 async function scanImport(sources: unknown): Promise<{ items: ImportItem[]; skipped: string[] }> {
@@ -333,7 +348,8 @@ async function scanImport(sources: unknown): Promise<{ items: ImportItem[]; skip
     const name = posix.basename(rel)
     if (name === '.DS_Store') return
     const st = await fsp.lstat(src).catch((err) => Promise.reject(readError(err, rel || src)))
-    if (st.isSymbolicLink() || !(st.isFile() || st.isDirectory()) || !repoSafeName(name)) {
+    const alias = st.isFile() && (await isFinderAlias(src, st.size).catch((err) => Promise.reject(readError(err, rel || src))))
+    if (st.isSymbolicLink() || !(st.isFile() || st.isDirectory()) || !repoSafeName(name) || alias) {
       skipped.push(rel || src)
       return
     }
@@ -341,7 +357,7 @@ async function scanImport(sources: unknown): Promise<{ items: ImportItem[]; skip
     if (st.isFile()) {
       if (st.size > MAX_FILE_SIZE) throw new UserError(`「${rel}」有 ${mb(st.size)} MB，超过了 GitHub 单个文件 100MB 的上限，复制进来也提交不了`)
       if ((total += st.size) > MAX_IMPORT_TOTAL) throw new UserError('要复制的文件加起来超过了 1 GB，请分批复制')
-      entries.push({ src, rel, dir: false })
+      entries.push({ src, rel, dir: false, exec: (st.mode & 0o100) !== 0 })
       return
     }
     entries.push({ src, rel, dir: true })
@@ -355,6 +371,13 @@ async function scanImport(sources: unknown): Promise<{ items: ImportItem[]; skip
     if (entries.length) items.push({ name: basename(src), type: entries[0].dir ? 'dir' : 'file', entries })
   }
   return { items, skipped }
+}
+
+/** 复制进来的文件里被 .gitignore 忽略的（树里没有 U 标记，提交时不会带上）：仓库相对路径；查不出来就当没有 */
+async function ignoredPaths(ctx: AppContext, course: Course, paths: string[]): Promise<string[]> {
+  if (!paths.length) return []
+  const r = await ctx.git.run(['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--', ...paths], { cwd: course.localPath }).catch(() => null)
+  return r?.exitCode === 0 ? r.stdout.split('\0').filter(Boolean) : []
 }
 
 /** 要复制到的文件夹；树里还显示着、磁盘上已经没有的文件夹（里面的文件删除了还没提交）就建出来 */
@@ -391,7 +414,11 @@ export async function importPaths(ctx: AppContext, courseId: string, destDir: st
         for (const e of it.entries) {
           const abs = resolveInRepo(course, top + e.rel.slice(it.name.length))
           if (e.dir) await fsp.mkdir(abs)
-          else await fsp.copyFile(e.src, abs, fsConstants.COPYFILE_EXCL).catch((err) => Promise.reject(readError(err, e.rel)))
+          else {
+            await fsp.copyFile(e.src, abs, fsConstants.COPYFILE_EXCL).catch((err) => Promise.reject(readError(err, e.rel)))
+            // copyFile 会带上原文件的权限：只读的（从压缩包、光盘来的）复制进来也改不了、存不了，统一改成自己能写
+            await fsp.chmod(abs, e.exec ? 0o755 : 0o644)
+          }
           if (e === it.entries[0]) created.push(abs)
         }
         result.items.push({ path: top, type: it.type, ...(name !== it.name ? { renamedFrom: it.name } : {}) })
@@ -400,6 +427,8 @@ export async function importPaths(ctx: AppContext, courseId: string, destDir: st
       for (const abs of created) await fsp.rm(abs, { recursive: true, force: true }).catch(() => {})
       throw err
     }
+    const ignored = await ignoredPaths(ctx, course, result.items.map((i) => i.path))
+    if (ignored.length) result.ignored = ignored
   })
   scheduleNotify(ctx, courseId)
   return result
@@ -412,16 +441,17 @@ export async function importData(ctx: AppContext, courseId: string, destDir: str
   const clean = (typeof fileName === 'string' ? fileName : '').replace(/[/\\\0-\x1f]+/g, '-').trim()
   const name = repoSafeName(clean) ? clean : '未命名'
   if (data.length > MAX_FILE_SIZE) throw new UserError(`「${name}」有 ${mb(data.length)} MB，超过了 GitHub 单个文件 100MB 的上限，复制进来也提交不了`)
-  const item = await withWorktreeLock(ctx, courseId, async () => {
+  const result = await withWorktreeLock(ctx, courseId, async (): Promise<ImportResult> => {
     const course = requireRepoCourse(ctx, courseId)
     await ensureDir(course, dest)
     const final = await freeName(name, false, (n) => exists(resolveInRepo(course, joinRel(dest, n))))
     const path = joinRel(dest, final)
     await fsp.writeFile(resolveInRepo(course, path), data, { flag: 'wx' })
-    return { path, type: 'file' as const, ...(final !== name ? { renamedFrom: name } : {}) }
+    const ignored = await ignoredPaths(ctx, course, [path])
+    return { items: [{ path, type: 'file', ...(final !== name ? { renamedFrom: name } : {}) }], skipped: [], ...(ignored.length ? { ignored } : {}) }
   })
   scheduleNotify(ctx, courseId)
-  return { items: [item], skipped: [] }
+  return result
 }
 
 export async function reveal(ctx: AppContext, courseId: string, path: string): Promise<void> {

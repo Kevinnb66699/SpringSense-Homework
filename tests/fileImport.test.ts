@@ -1,10 +1,11 @@
 // 复制进文件树（从 Finder 拖进来 / 粘贴）：files.importPaths（本地路径）与 files.importData（没有路径的文件内容）
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { Course } from '@shared/types'
 import { withWorktreeLock } from '../src/main/core/context'
 import * as files from '../src/main/core/files'
+import { statusEntries } from '../src/main/core/repo'
 import { cloneFixtureCourse, createCourseFixture, DEFAULT_COURSE_FILES, makeTempDir, removeDir, testContext, type TestContext } from './helpers/fixtures'
 
 describe('importPaths / importData', () => {
@@ -103,12 +104,65 @@ describe('importPaths / importData', () => {
     expect(only).toEqual({ items: [], skipped: ['link.txt'] })
   })
 
+  it('Finder 的替身（是书签文件，不是符号链接）也不复制，和符号链接一样列进 skipped', async () => {
+    await setup()
+    // 和 Finder 做的替身一样：以 book\0\0\0\0mark\0\0\0\0 开头的约 1KB 文件
+    const alias = Buffer.concat([Buffer.from('book\0\0\0\0mark\0\0\0\0', 'latin1'), Buffer.alloc(900, 7)])
+    onDesk({ '资料/a.md': 'a', 'bookmarks.txt': 'book list: 1, 2, 3\n' })
+    writeFileSync(join(desk, '资料 的替身'), alias)
+    writeFileSync(join(desk, '资料', '图 的替身'), alias)
+    const r = await files.importPaths(ctx, course.id, 'assignment-01', [join(desk, '资料'), join(desk, '资料 的替身'), join(desk, 'bookmarks.txt')])
+    expect(r).toEqual({
+      items: [
+        { path: 'assignment-01/资料', type: 'dir' },
+        { path: 'assignment-01/bookmarks.txt', type: 'file' }
+      ],
+      skipped: ['资料/图 的替身', '资料 的替身']
+    })
+    expect(readdirSync(join(course.localPath, 'assignment-01/资料'))).toEqual(['a.md'])
+    expect(repoHas('assignment-01/资料 的替身')).toBe(false)
+    // 只是开头像的普通文件照常复制
+    expect(repoFile('assignment-01/bookmarks.txt')).toBe('book list: 1, 2, 3\n')
+  })
+
+  it('复制进来、但被 .gitignore 忽略的文件（课程库的、跟着文件夹一起进来的）单独列出：它们没有 U 标记，提交时不会带上', async () => {
+    await setup()
+    writeFileSync(join(course.localPath, '.gitignore'), '*.log\n')
+    onDesk({ 'proj/.gitignore': '*.csv\nbuild/\n', 'proj/main.py': 'x', 'proj/data.csv': '1', 'proj/build/out.o': 'o', 'run.log': 'l', '答案.md': 'a' })
+    const r = await files.importPaths(ctx, course.id, 'assignment-01', [join(desk, 'proj'), join(desk, 'run.log'), join(desk, '答案.md')])
+    expect(r.items.map((i) => i.path)).toEqual(['assignment-01/proj', 'assignment-01/run.log', 'assignment-01/答案.md'])
+    expect(r.ignored).toEqual(['assignment-01/proj/build/out.o', 'assignment-01/proj/data.csv', 'assignment-01/run.log'])
+    // 和提交面板看到的一致：被忽略的不在改动里
+    const changed = (await statusEntries(ctx, course.localPath, ['assignment-01'])).map((e) => e.path)
+    expect(changed).toEqual(expect.arrayContaining(['assignment-01/proj/.gitignore', 'assignment-01/proj/main.py', 'assignment-01/答案.md']))
+    for (const p of r.ignored!) expect(changed).not.toContain(p)
+
+    // 没有被忽略的：没有 ignored
+    expect((await files.importPaths(ctx, course.id, 'assignment-01', [join(desk, '答案.md')])).ignored).toBeUndefined()
+    // 截图等按内容保存的也检查
+    expect((await files.importData(ctx, course.id, 'assignment-01', 'x.log', new Uint8Array([1]))).ignored).toEqual(['assignment-01/x.log'])
+    expect((await files.importData(ctx, course.id, 'assignment-01', 'x.png', new Uint8Array([1]))).ignored).toBeUndefined()
+  })
+
+  it.runIf(process.platform !== 'win32')('只读的文件复制进来后能改能保存（不带上原来的只读权限），可执行的仍可执行', async () => {
+    await setup()
+    onDesk({ '题目.md': '# 题目\n', 'run.sh': 'echo hi\n', '资料/b.txt': 'b' })
+    chmodSync(join(desk, '题目.md'), 0o444)
+    chmodSync(join(desk, '资料/b.txt'), 0o400)
+    chmodSync(join(desk, 'run.sh'), 0o755)
+    await files.importPaths(ctx, course.id, 'assignment-01', [join(desk, '题目.md'), join(desk, 'run.sh'), join(desk, '资料')])
+    const mode = (rel: string): number => statSync(join(course.localPath, rel)).mode & 0o777
+    expect([mode('assignment-01/题目.md'), mode('assignment-01/资料/b.txt'), mode('assignment-01/run.sh')]).toEqual([0o644, 0o644, 0o755])
+    await files.write(ctx, course.id, 'assignment-01/题目.md', '# 题目\n\n我的答案\n')
+    expect(repoFile('assignment-01/题目.md')).toBe('# 题目\n\n我的答案\n')
+  })
+
   it('超过 100MB 的文件、一次太多：一个都不复制', async () => {
     await setup()
     onDesk({ '视频/a.md': 'a', '视频/big.mp4': '' })
     truncateSync(join(desk, '视频/big.mp4'), files.MAX_FILE_SIZE + 1) // 稀疏文件，不占空间
     await expect(files.importPaths(ctx, course.id, 'assignment-01', [join(desk, '视频')])).rejects.toThrow(
-      '「视频/big.mp4」有 100.0 MB，超过了 GitHub 单个文件 100MB 的上限'
+      '「视频/big.mp4」有 100.1 MB，超过了 GitHub 单个文件 100MB 的上限'
     )
     expect(repoHas('assignment-01/视频')).toBe(false)
 
@@ -173,7 +227,9 @@ describe('importPaths / importData', () => {
     for (const name of ['..', '.git', '', '  '])
       expect((await files.importData(ctx, course.id, 'assignment-01/data', name, png)).items[0].path).toMatch(/^assignment-01\/data\/未命名/)
     await expect(files.importData(ctx, course.id, '../x', 'a.png', png)).rejects.toThrow('非法路径')
-    await expect(files.importData(ctx, course.id, 'assignment-01', 'big.bin', new Uint8Array(files.MAX_FILE_SIZE + 1))).rejects.toThrow('超过了 GitHub 单个文件 100MB 的上限')
+    await expect(files.importData(ctx, course.id, 'assignment-01', 'big.bin', new Uint8Array(files.MAX_FILE_SIZE + 1))).rejects.toThrow(
+      '「big.bin」有 100.1 MB，超过了 GitHub 单个文件 100MB 的上限'
+    )
     expect(repoHas('assignment-01/big.bin')).toBe(false)
   })
 

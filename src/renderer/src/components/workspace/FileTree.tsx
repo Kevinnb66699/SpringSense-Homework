@@ -34,8 +34,10 @@ interface Props {
   onOpenExternal(node: FileNode): void
   /** 从 Finder 拖进来的文件：复制到 dir（文件夹行 = 这个文件夹，文件行 = 它所在的文件夹，空白处 = 作业文件夹） */
   onDropFiles(dir: string, files: File[]): void
-  /** 焦点在文件栏里时粘贴（⌘V）：剪贴板里的文件、截图 */
-  onPaste(files: File[]): void
+  /** 焦点在文件栏里时粘贴（⌘V）剪贴板里的文件、截图：复制到 dir（和拖进来一样按焦点所在的行算，空白处 = 作业文件夹） */
+  onPaste(dir: string, files: File[]): void
+  /** 正在复制拖进来 / 粘贴的文件：底部显示「正在复制 N 项…」 */
+  importing?: { dir: string; count: number } | null
 }
 
 interface Row {
@@ -64,7 +66,7 @@ export default function FileTree(props: Props): React.JSX.Element {
   const [menuFor, setMenuFor] = useState<string | null>(null)
   const paneRef = useRef<HTMLDivElement>(null)
   const drop = useFileDrop(props.dir, props.onDropFiles)
-  usePasteFiles(paneRef, props.onPaste)
+  usePasteFiles(paneRef, props.dir, props.onPaste)
   const expanded = new Set(props.expandedKeys)
   const rows = root ? visibleRows(root.children ?? [], expanded, 1, []) : []
 
@@ -196,10 +198,16 @@ export default function FileTree(props: Props): React.JSX.Element {
       <div className={cx(styles.scroll, drop.target === props.dir && styles.dropRoot)} tabIndex={-1} {...drop.handlers}>
         {body}
       </div>
-      {drop.target !== null && (
-        <div className={styles.dropHint} aria-hidden="true">
-          松开鼠标，复制到「{baseName(drop.target)}」文件夹
+      {props.importing ? (
+        <div className={styles.dropHint} role="status">
+          正在复制 {props.importing.count} 项到「{baseName(props.importing.dir)}」…
         </div>
+      ) : (
+        drop.target !== null && (
+          <div className={styles.dropHint} aria-hidden="true">
+            松开鼠标，复制到「{baseName(drop.target)}」文件夹
+          </div>
+        )
       )}
     </div>
   )
