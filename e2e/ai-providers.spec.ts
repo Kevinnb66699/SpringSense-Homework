@@ -70,7 +70,10 @@ test('供应商草稿独立保存、模型选择、显式启用、JSON 模式和
     await s.getByLabel('API Key', { exact: true }).fill('sk-local')
     await s.getByRole('button', { name: '拉取模型列表' }).click()
     await expect(s.getByText('已拉取 2 个模型')).toBeVisible()
-    await choose(page, s.getByRole('combobox', { name: '选择已拉取的模型' }), 'local-model')
+    // 拉取后还是只有一个模型框：点开就能选拉取到的模型
+    await expect(s.getByRole('combobox', { name: '模型', exact: true })).toHaveCount(1)
+    await expect(s.getByRole('combobox', { name: '选择已拉取的模型' })).toHaveCount(0)
+    await choose(page, s.getByLabel('模型', { exact: true }), 'local-model')
     await expect(s.getByLabel('模型', { exact: true })).toHaveValue('local-model')
     await s.getByRole('button', { name: '保存配置' }).click()
     await expect(s.getByLabel('API 地址', { exact: true })).toHaveValue(base)
@@ -96,7 +99,8 @@ test('供应商草稿独立保存、模型选择、显式启用、JSON 模式和
     await s.getByLabel('API Key', { exact: true }).fill('sk-local')
     await s.getByRole('button', { name: '拉取模型列表' }).click()
     await expect(s.getByText('已拉取 2 个模型')).toBeVisible()
-    await choose(page, s.getByRole('combobox', { name: '选择已拉取的模型' }), 'other-model')
+    // 框里已经是拉取到的某个模型：点开照样列出全部
+    await choose(page, s.getByLabel('模型', { exact: true }), 'other-model')
     await s.getByRole('button', { name: '保存配置' }).click()
     await expect(s.getByText('已配置', { exact: true })).toBeVisible()
 

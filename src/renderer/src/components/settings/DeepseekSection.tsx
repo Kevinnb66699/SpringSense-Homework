@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Input, Popconfirm, Select, Switch } from 'antd'
+import { AutoComplete, Input, Popconfirm, Select, Switch } from 'antd'
 import type { SettingsView } from '@shared/types'
 import type { AIProviderUpdate } from '@shared/aiProvider'
 import { cx } from '../../ui/format'
@@ -84,10 +84,12 @@ export default function DeepseekSection({ deepseek, onSave, onTest, onListModels
             placeholder={provider?.hasKey ? '已保存；留空保留原 Key' : '粘贴此供应商的 API Key'} onChange={e => edit('apiKey', e.target.value)} />
         </div>
         <div className={styles.field}><label htmlFor="ds-model" className={styles.label}>模型</label>
-          <Input id="ds-model" value={draft.model} maxLength={200} spellCheck={false} style={MONO} placeholder="输入模型 ID，或从拉取结果中选择" onChange={e => edit('model', e.target.value)} />
-          {models.length > 0 && <Select aria-label="选择已拉取的模型" showSearch disabled={!!busy} className={styles.providerSelect} popupClassName={styles.providerDropdown}
-            style={{ width: '100%', marginTop: 6 }} placeholder="选择已拉取的模型" value={models.includes(draft.model) ? draft.model : undefined}
-            options={models.map(m => ({ value: m, label: m }))} onChange={m => edit('model', m)} />}
+          {/* 一个框：可以直接输入，拉取过模型列表后点开就能选。框里是列表里的某个模型（或空着）时列出全部，正在输入别的时按输入筛选 */}
+          <AutoComplete id="ds-model" value={draft.model} style={{ width: '100%' }} classNames={{ popup: { root: styles.providerDropdown } }}
+            options={models.map(m => ({ value: m, label: m }))} onChange={v => edit('model', v)}
+            filterOption={(input, option) => !input || models.includes(input) || String(option?.value ?? '').toLowerCase().includes(input.toLowerCase())}>
+            <Input maxLength={200} spellCheck={false} style={MONO} placeholder={models.length ? '输入模型 ID，或点开选择' : '输入模型 ID，或先拉取模型列表'} />
+          </AutoComplete>
         </div>
       </div>
       <div className={styles.row} style={{ marginBottom: 16 }}>
