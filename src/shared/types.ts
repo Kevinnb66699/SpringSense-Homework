@@ -287,3 +287,5 @@ export type AppEvent =
   | { type: 'refresh-state'; state: RefreshState }
   | { type: 'settings-changed' }
   | { type: 'update-state'; state: UpdateState }
+  /** 动态壁纸（第三方脚本）拿到了键盘焦点：按键已拦下，界面把焦点还给原来的输入框 */
+  | { type: 'wallpaper-focus' }

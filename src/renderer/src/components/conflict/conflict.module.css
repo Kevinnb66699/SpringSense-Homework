@@ -264,7 +264,7 @@
   border-radius: 8px;
   border: 1px solid var(--ss-primary);
   background: var(--ss-primary);
-  color: var(--ss-on-solid);
+  color: var(--ss-on-primary);
   font-family: inherit;
   font-size: 13px;
   line-height: 18px;
@@ -278,6 +278,7 @@
 .solid:disabled {
   border-color: var(--ss-disabled-solid);
   background: var(--ss-disabled-solid);
+  color: var(--ss-on-solid);
   cursor: not-allowed;
 }
 
@@ -419,7 +420,7 @@
 .pickOn:hover:not(:disabled) {
   border-color: var(--ss-primary);
   background: var(--ss-primary);
-  color: var(--ss-on-solid);
+  color: var(--ss-on-primary);
 }
 .pickIncoming {
   border-color: var(--cf-theirs-btn-border);

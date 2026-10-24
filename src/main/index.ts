@@ -1,3 +1,8 @@
+import { WallpaperLibrary, loadBuiltinWallpapers } from './core/wallpaper'
+import { createWallpaperApi, registerWallpaperProtocol } from './wallpaper'
+import { isWallpaperBlobNavigation } from './wallpaper/navigation'
+import { WALLPAPER_SCHEME } from '@shared/wallpaper'
+import { existsSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
@@ -17,6 +22,7 @@ app.setName('SpringSense Homework')
 if (process.env.SPRINGSENSE_USER_DATA) app.setPath('userData', process.env.SPRINGSENSE_USER_DATA)
 
 protocol.registerSchemesAsPrivileged([
+  { scheme: WALLPAPER_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
   { scheme: FILE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }
 ])
 
@@ -222,7 +228,26 @@ function createWindow(api: Api): void {
   win.on('ready-to-show', () => {
     if (!HIDE_WINDOW) win.show()
   })
-  win.webContents.setWindowOpenHandler(({ url }) => {
+  win.webContents.on('will-frame-navigate', (event) => {
+    const wallpaperBlob = isWallpaperBlobNavigation(event.url, event.frame?.parent?.url)
+    if (!event.isMainFrame && event.url !== 'about:blank' && !event.url.startsWith('sswallpaper:') && !event.url.startsWith('hwfile:') && !wallpaperBlob) event.preventDefault()
+  })
+  // 网页 / 场景壁纸里的脚本是第三方代码，可以抢走键盘焦点：按键一律不交给壁纸里的 frame（否则能记下你接着输入的 Token、API Key）。
+  // 按上级 frame 和来源判断：壁纸自己再建的 about:blank / srcdoc 子 frame 的地址不是 sswallpaper:，来源却是
+  win.webContents.on('before-input-event', (event) => {
+    const main = win.webContents.mainFrame
+    for (let f = win.webContents.focusedFrame; f && f !== main; f = f.parent) {
+      if (f.origin.startsWith('sswallpaper://') || /^(blob:)?sswallpaper:/.test(f.url)) {
+        event.preventDefault()
+        emit({ type: 'wallpaper-focus' })
+        return
+      }
+    }
+  })
+  // 壁纸的 CSP 挡不住 WebRTC：至少不让它直接走 UDP 连外面（应用自己不用 WebRTC）
+  win.webContents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
+  win.webContents.setWindowOpenHandler(({ url, referrer }) => {
+    if (referrer.url.startsWith('sswallpaper:') || referrer.url.startsWith('blob:sswallpaper:')) return { action: 'deny' }
     if (url.startsWith('https://')) void shell.openExternal(url)
     return { action: 'deny' }
   })
@@ -260,7 +285,7 @@ function versionInfo(): { current: AppVersionInfo; shell: ShellInfo | null } {
   }
 }
 
-function start(): void {
+async function start(): Promise<void> {
   if (HIDE_WINDOW) app.dock?.hide()
   const ctx = createContext({
     userData: app.getPath('userData'),
@@ -304,7 +329,13 @@ function start(): void {
       app.quit()
     }
   })
-  const api = createApi(ctx, updater)
+  const builtinRoot = app.isPackaged ? join(process.resourcesPath, 'builtin-wallpapers') : join(__dirname, '../../resources/builtin-wallpapers')
+  let builtins: Awaited<ReturnType<typeof loadBuiltinWallpapers>> = []
+  // 内置场景没有随应用发布（授权未确认）时没有这个文件夹
+  if (existsSync(builtinRoot)) try { builtins = await loadBuiltinWallpapers(builtinRoot) } catch (error) { console.error('[wallpaper] 内置场景无法加载:', error) }
+  const library = new WallpaperLibrary(app.getPath('userData'), builtins)
+  registerWallpaperProtocol(library)
+  const api = createApi(ctx, updater, createWallpaperApi(library))
   registerApi(api)
   createWindow(api)
   updater.start()

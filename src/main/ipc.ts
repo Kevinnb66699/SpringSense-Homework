@@ -4,8 +4,9 @@ import { errorDetail } from './core/errors'
 
 /** 单一 IPC 通道：渲染进程 invoke('api', 'namespace.method', ...args)，返回 { ok, value } / { ok: false, error, detail } */
 export function registerApi(api: Api): void {
-  ipcMain.handle('api', async (_event, channel: unknown, ...args: unknown[]) => {
+  ipcMain.handle('api', async (event, channel: unknown, ...args: unknown[]) => {
     try {
+      if (event.senderFrame !== event.sender.mainFrame) throw new Error('仅允许应用主页面调用接口')
       if (typeof channel !== 'string') throw new Error('无效的调用')
       const [ns, method] = channel.split('.')
       if (!ns || !method || ns in Object.prototype || method in Object.prototype) throw new Error(`未知接口 ${channel}`)

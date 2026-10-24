@@ -6,6 +6,7 @@ directories:
 files:
   - out/**
   - package.json
+  - third-party/**
   - node_modules/dugite/**
 asarUnpack:
   - node_modules/dugite/git/**

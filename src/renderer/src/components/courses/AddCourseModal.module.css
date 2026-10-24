@@ -49,7 +49,7 @@
 .stepCurrent .stepNum {
   background: var(--ss-primary);
   border-color: var(--ss-primary);
-  color: var(--ss-on-solid);
+  color: var(--ss-on-primary);
 }
 .stepCurrent .stepLabel {
   font-weight: 600;

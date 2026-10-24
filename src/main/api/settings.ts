@@ -44,7 +44,7 @@ export function createSettingsApi(ctx: AppContext): Api['settings'] {
       removeAiProvider(ctx, id)
       return settingsView(ctx)
     },
-    // 界面只能列出当前供应商或还没保存的新供应商的模型
-    listAiModels: (opts) => listAiModels(ctx, { baseUrl: opts?.baseUrl, apiKey: opts?.apiKey })
+    // 指定编辑中的供应商；未保存草稿必须带自己的 Key
+    listAiModels: (opts) => listAiModels(ctx, opts)
   }
 }

@@ -114,7 +114,7 @@
 }
 .markCurrent {
   background: var(--ss-primary);
-  color: var(--ss-on-solid);
+  color: var(--ss-on-primary);
   box-shadow: 0 0 0 4px var(--ss-primary-tint);
 }
 .markTodo {

@@ -64,7 +64,7 @@
 .primary {
   border-color: var(--ss-primary);
   background: var(--ss-primary);
-  color: var(--ss-on-solid);
+  color: var(--ss-on-primary);
   font-weight: 600;
   box-shadow: var(--ss-shadow-primary);
 }

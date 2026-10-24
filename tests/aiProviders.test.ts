@@ -111,10 +111,10 @@ describe('AI providers', () => {
     let n = changed(ctx)
     await api.setDeepseek({ model: 'qwen-plus' })
     expect(changed(ctx)).toBe(++n)
-    // 同一个主机换路径：Key 保留
+    // 同一个主机换路径也要重新填写 Key，避免发到另一接口
     await api.setDeepseek({ name: '  新名字 ', baseUrl: 'https://relay.example.com/v2/chat/completions', jsonMode: false })
     expect(changed(ctx)).toBe(++n)
-    expect((await api.get()).deepseek).toMatchObject({ name: '新名字', baseUrl: 'https://relay.example.com/v2', model: 'qwen-plus', jsonMode: false, hasKey: true })
+    expect((await api.get()).deepseek).toMatchObject({ name: '新名字', baseUrl: 'https://relay.example.com/v2', model: 'qwen-plus', jsonMode: false, hasKey: false })
     // 换了主机：旧 Key 不会自动发给新地址，要重新填写
     expect((await api.setDeepseek({ baseUrl: 'https://relay2.example.com/v1' })).deepseek).toMatchObject({ baseUrl: 'https://relay2.example.com/v1', hasKey: false })
     // 地址和新 Key 一起改：用新 Key

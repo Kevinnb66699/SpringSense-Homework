@@ -17,7 +17,7 @@ test('生成应用专用密钥 → 上传到 GitHub → 用它测试连接', asy
   await expect(page.getByText(/ssh-ed25519 AAAA\S+ springsense-homework@/).first()).toBeVisible({ timeout: 20_000 })
   await page.getByRole('button', { name: '上传到 GitHub' }).click()
   await expect(page.getByText(/公钥已添加到 GitHub|已经添加到 GitHub/).first()).toBeVisible({ timeout: 20_000 })
-  await page.getByRole('button', { name: '测试连接' }).click()
+  await page.getByRole('region', { name: 'SSH 密钥' }).getByRole('button', { name: '测试连接' }).click()
   await expect(page.getByText(/已以 Kevinnb66699 身份连接 GitHub/)).toBeVisible({ timeout: 30_000 })
   await page.screenshot({ path: 'test-results/ssh-upload.png' })
   await app.close()

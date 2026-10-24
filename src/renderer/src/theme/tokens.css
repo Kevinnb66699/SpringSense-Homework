@@ -43,6 +43,8 @@
   --ss-primary-soft: #EEF2FC;
   --ss-selected: #E2E7F7;
   --ss-on-solid: #FFFFFF;
+  /* 主色（--ss-primary）上的文字；自定义强调色时换成对比度够的颜色 */
+  --ss-on-primary: #FFFFFF;
   --ss-disabled-solid: #CFC6B6;
 
   /* 状态色：text = 文字，icon = 图标/圆点，tint = 浅底，border = 浅底描边 */
@@ -186,6 +188,8 @@
   --ss-primary-soft: #222A42;
   --ss-selected: #2A3455;
   --ss-on-solid: #FFFFFF;
+  /* 主色（--ss-primary）上的文字；自定义强调色时换成对比度够的颜色 */
+  --ss-on-primary: #FFFFFF;
   --ss-disabled-solid: #45423B;
 
   --ss-success: #74C795;

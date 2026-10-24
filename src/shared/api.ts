@@ -1,5 +1,7 @@
 // 渲染进程可调用的全部主进程接口。IPC 通道名 = `${namespace}.${method}`。
 // 主进程中每个 namespace 由 src/main/api/<namespace>.ts 实现。
+import type { AIProviderUpdate } from './aiProvider'
+import type { AppearanceSettings, AuthorValue, WallpaperState, WallpaperImportResult, WallpaperRuntime } from './wallpaper'
 import type {
   AddCourseInput,
   AppEvent,
@@ -24,6 +26,16 @@ import type {
 } from './types'
 
 export interface Api {
+  wallpaper: {
+    get(): Promise<WallpaperState>
+    save(settings: AppearanceSettings): Promise<WallpaperState>
+    edit(id: string, patch: {name?: string; hidden?: boolean; favorite?: boolean; values?: Record<string, AuthorValue>}): Promise<WallpaperState>
+    remove(id: string): Promise<WallpaperState>
+    import(folder: boolean): Promise<WallpaperImportResult>
+    exportPreset(): Promise<boolean>
+    importPreset(): Promise<WallpaperState>
+    runtime(): Promise<WallpaperRuntime>
+  }
   app: {
     /** 同步所有课程（fetch + merge 课程库），然后为新的/变化的作业调用 DeepSeek 提取信息 */
     refreshAll(): Promise<SyncResult[]>
@@ -50,7 +62,7 @@ export interface Api {
     /** 新课程的默认存放目录；null = 改回应用自带的位置。已添加的课程不动 */
     setReposRoot(path: string | null): Promise<SettingsView>
     /** 修改当前 AI 供应商。apiKey: undefined = 不变，null = 清除；DeepSeek 官方只能改 Key 和模型 */
-    setDeepseek(opts: { apiKey?: string | null; model?: string; name?: string; baseUrl?: string; jsonMode?: boolean }): Promise<SettingsView>
+    setDeepseek(opts: AIProviderUpdate): Promise<SettingsView>
     /** 用当前供应商发一个和提取时同样方式的小请求 */
     testDeepseek(): Promise<{ ok: boolean; message: string }>
     /** 添加兼容 OpenAI 接口的供应商（如中转站）并切换过去 */
@@ -59,7 +71,7 @@ export interface Api {
     /** 删除自定义供应商；删的是当前的就切回 DeepSeek 官方 */
     removeAiProvider(id: string): Promise<SettingsView>
     /** 列出可用模型：不传 baseUrl = 当前供应商；传 baseUrl = 还没保存的新供应商，这时必须带 apiKey */
-    listAiModels(opts?: { baseUrl?: string; apiKey?: string }): Promise<{ ok: boolean; models: string[]; message: string }>
+    listAiModels(opts?: { providerId?: string; baseUrl?: string; apiKey?: string }): Promise<{ ok: boolean; models: string[]; message: string }>
   }
   github: {
     /** 校验 Token（GET /user）后加密保存；无效则抛错 */

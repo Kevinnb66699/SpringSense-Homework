@@ -47,83 +47,74 @@ async function choose(page: Page, combobox: ReturnType<Page['getByRole']>, optio
   await page.locator('.ant-select-dropdown:visible .ant-select-item-option').filter({ hasText: option }).click()
 }
 
-test('添加自定义供应商 → 拉取模型 → 保存并使用 → 测试 → 关闭 JSON 模式 → 切换 → 删除', async () => {
+test('供应商草稿独立保存、模型选择、显式启用、JSON 模式和删除', async () => {
+  seen.length = 0
   const { app, page } = await launchApp({ userData: mkdtempSync(join(tmpdir(), 'ai-providers-')), env: { SPRINGSENSE_NO_AUTO_REFRESH: '1' } })
   try {
     await nav(page, '设置').click()
     const s = section(page)
-    await expect(s.getByRole('heading', { name: /DeepSeek/ })).toBeVisible()
+    await expect(s.getByRole('heading', { name: /AI 供应商/ })).toBeVisible()
     await expect(s.getByText('未配置', { exact: true })).toBeVisible()
+    await expect(s.getByRole('switch', { name: 'JSON 模式' })).toBeDisabled()
 
-    // 打开又取消：什么都没变
     await s.getByRole('button', { name: '添加供应商' }).click()
-    await expect(s.getByRole('group', { name: '添加供应商' })).toBeVisible()
-    // 添加时当前供应商的输入框收起来，只有表单里的一套
-    await expect(s.getByLabel('API Key')).toHaveCount(1)
-    await expect(s.getByRole('button', { name: '测试' })).toHaveCount(0)
-    await s.getByRole('button', { name: '取消' }).click()
-    await expect(s.getByRole('group', { name: '添加供应商' })).toHaveCount(0)
-    await s.getByRole('combobox', { name: '供应商' }).click()
+    await expect(s.getByLabel('API Key', { exact: true })).toHaveCount(1)
+    await s.getByRole('button', { name: '放弃修改' }).click()
+    await s.getByRole('combobox', { name: '编辑供应商' }).click()
     await expect(page.locator('.ant-select-dropdown:visible .ant-select-item-option')).toHaveCount(1)
     await page.keyboard.press('Escape')
 
-    // 填好再保存
     await s.getByRole('button', { name: '添加供应商' }).click()
-    const form = s.getByRole('group', { name: '添加供应商' })
-    await form.getByLabel('名称').fill('本地中转')
-    await form.getByLabel('接口地址').fill(`${base}/`)
-    await form.getByLabel('API Key').fill('sk-local')
-    await form.getByRole('button', { name: '拉取模型列表' }).click()
-    await expect(form.getByText('已拉取 2 个模型')).toBeVisible()
-    await choose(page, form.getByRole('combobox', { name: '从拉取的模型中选择' }), 'local-model')
-    await expect(form.getByLabel('模型', { exact: true })).toHaveValue('local-model')
-    // 回车就保存
-    await form.getByLabel('模型', { exact: true }).press('Enter')
-    await expect(s.getByRole('heading', { name: /本地中转/ })).toBeVisible()
-    await expect(s.getByText('已配置', { exact: true })).toBeVisible()
-    await expect(s.getByLabel('接口地址')).toHaveValue(base)
-    await expect(s.getByLabel('模型', { exact: true })).toHaveValue('local-model')
-
-    await s.getByRole('button', { name: '测试' }).click()
-    await expect(s.getByText('连接成功（local-model）')).toBeVisible()
-    const chat = seen.filter((x) => x.path === '/v1/chat/completions')
-    expect(chat.at(-1)?.body).toMatchObject({ model: 'local-model', response_format: { type: 'json_object' } })
-
-    // 关掉 JSON 模式：测试的请求里不再带 response_format
-    await s.getByRole('checkbox', { name: /JSON 模式/ }).uncheck()
-    await expect(s.getByRole('checkbox', { name: /JSON 模式/ })).not.toBeChecked()
-    await s.getByRole('button', { name: '测试' }).click()
-    await expect(s.getByText('连接成功（local-model）')).toBeVisible()
-    expect(seen.filter((x) => x.path === '/v1/chat/completions').at(-1)?.body).not.toHaveProperty('response_format')
-    await page.screenshot({ path: 'test-results/ai-providers-custom.png', animations: 'disabled' })
-
-    // 清掉 Key，重新输入后直接点「拉取模型列表」（这一下不能被吞掉），再从下拉框选模型：Key 保存后列表还在
-    await s.getByRole('button', { name: '清除 Key' }).click()
-    await expect(s.getByText('未配置', { exact: true })).toBeVisible()
-    await s.getByLabel('API Key').fill('sk-local')
+    await s.getByLabel('供应商名称', { exact: true }).fill('本地中转')
+    await s.getByLabel('API 地址', { exact: true }).fill(`${base}/`)
+    await s.getByLabel('API Key', { exact: true }).fill('sk-local')
     await s.getByRole('button', { name: '拉取模型列表' }).click()
     await expect(s.getByText('已拉取 2 个模型')).toBeVisible()
-    await choose(page, s.getByRole('combobox', { name: '从拉取的模型中选择' }), 'other-model')
-    await expect(s.getByText('已配置', { exact: true })).toBeVisible()
-    await expect(s.getByLabel('模型', { exact: true })).toHaveValue('other-model')
-    await expect(s.getByRole('combobox', { name: '从拉取的模型中选择' })).toBeVisible()
-
-    // 切回 DeepSeek 官方：这边还没有 Key
-    await choose(page, s.getByRole('combobox', { name: '供应商' }), 'DeepSeek 官方')
-    await expect(s.getByRole('heading', { name: /^DeepSeek/ })).toBeVisible()
+    await choose(page, s.getByRole('combobox', { name: '选择已拉取的模型' }), 'local-model')
+    await expect(s.getByLabel('模型', { exact: true })).toHaveValue('local-model')
+    await s.getByRole('button', { name: '保存配置' }).click()
+    await expect(s.getByLabel('API 地址', { exact: true })).toHaveValue(base)
     await expect(s.getByText('未配置', { exact: true })).toBeVisible()
-    await expect(s.getByText('连接成功（local-model）')).toHaveCount(0)
+    await expect(s.getByText(/当前使用：DeepSeek/)).toBeVisible()
+    await s.getByRole('button', { name: '设为当前供应商' }).click()
+    await expect(s.getByText('已配置', { exact: true })).toBeVisible()
+    await expect(s.getByText(/当前使用：本地中转/)).toBeVisible()
 
-    // 切回来删除
-    await choose(page, s.getByRole('combobox', { name: '供应商' }), '本地中转')
-    await s.getByRole('button', { name: '删除' }).click()
-    await page.getByRole('dialog').getByRole('button', { name: '删除' }).click()
-    await expect(s.getByRole('heading', { name: /^DeepSeek/ })).toBeVisible()
-    await s.getByRole('combobox', { name: '供应商' }).click()
+    await s.getByRole('button', { name: '测试连接' }).click()
+    await expect(s.getByText('连接成功（local-model）')).toBeVisible()
+    expect(seen.filter(x => x.path === '/v1/chat/completions').at(-1)?.body).toMatchObject({ model: 'local-model', response_format: { type: 'json_object' } })
+
+    await s.getByRole('switch', { name: 'JSON 模式' }).uncheck()
+    await s.getByRole('button', { name: '保存配置' }).click()
+    await s.getByRole('button', { name: '测试连接' }).click()
+    await expect(s.getByText('连接成功（local-model）')).toBeVisible()
+    expect(seen.filter(x => x.path === '/v1/chat/completions').at(-1)?.body).not.toHaveProperty('response_format')
+
+    await s.getByRole('button', { name: '清除 Key' }).click()
+    await page.getByRole('button', { name: '确定', exact: true }).click()
+    await expect(s.getByText('未配置', { exact: true })).toBeVisible()
+    await s.getByLabel('API Key', { exact: true }).fill('sk-local')
+    await s.getByRole('button', { name: '拉取模型列表' }).click()
+    await expect(s.getByText('已拉取 2 个模型')).toBeVisible()
+    await choose(page, s.getByRole('combobox', { name: '选择已拉取的模型' }), 'other-model')
+    await s.getByRole('button', { name: '保存配置' }).click()
+    await expect(s.getByText('已配置', { exact: true })).toBeVisible()
+
+    await choose(page, s.getByRole('combobox', { name: '编辑供应商' }), 'DeepSeek')
+    await expect(s.getByLabel('API Key', { exact: true })).toHaveValue('')
+    await expect(s.getByLabel('API Key', { exact: true })).toHaveAttribute('placeholder', '粘贴此供应商的 API Key')
+    await expect(s.getByText(/当前使用：本地中转/)).toBeVisible()
+    await expect(s.getByLabel('模型', { exact: true })).toHaveValue('deepseek-chat')
+    await choose(page, s.getByRole('combobox', { name: '编辑供应商' }), '本地中转')
+    await expect(s.getByLabel('模型', { exact: true })).toHaveValue('other-model')
+    await s.getByRole('button', { name: '删除供应商' }).click()
+    await page.getByRole('button', { name: '确定', exact: true }).click()
+    await expect(s.getByText(/当前使用：DeepSeek/)).toBeVisible()
+    await expect(s.getByText('未配置', { exact: true })).toBeVisible()
+    await s.getByRole('combobox', { name: '编辑供应商' }).click()
     await expect(page.locator('.ant-select-dropdown:visible .ant-select-item-option')).toHaveCount(1)
-    await page.keyboard.press('Escape')
-    // 全程只用了填写的 Key
-    expect(seen.every((x) => x.auth === 'Bearer sk-local')).toBe(true)
+    expect(seen.length).toBeGreaterThan(0)
+    expect(seen.every(x => x.auth === 'Bearer sk-local')).toBe(true)
   } finally {
     await app.close()
   }

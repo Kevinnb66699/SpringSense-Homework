@@ -6,6 +6,7 @@ import { accessSync, constants, existsSync, mkdirSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { delimiter, isAbsolute, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
+import type { AIProviderUpdate } from '@shared/aiProvider'
 import type { GitSource, SettingsView } from '@shared/types'
 import { activeAiProvider, aiFingerprint, aiProviders, decryptProviderKey, normalizeAiBaseUrl, OFFICIAL_ID } from './aiProvider'
 import type { AppConfig } from './config'
@@ -214,16 +215,12 @@ function changeAi(ctx: AppContext, mutate: (d: AppConfig['deepseek']) => void): 
   if (aiFingerprint(ctx) !== before) ctx.emit({ type: 'assignments-changed' })
 }
 
-/** 新地址是否还是原来那台服务器：协议、主机、端口都相同，或者只是同一主机的 http 改成 https（默认端口）；旧地址无法解析时视为不同 */
-function sameHost(next: string, prev: string): boolean {
+/** Allow a legacy endpoint to upgrade transport without sending its key to another path. */
+function isSecureUpgrade(next: string, previous: string): boolean {
   try {
-    const a = new URL(next)
-    const b = new URL(prev)
-    if (a.origin === b.origin) return true
-    return b.protocol === 'http:' && a.protocol === 'https:' && a.hostname === b.hostname && a.port === '' && b.port === ''
-  } catch {
-    return false
-  }
+    const a = new URL(next), b = new URL(previous)
+    return b.protocol === 'http:' && a.protocol === 'https:' && !a.port && !b.port && a.hostname === b.hostname && a.pathname === b.pathname
+  } catch { return false }
 }
 
 function requiredText(value: string | undefined, error: string): string | undefined {
@@ -239,9 +236,23 @@ function requiredText(value: string | undefined, error: string): string | undefi
  */
 export function updateDeepseek(
   ctx: AppContext,
-  opts: { apiKey?: string | null; model?: string; name?: string; baseUrl?: string; jsonMode?: boolean }
+  opts: AIProviderUpdate
 ): void {
-  const p = activeAiProvider(ctx)
+  if (opts.removeProvider) { removeAiProvider(ctx, opts.removeProvider); return }
+  if (opts.activateProvider) {
+    const target = aiProviders(ctx).find(p => p.id === opts.activateProvider)
+    if (!target) throw new UserError('找不到这个供应商')
+    if (!target.baseUrl || !target.model || !decryptProviderKey(ctx, target)) throw new UserError('请先保存该供应商的 API 地址、Key 和模型')
+    normalizeAiBaseUrl(target.baseUrl)
+    selectAiProvider(ctx, target.id)
+    return
+  }
+  if (opts.createProvider) {
+    addAiProvider(ctx, { name: opts.name ?? '', baseUrl: opts.baseUrl ?? '', model: opts.model ?? '', apiKey: opts.apiKey ?? undefined, jsonMode: opts.jsonMode }, false)
+    return
+  }
+  const p = opts.providerId === undefined ? activeAiProvider(ctx) : aiProviders(ctx).find(p => p.id === opts.providerId)
+  if (!p) throw new UserError('找不到这个供应商')
   const official = p.id === OFFICIAL_ID
   if (official && (opts.name !== undefined || opts.baseUrl !== undefined || opts.jsonMode !== undefined))
     throw new UserError('DeepSeek 官方的名称、接口地址和 JSON 模式不能修改')
@@ -258,8 +269,8 @@ export function updateDeepseek(
     }
     const x = d.providers?.find((x) => x.id === p.id)
     if (!x) return
-    // 换了主机：之前的 Key 是给原来那家的，不能自动发给新地址，要重新填写
-    if (baseUrl && apiKeyEnc === undefined && !sameHost(baseUrl, x.baseUrl)) x.apiKeyEnc = null
+    // 换了接口地址：Key 只能用于原地址；原址从 HTTP 升级到 HTTPS 时保留
+    if (baseUrl && apiKeyEnc === undefined && baseUrl !== x.baseUrl && !isSecureUpgrade(baseUrl, x.baseUrl)) x.apiKeyEnc = null
     if (apiKeyEnc !== undefined) x.apiKeyEnc = apiKeyEnc
     if (model) x.model = model
     if (name) x.name = name
@@ -269,7 +280,7 @@ export function updateDeepseek(
 }
 
 /** 添加兼容 OpenAI 接口的供应商（如中转站）并切换过去；填齐、校验通过才保存，不会留下半成品 */
-export function addAiProvider(ctx: AppContext, input: { name: string; baseUrl: string; apiKey?: string; model: string; jsonMode?: boolean }): void {
+export function addAiProvider(ctx: AppContext, input: { name: string; baseUrl: string; apiKey?: string; model: string; jsonMode?: boolean }, activate = true): void {
   const name = requiredText(input.name, '请填写供应商名称')!
   const baseUrl = normalizeAiBaseUrl(input.baseUrl)
   const model = requiredText(input.model, '请填写模型名称')!
@@ -279,7 +290,7 @@ export function addAiProvider(ctx: AppContext, input: { name: string; baseUrl: s
     const providers = (d.providers ?? []).filter((p) => p.id !== OFFICIAL_ID)
     providers.push({ id, name, baseUrl, model, apiKeyEnc: key ? ctx.secrets.encrypt(key) : null, jsonMode: input.jsonMode ?? true })
     d.providers = providers
-    d.providerId = id
+    if (activate) d.providerId = id
   })
 }
 

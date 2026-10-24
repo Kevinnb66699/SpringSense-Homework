@@ -11,8 +11,9 @@ import { createGithubApi } from './github'
 import { createSettingsApi } from './settings'
 import { createSshApi } from './ssh'
 
-export function createApi(ctx: AppContext, updater: Updater): Api {
+export function createApi(ctx: AppContext, updater: Updater, wallpaper: Api['wallpaper']): Api {
   return {
+    wallpaper,
     app: createAppApi(ctx, updater),
     settings: createSettingsApi(ctx),
     github: createGithubApi(ctx),

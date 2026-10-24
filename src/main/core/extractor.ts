@@ -128,16 +128,17 @@ async function chat(ctx: AppContext, p: AiProvider, apiKey: string, body: Record
   try {
     res = await ctx.fetch(`${baseUrl}/chat/completions`, {
       method: 'POST',
+      redirect: 'error',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(TIMEOUT_MS)
     })
   } catch (err) {
     const timeout = err instanceof Error && err.name === 'TimeoutError'
-    throw new UserError(timeout ? `${p.name} 请求超时` : `无法连接 ${p.name}，请检查网络后重试`, err instanceof Error ? err.message : String(err))
+    throw new UserError(timeout ? `${p.name} 请求超时` : `无法连接 ${p.name}，请检查网络后重试`, undefined)
   }
   if (!res.ok) {
-    const detail = await res.text().catch(() => '')
+    const detail = (await res.text().catch(() => '')).split(apiKey).join('[已隐藏 Key]')
     throw new UserError(httpErrorMessage(p.name, res.status), detail || undefined)
   }
   return res.json().catch(() => null)
@@ -309,16 +310,17 @@ export async function listAiModels(
   opts: { providerId?: string; baseUrl?: string; apiKey?: string } = {}
 ): Promise<{ ok: boolean; models: string[]; message: string }> {
   const p = opts.providerId === undefined ? activeAiProvider(ctx) : aiProviders(ctx).find((x) => x.id === opts.providerId)
-  if (!p) throw new UserError('找不到这个供应商')
+  if (!p && opts.providerId !== 'new') return { ok: false, models: [], message: '找不到这个供应商' }
+  if (!p && opts.baseUrl === undefined) return { ok: false, models: [], message: '请先填写 API 地址' }
   const typed = opts.apiKey?.trim() || null
-  const baseUrl = opts.baseUrl === undefined ? requestBaseUrl(p) : normalizeAiBaseUrl(opts.baseUrl)
+  const baseUrl = opts.baseUrl === undefined ? (p ? requestBaseUrl(p) : '') : normalizeAiBaseUrl(opts.baseUrl)
   // 保存的 Key 只发给它自己保存的地址（两边都规范化后比较）
-  const usesSaved = opts.baseUrl === undefined || baseUrl === savedBaseUrl(p)
-  const key = typed ?? (usesSaved ? decryptProviderKey(ctx, p) : null)
+  const usesSaved = opts.baseUrl === undefined || (!!p && baseUrl === savedBaseUrl(p))
+  const key = typed ?? (usesSaved && p ? decryptProviderKey(ctx, p) : null)
   if (!key) return { ok: false, models: [], message: '请先填写 API Key' }
   let res: Response
   try {
-    res = await ctx.fetch(`${baseUrl}/models`, { headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' }, signal: AbortSignal.timeout(20000) })
+    res = await ctx.fetch(`${baseUrl}/models`, { redirect: 'error', headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' }, signal: AbortSignal.timeout(20000) })
   } catch {
     return { ok: false, models: [], message: '无法拉取模型列表，请检查网络和接口地址' }
   }
