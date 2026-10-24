@@ -9,10 +9,11 @@ const ID = 'student__2026-TEST'
 const env = { SPRINGSENSE_GITHUB_API_BASE: 'http://127.0.0.1:9' }
 
 const pad = (n: number): string => String(n).padStart(2, '0')
+const today = (d = new Date()): string => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 /** 现在这一分钟（本机时间，提醒时间选择框的写法）：已经过了几秒，保存后马上提醒 */
 function thisMinute(): string {
   const d = new Date()
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  return `${today(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
 const memoCard = (page: Page, title: string): ReturnType<Page['locator']> => page.getByRole('article', { name: title, exact: true })
@@ -105,10 +106,30 @@ test('备忘录：新建、编辑、提醒（到点发通知、点通知定位�
     await expect(doneToggle).toHaveAttribute('aria-expanded', 'false')
     await doneToggle.click()
     await expect(card).toBeVisible()
+
+    // 已完成的改到一个过了的时间：不说「保存后马上提醒」，到点也不发；取消完成后照实说当时没有提醒
+    await card.getByRole('button', { name: '编辑' }).click()
+    const dialog = p.getByRole('dialog')
+    const picker = dialog.getByPlaceholder('提醒时间（可以不设）')
+    await picker.click()
+    await picker.fill(`${today()} 00:00`)
+    await picker.press('Enter')
+    await expect(dialog.getByText(/已完成的不提醒/)).toBeVisible()
+    await expect(dialog.getByText('这个时间已经过了，保存后马上提醒。')).toHaveCount(0)
+    await dialog.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(p.getByText('备忘已保存')).toBeVisible()
+    await expect(card.getByText(/00:00 · 已完成，不提醒$/)).toBeVisible()
+    await checkReminders(again.app)
+    await expect.poll(() => JSON.parse(readFileSync(join(userData, 'memos.json'), 'utf8')).items[0].remindSkipped).toBe(true)
+    expect(await notifications(again.app)).toEqual([])
+
     await card.getByRole('button', { name: '取消完成' }).click()
     await expect(p.getByText('已取消完成')).toBeVisible()
     await expect(card.getByRole('button', { name: '标记完成' })).toBeVisible()
     await expect(doneToggle).toHaveCount(0)
+    await expect(card.getByText(/00:00 已过（当时已完成，没有提醒）$/)).toBeVisible()
+    await checkReminders(again.app)
+    expect(await notifications(again.app)).toEqual([])
 
     // 删除：先确认，取消就不删
     await card.getByRole('button', { name: '删除' }).click()

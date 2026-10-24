@@ -1,13 +1,40 @@
-// 备忘录（memos.ts）：单独的 memos.json、增删改和校验、坏文件、旧版本作业备忘（config.memos）的迁移
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+// 备忘录（memos.ts）：单独的 memos.json、增删改和校验、坏文件、读写出错、旧版本作业备忘（config.memos）的迁移
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, type PathLike } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { sortMemos } from '@shared/memos'
 import type { Memo } from '@shared/types'
 import { createMemosApi } from '../src/main/api/memos'
 import { removeCourse } from '../src/main/core/courses'
 import { createMemo, deleteMemo, listMemos, markMemosReminded, migrateAssignmentMemos, updateMemo } from '../src/main/core/memos'
 import { cloneFixtureCourse, createCourseFixture, makeTempDir, removeDir, testContext, type TestContext } from './helpers/fixtures'
+
+/**
+ * 让 memos.json 接下来的几次读、改名（另存为 .bak）、写 .bak 失败（EBUSY：Windows 上杀毒软件、OneDrive 正占着文件）；
+ * Infinity = 一直失败，直到改回 0。默认都是 0：照常读写
+ */
+const fsFail = vi.hoisted(() => ({ read: 0, rename: 0, writeBak: 0 }))
+vi.mock('node:fs', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs')>()
+  const busy = (kind: 'read' | 'rename' | 'writeBak', hit: boolean): void => {
+    if (!hit || fsFail[kind] <= 0) return
+    fsFail[kind]--
+    throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' })
+  }
+  const readFileSync = (path: PathLike, ...rest: unknown[]): unknown => {
+    busy('read', String(path).endsWith('memos.json'))
+    return (fs.readFileSync as (...a: unknown[]) => unknown)(path, ...rest)
+  }
+  const renameSync = (from: PathLike, to: PathLike): void => {
+    busy('rename', String(from).endsWith('memos.json'))
+    fs.renameSync(from, to)
+  }
+  const writeFileSync = (path: PathLike, ...rest: unknown[]): void => {
+    busy('writeBak', String(path).endsWith('.bak'))
+    ;(fs.writeFileSync as (...a: unknown[]) => void)(path, ...rest)
+  }
+  return { ...fs, readFileSync, renameSync, writeFileSync }
+})
 
 const ID = 'student__2026-TEST'
 const KEY = `${ID}/assignment-01`
@@ -31,12 +58,16 @@ beforeEach(() => {
   ctx = restart()
 })
 
-afterEach(() => removeDir(root))
+afterEach(() => {
+  fsFail.read = fsFail.rename = fsFail.writeBak = 0
+  vi.restoreAllMocks()
+  removeDir(root)
+})
 
 describe('备忘录', () => {
   it('新建、修改、删除：去掉标题里的换行和首尾空白，每次都发 memos-changed；存在 memos.json，不进 config.json；重启后还在', async () => {
     const api = createMemosApi(ctx)
-    const a = await api.create({ title: '  问助教\n实验数据 ', content: '  第一行\r\n第二行  \n', remindAt: null })
+    const a = await api.create({ title: '  问助教\n实验数据 ', content: '\n  \n第一行\r\n第二行  \n', remindAt: null })
     expect(a).toMatchObject({ title: '问助教 实验数据', content: '第一行\n第二行', done: false, remindAt: null, createdAt: new Date(T0).toISOString() })
     expect(a.updatedAt).toBe(a.createdAt)
     expect(memoEvents(ctx)).toBe(1)
@@ -88,6 +119,14 @@ describe('备忘录', () => {
     expect((await listMemos(ctx)).map((x) => x.title)).toEqual(['a', 'a', '字'.repeat(200)])
   })
 
+  it('内容按写的样子存：只去掉开头的空行和末尾的空白，第一行的缩进、中间的空行和缩进都留着', async () => {
+    const code = await createMemo(ctx, { title: '代码', content: '\n    def f():\n        return 1\n\n\n    f()  \n\n', remindAt: null })
+    expect(code.content).toBe('    def f():\n        return 1\n\n\n    f()')
+    const list = await updateMemo(ctx, code.id, { content: '  - 第一条\r\n    - 第二层\r\n' })
+    expect(list.content).toBe('  - 第一条\n    - 第二层')
+    expect((await createMemo(ctx, { title: '空的', content: ' \n \t\n ', remindAt: null })).content).toBe('')
+  })
+
   it('顺序：没完成的在前（有提醒的按提醒时间，没有提醒的新建的在前），已完成的在后（最近改过的在前）', () => {
     const memo = (id: string, patch: Partial<Memo>): Memo => ({
       id,
@@ -133,6 +172,26 @@ describe('备忘录', () => {
     expect((await listMemos(ctx))[0].remindedFor).toBeUndefined()
   })
 
+  it('已完成的到点只记下、标上 remindSkipped（没发通知）；没完成的不标；改了提醒时间两个都清掉', async () => {
+    const a = await createMemo(ctx, { title: 'a', content: '', remindAt: '2026-10-24T10:00:00Z' })
+    const b = await createMemo(ctx, { title: 'b', content: '', remindAt: '2026-10-24T10:00:00Z' })
+    await updateMemo(ctx, a.id, { done: true })
+    markMemosReminded(ctx, await listMemos(ctx))
+    const byId = async (id: string): Promise<Memo> => (await listMemos(ctx)).find((m) => m.id === id)!
+    expect(await byId(a.id)).toMatchObject({ remindedFor: '2026-10-24T10:00:00.000Z', remindSkipped: true })
+    expect((await byId(b.id)).remindSkipped).toBeUndefined()
+    // 取消完成：还记着当时没有提醒（重启后也一样）
+    await updateMemo(ctx, a.id, { done: false })
+    expect((await listMemos(restart())).find((m) => m.id === a.id)).toMatchObject({ done: false, remindSkipped: true })
+    const next = await updateMemo(ctx, a.id, { remindAt: '2026-10-24T11:00:00Z' })
+    expect(next.remindedFor).toBeUndefined()
+    expect(next.remindSkipped).toBeUndefined()
+    // 没完成的时候到点：发了，不标
+    markMemosReminded(ctx, [next])
+    expect(await byId(a.id)).toMatchObject({ remindedFor: '2026-10-24T11:00:00.000Z' })
+    expect((await byId(a.id)).remindSkipped).toBeUndefined()
+  })
+
   it('文件坏了：另存为 .bak（已经有 .bak 的不覆盖），从空的开始，照常能写；单条坏掉的只丢那一条', async () => {
     mkdirSync(userData(), { recursive: true })
     writeFileSync(join(userData(), 'memos.json'), '{ 不是 JSON')
@@ -159,12 +218,83 @@ describe('备忘录', () => {
     ])
   })
 
+  it('以后的版本写的文件：不认识的字段（顶层的、每条上的）原样写回去，版本号不改小', async () => {
+    mkdirSync(userData(), { recursive: true })
+    const item = { id: 'm1', title: 'a', content: '', done: false, createdAt: '2026-10-20T08:00:00Z', color: 'red', remindedFor: '不是时间' }
+    writeFileSync(join(userData(), 'memos.json'), JSON.stringify({ version: 2, tags: ['课内'], items: [item], migrated: [] }))
+    const again = restart()
+    await updateMemo(again, 'm1', { title: 'b' })
+    const file = memoFile() as unknown as Record<string, unknown> & { items: Record<string, unknown>[] }
+    expect(file).toMatchObject({ version: 2, tags: ['课内'], migrated: [], items: [{ id: 'm1', title: 'b', color: 'red', createdAt: '2026-10-20T08:00:00.000Z' }] })
+    // 认识的字段照样校验：坏的去掉
+    expect(file.items[0]).not.toHaveProperty('remindedFor')
+    // 版本号不认识的（不是大于 1 的整数）写成 1
+    writeFileSync(join(userData(), 'memos.json'), JSON.stringify({ version: 'x', items: [item] }))
+    await updateMemo(restart(), 'm1', { title: 'c' })
+    expect(memoFile().version).toBe(1)
+  })
+
   it('写文件失败：说清楚没保存，内存里还是原来的', async () => {
     await createMemo(ctx, { title: '已有的', content: '', remindAt: null })
     // 临时文件的位置被一个文件夹占着：写不进去
     mkdirSync(join(userData(), 'memos.json.tmp'))
     await expect(createMemo(ctx, { title: '新的', content: '', remindAt: null })).rejects.toThrow('备忘没能保存到这台电脑上')
     expect((await listMemos(ctx)).map((m) => m.title)).toEqual(['已有的'])
+  })
+})
+
+describe('memos.json 一时读不出来、另存不了', () => {
+  it('读不出来（文件被占着，不是坏了）：不另存、不从空的开始、不覆盖；好了以后照常读到，删掉过的旧备忘也不会回来', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    ctx.config.update((c) => {
+      c.memos = { 'student__2026-GONE/assignment-09': '旧的' }
+    })
+    await deleteMemo(ctx, (await listMemos(ctx))[0].id)
+    await createMemo(ctx, { title: '重要的', content: '', remindAt: null })
+    const before = readFileSync(join(userData(), 'memos.json'), 'utf8')
+
+    const again = restart()
+    fsFail.read = Infinity
+    await expect(listMemos(again)).rejects.toThrow('备忘录暂时读不出来，请稍后再试')
+    await expect(createMemo(again, { title: '新的', content: '', remindAt: null })).rejects.toThrow('备忘录暂时读不出来')
+    await expect(updateMemo(again, 'x', { done: true })).rejects.toThrow('备忘录暂时读不出来')
+    expect(() => markMemosReminded(again, [])).toThrow('备忘录暂时读不出来')
+    fsFail.read = 0
+    expect(readFileSync(join(userData(), 'memos.json'), 'utf8')).toBe(before)
+    expect(readdirSync(userData()).filter((f) => f.endsWith('.bak'))).toEqual([])
+    expect((await listMemos(again)).map((m) => m.title)).toEqual(['重要的'])
+
+    // 只有一次读不出来（启动时搬旧备忘那次）：列表照常，下次调用再搬（搬过的不再搬）
+    const third = restart()
+    fsFail.read = 1
+    expect((await listMemos(third)).map((m) => m.title)).toEqual(['重要的'])
+    expect((await listMemos(third)).map((m) => m.title)).toEqual(['重要的'])
+    expect(readFileSync(join(userData(), 'memos.json'), 'utf8')).toBe(before)
+    expect(err).toHaveBeenCalled()
+  })
+
+  it('坏了的文件改名改不了（被占着）：把读到的原样写一份 .bak 再从空的开始；连 .bak 也写不了就不往下走，原文件不动', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    mkdirSync(userData(), { recursive: true })
+    const bad = Buffer.from([0x7b, 0x20, 0xff, 0xfe, 0x00, 0xe4, 0xb8])
+    writeFileSync(join(userData(), 'memos.json'), bad)
+
+    fsFail.rename = Infinity
+    fsFail.writeBak = Infinity
+    const a = restart()
+    await expect(listMemos(a)).rejects.toThrow('备忘录的文件坏了，也没能另存一份')
+    await expect(createMemo(a, { title: '新的', content: '', remindAt: null })).rejects.toThrow('备忘录的文件坏了')
+    fsFail.writeBak = 0
+    expect(readFileSync(join(userData(), 'memos.json'))).toEqual(bad)
+    expect(readdirSync(userData()).filter((f) => f.endsWith('.bak'))).toEqual([])
+
+    // 改名还是不行，写 .bak 可以了：.bak 和原来的一个字节都不差
+    expect(await listMemos(a)).toEqual([])
+    fsFail.rename = 0
+    expect(readFileSync(join(userData(), 'memos.json.bak'))).toEqual(bad)
+    await createMemo(a, { title: '重新开始', content: '', remindAt: null })
+    expect(memoFile().items.map((m) => m.title)).toEqual(['重新开始'])
+    expect(readFileSync(join(userData(), 'memos.json.bak'))).toEqual(bad)
   })
 })
 
@@ -219,6 +349,18 @@ describe('旧版本的作业备忘搬进备忘录', () => {
       ['作业 1（2026-TEST）', '第 3 题还没做完\n周五问助教']
     ])
     expect(await listMemos(restart())).toHaveLength(3)
+  })
+
+  it('读作业标题：一门课只扫描一次，不是每条旧备忘扫一次', async () => {
+    const run = ctx.git.run.bind(ctx.git)
+    let trees = 0
+    ctx.git.run = (args, opts) => {
+      if (args.includes('ls-tree')) trees++
+      return run(args, opts)
+    }
+    // 这门课有两条旧备忘（作业 1、nope），另一门课已经移除了（不扫描）
+    expect(await migrateAssignmentMemos(ctx)).toBe(3)
+    expect(trees).toBe(1)
   })
 
   it('刚启动就写备忘：等搬完再写，两边都在', async () => {

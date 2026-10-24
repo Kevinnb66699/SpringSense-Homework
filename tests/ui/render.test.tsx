@@ -293,6 +293,11 @@ describe('MemoCard', () => {
     expect(card({ ...memo, remindedFor: '2026-10-17T12:00:00.000Z', remindAt: '2026-10-17T12:00:00.000Z' })).toContain('10月17日 周六 20:00 已提醒')
     const done = card({ ...memo, done: true, updatedAt: '2026-10-16T10:20:00+08:00' })
     expect(done).toContain('已完成，不提醒')
+    // 到点时已完成（没发通知），后来取消完成了：照实说，不说「已提醒」
+    const skipped = { ...memo, remindedFor: '2026-10-17T12:00:00.000Z', remindAt: '2026-10-17T12:00:00.000Z', remindSkipped: true }
+    expect(card(skipped)).toContain('10月17日 周六 20:00 已过（当时已完成，没有提醒）')
+    expect(card(skipped)).not.toContain('已提醒')
+    expect(card({ ...skipped, done: true })).toContain('已完成，不提醒')
     expect(done).toContain('取消完成')
     expect(done).toContain('更新于 10:20')
     const bare = card({ ...memo, content: '', remindAt: null })

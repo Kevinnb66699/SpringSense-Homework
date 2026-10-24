@@ -1,4 +1,6 @@
 // 备忘提醒（memoReminders.ts）：到点发通知、重启不重复、补发、已完成的不提醒、改时间重新提醒、睡眠醒来
+import { mkdirSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Memo } from '@shared/types'
 import { createMemoReminderScheduler, memoReminderText, type MemoReminderScheduler } from '../src/main/core/memoReminders'
@@ -77,7 +79,7 @@ describe('备忘提醒', () => {
     s2.stop()
   })
 
-  it('已完成的不提醒；到点照样记下，之后取消完成也不补这条过时的提醒', async () => {
+  it('已完成的不提醒；到点照样记下（标上当时没有提醒），之后取消完成也不补这条过时的提醒', async () => {
     const a = await memo('已经做完了', NOW - H)
     const b = await memo('下午做完', NOW + H)
     await updateMemo(ctx, a.id, { done: true })
@@ -85,11 +87,16 @@ describe('备忘提醒', () => {
     sched.start()
     await vi.advanceTimersByTimeAsync(2 * H)
     expect(ctx.notifications).toHaveLength(0)
-    const reminded = Object.fromEntries((await listMemos(ctx)).map((m) => [m.id, m.remindedFor]))
-    expect(reminded).toEqual({ [a.id]: a.remindAt, [b.id]: b.remindAt })
+    const reminded = Object.fromEntries((await listMemos(ctx)).map((m) => [m.id, [m.remindedFor, m.remindSkipped]]))
+    expect(reminded).toEqual({ [a.id]: [a.remindAt, true], [b.id]: [b.remindAt, true] })
     await updateMemo(ctx, a.id, { done: false })
     await vi.advanceTimersByTimeAsync(2_000)
     expect(ctx.notifications).toHaveLength(0)
+    expect((await listMemos(ctx)).find((m) => m.id === a.id)).toMatchObject({ done: false, remindSkipped: true })
+    // 想要提醒就改一下提醒时间
+    await updateMemo(ctx, a.id, { remindAt: at(Date.now() + MIN) })
+    await vi.advanceTimersByTimeAsync(MIN)
+    expect(titles()).toEqual(['备忘提醒：已经做完了'])
   })
 
   it('改了提醒时间重新提醒；去掉提醒时间就不提醒；没完成的改了内容不重复提醒', async () => {
@@ -143,6 +150,30 @@ describe('备忘提醒', () => {
     sched.start()
     await vi.advanceTimersByTimeAsync(MIN)
     expect(titles()).toEqual(['备忘提醒：问助教'])
+  })
+
+  it('记下提醒时写文件失败：不发（免得重复），1 分钟后再试，到时照样发；后面的提醒照常按时发', async () => {
+    await memo('现在', NOW - MIN)
+    await memo('一小时后', NOW + H)
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    // 临时文件的位置被一个文件夹占着：memos.json 写不进去
+    const tmp = join(root, 'userData', 'memos.json.tmp')
+    mkdirSync(tmp)
+    sched.start()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(ctx.notifications).toHaveLength(0)
+    expect(err).toHaveBeenCalledTimes(1)
+    // 一直写不进去：每分钟再试，不会就此没了定时
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(err).toHaveBeenCalledTimes(2)
+    rmSync(tmp, { recursive: true })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(titles()).toEqual(['备忘提醒：现在'])
+    await vi.advanceTimersByTimeAsync(NOW + H - 1 - Date.now())
+    expect(ctx.notifications).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(titles()).toEqual(['备忘提醒：现在', '备忘提醒：一小时后'])
+    err.mockRestore()
   })
 
   it('发通知出错：已记下，不会反复发；还没 start 时 check 也能用（E2E 的 __ssReminderCheck）', async () => {

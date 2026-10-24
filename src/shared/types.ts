@@ -353,6 +353,8 @@ export interface Memo {
   remindAt: string | null
   /** 已经按这个提醒时间发过通知（等于 remindAt = 这次的提醒发过了；改了提醒时间就清掉，到点再提醒） */
   remindedFor?: string
+  /** 到了 remindedFor 那个时间时这条已经完成了：没发通知，只记下（之后取消完成也不补发） */
+  remindSkipped?: boolean
   /** 从旧版本的作业备忘搬过来的：那个作业（`${courseId}/${dir}`），备忘上有「打开作业」 */
   assignmentKey?: string
 }

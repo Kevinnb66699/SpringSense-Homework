@@ -21,11 +21,15 @@ interface Props {
   onDelete(): void
 }
 
-/** 提醒时间那一行：10月25日 周日 21:00 提醒 / 已提醒 / 已完成不提醒（已完成的到点只记下、不发，不说「已提醒」） */
+/**
+ * 提醒时间那一行：10月25日 周日 21:00 提醒 / 已提醒 / 已完成不提醒。已完成的到点只记下、不发，不说「已提醒」：
+ * 之后取消完成了也照实说当时没有提醒（改一下提醒时间会重新提醒）
+ */
 function remindLabel(memo: Memo, now: Date): string {
   const when = formatDeadline(memo.remindAt!, now)
   if (memo.done) return `${when} · 已完成，不提醒`
-  return memo.remindedFor === memo.remindAt ? `${when} 已提醒` : `${when} 提醒`
+  if (memo.remindedFor !== memo.remindAt) return `${when} 提醒`
+  return memo.remindSkipped ? `${when} 已过（当时已完成，没有提醒）` : `${when} 已提醒`
 }
 
 /** 备忘录里的一条：标题、提醒时间、内容（保留换行）、创建 / 更新时间，操作：标记完成 / 取消完成、编辑、删除、打开作业 */

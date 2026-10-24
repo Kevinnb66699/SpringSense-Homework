@@ -1,7 +1,7 @@
 // 备忘提醒：备忘上设了提醒时间的，到点发一条系统通知，点通知打开备忘录并定位到这条备忘。
 // 和截止提醒（reminders.ts）分开：设置里「截止提醒」的开关只管截止提醒，备忘的提醒是一条条自己设的，照样发。
 // 发过的记在备忘上（remindedFor = 当时的提醒时间）：重启不重复，改了提醒时间重新提醒；应用没开着时过了提醒时间的，下次打开补一条。
-// 已完成的不提醒（到点照样记下，之后取消完成也不补这条过时的提醒）。
+// 已完成的不提醒（到点照样记下，标上 remindSkipped，之后取消完成也不补这条过时的提醒）。
 // 和截止提醒一样按钟表时间判断（电脑睡眠时计时器不走，两次检查最多隔 15 分钟）；醒来马上查：备忘和作业库的状态无关，不用等刷新。
 import type { AppEvent, Memo } from '@shared/types'
 import type { AppContext } from './context'
@@ -10,6 +10,8 @@ import { markMemosReminded, memoItems } from './memos'
 /** 两次检查最多隔多久 */
 const MAX_WAIT_MS = 15 * 60_000
 const SOON_MS = 1_000
+/** 检查出错了（读写 memos.json 失败，多半一会儿就好）：过这么久再试，不能就此没了定时、后面的提醒都不发 */
+const RETRY_MS = 60_000
 /** 晚了这么久才发（应用没开着、电脑在睡眠）：正文里写上原来的提醒时间 */
 const LATE_MS = 5 * 60_000
 /** 正文最多放内容的几行、多少字 */
@@ -99,11 +101,13 @@ export function createMemoReminderScheduler(ctx: AppContext): MemoReminderSchedu
   }
 
   const run = (): void => {
-    let next: number | null = null
+    let next: number | null
     try {
       next = checkOnce(ctx)
     } catch (err) {
-      console.error('[memo reminders] 检查失败:', err)
+      console.error('[memo reminders] 检查失败，1 分钟后再试:', err)
+      later(RETRY_MS)
+      return
     }
     if (next !== null) later(Math.min(Math.max(next - ctx.now().getTime(), SOON_MS), MAX_WAIT_MS))
   }

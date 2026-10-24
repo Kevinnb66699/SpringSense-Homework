@@ -5,16 +5,23 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { MEMO_CONTENT_MAX, MEMO_TITLE_MAX, sortMemos } from '@shared/memos'
-import type { Memo, MemoInput } from '@shared/types'
-import { findScanned } from './assignments'
+import type { AssignmentInfo, Memo, MemoInput } from '@shared/types'
+import { scanCourseAssignments } from './assignments'
 import type { AppContext } from './context'
 import { UserError } from './errors'
 
 interface MemoData {
+  /** 文件的版本：以后的版本写的（大于 1）照原样写回去，不改小 */
+  version: number
   items: Memo[]
   /** 已经搬进来的旧版本作业备忘（config.memos 的 key）：搬过的不再搬，在备忘录里删掉了也不会再出现 */
   migrated: string[]
+  /** 文件里别的顶层字段（以后的版本加的）：原样写回去，热更新从以后的版本退回这一版时不丢 */
+  extra: Record<string, unknown>
 }
+
+const fresh = (): MemoData => ({ version: 1, items: [], migrated: [], extra: {} })
+const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
 const stores = new WeakMap<AppContext, MemoData>()
 
@@ -31,13 +38,14 @@ function isoOrNull(v: unknown): string | null {
   return Number.isFinite(ms) ? new Date(ms).toISOString() : null
 }
 
-/** 文件里的一条：每一项都校验，手动改坏的那条不要，其余照常 */
+/** 文件里的一条：每一项都校验，手动改坏的那条不要，其余照常。不认识的字段（以后的版本加的）原样留着 */
 function readItem(raw: unknown): Memo | null {
-  if (!raw || typeof raw !== 'object') return null
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const r = raw as Record<string, unknown>
   const createdAt = isoOrNull(r.createdAt)
   if (typeof r.id !== 'string' || !r.id || typeof r.title !== 'string' || typeof r.content !== 'string' || !createdAt) return null
-  const memo: Memo = {
+  const memo = {
+    ...r,
     id: r.id,
     title: r.title,
     content: r.content,
@@ -45,53 +53,71 @@ function readItem(raw: unknown): Memo | null {
     createdAt,
     updatedAt: isoOrNull(r.updatedAt) ?? createdAt,
     remindAt: isoOrNull(r.remindAt)
-  }
+  } as Memo
   const remindedFor = isoOrNull(r.remindedFor)
   if (remindedFor) memo.remindedFor = remindedFor
-  if (typeof r.assignmentKey === 'string' && r.assignmentKey) memo.assignmentKey = r.assignmentKey
+  else delete memo.remindedFor
+  if (remindedFor && r.remindSkipped === true) memo.remindSkipped = true
+  else delete memo.remindSkipped
+  if (typeof r.assignmentKey !== 'string' || !r.assignmentKey) delete memo.assignmentKey
   return memo
 }
 
-/** 读不出来的文件另存为 .bak（已经有 .bak 就另起一个名字，不覆盖以前留的），然后从空的开始 */
-function setAside(file: string, err: unknown): void {
+/**
+ * 坏了的文件（不是 JSON、不是备忘录的样子）另存为 .bak（已经有 .bak 就另起一个名字，不覆盖以前留的），然后从空的开始。
+ * 改名不行（被占着）就把读到的内容原样写一份；连这也不行就不往下走（抛错、不缓存）：没留底之前不能用空的覆盖它。
+ * 从空的开始时 migrated 也是空的：config.memos 里的旧备忘会再搬一遍（备忘录里删掉过的也回来），这是坏文件之后唯一找得回来的内容
+ */
+function setAside(file: string, buf: Buffer, err: unknown): void {
   const bak = existsSync(`${file}.bak`) ? `${file}.${Date.now()}.bak` : `${file}.bak`
   try {
     renameSync(file, bak)
   } catch {
-    // 挪不走（没有权限）：下次保存时照样用临时文件 + 改名整个换掉
+    try {
+      writeFileSync(bak, buf)
+    } catch (e) {
+      throw new UserError('备忘录的文件坏了，也没能另存一份，请稍后再试', errText(e))
+    }
   }
   console.error(`[memos] ${file} 读不出来，已另存为 ${bak}，从空的开始:`, err)
 }
 
-function load(ctx: AppContext): MemoData {
-  let data = stores.get(ctx)
-  if (data) return data
-  data = { items: [], migrated: [] }
-  const file = storeFile(ctx)
-  let text: string | null = null
+function parse(file: string, buf: Buffer): MemoData {
   try {
-    text = readFileSync(file, 'utf8')
-  } catch (err) {
-    // 还没有这个文件就是还没写过备忘
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') setAside(file, err)
-  }
-  if (text !== null) {
-    try {
-      const raw = JSON.parse(text) as { items?: unknown; migrated?: unknown }
-      if (!raw || typeof raw !== 'object' || !Array.isArray(raw.items)) throw new Error('不是备忘录文件')
-      const seen = new Set<string>()
-      for (const r of raw.items) {
-        const memo = readItem(r)
-        if (memo && !seen.has(memo.id)) {
-          seen.add(memo.id)
-          data.items.push(memo)
-        }
+    const raw = JSON.parse(buf.toString('utf8')) as Record<string, unknown> | null
+    if (!raw || typeof raw !== 'object' || !Array.isArray(raw.items)) throw new Error('不是备忘录文件')
+    const { version, items, migrated, ...extra } = raw
+    const data: MemoData = { ...fresh(), extra }
+    if (typeof version === 'number' && Number.isInteger(version) && version > 1) data.version = version
+    const seen = new Set<string>()
+    for (const r of items as unknown[]) {
+      const memo = readItem(r)
+      if (memo && !seen.has(memo.id)) {
+        seen.add(memo.id)
+        data.items.push(memo)
       }
-      if (Array.isArray(raw.migrated)) data.migrated = raw.migrated.filter((k): k is string => typeof k === 'string')
-    } catch (err) {
-      setAside(file, err)
     }
+    if (Array.isArray(migrated)) data.migrated = migrated.filter((k): k is string => typeof k === 'string')
+    return data
+  } catch (err) {
+    setAside(file, buf, err)
+    return fresh()
   }
+}
+
+function load(ctx: AppContext): MemoData {
+  const cached = stores.get(ctx)
+  if (cached) return cached
+  const file = storeFile(ctx)
+  let buf: Buffer | null = null
+  try {
+    buf = readFileSync(file)
+  } catch (err) {
+    // 还没有这个文件就是还没写过备忘。别的读不出来（Windows 上杀毒软件、OneDrive、备份软件正占着它…）多半一会儿就好：
+    // 不当成坏文件，不缓存（下次再读），更不能从空的开始再保存，那样会覆盖掉原来的备忘
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw new UserError('备忘录暂时读不出来，请稍后再试', errText(err))
+  }
+  const data = buf ? parse(file, buf) : fresh()
   stores.set(ctx, data)
   return data
 }
@@ -101,10 +127,10 @@ function save(ctx: AppContext, data: MemoData): void {
   const file = storeFile(ctx)
   try {
     mkdirSync(ctx.paths.userData, { recursive: true })
-    writeFileSync(`${file}.tmp`, JSON.stringify({ version: 1, items: data.items, migrated: data.migrated }), 'utf8')
+    writeFileSync(`${file}.tmp`, JSON.stringify({ ...data.extra, version: data.version, items: data.items, migrated: data.migrated }), 'utf8')
     renameSync(`${file}.tmp`, file)
   } catch (err) {
-    throw new UserError('备忘没能保存到这台电脑上', err instanceof Error ? err.message : String(err))
+    throw new UserError('备忘没能保存到这台电脑上', errText(err))
   }
   stores.set(ctx, data)
 }
@@ -122,9 +148,14 @@ function cleanTitle(v: unknown): string {
   return title
 }
 
+/** 内容：统一换行，去掉开头的空行和末尾的空白；第一行的缩进照留（贴进来的代码、缩进的列表），中间的原样 */
+function tidyContent(v: string): string {
+  return v.replace(/\r\n?/g, '\n').replace(/^(?:[^\S\n]*\n)+/, '').trimEnd()
+}
+
 function cleanContent(v: unknown): string {
   if (typeof v !== 'string') throw new UserError('备忘的格式不对')
-  const content = v.replace(/\r\n?/g, '\n').trim()
+  const content = tidyContent(v)
   if (content.length > MEMO_CONTENT_MAX) throw new UserError(`内容最多 ${MEMO_CONTENT_MAX} 个字`)
   return content
 }
@@ -162,15 +193,23 @@ export async function migrateAssignmentMemos(ctx: AppContext): Promise<number> {
   const old = ctx.config.get().memos ?? {}
   const done = new Set(load(ctx).migrated)
   const keys = Object.keys(old)
-    .filter((k) => !done.has(k) && typeof old[k] === 'string' && old[k].trim())
+    .filter((k) => !done.has(k) && typeof old[k] === 'string' && tidyContent(old[k]))
     .sort()
   if (!keys.length) return 0
+  const courseOf = (key: string): string => key.slice(0, Math.max(key.indexOf('/'), 0))
+  // 作业标题：一门课扫描一次（一次要跑好几个 git 命令，和这门课有几条旧备忘无关），几门课一起扫
+  const infos = new Map<string, AssignmentInfo>()
+  await Promise.all(
+    [...new Set(keys.map(courseOf))].map(async (id) => {
+      const course = ctx.config.course(id)
+      const list = course ? await scanCourseAssignments(ctx, course).catch(() => []) : []
+      for (const info of list) infos.set(info.key, info)
+    })
+  )
   const titles = new Map<string, string>()
   for (const key of keys) {
-    const dir = key.slice(key.indexOf('/') + 1)
-    const course = ctx.config.course(key.slice(0, key.indexOf('/')))
-    const info = course ? await findScanned(ctx, key).then((s) => s?.info ?? null, () => null) : null
-    const title = `${info?.title || dir}${course ? `（${course.name}）` : ''}`
+    const course = ctx.config.course(courseOf(key))
+    const title = `${infos.get(key)?.title || key.slice(key.indexOf('/') + 1)}${course ? `（${course.name}）` : ''}`
     titles.set(key, title.length > MEMO_TITLE_MAX ? title.slice(0, MEMO_TITLE_MAX) : title)
   }
   // 等扫描的时候提醒的定时器可能记过提醒：在最新的数据上加
@@ -179,14 +218,14 @@ export async function migrateAssignmentMemos(ctx: AppContext): Promise<number> {
   const added: Memo[] = keys.map((key) => ({
     id: randomUUID(),
     title: titles.get(key)!,
-    content: old[key].trim().slice(0, MEMO_CONTENT_MAX),
+    content: tidyContent(old[key]).slice(0, MEMO_CONTENT_MAX),
     done: false,
     createdAt: now,
     updatedAt: now,
     remindAt: null,
     assignmentKey: key
   }))
-  save(ctx, { items: [...data.items, ...added], migrated: [...data.migrated, ...keys] })
+  save(ctx, { ...data, items: [...data.items, ...added], migrated: [...data.migrated, ...keys] })
   ctx.emit({ type: 'memos-changed' })
   return added.length
 }
@@ -217,7 +256,7 @@ function requireMemo(data: MemoData, id: unknown): Memo {
   return memo
 }
 
-/** 只改传了的项；改了提醒时间就重新提醒（清掉 remindedFor）。什么都没变时不写文件 */
+/** 只改传了的项；改了提醒时间就重新提醒（清掉 remindedFor、remindSkipped）。什么都没变时不写文件 */
 export async function updateMemo(ctx: AppContext, id: string, patch: Partial<MemoInput> & { done?: boolean }): Promise<Memo> {
   if (!patch || typeof patch !== 'object') throw new UserError('备忘的格式不对')
   if (patch.done !== undefined && typeof patch.done !== 'boolean') throw new UserError('备忘的格式不对')
@@ -231,6 +270,7 @@ export async function updateMemo(ctx: AppContext, id: string, patch: Partial<Mem
   if (remindAt !== undefined && remindAt !== cur.remindAt) {
     next.remindAt = remindAt
     delete next.remindedFor
+    delete next.remindSkipped
   }
   if (next.title === cur.title && next.content === cur.content && next.done === cur.done && next.remindAt === cur.remindAt) return cur
   next.updatedAt = ctx.now().toISOString()
@@ -248,11 +288,20 @@ export async function deleteMemo(ctx: AppContext, id: string): Promise<void> {
   ctx.emit({ type: 'memos-changed' })
 }
 
-/** 记下这些备忘按当时的提醒时间发过提醒了（提醒的定时器在发通知之前调用）；之间改了提醒时间的不记 */
+/**
+ * 记下这些备忘按当时的提醒时间提醒过了（提醒的定时器在发通知之前调用）；之间改了提醒时间的不记。
+ * 已完成的不发通知，只记下并标上 remindSkipped：之后取消完成，界面上说「当时已完成，没有提醒」，不说「已提醒」
+ */
 export function markMemosReminded(ctx: AppContext, list: readonly Memo[]): void {
   const data = load(ctx)
   const due = new Map(list.map((m) => [m.id, m.remindAt]))
-  const items = data.items.map((m) => (m.remindAt && due.get(m.id) === m.remindAt ? { ...m, remindedFor: m.remindAt } : m))
+  const mark = (m: Memo): Memo => {
+    const next: Memo = { ...m, remindedFor: m.remindAt! }
+    if (m.done) next.remindSkipped = true
+    else delete next.remindSkipped
+    return next
+  }
+  const items = data.items.map((m) => (m.remindAt && due.get(m.id) === m.remindAt ? mark(m) : m))
   save(ctx, { ...data, items })
   ctx.emit({ type: 'memos-changed' })
 }

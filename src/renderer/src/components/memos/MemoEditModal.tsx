@@ -23,7 +23,8 @@ export default function MemoEditModal({ memo, now, onOk, onCancel }: Props): Rea
   const [remindAt, setRemindAt] = useState<string | null>(memo?.remindAt ?? null)
   const [saving, setSaving] = useState(false)
   const dirty = title !== (memo?.title ?? '') || content !== (memo?.content ?? '') || remindAt !== (memo?.remindAt ?? null)
-  const passed = remindAt !== null && remindAt !== (memo?.remindAt ?? null) && Date.parse(remindAt) <= now.getTime()
+  // 已完成的不提醒：不说「保存后马上提醒」
+  const passed = !memo?.done && remindAt !== null && remindAt !== (memo?.remindAt ?? null) && Date.parse(remindAt) <= now.getTime()
   return (
     <Modal
       open
