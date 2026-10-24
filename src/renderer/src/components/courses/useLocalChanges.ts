@@ -5,7 +5,7 @@ import { api } from '../../lib/api'
 export interface LocalChangesView {
   loading: boolean
   error: string | null
-  /** 读失败时保留上一次读到的列表 */
+  /** 展开期间重读、读失败时保留上一次读到的列表（收起后清掉） */
   data: LocalChanges | null
 }
 
@@ -39,9 +39,16 @@ export function useLocalChanges(statuses: CourseStatus[]) {
     }
   }
 
+  // 下次点开从「正在读取…」开始重新读，不先显示上次的旧列表；还没回来的结果不要了
   const close = (id: string): void => {
     setOpen((ids) => ids.filter((x) => x !== id))
-    delete loadedAt.current[id] // 下次点开重新读
+    delete loadedAt.current[id]
+    seq.current[id] = (seq.current[id] ?? 0) + 1
+    setViews((v) => {
+      const next = { ...v }
+      delete next[id]
+      return next
+    })
   }
 
   const watched = open.flatMap((id) => {

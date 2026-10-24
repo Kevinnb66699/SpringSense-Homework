@@ -7,7 +7,7 @@ import { emitCourseStatus } from './courses'
 import { errorDetail, explainGitError, GitError, UserError } from './errors'
 import type { GitResult } from './gitRunner'
 import { normalizeRepoPath, notifyRepoChanged, requireRepoCourse } from './files'
-import { countCommits, courseRepoProblem, hasMergeHead, identityArgs, myUnpushedRevs, revParse, statusEntries, unmergedPaths } from './repo'
+import { countCommits, courseRepoProblem, hasMergeHead, identityArgs, ownEntries, resolvedMerges, revParse, statusEntries, unmergedPaths, unpushedRange } from './repo'
 import { mergeIncoming, withFetchLock } from './sync'
 
 /** GitHub 拒收超过 100MB 的文件（GH001） */
@@ -53,11 +53,13 @@ const LOCAL_COMMITS_LIMIT = 10
 export async function localChanges(ctx: AppContext, course: Course): Promise<LocalChanges> {
   const cwd = course.localPath
   const upstream = `upstream/${course.upstreamBranch}`
-  const [entries, revs, upstreamSha] = await Promise.all([
+  const [status, range, upstreamSha] = await Promise.all([
     statusEntries(ctx, cwd),
-    myUnpushedRevs(ctx, course),
+    unpushedRange(ctx, course),
     course.upstreamUrl ? revParse(ctx, cwd, upstream) : Promise.resolve(null)
   ])
+  // 合并冲突中：合并带进来的老师的文件不是我改的（和课程卡片上的数字一样不算）
+  const entries = ownEntries(cwd, status)
   // 能在作业工作区打开的文件夹 = 课程库里的顶层文件夹（和 scanCourse 一样；没有课程库时看 HEAD）
   const tree = await ctx.git.run(['ls-tree', '-d', '--name-only', '-z', upstreamSha ? upstream : 'HEAD'], { cwd })
   const dirs = tree.exitCode === 0 ? tree.stdout.split('\0').filter((d) => d && !d.startsWith('.')) : []
@@ -66,22 +68,27 @@ export async function localChanges(ctx: AppContext, course: Course): Promise<Loc
     return slash > 0 && dirs.includes(path.slice(0, slash)) ? path.slice(0, slash) : null
   }
 
-  const commits: LocalChanges['commits'] = []
+  let commits: LocalChanges['commits'] = []
   let totalCommits = 0
   let pushDir: string | null = null
-  if (revs) {
-    const [log, count] = await Promise.all([
-      ctx.git.run(['log', '-z', '-n', String(LOCAL_COMMITS_LIMIT), '--format=%x1e%H%x1f%h%x1f%s%x1f%cI', '--name-only', ...revs], { cwd }),
-      ctx.git.run(['rev-list', '--count', ...revs], { cwd })
+  if (range) {
+    const [log, count, merges] = await Promise.all([
+      ctx.git.run(['log', '-z', '-n', String(LOCAL_COMMITS_LIMIT), '--no-merges', '--format=%x1e%H%x1f%h%x1f%s%x1f%cI', '--name-only', ...range], { cwd }),
+      ctx.git.run(['rev-list', '--count', '--no-merges', ...range], { cwd }),
+      resolvedMerges(ctx, cwd, range)
     ])
-    totalCommits = count.exitCode === 0 ? Number(count.stdout.trim()) || 0 : 0
+    totalCommits = (count.exitCode === 0 ? Number(count.stdout.trim()) || 0 : 0) + merges.length
+    // 我的：非合并提交 + 带着解决冲突内容的合并提交，按提交时间新的在前
+    const mine: (LocalChanges['commits'][number] & { files: string[] })[] = [...merges]
     for (const rec of log.exitCode === 0 ? log.stdout.split('\x1e').slice(1) : []) {
       const end = rec.indexOf('\0')
       const [sha, shortSha, subject, date] = (end < 0 ? rec : rec.slice(0, end)).split('\x1f')
-      commits.push({ sha, shortSha, subject, date: date.trim() })
-      if (pushDir || end < 0) continue
-      for (const path of rec.slice(end + 1).replace(/^\n/, '').split('\0')) pushDir ??= dirOf(path)
+      const files = end < 0 ? [] : rec.slice(end + 1).replace(/^\n/, '').split('\0').filter(Boolean)
+      mine.push({ sha, shortSha, subject, date: date.trim(), files })
     }
+    mine.sort((a, b) => Date.parse(b.date) - Date.parse(a.date))
+    commits = mine.slice(0, LOCAL_COMMITS_LIMIT).map(({ sha, shortSha, subject, date }) => ({ sha, shortSha, subject, date }))
+    for (const c of mine) for (const path of c.files) pushDir ??= dirOf(path)
   }
   // 推送在任何一个作业的「提交」面板里都能做：最近一次没推送的提交改到的作业，否则第一个作业文件夹
   if (totalCommits > 0) pushDir ??= dirs[0] ?? null

@@ -255,6 +255,21 @@ describe('notice 补充说明（文件被改名另存等）', () => {
     expect(feedback.warning).toHaveBeenLastCalledWith('hw1/answer.md 已改名为 answer（我的）.md', { duration: 10 })
   })
 
+  it('完成合并后没能推送：说清楚提交还只在这台电脑上、老师看不到，去「提交」面板重试推送', async () => {
+    const onDone = vi.fn()
+    const { useConflictResolver } = await load('hooks/useConflictResolver')
+    api.conflicts.get.mockResolvedValue({ ...conflictState, files: [{ ...conflictState.files[0], resolved: true }] })
+    api.conflicts.versions.mockResolvedValue({ mine: null, incoming: null, working: text('ok\n') })
+    const h = rt.mount(() => useConflictResolver('c1', onDone))
+    await flush()
+    api.conflicts.complete.mockResolvedValueOnce({ courseId: 'c1', ok: true, newCommits: 0, error: '网络超时' })
+    await h.current.complete()
+    expect(feedback.warning).toHaveBeenLastCalledWith(
+      '合并完成，但没能推送到 GitHub：网络超时。你的提交还只在这台电脑上，老师还看不到；可以到作业的「提交」面板点「重试推送」'
+    )
+    expect(onDone).toHaveBeenCalledTimes(1)
+  })
+
   it('提交并推送、重试推送：显示 SubmitResult.notice', async () => {
     const { useSubmitPanel } = await load('hooks/useSubmitPanel')
     api.git.changes.mockResolvedValue([{ path: 'hw1/a.md', status: 'modified', inAssignment: true }])
@@ -397,10 +412,26 @@ describe('课程卡片「查看是哪些」：点开时才读，状态变了重�
     h.current.toggle('c1')
     await flush()
     expect(h.current.isOpen('c1')).toBe(false)
+    // 收起时清掉旧列表：再点开从「正在读取…」开始，不会先显示过时的列表
+    expect(h.current.view('c1')).toEqual({ loading: true, error: null, data: null })
     list = [status(3, 0)]
     h.rerender()
     await flush()
     expect(api.git.localChanges).toHaveBeenCalledTimes(2)
+  })
+
+  it('读到一半收起：回来的结果不要了', async () => {
+    const { useLocalChanges } = await load('components/courses/useLocalChanges')
+    let release!: (v: unknown) => void
+    api.git.localChanges.mockReturnValueOnce(new Promise((r) => (release = r)))
+    const list = [status(1, 0)]
+    const h = rt.mount(() => useLocalChanges(list))
+    h.current.toggle('c1')
+    await flush()
+    h.current.toggle('c1')
+    release(data)
+    await flush()
+    expect(h.current.view('c1')).toEqual({ loading: true, error: null, data: null })
   })
 
   it('连着读了两次：只用后一次的结果', async () => {

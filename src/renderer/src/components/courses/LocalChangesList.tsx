@@ -9,6 +9,8 @@ import styles from './LocalChangesList.module.css'
 
 interface Props {
   view: LocalChangesView
+  /** 这门课有冲突还没解决：先去解决冲突，才能提交 */
+  inConflict?: boolean
   /** 在作业工作区里打开这个文件（只有在作业文件夹里的文件能点） */
   onOpenFile(dir: string, path: string): void
   /** 打开这个作业，在「提交」面板里推送 */
@@ -44,25 +46,33 @@ function FileRow({ file, onOpenFile }: { file: LocalChangedFile; onOpenFile: Pro
   )
 }
 
+/** 读取中 / 读失败（可以重试）。已经有列表时显示在它上面：stale = 下面是上一次读到的 */
+function LoadState({ view, onRetry, stale }: { view: LocalChangesView; onRetry(): void; stale: boolean }): React.JSX.Element | null {
+  if (view.error)
+    return (
+      <span className={styles.error} role="alert">
+        {stale ? '读不出最新的列表（下面的可能已经过时）' : '读不出列表'}：{view.error}
+        <Btn variant="link" size="sm" className={styles.retry} onClick={onRetry}>
+          重试
+        </Btn>
+      </span>
+    )
+  if (!view.loading) return null
+  return (
+    <span className={styles.hint} role="status">
+      <IconSpinner size={13} className={styles.spin} />
+      正在读取…
+    </span>
+  )
+}
+
 /** 课程卡片展开的「查看是哪些」：改了还没提交的文件（点了在作业里打开）、还没推送的提交（去作业里推送） */
-export default function LocalChangesList({ view, onOpenFile, onGoPush, onRetry }: Props): React.JSX.Element {
+export default function LocalChangesList({ view, inConflict, onOpenFile, onGoPush, onRetry }: Props): React.JSX.Element {
   const { data } = view
   if (!data)
     return (
       <div className={styles.box} aria-busy={view.loading || undefined}>
-        {view.error ? (
-          <span className={styles.error}>
-            读不出列表：{view.error}
-            <Btn variant="link" size="sm" className={styles.retry} onClick={onRetry}>
-              重试
-            </Btn>
-          </span>
-        ) : (
-          <span className={styles.hint}>
-            <IconSpinner size={13} className={styles.spin} />
-            正在读取…
-          </span>
-        )}
+        <LoadState view={view} onRetry={onRetry} stale={false} />
       </div>
     )
 
@@ -70,7 +80,8 @@ export default function LocalChangesList({ view, onOpenFile, onGoPush, onRetry }
   const moreCommits = data.totalCommits - data.commits.length
   const pushDir = data.pushDir
   return (
-    <div className={styles.box}>
+    <div className={styles.box} aria-busy={view.loading || undefined}>
+      <LoadState view={view} onRetry={onRetry} stale />
       {data.totalFiles > 0 && (
         <section className={styles.section} aria-label="改了还没提交的文件">
           <div className={styles.head}>
@@ -83,7 +94,10 @@ export default function LocalChangesList({ view, onOpenFile, onGoPush, onRetry }
             ))}
           </div>
           {moreFiles > 0 && <span className={styles.more}>还有 {moreFiles} 个</span>}
-          <span className={styles.hint}>点文件会在作业里打开它。在作业的「提交」里点「提交并推送」，老师才能看到。</span>
+          <span className={styles.hint}>
+            点文件会在作业里打开它。
+            {inConflict ? '这门课有冲突还没解决，先点右上角的「去解决」，处理完才能提交。' : '在作业的「提交」里点「提交并推送」，老师才能看到。'}
+          </span>
         </section>
       )}
       {data.totalCommits > 0 && (
@@ -105,7 +119,7 @@ export default function LocalChangesList({ view, onOpenFile, onGoPush, onRetry }
           <div className={styles.pushRow}>
             <span className={styles.hint}>
               这些提交只在这台电脑上，老师在 GitHub 上还看不到。
-              {pushDir ? '到作业的「提交」里点「重试推送」就能上传。' : '打开这门课的任意一个作业，在「提交」里点「重试推送」。'}
+              {pushDir ? '到作业的「提交」里点「重试推送」就能上传。' : '这门课里没有作业文件夹，没法在应用里推送：可以点「打开文件夹」，在终端里用 git push 上传。'}
             </span>
             {pushDir && (
               <Btn size="sm" variant="soft" onClick={() => onGoPush(pushDir)}>

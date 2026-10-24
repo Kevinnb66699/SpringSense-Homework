@@ -110,6 +110,7 @@ export default function CoursesPage(): React.JSX.Element {
               localDetails={
                 <LocalChangesList
                   view={local.view(s.course.id)}
+                  inConflict={s.state.kind === 'conflict'}
                   onOpenFile={(dir, path) => openAssignment(s.course.id, dir, path)}
                   onGoPush={(dir) => openAssignment(s.course.id, dir)}
                   onRetry={() => local.retry(s.course.id)}

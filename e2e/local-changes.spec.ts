@@ -1,6 +1,7 @@
 // 课程卡片上「还没交上去的改动」（离线）：用本地裸仓库扮演课程库 / 作业库（课程直接写进配置，不走添加流程）。
 // 覆盖：卡片说清楚几个文件没提交、几次提交没推送且老师看不到 → 「查看是哪些」列出文件和状态、没推送的提交
-//      → 点文件在作业里打开（已删除的打开版本历史）→「去推送」到作业的「提交」里重试推送 → 合并进来的老师的提交不算没推送。
+//      → 点文件在作业里打开（已删除的打开版本历史）→「去推送」到作业的「提交」里重试推送 → 合并进来的老师的提交不算没推送
+//      → 同步冲突中只列我的文件、提示先去解决 → 手动合并完成后，合并提交里写的答案算没推送，推送之后才不提。
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
@@ -122,4 +123,59 @@ test('同步合并了老师的更新：老师的提交还没推送到作业库�
   await page.getByText('作业 3').first().click()
   await expect(page.getByTitle('作业 3（assignment-03）')).toBeVisible()
   await expect(page.getByText(/提交还没推送到 GitHub/)).toHaveCount(0)
+})
+
+test('同步冲突：冲突中只列我的文件；手动合并完成后，合并里写的答案还没推送，推送之后才不提', async () => {
+  // 老师也发了一份 assignment-01/答案.md（和我已经推送的那份冲突），顺带改了作业 1 的说明、发布了作业 4
+  await fx.teacherCommit(
+    {
+      'assignment-01/答案.md': '老师给的答题模板\n',
+      'assignment-01/README.md': '# 作业 1\n\n截止时间：2099 年 1 月 1 日 21:00\n\n补充说明\n',
+      'assignment-04/README.md': '# 作业 4\n\n截止时间：2099 年 4 月 1 日 21:00\n'
+    },
+    'Teacher update'
+  )
+  await nav(page, '课程管理').click()
+  await card().getByRole('button', { name: '立即同步' }).click()
+  await expect(card().getByRole('button', { name: '去解决' })).toBeVisible({ timeout: 30_000 })
+  // 合并带进来的老师的两个文件不算我改的；「查看是哪些」在整句话后面
+  await expect(card()).toContainText('有 3 个文件改了还没提交；还有被自动暂存、尚未恢复的修改查看是哪些')
+  await card().getByRole('button', { name: '查看是哪些' }).click()
+  const files = card().getByRole('region', { name: '改了还没提交的文件' })
+  await expect(files.getByText('3 个')).toBeVisible()
+  await expect(files.getByRole('button', { name: /^assignment-01\/答案\.md\s*有冲突$/ })).toBeVisible()
+  await expect(files.getByText('assignment-01/README.md')).toHaveCount(0)
+  await expect(files.getByText('assignment-04/README.md')).toHaveCount(0)
+  await expect(files.getByText(/这门课有冲突还没解决，先点右上角的「去解决」，处理完才能提交。/)).toBeVisible()
+  await expect(files.getByText(/提交并推送/)).toHaveCount(0)
+  await shot('04-conflict')
+
+  // 手动合并：两边都不要原样，写成新的内容
+  await card().getByRole('button', { name: '去解决' }).click()
+  await page.getByRole('button', { name: '手动编辑' }).click()
+  await page.locator('.cm-content').click()
+  await page.keyboard.press('ControlOrMeta+a')
+  await page.keyboard.insertText('第一版，按老师的模板重新整理\n')
+  await page.getByRole('button', { name: '保存并标记为已解决' }).click()
+  await page.getByRole('button', { name: '完成合并' }).click()
+  await expect(page.getByText('合并完成', { exact: true })).toBeVisible()
+  // 完成后自动回到课程管理（等它回去，再点导航会和返回撞在一起）
+  await expect(page.getByRole('banner').getByRole('heading', { name: '解决冲突' })).toHaveCount(0)
+
+  // 合并提交里的答案只在这台电脑上：卡片、列表、作业的「提交」里都说没推送
+  await expect(card()).toContainText('有 4 个文件改了还没提交；1 次提交还没推送到 GitHub，老师还看不到')
+  await card().getByRole('button', { name: '查看是哪些' }).click()
+  const commits = card().getByRole('region', { name: '还没推送的提交' })
+  await expect(commits.getByText(/合并课程库更新/)).toBeVisible()
+  await shot('05-resolved-unpushed')
+  await commits.getByRole('button', { name: /去推送/ }).click()
+  await expect(page.getByTitle('作业 1（assignment-01）')).toBeVisible()
+  await expect(page.getByText('有 1 次提交还没推送到 GitHub')).toBeVisible()
+  await page.getByRole('button', { name: '重试推送' }).click()
+  await expect(page.getByText('有 1 次提交还没推送到 GitHub')).toHaveCount(0, { timeout: 30_000 })
+  expect(await git(fx.originBare, ['show', 'main:assignment-01/答案.md'])).toBe('第一版，按老师的模板重新整理\n')
+
+  await nav(page, '课程管理').click()
+  await expect(card()).toContainText('有 4 个文件改了还没提交')
+  await expect(card()).not.toContainText('还没推送')
 })

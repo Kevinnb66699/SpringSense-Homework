@@ -231,12 +231,6 @@ export default function CourseCard({
       <div className={styles.foot}>
         <span className={cx(styles.info, showLocal && styles.infoStrong)}>
           {info}
-          {showLocal && (
-            <button type="button" className={styles.toggle} aria-expanded={localOpen} onClick={onToggleLocal}>
-              {localOpen ? '收起' : '查看是哪些'}
-              <IconChevronDown size={13} className={cx(styles.chevron, localOpen && styles.chevronOpen)} />
-            </button>
-          )}
           {status.stashPending && !cloning && (
             <>
               ；还有被自动暂存、尚未恢复的修改
@@ -246,6 +240,12 @@ export default function CourseCard({
                 </Btn>
               )}
             </>
+          )}
+          {showLocal && (
+            <button type="button" className={styles.toggle} aria-expanded={localOpen} onClick={onToggleLocal}>
+              {localOpen ? '收起' : '查看是哪些'}
+              <IconChevronDown size={13} className={cx(styles.chevron, localOpen && styles.chevronOpen)} />
+            </button>
           )}
         </span>
         <div className={styles.actions}>

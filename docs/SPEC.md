@@ -72,7 +72,7 @@ tests/               vitest（node 环境），tests/helpers/fixtures.ts 提供�
   - 课程 URL 可以是本地路径（测试用），本函数不解析 URL。
 - `getCourseStatus(ctx, id)`：
   - `state`：目录不存在或非仓库 → `not_cloned`；`ctx.runtime.busy` 有记录 → `busy`；`getConflictState` 非空 → `conflict`；`courseState.lastError` → `error`；否则 `ok`。
-  - `unpushedCommits = countCommits('origin/<branch>..HEAD')`；`myUnpushedCommits` = 其中学生自己的（`rev-list --count --no-merges HEAD --not origin/<branch> upstream/<upstreamBranch>`，合并进来的老师的提交和合并提交不算；界面上「没推送、老师还看不到」只用它）；`behindUpstream = countCommits('HEAD..upstream/<upstreamBranch>')`（无 upstream 为 0）；`dirtyFiles = statusEntries().length`；`stashPending`、`lastSyncAt` 来自 `courseState`。not_cloned 时数字均为 0。
+  - `unpushedCommits = countCommits('origin/<branch>..HEAD')`；`myUnpushedCommits` = 其中学生自己的（`HEAD --not origin/<branch> upstream/<upstreamBranch>` 里的非合并提交 + 带着手动解决冲突内容的合并提交：`log --merges --cc -p` 有合并差异的；合并进来的老师的提交、干净的合并、冲突整个选了一边的合并不算；界面上「没推送、老师还看不到」只用它）；`behindUpstream = countCommits('HEAD..upstream/<upstreamBranch>')`（无 upstream 为 0）；`dirtyFiles` = `statusEntries()` 的条数，合并进行中（有 MERGE_HEAD）时不算只在暂存区的条目（合并带进来的，同 scanCourse）；`stashPending`、`lastSyncAt` 来自 `courseState`。not_cloned 时数字均为 0。
 - `listCourseStatuses(ctx)`：按配置顺序。
 - `emitCourseStatus(ctx, id)`：计算并 `emit({ type: 'course-status', status })`；内部吞掉错误（只 console.error）。
 - `updateCourse(ctx, id, patch)`（加锁）：改名；upstreamUrl 变化 → 校验，`git remote set-url upstream`（无则 add；传 null 则 `git remote remove upstream`），`upstreamSource='manual'`，fetch 并探测 upstreamBranch。emit `courses-changed`。
@@ -147,7 +147,7 @@ tests/               vitest（node 环境），tests/helpers/fixtures.ts 提供�
   - **按课程批量取信息，避免每个目录多次 git 调用**：
     - 发布/更新时间：`git log --format=%x00%cI --name-only <ref>` 一次取完，按顶层目录归组：最早的提交时间 = `publishedAt`，最新的 = `updatedAt`。
     - 已提交：`git log --format=%x00%H%x09%cI --name-only origin/<branch> --not <ref>`（作业库里、课程库里没有的提交），按顶层目录归组 → 有记录即"提交过"，最新时间 = `lastSubmittedAt`。
-    - 未推送：`git log --format=%x00%H --name-only HEAD --not origin/<branch>` 按顶层目录归组。
+    - 未推送：`git log --no-merges --format=%x00%H --name-only HEAD --not origin/<branch> upstream/<upstreamBranch>` 按顶层目录归组；再加上带着手动解决冲突内容的合并提交改到的目录（`log --merges --cc -p` 的合并差异，同 `myUnpushedCommits`）。
     - 未提交改动：`statusEntries` 一次，按顶层目录计数 → `changedFiles`。
   - README：该目录顶层文件中名字匹配 `/^readme(\.(md|markdown|txt))?$/i` 的第一个，否则第一个 `.md`；内容取**课程库版本** `git show <ref>:<dir>/<file>`（不受学生改动影响），截断 12000 字符。文件列表：`git ls-tree -r --name-only -z <ref> -- <dir>`，最多 60 个。
   - `status`：有未推送 → `unpushed`；否则提交过 → (`changedFiles>0` ? `modified_after_submit` : `submitted`)；否则 (`changedFiles>0` ? `editing` : `not_submitted`)。
@@ -236,7 +236,7 @@ tests/               vitest（node 环境），tests/helpers/fixtures.ts 提供�
 ### 4.2 submit.ts
 
 - `listChanges(ctx, course, dir?)`：`statusEntries` 全仓库 → `ChangedFile[]`，`inAssignment = !!dir && (path === dir || path.startsWith(dir + '/'))`。
-- `localChanges(ctx, course)`（`api.git.localChanges`，课程卡片「查看是哪些」点开时才调用）：`statusEntries` 前 30 个（`dir` = 所在的课程库顶层文件夹，能在工作区打开）+ 我还没推送的提交前 10 个（同 `myUnpushedCommits`），`totalFiles` / `totalCommits` 是总数；`pushDir` = 最近一次没推送的提交改到的作业，否则第一个顶层文件夹。
+- `localChanges(ctx, course)`（`api.git.localChanges`，课程卡片「查看是哪些」点开时才调用）：`statusEntries` 前 30 个（和 `dirtyFiles` 一样，合并进行中不算合并带进来的条目；`dir` = 所在的课程库顶层文件夹，能在工作区打开）+ 我还没推送的提交前 10 个（同 `myUnpushedCommits`，按提交时间新的在前），`totalFiles` / `totalCommits` 是总数；`pushDir` = 最近一次没推送的提交改到的作业，否则第一个顶层文件夹。
 - `submit(ctx, courseId, { paths, message })`（加锁）：
   - 有冲突 → `UserError('请先解决冲突再提交')`；paths 为空 / message 为空 → `UserError`；每个 path 过 `resolveInRepo`。
   - `git add -A -- <paths>`；`git diff --cached --quiet -- <paths>` 退出码 0 → `UserError('所选文件没有改动')`。

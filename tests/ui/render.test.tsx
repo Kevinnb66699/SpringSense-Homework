@@ -408,6 +408,10 @@ describe('课程卡片：本地还没交上去的改动', () => {
     expect(out).toMatch(/<button[^>]*aria-expanded="false"[^>]*>查看是哪些/)
     expect(out).not.toContain('展开的列表')
   })
+  it('还有自动暂存的修改时，「查看是哪些」放在整句话（和恢复按钮）后面，不插在句子中间', () => {
+    const out = card(status({ dirtyFiles: 2, stashPending: true }))
+    expect(out).toMatch(/有 2 个文件改了还没提交；还有被自动暂存、尚未恢复的修改.*恢复暂存的修改.*查看是哪些/)
+  })
   it('展开后显示列表；没下载到本地时没有「查看是哪些」', () => {
     const out = card(status({ dirtyFiles: 1 }), true)
     expect(out).toMatch(/<button[^>]*aria-expanded="true"[^>]*>收起/)
@@ -454,9 +458,27 @@ describe('课程卡片：本地还没交上去的改动', () => {
     expect(failed).toContain('读不出列表：仓库损坏')
     expect(failed).toContain('重试')
     expect(list({ loading: false, error: null, data: { files: [], totalFiles: 0, commits: [], totalCommits: 0, pushDir: null } })).toContain('现在没有还没提交或推送的改动了')
-    // 没有作业文件夹可以打开时，说明去哪里推送，不给按钮
+    // 这门课没有作业文件夹（应用里没有能推送的地方）：照实说，指去打开文件夹用终端推送，不给按钮
     const noDir = list({ loading: false, error: null, data: { ...data, totalFiles: 0, files: [], pushDir: null } })
-    expect(noDir).toContain('打开这门课的任意一个作业，在「提交」里点「重试推送」')
+    expect(noDir).toContain('这门课里没有作业文件夹，没法在应用里推送：可以点「打开文件夹」，在终端里用 git push 上传。')
+    expect(noDir).not.toContain('任意一个作业')
     expect(noDir).not.toContain('去推送')
+  })
+  it('已经有列表时：重新读取中、读失败（可以重试）也显示出来，列表照旧', () => {
+    const reloading = list({ loading: true, error: null, data })
+    expect(reloading).toContain('正在读取…')
+    expect(reloading).toContain('assignment-04/答案.md')
+    const failed = list({ loading: false, error: '仓库损坏', data })
+    expect(failed).toContain('读不出最新的列表（下面的可能已经过时）：仓库损坏')
+    expect(failed).toMatch(/仓库损坏.*重试/)
+    expect(failed).toContain('assignment-04/答案.md')
+    expect(failed).not.toContain('正在读取…')
+    expect(list({ loading: false, error: null, data })).not.toMatch(/正在读取…|读不出/)
+  })
+  it('有冲突还没解决时：提示先去解决冲突，而不是去提交', () => {
+    const out = plain(html(<LocalChangesList view={{ loading: false, error: null, data }} inConflict onOpenFile={noop} onGoPush={noop} onRetry={noop} />))
+    expect(out).toContain('这门课有冲突还没解决，先点右上角的「去解决」，处理完才能提交。')
+    expect(out).not.toContain('「提交并推送」')
+    expect(list({ loading: false, error: null, data })).toContain('在作业的「提交」里点「提交并推送」，老师才能看到。')
   })
 })
