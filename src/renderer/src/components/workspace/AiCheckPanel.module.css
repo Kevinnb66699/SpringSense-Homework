@@ -1,0 +1,430 @@
+/* 右栏「AI 检查」：结构和提示块、分组、底部按钮区的样式跟提交面板（ui/SubmitPanel.module.css）一致 */
+.panel {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--ss-paper);
+  color: var(--ss-text);
+  font-family: var(--ss-font);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 2px 14px 14px;
+}
+
+.grow {
+  flex: 1 1 auto;
+}
+
+/* ---- 提示块 ---- */
+
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  font-size: 12px;
+  line-height: 18px;
+}
+.noticeIcon {
+  flex: none;
+  margin-top: 2px;
+}
+.noticeBody {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.noticeTitle {
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+}
+.noticeActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.noticeWarn {
+  background: var(--ss-warning-tint);
+  border-color: var(--ss-warning-border);
+  color: var(--ss-warning-strong);
+}
+.noticeWarn .noticeIcon {
+  color: var(--ss-warning-icon);
+}
+.noticeDanger {
+  background: var(--ss-danger-tint);
+  border-color: var(--ss-danger-border);
+  color: var(--ss-danger-strong);
+}
+.noticeDanger .noticeIcon {
+  color: var(--ss-danger-icon);
+}
+
+.smallBtn {
+  height: 28px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  border-radius: 7px;
+  background: var(--ss-surface);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.smallWarn {
+  border: 1px solid var(--ss-warning-border);
+  color: var(--ss-warning-strong);
+}
+.textBtnDanger {
+  height: 26px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ss-danger);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+/* ---- 还没检查 / 检查中 ---- */
+
+.intro,
+.running {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 28px 12px 12px;
+  text-align: center;
+}
+.introIcon {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--ss-primary-tint);
+  color: var(--ss-primary-text);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.introTitle,
+.runningTitle {
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 600;
+}
+.introText,
+.runningText {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+}
+.running > svg {
+  color: var(--ss-primary);
+}
+
+/* ---- 结论 ---- */
+
+.verdict {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+}
+.verdictIcon {
+  flex: none;
+}
+.verdictBody {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.verdictTitle {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+.verdictText {
+  font-size: 13px;
+  line-height: 20px;
+}
+.verdictMeta {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 16px;
+  opacity: 0.8;
+}
+.verdict_ok {
+  background: var(--ss-success-tint);
+  border-color: var(--ss-success-border);
+  color: var(--ss-success-strong);
+}
+.verdict_ok .verdictIcon {
+  color: var(--ss-success-icon);
+}
+.verdict_warn {
+  background: var(--ss-warning-tint);
+  border-color: var(--ss-warning-border);
+  color: var(--ss-warning-strong);
+}
+.verdict_warn .verdictIcon {
+  color: var(--ss-warning-icon);
+}
+.verdict_danger {
+  background: var(--ss-danger-tint);
+  border-color: var(--ss-danger-border);
+  color: var(--ss-danger-strong);
+}
+.verdict_danger .verdictIcon {
+  color: var(--ss-danger-icon);
+}
+
+/* ---- 分组：逐条对照 / 修改建议 / 会发送的内容 ---- */
+
+.group {
+  border-radius: 10px;
+  background: var(--ss-surface);
+  border: 1px solid var(--ss-border);
+  overflow: hidden;
+}
+
+.groupHead {
+  min-height: 36px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--ss-divider);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--ss-text-2);
+}
+
+.count {
+  flex: none;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.checkRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--ss-divider-soft);
+}
+.checkRow:last-child {
+  border-bottom: 0;
+}
+.checkBody {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.checkReq {
+  font-size: 13px;
+  line-height: 20px;
+}
+.checkNote {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+}
+
+/* 状态：浅底胶囊，和提交状态的配色一致 */
+.status {
+  flex: none;
+  margin-top: 1px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.status_met {
+  background: var(--ss-success-tint);
+  color: var(--ss-success);
+}
+.status_partly {
+  background: var(--ss-warning-tint);
+  color: var(--ss-warning);
+}
+.status_missing {
+  background: var(--ss-danger-tint);
+  color: var(--ss-danger);
+}
+
+.suggestions {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: tip;
+}
+.suggestion {
+  counter-increment: tip;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 9px 12px 9px 34px;
+  border-bottom: 1px solid var(--ss-divider-soft);
+  font-size: 13px;
+  line-height: 20px;
+}
+.suggestion:last-child {
+  border-bottom: 0;
+}
+.suggestion::before {
+  content: counter(tip);
+  position: absolute;
+  left: 12px;
+  top: 10px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--ss-neutral-tint);
+  color: var(--ss-neutral);
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.fileChip {
+  max-width: 100%;
+  height: 22px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 7px;
+  border: 1px solid var(--ss-border);
+  border-radius: var(--ss-radius-tag);
+  background: var(--ss-surface-sunken);
+  color: var(--ss-primary-text);
+  font-family: var(--ss-font-mono);
+  font-size: 11px;
+  line-height: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.fileChip:hover {
+  border-color: var(--ss-border-hover);
+}
+.fileChip > svg {
+  flex: none;
+}
+
+.sendRow {
+  min-height: 34px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--ss-divider-soft);
+}
+.sendRow:last-child {
+  border-bottom: 0;
+}
+.sendPath {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  line-height: 18px;
+}
+.sendSkipped .sendPath {
+  color: var(--ss-text-3);
+}
+.sendTag {
+  flex: none;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--ss-text-3);
+}
+.sendMuted {
+  padding: 8px 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+}
+
+.footnote {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ss-text-3);
+  text-align: center;
+}
+
+/* ---- 底部 ---- */
+
+.composer {
+  flex: none;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border-top: 1px solid var(--ss-border);
+  background: var(--ss-surface-muted);
+}
+.consent {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-2);
+}
+
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+}

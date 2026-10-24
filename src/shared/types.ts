@@ -128,6 +128,59 @@ export interface AssignmentInfo {
   extractionError?: string
   /** 当前的手动设置（setOverride 是整体替换，渲染进程基于它修改后再传回） */
   override: AssignmentOverride
+  /** 预计用时和实际用时 */
+  time: AssignmentTime
+}
+
+/** 作业用时：AI 的预计、你自己的预计、在应用里实际花的时间 */
+export interface AssignmentTime {
+  /** AI 根据作业要求预计的用时（分钟）；还没估、估不出来为 null */
+  aiMinutes: number | null
+  /** AI 给的依据，如「3 道计算题和 1 份实验报告」 */
+  aiBasis: string | null
+  /** pending = 等 AI 估计（后台进行）；skipped = 没配置 AI，或已隐藏 / 历史作业不再估计 */
+  ai: 'pending' | 'done' | 'failed' | 'skipped'
+  /** 你自己填的预计用时（分钟），优先于 AI 的 */
+  manualMinutes: number | null
+  /** 实际花的时间（毫秒）：打开着这份作业、窗口在前台、并且一直有操作的时间（停下超过 5 分钟的那段不算） */
+  spentMs: number
+}
+
+/** AI 检查会发送的一个文件。full = 整个发送；truncated = 太长，只发送前面一部分；binary = 不是文本（图片等），不发送；over = 超出总量上限，不发送 */
+export interface AiCheckFile {
+  path: string
+  size: number
+  send: 'full' | 'truncated' | 'binary' | 'over'
+}
+
+/** AI 检查之前：会把哪些内容发给哪个 AI 供应商（不含 Key） */
+export interface AiCheckPreview {
+  provider: { name: string; host: string; model: string }
+  hasKey: boolean
+  /** 还没同意过把文件发送给这个供应商（第一次检查、换了供应商或地址时要确认） */
+  needsConsent: boolean
+  /** 作业要求：课程库里的 README（没有为 null） */
+  readme: string | null
+  files: AiCheckFile[]
+  /** 将发送的字数（作业要求 + 文件内容） */
+  totalChars: number
+}
+
+/** met = 已满足；partly = 部分满足；missing = 没有做到 */
+export type AiCheckStatus = 'met' | 'partly' | 'missing'
+
+export interface AiCheckResult {
+  /** ready = 满足全部要求，可以提交；needs_work = 大部分完成，还有要改的；incomplete = 还有明显没完成的要求 */
+  verdict: 'ready' | 'needs_work' | 'incomplete'
+  summary: string
+  checklist: { requirement: string; status: AiCheckStatus; note: string | null }[]
+  /** file：建议针对的文件（发送过的文件之一），和整体有关时为 null */
+  suggestions: { text: string; file: string | null }[]
+  /** 发送过的文件 */
+  files: string[]
+  /** 供应商名称和模型，如「DeepSeek · deepseek-chat」 */
+  provider: string
+  checkedAt: string
 }
 
 export interface AssignmentOverride {

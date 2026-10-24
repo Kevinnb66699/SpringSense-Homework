@@ -269,6 +269,23 @@
   min-height: 14px;
 }
 
+/* 用时：预计 + 已花 */
+.time {
+  position: relative;
+  z-index: 2;
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+}
+.timeIcon {
+  flex: none;
+}
+
 .foot {
   display: flex;
   align-items: center;

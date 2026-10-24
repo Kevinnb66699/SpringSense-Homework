@@ -9,6 +9,7 @@ import CourseBanners from '../components/dashboard/CourseBanners'
 import DashboardFilters from '../components/dashboard/DashboardFilters'
 import { CardGridSkeleton, EmptyAssignments } from '../components/dashboard/DashboardStates'
 import DeadlineModal from '../components/dashboard/DeadlineModal'
+import EstimateModal from '../components/dashboard/EstimateModal'
 import OnboardingChecklist from '../components/dashboard/OnboardingChecklist'
 import { useRestoreStash, useSyncCourse } from '../components/courses/useSyncCourse'
 import { api, ApiError } from '../lib/api'
@@ -30,6 +31,7 @@ export default function DashboardPage(): React.JSX.Element {
   const view = useSettings((s) => s.view)
   const refreshing = useRefresh((s) => s.state.running)
   const [editing, setEditing] = useState<AssignmentInfo | null>(null)
+  const [estimating, setEstimating] = useState<AssignmentInfo | null>(null)
   const [extracting, setExtracting] = useState<string[]>([])
 
   if (coursesLoaded && !coursesError && statuses.length === 0) {
@@ -48,6 +50,17 @@ export default function DashboardPage(): React.JSX.Element {
   const save = async (a: AssignmentInfo, override: AssignmentOverride, done: string): Promise<boolean> => {
     try {
       upsert(await api.assignments.setOverride(a.key, override))
+      fb.success(done)
+      return true
+    } catch (err) {
+      fb.error(err, '保存失败')
+      return false
+    }
+  }
+
+  const saveEstimate = async (a: AssignmentInfo, minutes: number | null, done: string): Promise<boolean> => {
+    try {
+      upsert(await api.assignments.setEstimate(a.key, minutes))
       fb.success(done)
       return true
     } catch (err) {
@@ -78,6 +91,12 @@ export default function DashboardPage(): React.JSX.Element {
       case 'clearDeadline':
         delete o.deadline
         void save(a, o, '已清除手动设置的截止时间')
+        break
+      case 'editEstimate':
+        setEstimating(a)
+        break
+      case 'clearEstimate':
+        void saveEstimate(a, null, a.time.aiMinutes !== null ? '已清除，改回 AI 的预计' : '已清除你的预计用时')
         break
       case 'reextract':
         void reextract(a)
@@ -179,6 +198,15 @@ export default function DashboardPage(): React.JSX.Element {
           onCancel={() => setEditing(null)}
           onOk={async (deadline) => {
             if (await save(editing, { ...editing.override, deadline }, '截止时间已更新')) setEditing(null)
+          }}
+        />
+      )}
+      {estimating && (
+        <EstimateModal
+          item={estimating}
+          onCancel={() => setEstimating(null)}
+          onOk={async (minutes) => {
+            if (await saveEstimate(estimating, minutes, '预计用时已更新')) setEstimating(null)
           }}
         />
       )}

@@ -50,7 +50,8 @@ const phy1: AssignmentInfo = {
   lastSubmittedAt: null,
   changedFiles: 0,
   category: 'ongoing',
-  extraction: 'done'
+  extraction: 'done',
+  time: { aiMinutes: null, aiBasis: null, ai: 'done', manualMinutes: null, spentMs: 0 }
 }
 
 describe('CourseTag', () => {
@@ -132,6 +133,19 @@ describe('AssignmentCard', () => {
   it('不到 24 小时：卡片描边变红', () => {
     const out = html(<AssignmentCard item={{ ...phy1, deadline: '2026-10-16T23:59:00+08:00' }} now={NOW} onOpen={noop} onAction={noop} />)
     expect(out).toMatch(/class="[^"]*urgent/)
+  })
+  it('用时：AI 的预计 + 已花的时间；自己的预计优先；都没有时不显示', () => {
+    const time = { ...phy1.time, aiMinutes: 125, aiBasis: '3 道计算题', spentMs: 45 * 60e3 + 30e3 }
+    const out = html(<AssignmentCard item={{ ...phy1, time }} now={NOW} onOpen={noop} onAction={noop} />)
+    expect(out).toContain('预计约 2 小时 · 已花 45 分钟')
+    expect(out).toContain('title="AI 根据作业要求估计：3 道计算题"')
+    const mine = html(<AssignmentCard item={{ ...phy1, time: { ...time, manualMinutes: 180, spentMs: 0 } }} now={NOW} onOpen={noop} onAction={noop} />)
+    expect(mine).toContain('预计 3 小时（你的估计）')
+    expect(mine).not.toContain('已花')
+    expect(mine).toContain('title="你自己的估计（AI 预计约 2 小时）"')
+    expect(html(<AssignmentCard item={phy1} now={NOW} onOpen={noop} onAction={noop} />)).not.toContain('预计')
+    // 已隐藏的不显示
+    expect(html(<AssignmentCard item={{ ...phy1, time, hidden: true }} now={NOW} onOpen={noop} onAction={noop} />)).not.toContain('预计约')
   })
 })
 

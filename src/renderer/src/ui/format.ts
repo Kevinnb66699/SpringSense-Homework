@@ -1,4 +1,5 @@
 import dayjs from 'dayjs'
+import type { AssignmentInfo } from './types'
 
 // 与程序 src/renderer/src/lib/time.ts 相同的规则；接入时可以直接改用那边的函数。
 // 依赖 dayjs 的 zh-cn 语言包（程序在 main.tsx 里已设置 dayjs.locale('zh-cn')）。
@@ -68,6 +69,30 @@ export function beijingHint(deadline: string): string | null {
   const bj = new Date(d.getTime() + 480 * 60e3)
   const pad = (n: number): string => String(n).padStart(2, '0')
   return `北京时间 ${bj.getUTCMonth() + 1}月${bj.getUTCDate()}日 ${pad(bj.getUTCHours())}:${pad(bj.getUTCMinutes())}`
+}
+
+/** 预计用时：45 分钟 / 1.5 小时 / 2 小时。approx（AI 的估计）时取整到 5 分钟、半小时；自己填的保留一位小数 */
+export function formatDuration(minutes: number, approx = false): string {
+  const m = approx && minutes < 60 ? Math.max(5, Math.round(minutes / 5) * 5) : minutes
+  if (m < 60) return `${Math.round(m)} 分钟`
+  return `${approx ? Math.round(m / 30) / 2 : Math.round(m / 6) / 10} 小时`
+}
+
+/** 已花的时间：12 分钟 / 1 小时 20 分钟 / 3 小时；不到 1 分钟为 null */
+export function formatSpent(ms: number): string | null {
+  const total = Math.floor(ms / 60e3)
+  if (total < 1) return null
+  const h = Math.floor(total / 60)
+  const m = total % 60
+  return h ? (m ? `${h} 小时 ${m} 分钟` : `${h} 小时`) : `${m} 分钟`
+}
+
+/** 卡片上的用时一行：「预计约 2 小时 · 已花 45 分钟」；都没有为 null */
+export function timeSummary(time: AssignmentInfo['time']): string | null {
+  const est = time.manualMinutes !== null ? `预计 ${formatDuration(time.manualMinutes)}（你的估计）` : time.aiMinutes !== null ? `预计约 ${formatDuration(time.aiMinutes, true)}` : null
+  const spent = formatSpent(time.spentMs)
+  const parts = [est, spent && `已花 ${spent}`].filter(Boolean)
+  return parts.length ? parts.join(' · ') : null
 }
 
 /** 拼接 className，忽略假值 */

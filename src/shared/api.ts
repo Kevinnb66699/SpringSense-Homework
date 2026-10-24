@@ -4,6 +4,8 @@ import type { AIProviderUpdate } from './aiProvider'
 import type { AppearanceSettings, AuthorValue, WallpaperState, WallpaperImportResult, WallpaperRuntime } from './wallpaper'
 import type {
   AddCourseInput,
+  AiCheckPreview,
+  AiCheckResult,
   AppEvent,
   AssignmentInfo,
   AssignmentOverride,
@@ -109,6 +111,16 @@ export interface Api {
     /** 整体替换该作业的手动设置（不是合并）；传 {} 即清除所有手动设置 */
     setOverride(key: string, override: AssignmentOverride): Promise<AssignmentInfo>
     reextract(key: string): Promise<AssignmentInfo>
+    /** 你自己的预计用时（分钟）；null = 清除，改回 AI 的预计 */
+    setEstimate(key: string, minutes: number | null): Promise<AssignmentInfo>
+    /** 在作业工作区里实际花的时间：累加 ms 毫秒（每次最多算 10 分钟），返回累计的毫秒数 */
+    addTime(key: string, ms: number): Promise<number>
+    /** AI 检查会发送哪些内容、发给哪个供应商（只查看，不发送） */
+    checkPreview(key: string): Promise<AiCheckPreview>
+    /** AI 对照作业要求检查你改过、新建的文本文件；consent = 同意把它们发送给当前供应商（第一次、换了供应商时必须） */
+    check(key: string, opts: { consent?: boolean }): Promise<AiCheckResult>
+    /** 取消进行中的 AI 检查（check 会以「已取消」失败） */
+    cancelCheck(key: string): Promise<void>
   }
   files: {
     tree(courseId: string, dir: string): Promise<FileNode>

@@ -20,6 +20,8 @@ interface AssignmentsStore {
   scheduleLoad(): void
   /** 用接口返回的最新信息就地替换一项 */
   upsert(item: AssignmentInfo): void
+  /** 工作区报上实际用时后，更新看板上这份作业的「已花」时间（不必重新读取整个列表） */
+  setSpent(key: string, spentMs: number): void
   setFilter(patch: Partial<DashboardFilter>): void
 }
 
@@ -51,6 +53,11 @@ export const useAssignments = create<AssignmentsStore>()((set, get) => ({
     const i = items.findIndex((a) => a.key === item.key)
     if (i < 0) return
     set({ items: items.map((a, j) => (j === i ? item : a)) })
+  },
+  setSpent(key, spentMs) {
+    const items = get().items
+    if (!items.some((a) => a.key === key)) return
+    set({ items: items.map((a) => (a.key === key ? { ...a, time: { ...a.time, spentMs } } : a)) })
   },
   setFilter(patch) {
     set({ filter: { ...get().filter, ...patch } })
