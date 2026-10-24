@@ -26,13 +26,12 @@ export default function ReminderSection({ reminders, onChange, onTest }: Props):
   const { enabled, leadMinutes } = reminders
   // 以后的版本可能多出别的提前量：也列出来，免得在这里改一下就被悄悄去掉
   const options = [...new Set([...REMINDER_LEAD_OPTIONS, ...leadMinutes])].sort((a, b) => b - a)
-  const on = enabled && leadMinutes.length > 0
   return (
     <Section
       icon={<IconAlarm size={18} />}
       title="截止提醒"
       desc="作业快截止还没提交时，用系统通知提醒你，点通知直接打开这个作业。已提交、隐藏或归档的作业不提醒。"
-      badge={on ? { text: '已开启', tone: 'ok' } : { text: '已关闭', tone: 'neutral' }}
+      badge={!enabled ? { text: '已关闭', tone: 'neutral' } : leadMinutes.length > 0 ? { text: '已开启', tone: 'ok' } : { text: '没选提前量', tone: 'warn' }}
     >
       <div className={styles.row}>
         <Switch aria-label="截止提醒" checked={enabled} disabled={!!busy} onChange={(v) => void run('enabled', () => onChange({ enabled: v }))} />

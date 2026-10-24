@@ -11,6 +11,7 @@ const inflight = new WeakMap<AppContext, Promise<SyncResult[]>>()
 const retryingFailed = new WeakMap<AppContext, boolean>()
 /** 正在运行的这次刷新要不要谨慎合并；刷新途中又来了一次普通的刷新（手动、打开窗口），剩下的课程照常合并 */
 const cautious = new WeakMap<AppContext, boolean>()
+const deferMerge = new WeakMap<AppContext, (() => boolean) | undefined>()
 const doneListeners = new WeakMap<AppContext, Set<() => void>>()
 
 export interface RefreshOptions {
@@ -24,6 +25,8 @@ export interface RefreshOptions {
    * 留给手动刷新或下次打开窗口（不在你写作业的时候突然暂存、合并出冲突）。见 SyncOptions
    */
   cautiousMerge?: boolean
+  /** 谨慎合并时，每门课合并前再问一次现在合不合适（编辑器里刷新途中才有了没保存的修改） */
+  deferMerge?(): boolean
 }
 
 /** 已在运行时返回同一个 Promise（要重试提取失败的作业时，正在运行的这次也改为重试）。sync 参数仅供测试替换。 */
@@ -33,6 +36,7 @@ export function refreshAll(ctx: AppContext, sync: typeof syncCourse = syncCourse
   if (!p) {
     retryingFailed.set(ctx, retry)
     cautious.set(ctx, !!opts.cautiousMerge)
+    deferMerge.set(ctx, opts.deferMerge)
     p = runRefresh(ctx, sync).finally(() => {
       inflight.delete(ctx)
       for (const fn of doneListeners.get(ctx) ?? []) fn()
@@ -40,7 +44,10 @@ export function refreshAll(ctx: AppContext, sync: typeof syncCourse = syncCourse
     inflight.set(ctx, p)
   } else {
     if (retry) retryingFailed.set(ctx, true)
-    if (!opts.cautiousMerge) cautious.set(ctx, false)
+    if (!opts.cautiousMerge) {
+      cautious.set(ctx, false)
+      deferMerge.set(ctx, undefined)
+    }
   }
   return p
 }
@@ -69,7 +76,8 @@ async function runRefresh(ctx: AppContext, sync: typeof syncCourse): Promise<Syn
     // 串行同步，避免同时打满网络
     for (const course of courses) {
       try {
-        results.push(await sync(ctx, course.id, { cautiousMerge: !!cautious.get(ctx) }))
+        const careful = !!cautious.get(ctx)
+        results.push(await sync(ctx, course.id, { cautiousMerge: careful, ...(careful && deferMerge.get(ctx) ? { deferMerge: deferMerge.get(ctx) } : {}) }))
       } catch (err) {
         results.push({ courseId: course.id, ok: false, newCommits: 0, error: err instanceof Error ? err.message : String(err), detail: errorDetail(err) })
       }

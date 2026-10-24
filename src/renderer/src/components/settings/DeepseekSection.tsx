@@ -61,7 +61,7 @@ export default function DeepseekSection({ deepseek, onSave, onTest, onListModels
     if (ok) { discard(editingId); setResult(null) }
     else creatingFrom.current = null
   }) }
-  return <Section icon={<IconSparkle size={18} />} title={<>AI 供应商 <span className={styles.h2Sub}>· 识别截止时间</span></>}
+  return <Section icon={<IconSparkle size={18} />} title={<>AI 供应商 <span className={styles.h2Sub}>· 识别作业信息、预计用时、AI 检查</span></>}
     desc={`兼容 OpenAI 接口。当前使用：${deepseek.providerName} · ${deepseek.model}。修改后点击保存配置。`}
     badge={dirty ? { text: '未保存', tone: 'warn' } : deepseek.hasKey ? { text: '已配置', tone: 'ok' } : { text: '未配置', tone: 'neutral' }}>
     <fieldset disabled={!!busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>

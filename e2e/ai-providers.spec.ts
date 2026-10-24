@@ -39,7 +39,7 @@ test.afterAll(async () => {
   await new Promise<void>((r) => server.close(() => r()))
 })
 
-const section = (page: Page): ReturnType<Page['getByRole']> => page.getByRole('region', { name: /识别截止时间/ })
+const section = (page: Page): ReturnType<Page['getByRole']> => page.getByRole('region', { name: /识别作业信息/ })
 
 /** antd Select：打开下拉框，点选项 */
 async function choose(page: Page, combobox: ReturnType<Page['getByRole']>, option: string): Promise<void> {

@@ -59,7 +59,7 @@ interface ForkRecord {
 interface CourseCache {
   /** 课程库、分支、自己的作业库、GitHub 账号；变了就作废 */
   key: string
-  /** 最近一次尝试查询的时间（决定什么时候再查） */
+  /** 最近一次尝试查询结束的时间（决定什么时候再查：从结束算起，查得慢的不会一结束就又查） */
   attemptAt: string
   /** 现在这份结果是什么时候查到的；从没查到过为 null */
   checkedAt: string | null
@@ -84,6 +84,8 @@ interface Runtime {
   queue: (() => void)[]
   /** 预览过的图片 / PDF（PDF 阅读器会多次请求同一个地址） */
   blobs: Map<string, { at: number; data: Buffer }>
+  /** 最后一个缓存过期时把缓存整个清掉（不再看同学的文件时不一直占着内存） */
+  blobTimer?: ReturnType<typeof setTimeout>
   /** 被 GitHub 说无效的 Token（只在内存里）：换成别的 Token 后不用等 RETRY_MS */
   invalidToken: string | null
 }
@@ -326,7 +328,7 @@ async function checkCourse(ctx: AppContext, course: Course, target: Target, toke
   const s = state(ctx)
   const prev = s.file.courses[course.id]
   const old = prev?.key === target.key ? prev : undefined
-  const attemptAt = ctx.now().toISOString()
+  const startedAt = ctx.now().toISOString()
   let next: CourseCache
   try {
     assertNotLimited(ctx)
@@ -378,9 +380,9 @@ async function checkCourse(ctx: AppContext, course: Course, target: Target, toke
       : missed
         ? `${missed} 位同学这次没查成（${messageOf(failure)}），过几分钟会自动再查`
         : null
-    next = { key: target.key, attemptAt, checkedAt: attemptAt, forks, error, tokenInvalid: isTokenInvalid(stop) }
+    next = { key: target.key, attemptAt: ctx.now().toISOString(), checkedAt: startedAt, forks, error, tokenInvalid: isTokenInvalid(stop) }
   } catch (err) {
-    next = { key: target.key, attemptAt, checkedAt: old?.checkedAt ?? null, forks: old?.forks ?? [], error: messageOf(err), tokenInvalid: isTokenInvalid(err) }
+    next = { key: target.key, attemptAt: ctx.now().toISOString(), checkedAt: old?.checkedAt ?? null, forks: old?.forks ?? [], error: messageOf(err), tokenInvalid: isTokenInvalid(err) }
   }
   if (next.tokenInvalid) s.invalidToken = token
   // 查询期间课程被移除了
@@ -610,6 +612,10 @@ function remember(s: Runtime, key: string, data: Buffer, now: number): void {
     total += b.data.length
     if (total > BLOB_CACHE_MAX || now - b.at > BLOB_TTL_MS) s.blobs.delete(k)
   }
+  // 最新的这个过期时，别的也都过期了
+  clearTimeout(s.blobTimer)
+  s.blobTimer = setTimeout(() => s.blobs.clear(), BLOB_TTL_MS)
+  s.blobTimer.unref?.()
 }
 
 /** hwfile://classmate/<courseId>/<同学>/<path> 协议：只提供图片和 PDF，内容由主进程从 GitHub 读取（渲染进程拿不到 Token） */

@@ -107,7 +107,9 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
         : 'failed'
       : 'idle'
   // 我的提交还没推送（合并进来、还没推送的老师的提交不算，它们会在下次推送时一起上传）
-  const unpushed = info.status === 'unpushed' || (status?.myUnpushedCommits ?? 0) > 0
+  // 这个作业自己有没推送的提交；这门课别处的没推送的提交也显示提示（「重试推送」会一起上传），只是不说是这个作业的
+  const hereUnpushed = info.status === 'unpushed'
+  const courseUnpushed = status?.myUnpushedCommits ?? 0
   const mine = history.commits.filter((c) => c.isMine && !c.isMerge)
   const latestMine = mine[0]
   // 「查看详情」：推送失败的原因 + git 原始输出（技术详情）+ 重试推送
@@ -135,7 +137,8 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
       loading={submit.loading}
       error={submit.error}
       inConflict={ws.inConflict}
-      unpushedCount={unpushed ? Math.max(status?.myUnpushedCommits ?? 0, 1) : 0}
+      unpushedCount={hereUnpushed || courseUnpushed > 0 ? Math.max(courseUnpushed, 1) : 0}
+      unpushedElsewhere={!hereUnpushed}
       lastPushError={lastPushError}
       phase={phase}
       step={submit.step}
@@ -143,8 +146,8 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
       pushError={result?.pushError ?? null}
       pushing={submit.pushing}
       runningFiles={runningFiles ?? undefined}
-      emptyText={unpushed || phase === 'failed' ? '改动已经提交了，但还只在这台电脑上；推送成功后老师才能看到' : undefined}
-      lastCommit={!unpushed && latestMine ? { date: latestMine.date, pushed: latestMine.pushed } : null}
+      emptyText={hereUnpushed || phase === 'failed' ? '改动已经提交了，但还只在这台电脑上；推送成功后老师才能看到' : undefined}
+      lastCommit={!hereUnpushed && latestMine ? { date: latestMine.date, pushed: latestMine.pushed } : null}
       onToggle={submit.toggle}
       onToggleAll={submit.toggleAll}
       onShowOutsideChange={submit.setShowOutside}

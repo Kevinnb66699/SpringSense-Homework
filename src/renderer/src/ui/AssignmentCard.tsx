@@ -25,7 +25,7 @@ import styles from './AssignmentCard.module.css'
 
 export type AssignmentCardAction = 'editDeadline' | 'clearDeadline' | 'editMemo' | 'editEstimate' | 'clearEstimate' | 'reextract' | 'toggleArchived' | 'toggleHidden'
 
-/** 卡片上同学们的提交情况（「已提交 x/N」） */
+/** 卡片上同学们的提交情况（「同学已提交 x/N」） */
 export interface CardClassmates {
   /** 在这个作业文件夹里有改动的同学数 */
   submitted: number
@@ -61,7 +61,7 @@ export interface AssignmentCardProps {
   onConfigureAi?(): void
   /** 同学们的提交情况；不传不显示 */
   classmates?: CardClassmates | null
-  /** 点「已提交 x/N」：打开同学列表 */
+  /** 点「同学已提交 x/N」：打开同学列表 */
   onOpenClassmates?(item: AssignmentInfo): void
   className?: string
 }
@@ -265,7 +265,7 @@ export default function AssignmentCard({
             onClick={() => onOpenClassmates(item)}
           >
             {classmates.total === null && classmates.checking ? <IconSpinner size={12} className={styles.spin} /> : <IconUsers size={14} />}
-            {classmates.total === null ? '同学的提交' : `已提交 ${classmates.submitted}/${classmates.total}`}
+            {classmates.total === null ? '同学的提交' : `同学已提交 ${classmates.submitted}/${classmates.total}`}
           </button>
         )}
       </div>

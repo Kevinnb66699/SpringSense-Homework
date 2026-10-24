@@ -198,7 +198,7 @@ tests/               vitest（node 环境），tests/helpers/fixtures.ts 提供�
 
 - 备忘：`assignments.setMemo(key, memo)`，去掉首尾空白、最多 500 字（`@shared/reminders` 的 `MEMO_MAX_LENGTH`），空 = 删除；存在 `config.memos[key]`（不放进 `overrides`：旧版本的 setOverride 会按它认识的字段重建手动设置），`AssignmentInfo.memo` 没写过时没有这一项。移除课程时和它的手动设置一起删掉。
 - 提醒设置：`config.reminders`（没有 = `{ enabled: true, leadMinutes: [1440, 120] }`），`settings.setReminders(patch)` 只改传了的项，提前量为 1 分钟到 14 天的整数分钟；`SettingsView.reminders`；`settings.testReminder()` 发一条测试通知。
-- 定时器 `createReminderScheduler(ctx)`（主进程入口创建，入口的 `emit` 把每个事件交给它）：第一次检查等启动刷新结束（`refresh-state` 且 `running: false`，最多 60 秒）；之后定时到下一条提醒的时间（最多隔 15 分钟），作业 / 课程有变化 30 秒内、改了提醒设置或电脑醒来 1 秒后重新检查。
+- 定时器 `createReminderScheduler(ctx)`（主进程入口创建，入口的 `emit` 把每个事件交给它）：第一次检查等启动刷新结束（`refresh-state` 且 `running: false`，最多 60 秒）；之后定时到下一条提醒的时间（最多隔 15 分钟），作业 / 课程有变化 30 秒内、改了提醒设置 1 秒后重新检查；电脑醒来后等刷新结束再查（最多 60 秒）。真要发提醒前先 `fetch origin` 那几门课（失败照样提醒），重新看一遍提交状态，已经交了的不发。
 - 要提醒的作业：有截止时间、没隐藏、没归档、不是 `extraction: 'pending'`、状态是 `not_submitted` / `editing` / 从没推送成功过的 `unpushed`。到了 `截止时间 - 提前量` 且还没截止就发；几个提前量同时到了（包括应用没开着时错过的）只发一条。发之前先记到 `config.remindersSent[key] = { deadline, leads }`：截止时刻没变就不重复（重启也一样），截止时间变了按新的重新提醒；截止时间已过的记录在检查时清掉（移除课程时不清，马上重新添加也不会再提醒一遍）。设置里后来加了更早的提前量，而已经按更短的提前量提醒过：只记下，不补发。Windows 上主进程设 `app.setAppUserModelId(appId)`，和安装包的开始菜单快捷方式一致，否则通知不显示。
 - 通知走 `ctx.shell.notify({ title, body, open })`（主进程的 Electron Notification）；点了回到窗口并 emit `open-assignment`，窗口已关就新开一个直接打开 `#/assignment/<courseId>/<dir>`。E2E 设 `SPRINGSENSE_FAKE_NOTIFICATIONS=1`：不弹真的通知，记在主进程的 `globalThis.__ssNotifications`，`globalThis.__ssReminderCheck()` 立即检查一次（见 `e2e/app.ts`）。
 

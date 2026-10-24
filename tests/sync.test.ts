@@ -121,6 +121,27 @@ describe('syncCourse', () => {
     expect((await syncCourse(ctx, course.id)).conflict?.kind).toBe('merge')
   })
 
+  it('cautious merge leaves a pending autostash alone (no pop, no merge); a normal sync restores it as before', async () => {
+    writeLocal(course, { 'assignment-01/README.md': '暂存起来的修改' })
+    await pendingAutostash()
+    await studentCommit({ 'assignment-01/README.md': '后来提交的修改' }, '提交')
+    await fx.teacherCommit({ 'assignment-03/README.md': '# 作业 3' }, 'Publish 03')
+    expect(await syncCourse(ctx, course.id, { cautiousMerge: true })).toEqual({ courseId: course.id, ok: true, newCommits: 0 })
+    expect(read('assignment-01/README.md')).toBe('后来提交的修改')
+    expect(existsSync(join(course.localPath, 'assignment-03'))).toBe(false)
+    expect(await stashSubjects()).toEqual(['On main: springsense-autostash'])
+    expect(ctx.config.get().courseState[course.id]?.stashPending).toBe(true)
+    // 普通的同步照旧恢复（这里和提交的冲突，成为冲突）
+    expect((await syncCourse(ctx, course.id)).conflict?.kind).toBe('stash')
+  })
+
+  it('cautious merge asks deferMerge right before merging (unsaved edits appeared during the run)', async () => {
+    await fx.teacherCommit({ 'assignment-03/README.md': '# 作业 3' }, 'Publish 03')
+    expect(await syncCourse(ctx, course.id, { cautiousMerge: true, deferMerge: () => true })).toEqual({ courseId: course.id, ok: true, newCommits: 0 })
+    expect(existsSync(join(course.localPath, 'assignment-03'))).toBe(false)
+    expect(await syncCourse(ctx, course.id, { cautiousMerge: true, deferMerge: () => false })).toMatchObject({ ok: true, newCommits: 1 })
+  })
+
   it('does not touch the working tree when there is nothing new', async () => {
     writeLocal(course, { 'assignment-02/README.md': 'student notes' })
     const r = await syncCourse(ctx, course.id)

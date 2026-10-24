@@ -78,9 +78,9 @@ test('点文件：在作业里打开它；已删除的打开版本历史', async
   await card().getByRole('button', { name: /^assignment-02\/答案\.md/ }).click()
   await expect(page.getByTitle('作业 2（assignment-02）')).toBeVisible()
   await expect(page.getByRole('tab', { name: '答案.md' })).toHaveAttribute('aria-selected', 'true')
-  // 这门课有我的提交没推送：任何一个作业的「提交」里都提示，并说清楚
+  // 这门课有我的提交没推送：任何一个作业的「提交」里都提示；没推送的是作业 1 的提交，这里不说是这个作业的
   await expect(page.getByText('有 1 次提交还没推送到 GitHub')).toBeVisible()
-  await expect(page.getByText(/这次提交现在只在这台电脑上，老师还看不到。点「重试推送」上传到你的作业库。/)).toBeVisible()
+  await expect(page.getByText(/这门课还有这次提交不在这个作业里，只在这台电脑上、老师还看不到；点「重试推送」会一起上传。/)).toBeVisible()
   await shot('02-open-file')
 
   await nav(page, '课程管理').click()

@@ -16,8 +16,9 @@ interface Props {
 
 /** 修改预计用时（挂载即打开，关闭由父组件卸载）；按小时填，可以有小数 */
 export default function EstimateModal({ item, onOk, onCancel }: Props): React.JSX.Element {
-  const current = item.time.manualMinutes ?? item.time.aiMinutes
-  const [hours, setHours] = useState<number | null>(current !== null ? Math.round(current / 6) / 10 : null)
+  // 只预填你自己的预计：AI 的预计换算成小时会变（45 分钟 → 0.8 小时），不动直接保存就成了另一个「你的估计」
+  const manual = item.time.manualMinutes
+  const [hours, setHours] = useState<number | null>(manual !== null ? Math.round(manual / 6) / 10 : null)
   const [saving, setSaving] = useState(false)
   const valid = hours !== null && hours > 0
   return (
@@ -65,6 +66,7 @@ export default function EstimateModal({ item, onOk, onCancel }: Props): React.JS
         step={0.5}
         precision={1}
         suffix="小时"
+        placeholder={item.time.aiMinutes !== null ? `AI 预计约 ${formatDuration(item.time.aiMinutes, true)}` : undefined}
         onChange={(v) => setHours(v)}
         style={{ width: '100%' }}
       />

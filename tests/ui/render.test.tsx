@@ -24,6 +24,7 @@ import {
 import CourseCard from '../../src/renderer/src/components/courses/CourseCard'
 import LocalChangesList from '../../src/renderer/src/components/courses/LocalChangesList'
 import AutoRefreshSection, { intervalLabel, waitingLabel } from '../../src/renderer/src/components/settings/AutoRefreshSection'
+import ReminderSection from '../../src/renderer/src/components/settings/ReminderSection'
 import type { AssignmentInfo, ChangedFile, CommitInfo, ConflictFile, CourseStatus, FileNode, LocalChanges } from '@shared/types'
 
 dayjs.locale('zh-cn')
@@ -147,10 +148,10 @@ describe('AssignmentCard', () => {
     const out = html(<AssignmentCard item={{ ...phy1, deadline: '2026-10-16T23:59:00+08:00' }} now={NOW} onOpen={noop} onAction={noop} />)
     expect(out).toMatch(/class="[^"]*urgent/)
   })
-  it('同学的提交：查到了显示「已提交 x/N」，查不了显示入口，隐藏的作业不显示', () => {
+  it('同学的提交：查到了显示「同学已提交 x/N」，查不了显示入口，隐藏的作业不显示', () => {
     const card = (classmates: { submitted: number; total: number | null; unavailable?: boolean; checking?: boolean; unchecked?: number }, item = phy1): string =>
       html(<AssignmentCard item={item} now={NOW} onOpen={noop} onAction={noop} classmates={classmates} onOpenClassmates={noop} />)
-    expect(card({ submitted: 3, total: 12 })).toContain('已提交 3/12')
+    expect(card({ submitted: 3, total: 12 })).toContain('同学已提交 3/12')
     expect(card({ submitted: 3, total: 12 })).toContain('12 位同学里有 3 位在这个文件夹里提交了改动')
     expect(card({ submitted: 0, total: null, unavailable: true })).toContain('同学的提交')
     expect(card({ submitted: 0, total: null, unavailable: true })).toContain('点开看原因')
@@ -161,7 +162,7 @@ describe('AssignmentCard', () => {
     expect(card({ submitted: 3, total: 12, unchecked: 9 })).toContain('还有 9 位同学这次没查到，数字可能偏少')
     expect(card({ submitted: 3, total: 12, unchecked: 9 })).toMatch(/class="[^"]*classmatesMuted/)
     expect(card({ submitted: 3, total: 12 })).not.toMatch(/class="[^"]*classmatesMuted/)
-    expect(card({ submitted: 3, total: 12 }, { ...phy1, hidden: true })).not.toContain('已提交 3/12')
+    expect(card({ submitted: 3, total: 12 }, { ...phy1, hidden: true })).not.toContain('同学已提交 3/12')
     expect(html(<AssignmentCard item={phy1} now={NOW} onOpen={noop} onAction={noop} />)).not.toContain('同学的提交')
   })
 
@@ -239,6 +240,17 @@ describe('RefreshButton', () => {
       expect(out).toContain(`title="${waiting}"`)
       expect(out).not.toContain('11:02')
     }
+  })
+})
+
+describe('ReminderSection', () => {
+  it('开着但一个提前量都没选：标题徽标说清楚，不说「已关闭」', () => {
+    const r = (enabled: boolean, leadMinutes: number[]): string =>
+      html(<ReminderSection reminders={{ enabled, leadMinutes }} onChange={async () => true} onTest={async () => null} />)
+    expect(r(true, [1440])).toContain('已开启')
+    expect(r(false, [1440])).toContain('已关闭')
+    expect(r(true, [])).toContain('没选提前量')
+    expect(r(true, [])).not.toContain('已关闭')
   })
 })
 
@@ -341,6 +353,10 @@ describe('SubmitPanel', () => {
     expect(two).toContain('有 2 次提交还没推送到 GitHub')
     expect(two).toContain('这些提交现在只在这台电脑上')
     expect(two).not.toContain('上次推送失败')
+    // 没推送的提交不是这个作业的：不说是「这次提交」老师看不到
+    const elsewhere = plain(html(<SubmitPanel {...base} unpushedCount={1} unpushedElsewhere />))
+    expect(elsewhere).toContain('这门课还有这次提交不在这个作业里，只在这台电脑上、老师还看不到；点「重试推送」会一起上传。')
+    expect(elsewhere).not.toContain('这次提交现在只在这台电脑上')
   })
 })
 

@@ -277,6 +277,42 @@ describe('定时提醒', () => {
     expect(ctx.notifications).toHaveLength(4)
   })
 
+  it('电脑醒来（resumed）：等醒来后的刷新结束再查（提交状态是新的），刷新没来也最多等 1 分钟', async () => {
+    list = [item('assignment-01', { deadline: at(NOW + 3 * H) })]
+    sched.start()
+    sched.onEvent(refreshDone)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(ctx.notifications).toHaveLength(1)
+    vi.setSystemTime(Date.now() + 170 * MIN)
+    const before = calls
+    sched.resumed()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(calls).toBe(before)
+    sched.onEvent(refreshDone)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(ctx.notifications.map((n) => n.title).at(-1)).toBe('还有 10 分钟截止：标题 assignment-01')
+
+    // 刷新一直不来（离线、自动刷新关着）：1 分钟后照样查
+    list = [...list, item('assignment-02', { deadline: at(Date.now() + 3 * H + 30_000) })]
+    await sched.check()
+    vi.setSystemTime(Date.now() + 170 * MIN)
+    sched.resumed()
+    await vi.advanceTimersByTimeAsync(59_000)
+    expect(ctx.notifications.map((n) => n.title).at(-1)).not.toBe('还有 10 分钟截止：标题 assignment-02')
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(ctx.notifications.map((n) => n.title).at(-1)).toBe('还有 10 分钟截止：标题 assignment-02')
+  })
+
+  it('真要发提醒前再看一次提交状态：已经交了（比如在别的电脑上）就不发，只记下', async () => {
+    const pending = item('assignment-01', { deadline: at(NOW + 90 * MIN) })
+    let round = 0
+    const s2 = createReminderScheduler(ctx, { list: async () => (round++ === 0 ? [pending] : [{ ...pending, status: 'submitted' }]) })
+    await s2.check()
+    s2.stop()
+    expect(ctx.notifications).toHaveLength(0)
+    expect(ctx.config.get().remindersSent?.[`${ID}/assignment-01`]?.leads).toEqual([1440, 120])
+  })
+
   it('已提交、隐藏、归档、提取中、已截止、没有截止时间的不提醒', async () => {
     const d = at(NOW + H)
     list = [
@@ -321,7 +357,8 @@ describe('定时提醒', () => {
     expect(ctx.notifications).toHaveLength(1)
     sched.onEvent({ type: 'courses-changed' })
     await vi.advanceTimersByTimeAsync(10_000)
-    expect(calls).toBe(4)
+    // 每次真要发提醒前会再扫描一遍（看看是不是已经交了）：两次检查都发了，各扫两遍
+    expect(calls).toBe(6)
     expect(ctx.notifications).toHaveLength(2)
   })
 

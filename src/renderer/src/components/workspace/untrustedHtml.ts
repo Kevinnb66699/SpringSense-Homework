@@ -5,8 +5,8 @@
 
 /** 不用点就会去请求的地址属性（<a href> 只在点击时交给系统浏览器，保留） */
 const LOADING_ATTRS = new Set(['src', 'srcset', 'poster', 'background', 'data', 'lowsrc', 'dynsrc', 'ping', 'href', 'xlink:href', 'action', 'formaction', 'longdesc'])
-/** 整个去掉的元素：样式表、跳转、嵌入的页面 */
-const DROP_TAGS = new Set(['style', 'link', 'meta', 'base', 'iframe', 'frame', 'frameset', 'object', 'embed', 'applet', 'script', 'template'])
+/** 整个去掉的元素：样式表、跳转、嵌入的页面；内嵌的 SVG / MathML（filter、mask、fill 的 url()，以及 <use>、<feImage>、<animate> 都能自己去请求外部地址） */
+const DROP_TAGS = new Set(['style', 'link', 'meta', 'base', 'iframe', 'frame', 'frameset', 'object', 'embed', 'applet', 'script', 'template', 'svg', 'math'])
 
 /** 不联网的地址：同学作业库里的文件、内嵌的 data: 图片 */
 export function isLocalSource(url: string): boolean {

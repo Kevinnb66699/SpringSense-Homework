@@ -26,6 +26,9 @@ export default defineConfig({
       this.emitFile({ type: 'asset', fileName: 'wallpaper/LICENSE', source: readFileSync(resolve(__dirname, 'node_modules/webwallgl/LICENSE')) })
       // engine.js 里打包了 mediabunny（MPL-2.0），许可证跟着它走（热更新包里也有）
       this.emitFile({ type: 'asset', fileName: 'wallpaper/mediabunny.LICENSE', source: readFileSync(resolve(__dirname, 'node_modules/mediabunny/LICENSE')) })
+      // 第三方说明也放进 out/：现在的用户都是热更新拿到这些代码的，安装包里的 third-party/ 是旧的
+      for (const f of ['README.md', 'dsh-wallpaper-engine.LICENSE', 'catppuccin-palette.LICENSE'])
+        this.emitFile({ type: 'asset', fileName: `third-party/${f}`, source: readFileSync(resolve(__dirname, 'third-party', f)) })
     } }],
     build: {
       rollupOptions: {

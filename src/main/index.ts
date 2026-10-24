@@ -425,8 +425,8 @@ async function start(): Promise<void> {
   updater.start()
   startAutoRefresh(ctx)
   reminders.start()
-  // 睡眠时计时器会停：醒来马上看看有没有该发的提醒
-  powerMonitor.on('resume', () => reminders?.poke())
+  // 睡眠时计时器会停：醒来后等刷新结束（最多 1 分钟）看看有没有该发的提醒
+  powerMonitor.on('resume', () => reminders?.resumed())
   if (FAKE_NOTIFICATIONS) (globalThis as { __ssReminderCheck?: () => Promise<void> }).__ssReminderCheck = () => reminders!.check()
 
   app.on('activate', () => {

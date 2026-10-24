@@ -329,7 +329,7 @@ describe('定时自动刷新', () => {
   it('应用开着时按间隔自动刷新（不重试 AI 提取失败的作业）；电脑睡眠时停下，醒来后补上', async () => {
     const e = await loadMain()
     await waitCalled(1)
-    expect(refreshAll).toHaveBeenLastCalledWith(apiCtx, undefined, { retryFailedExtractions: false, cautiousMerge: true })
+    expect(refreshAll).toHaveBeenLastCalledWith(apiCtx, undefined, { retryFailedExtractions: false, cautiousMerge: true, deferMerge: expect.any(Function) })
     e.powerMonitor.emit('suspend')
     const n = refreshAll.mock.calls.length
     await sleep(300)

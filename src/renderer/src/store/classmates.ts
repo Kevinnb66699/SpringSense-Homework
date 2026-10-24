@@ -79,7 +79,7 @@ export function classmatesFor(view: CourseClassmates | undefined, dir: string): 
   }
 }
 
-/** 卡片上的「已提交 x/N」：课程库不在 GitHub 上、没有课程库时不显示；缺 Token 时显示灰色入口，点开看说明 */
+/** 卡片上的「同学已提交 x/N」：课程库不在 GitHub 上、没有课程库时不显示；缺 Token 时显示灰色入口，点开看说明 */
 export function cardClassmates(c: AssignmentClassmates | null): CardClassmates | null {
   if (!c || (c.unavailable && !c.needsToken)) return null
   return {

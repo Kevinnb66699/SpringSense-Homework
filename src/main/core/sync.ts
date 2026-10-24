@@ -84,9 +84,13 @@ export function asideName(rel: string, taken: (p: string) => boolean): string {
 }
 
 /** 获取课程更新：fetch origin + upstream，合并 upstream/<upstreamBranch>（自动暂存/恢复未提交修改）。 */
-/** cautiousMerge：会打扰你正在做的事时这次不合并，只获取（定时自动刷新用，见 mergeWouldDisturb） */
+/**
+ * cautiousMerge：会打扰你正在做的事时这次不合并，只获取（定时自动刷新用，见 mergeWouldDisturb）；
+ * deferMerge：这时候合并不合适（如编辑器里有没保存的修改，刷新途中才出现的）
+ */
 export interface SyncOptions {
   cautiousMerge?: boolean
+  deferMerge?(): boolean
 }
 
 export async function syncCourse(ctx: AppContext, courseId: string, opts: SyncOptions = {}): Promise<SyncResult> {
@@ -180,6 +184,8 @@ async function doSync(ctx: AppContext, courseId: string, onFolder: (cwd: string)
       // 上次恢复暂存失败遗留的修改：先尝试恢复；仍失败时，已跟踪文件干净才继续合并（mergeIncoming 不会再建第二份暂存）
       let pending: SyncResult | null = null
       if (courseState(ctx, courseId).stashPending) {
+        // 定时刷新不动没恢复的自动暂存（恢复可能和你刚提交的冲突），也不合并（合并进来的会让之后的恢复冲突）：手动刷新、打开窗口或卡片上的按钮再恢复
+        if (opts.cautiousMerge) return { courseId, ok: true, newCommits: 0 }
         const restored = await withWorktreeLock(ctx, courseId, () => restoreStash(ctx, c, 'upstream'))
         if (restored.conflict) return restored
         if (!restored.ok) pending = restored
@@ -189,7 +195,7 @@ async function doSync(ctx: AppContext, courseId: string, onFolder: (cwd: string)
       // 猜出来的同名课程库还没核对过（添加时中途退出）：没有共同历史就取消关联，不合并
       if (!(await verifySameNameUpstream(ctx, courseId))) return { courseId, ok: false, newCommits: 0, error: sameNameUnrelated(c.upstreamUrl) }
       // 定时刷新：会打扰你正在做的事就先不合并（卡片上显示课程库有新提交），等手动刷新或下次打开窗口
-      if (opts.cautiousMerge && (await mergeWouldDisturb(ctx, c))) return pending ?? { courseId, ok: true, newCommits: 0 }
+      if (opts.cautiousMerge && ((await mergeWouldDisturb(ctx, c)) || opts.deferMerge?.())) return pending ?? { courseId, ok: true, newCommits: 0 }
       busy.update({ phase: 'merge', message: '正在合并课程更新' })
       await emitCourseStatus(ctx, courseId)
       const merged = await mergeIncoming(ctx, c, 'upstream')

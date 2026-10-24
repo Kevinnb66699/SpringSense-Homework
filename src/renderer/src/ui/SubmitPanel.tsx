@@ -30,6 +30,8 @@ export interface SubmitPanelProps {
   inConflict?: boolean
   /** 我还有几次提交没推送到 GitHub（只在这台电脑上，老师看不到；只在 idle 时提示） */
   unpushedCount?: number
+  /** 没推送的提交不是这个作业的（这门课别处的）：换一种说法 */
+  unpushedElsewhere?: boolean
   /** 上次推送失败的原因，如「网络超时」 */
   lastPushError?: string | null
   phase: SubmitPhase
@@ -170,7 +172,9 @@ export default function SubmitPanel(p: SubmitPanelProps): React.JSX.Element {
               <strong className={styles.noticeTitle}>有 {p.unpushedCount} 次提交还没推送到 GitHub</strong>
               <span>
                 {p.lastPushError ? `上次推送失败：${p.lastPushError}。` : ''}
-                {p.unpushedCount > 1 ? '这些提交' : '这次提交'}现在只在这台电脑上，老师还看不到。点「重试推送」上传到你的作业库。
+                {p.unpushedElsewhere
+                  ? `这门课还有${p.unpushedCount > 1 ? '这些' : '这次'}提交不在这个作业里，只在这台电脑上、老师还看不到；点「重试推送」会一起上传。`
+                  : `${p.unpushedCount > 1 ? '这些提交' : '这次提交'}现在只在这台电脑上，老师还看不到。点「重试推送」上传到你的作业库。`}
               </span>
               <div className={styles.noticeActions}>
                 <button type="button" className={cx(styles.smallBtn, styles.smallDanger)} disabled={p.pushing} onClick={p.onPush}>

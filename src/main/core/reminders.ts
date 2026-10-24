@@ -7,6 +7,8 @@ import type { AppEvent, AssignmentInfo, ReminderSettings } from '@shared/types'
 import { scanCourseAssignments } from './assignments'
 import type { AppContext } from './context'
 import { UserError } from './errors'
+import { isRepo } from './repo'
+import { withFetchLock } from './sync'
 
 const MAX_LEAD = 14 * 1440
 /** 启动后先等第一次刷新结束（同步过课程库和作业库，提交状态才是最新的）再检查；刷新一直没结束也最多等这么久 */
@@ -92,7 +94,7 @@ export function reminderText(a: AssignmentInfo, now: Date): { title: string; bod
     a.status === 'unpushed'
       ? '已经提交在这台电脑上，但还没推送到作业库'
       : a.status === 'editing'
-        ? `还没提交，有 ${a.changedFiles} 个文件改了还没提交`
+        ? `有 ${a.changedFiles} 个文件改了还没提交`
         : '还没提交'
   return { title: `还有 ${left}截止：${a.title || a.dir}`, body: `${a.courseName} · ${state}\n截止时间 ${formatWhen(a.deadline!)}` }
 }
@@ -151,6 +153,18 @@ async function checkOnce(ctx: AppContext, listAll: () => Promise<AssignmentInfo[
       c.remindersSent = m
     })
   }
+  if (due.some((d) => d.notify)) {
+    // 发之前看一眼作业库的最新状态：电脑睡过、窗口关着没在定时刷新时，提交状态可能是几个小时前的（在别的电脑上交了也会显示没交）。
+    // 获取失败（离线）照样提醒
+    for (const courseId of new Set(due.filter((d) => d.notify).map((d) => d.a.courseId))) {
+      const course = ctx.config.course(courseId)
+      if (course && isRepo(course.localPath))
+        await withFetchLock(ctx, courseId, () => ctx.git.runOk(['fetch', '--prune', 'origin'], { cwd: course.localPath, network: true })).catch(() => {})
+    }
+    const still = new Set((await listAll()).filter(needsReminder).map((a) => a.key))
+    // 已经交了：这个提前量照样记下（不再提醒），只是不发
+    for (const d of due) if (!still.has(d.a.key)) d.notify = false
+  }
   for (const { a, notify } of due) {
     if (!notify) continue
     try {
@@ -168,8 +182,10 @@ export interface ReminderScheduler {
   stop(): void
   /** 主进程发出的每个事件都交给它：刷新结束、作业或课程有变化时重新检查 */
   onEvent(event: AppEvent): void
-  /** 马上检查（电脑从睡眠中醒来、改了提醒设置）；第一次检查之前不提前 */
+  /** 马上检查（改了提醒设置）；第一次检查之前不提前 */
   poke(): void
+  /** 电脑从睡眠中醒来：等醒来后的刷新结束再查（最多 1 分钟），提交状态是新的 */
+  resumed(): void
   /** 立即检查一次，检查完再定下一次 */
   check(): Promise<void>
 }
@@ -251,6 +267,9 @@ export function createReminderScheduler(ctx: AppContext, opts: { list?: () => Pr
     },
     poke() {
       if (started) later(SOON_MS)
+    },
+    resumed() {
+      if (started) later(FIRST_CHECK_FALLBACK_MS)
     },
     check: run
   }

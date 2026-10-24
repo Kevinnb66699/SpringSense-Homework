@@ -329,12 +329,13 @@
 
 .foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-top: 12px;
 }
 
-/* 同学们的提交情况（「已提交 x/N」）：在卡片的点击区域之上 */
+/* 同学们的提交情况（「同学已提交 x/N」）：在卡片的点击区域之上 */
 .classmates {
   position: relative;
   z-index: 2;

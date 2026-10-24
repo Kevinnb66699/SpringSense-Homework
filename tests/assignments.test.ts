@@ -579,9 +579,9 @@ describe('refreshAll', () => {
     ctx.config.update((c) => {
       c.courses = [{ id: 'a' }, { id: 'b' }] as Course[]
     })
-    const seen: [string, boolean | undefined][] = []
-    const sync = async (_ctx: AppContext, courseId: string, opts?: { cautiousMerge?: boolean }): Promise<SyncResult> => {
-      seen.push([courseId, opts?.cautiousMerge])
+    const seen: [string, boolean | undefined, boolean][] = []
+    const sync = async (_ctx: AppContext, courseId: string, opts?: { cautiousMerge?: boolean; deferMerge?(): boolean }): Promise<SyncResult> => {
+      seen.push([courseId, opts?.cautiousMerge, !!opts?.deferMerge])
       // 真的同步会先等网络：这时这次刷新已经登记为进行中，新来的普通刷新加入它
       if (seen.length === 1) {
         await Promise.resolve()
@@ -589,8 +589,8 @@ describe('refreshAll', () => {
       }
       return { courseId, ok: true, newCommits: 0 }
     }
-    await refreshAll(ctx, sync, { cautiousMerge: true })
-    expect(seen).toEqual([['a', true], ['b', false]])
+    await refreshAll(ctx, sync, { cautiousMerge: true, deferMerge: () => false })
+    expect(seen).toEqual([['a', true, true], ['b', false, false]])
   })
 })
 

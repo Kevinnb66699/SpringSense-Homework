@@ -61,7 +61,9 @@ export function updateAutoRefreshMinutes(ctx: AppContext, minutes: number): void
 export function createAutoRefresh(deps: AutoRefreshDeps): AutoRefresh {
   const { ctx } = deps
   const unit = deps.minuteMs ?? 60_000
-  const refresh = deps.refresh ?? (() => refreshAll(ctx, undefined, { retryFailedExtractions: false, cautiousMerge: true }))
+  const refresh =
+    deps.refresh ??
+    (() => refreshAll(ctx, undefined, { retryFailedExtractions: false, cautiousMerge: true, deferMerge: () => deps.waitReason?.() === 'unsaved' }))
   let timer: ReturnType<typeof setTimeout> | null = null
   let stopListening: (() => void) | null = null
   let startedAt = 0

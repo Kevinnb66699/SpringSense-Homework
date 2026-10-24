@@ -78,7 +78,7 @@ export const IconGithub = make(
   </>
 )
 
-/** 同学（看板卡片上的「已提交 x/N」） */
+/** 同学（看板卡片上的「同学已提交 x/N」） */
 export const IconUsers = make(
   <>
     <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />

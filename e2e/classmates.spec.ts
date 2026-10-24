@@ -1,4 +1,4 @@
-// 同学的提交情况（离线）：看板卡片「已提交 x/N」→ 同学列表 → 只读查看某位同学的作业文件（Markdown + 图片、PDF；他改过的标出来，
+// 同学的提交情况（离线）：看板卡片「同学已提交 x/N」→ 同学列表 → 只读查看某位同学的作业文件（Markdown + 图片、PDF；他改过的标出来，
 // 外部图片不加载）→ 重新查询 → 换同学、读文件失败重试 → 有同学连不上时卡片变灰 → Token 失效给「去设置」；断开 Token 后说明需要 Token。
 // 课程库 / 作业库是本地裸库（url.insteadOf），GitHub API 由本地桩扮演（SPRINGSENSE_GITHUB_API_BASE）。
 import { execFileSync } from 'node:child_process'
@@ -37,7 +37,9 @@ const ALICE_FILES: Record<string, string | Buffer> = {
   'assignment-01/answer.md':
     '# Alice 的答案\n\n第一题：用能量守恒。\n\n![受力图](assets/fig.png)\n\n' +
     `![t](https://${TRACKER}/track.png?viewer=1) ![p](//${TRACKER}/pr.png)\n\n` +
-    `<span style="background-image:url(https://${TRACKER}/bg.png)">背景</span> <img src="https://${TRACKER}/raw.png" srcset="https://${TRACKER}/2x.png 2x">\n`,
+    `<span style="background-image:url(https://${TRACKER}/bg.png)">背景</span> <img src="https://${TRACKER}/raw.png" srcset="https://${TRACKER}/2x.png 2x">\n\n` +
+    // 内嵌的 SVG 也能自己去请求外部地址（url() 填充、<image>、<use>）
+    `<svg width="10" height="10"><rect width="10" height="10" fill="url(https://${TRACKER}/fill.svg#p)"/><image href="https://${TRACKER}/svgimg.png"/><use href="https://${TRACKER}/use.svg#x"/></svg>\n`,
   'assignment-01/report.pdf': PDF,
   'assignment-01/assets/fig.png': PNG
 }
@@ -176,16 +178,16 @@ test.afterAll(async () => {
   githubStub?.close()
 })
 
-test('看板卡片显示「已提交 x/N」：不含自己，查不到的同学也算在总数里', async () => {
-  await expect(card('assignment-01').getByRole('button', { name: '已提交 1/3' })).toBeVisible()
-  await expect(card('assignment-02').getByRole('button', { name: '已提交 1/3' })).toBeVisible()
+test('看板卡片显示「同学已提交 x/N」：不含自己，查不到的同学也算在总数里', async () => {
+  await expect(card('assignment-01').getByRole('button', { name: '同学已提交 1/3' })).toBeVisible()
+  await expect(card('assignment-02').getByRole('button', { name: '同学已提交 1/3' })).toBeVisible()
   await page.screenshot({ path: 'test-results/classmates-cards.png', animations: 'disabled' })
   // 自己的作业库不比较
   expect(calls.some((c) => c.url.includes('compare/main...e2e-student:'))).toBe(false)
 })
 
 test('同学列表 → 只读查看 alice 的文件：Markdown（含相对路径图片）、图片、PDF', async () => {
-  await card('assignment-01').getByRole('button', { name: '已提交 1/3' }).click()
+  await card('assignment-01').getByRole('button', { name: '同学已提交 1/3' }).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByRole('heading', { name: /同学的提交 · assignment-01/ })).toBeVisible()
   await expect(dialog.getByText('另外 1 位同学还没在这个文件夹里提交改动')).toBeVisible()
@@ -261,13 +263,13 @@ test('换同学：不会拿上一位同学打开的文件路径去读新同学�
   ])
   expect(pageRequests.some((u) => u.includes('/bob/assignment-01/assets/'))).toBe(false)
   await dialog.getByRole('button', { name: '关闭' }).last().click()
-  await expect(card('assignment-01').getByRole('button', { name: '已提交 2/3' })).toBeVisible()
+  await expect(card('assignment-01').getByRole('button', { name: '同学已提交 2/3' })).toBeVisible()
 })
 
 test('有同学这次没查到（连接断了）：其他同学照查，卡片变灰并说明数字可能偏少', async () => {
   forks.dave = { pushedAt: '2026-10-20T00:00:00Z', files: 'drop' }
   const before = calls.length
-  await card('assignment-01').getByRole('button', { name: '已提交 2/3' }).click()
+  await card('assignment-01').getByRole('button', { name: '同学已提交 2/3' }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('button', { name: '重新查询同学的提交情况' }).click()
   await expect(dialog.getByText('1 位同学这次还没查到，过几分钟会自动再查，也可以点右上角重新查询')).toBeVisible()
@@ -278,7 +280,7 @@ test('有同学这次没查到（连接断了）：其他同学照查，卡片�
   // dave 重试过一次
   expect(calls.slice(before).filter((c) => c.url.includes('compare/main...dave:')).length).toBeGreaterThanOrEqual(2)
   await dialog.getByRole('button', { name: '关闭' }).last().click()
-  const entry = card('assignment-01').getByRole('button', { name: '已提交 2/4' })
+  const entry = card('assignment-01').getByRole('button', { name: '同学已提交 2/4' })
   await expect(entry).toHaveAttribute('title', /还有 1 位同学这次没查到，数字可能偏少/)
   await expect(entry).toHaveClass(/classmatesMuted/)
 })
