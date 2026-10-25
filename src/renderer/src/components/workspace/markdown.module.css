@@ -147,14 +147,51 @@
   background: var(--ss-border);
 }
 
-/* 块级公式 */
-.typo :global(.vditor-reset) div:global(.language-math),
-.typo :global(.vditor-reset) :global(.vditor-ir__preview) > :global(.language-math) {
+/*
+ * 块级公式（预览和编辑器里都是 div.language-math）。只选 div：编辑器里行内公式的预览是 span.language-math，
+ * 套上这个带底色和上下内边距的框会盖住上下行的文字。公式比正文宽时在框里横向滚动，不伸出去
+ */
+.typo :global(.vditor-reset) div:global(.language-math) {
   margin: 0 0 14px;
-  padding: 12px 0;
+  padding: 12px 16px;
+  overflow-x: auto;
+  overflow-y: hidden;
   border-radius: 8px;
   background: var(--ss-surface-muted);
   text-align: center;
+}
+/* 放不下时滚动条一直看得见（macOS 的浮动滚动条不滚不显示，公式看起来像被截断） */
+.typo :global(.vditor-reset) div:global(.language-math)::-webkit-scrollbar {
+  height: 6px;
+}
+.typo :global(.vditor-reset) div:global(.language-math)::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: var(--ss-border-strong);
+}
+/* 公式有多宽这一层就多宽（至少和框一样宽，短公式照样居中）：滚到最右时右边也留着内边距 */
+.typo :global(.vditor-reset) div:global(.language-math) > :global(.katex-display) {
+  width: max-content;
+  min-width: 100%;
+}
+/*
+ * \tag 编号：KaTeX 把它绝对定位在右边，公式比框宽时叠在公式上、滚到哪都挡着。改成弹性布局：
+ * 放得下时公式居中（左边一个和编号一样宽的空位）、编号靠右；放不下时编号排在公式后面，跟着滚动
+ */
+.typo :global(.vditor-reset) div:global(.language-math) :global(.katex-html):has(> :global(.tag)) {
+  display: flex;
+  align-items: baseline;
+}
+.typo :global(.vditor-reset) div:global(.language-math) :global(.katex-html):has(> :global(.tag))::before {
+  content: '';
+  flex: 1;
+  padding-right: 1em;
+}
+.typo :global(.vditor-reset) div:global(.language-math) :global(.katex-html) > :global(.tag) {
+  position: static;
+  flex: 1;
+  align-self: flex-start;
+  padding-left: 1em;
+  text-align: right;
 }
 
 /* 版本历史里的小号排版 */
