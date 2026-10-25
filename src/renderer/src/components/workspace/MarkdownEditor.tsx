@@ -6,6 +6,7 @@ import { cx } from '../../ui/format'
 import { IconCheckCircle, IconChevronDown, IconTable } from '../../ui/icons'
 import { IconBold, IconHeading, IconImagePlus, IconList, IconSigma } from './icons'
 import { openLink } from './openLink'
+import { markTableCells } from './tableCells'
 import md from './markdown.module.css'
 import styles from './MarkdownEditor.module.css'
 
@@ -139,6 +140,7 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
           vditor.destroy()
           return
         }
+        markTableCells(el)
         isReady = true
         vditorRef.current = vditor
         setReady(true)
@@ -156,6 +158,27 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
       timer = setTimeout(() => !disposed && latest.current.onChange(current()), 1000)
     }
     for (const type of ['input', 'keydown', 'paste', 'drop', 'cut']) el.addEventListener(type, onRaw, true)
+
+    // 表格：每次变化后给单元格做标记（tableCells.ts）。宽表格在自己里面横向滚动，但 Vditor 每次输入（打字、退格、输入法上屏、粘贴）
+    // 都把整个 <table> 换成新的、从最左边开始：按键、输入法、粘贴、滚动时记下每个表格滚到哪，换掉之后还原（之后浏览器再把光标滚进来）
+    let tableScroll: number[] = []
+    const tables = (): HTMLElement[] => Array.from(el.querySelectorAll<HTMLElement>('.vditor-reset table'))
+    const rememberScroll = (): void => {
+      // 滚到最右边的记成「最右边」：在最后一列打字、表格变宽时跟到新的最右边，新打的字不会藏在右边外面
+      tableScroll = tables().map((t) => (t.scrollLeft && t.scrollLeft >= t.scrollWidth - t.clientWidth - 1 ? Infinity : t.scrollLeft))
+    }
+    for (const type of ['keydown', 'compositionstart', 'paste', 'cut', 'drop', 'scroll']) el.addEventListener(type, rememberScroll, true)
+    // 不看属性变化：做标记本身不会再触发它
+    const tableObserver = new MutationObserver(() => {
+      markTableCells(el)
+      const now = tables()
+      // 表格多了或少了（删掉、粘贴、插入了一张表格）：按顺序对不上了，不还原，免得别的表格被滚走
+      if (now.length !== tableScroll.length) return
+      now.forEach((t, i) => {
+        if (!t.scrollLeft && tableScroll[i]) t.scrollLeft = Math.min(tableScroll[i], t.scrollWidth)
+      })
+    })
+    tableObserver.observe(el, { childList: true, subtree: true, characterData: true })
     // 渲染出来的 HTML 里的 <a> 也不能让窗口跳转
     el.addEventListener(
       'click',
@@ -170,6 +193,7 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
 
     return () => {
       disposed = true
+      tableObserver.disconnect()
       clearTimeout(timer)
       clearTimeout(savedTimer.current)
       vditorRef.current = null

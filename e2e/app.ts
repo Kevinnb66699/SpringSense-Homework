@@ -30,6 +30,16 @@ export async function launchApp(opts: { userData?: string; env?: Record<string, 
       ...opts.env
     } as Record<string, string>
   })
+  // 窗口隐藏时，关闭前「有未保存的修改」的询问照样作为系统对话框弹到屏幕上（测试中途失败、打了字没保存就关闭时）：一律回答「不保存」
+  if (!process.env.E2E_SHOW)
+    await app.evaluate(({ dialog }) => {
+      const show = dialog.showMessageBox.bind(dialog)
+      dialog.showMessageBox = (async (...args: unknown[]) => {
+        const opts = (args.length > 1 ? args[1] : args[0]) as { message?: string } | undefined
+        if (opts?.message === '有未保存的修改') return { response: 1, checkboxChecked: false }
+        return (show as (...a: unknown[]) => Promise<unknown>)(...args)
+      }) as typeof dialog.showMessageBox
+    })
   const page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
   return { app, page, userData }

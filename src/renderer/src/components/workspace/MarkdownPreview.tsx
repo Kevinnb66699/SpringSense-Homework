@@ -5,6 +5,7 @@ import { openLink } from './openLink'
 import { untrustedNodes } from './untrustedHtml'
 import md from './markdown.module.css'
 import styles from './MarkdownPreview.module.css'
+import { markTableCells } from './tableCells'
 
 interface Props {
   markdown: string
@@ -45,6 +46,7 @@ export default function MarkdownPreview({ markdown, linkBase, size = 'normal', o
         if (cancelled) return
         if (untrusted) el.replaceChildren(...untrustedNodes(html, styles.blocked))
         else el.innerHTML = html
+        markTableCells(el)
         Vditor.mathRender(el, { cdn: CDN, math: { engine: 'KaTeX', inlineDigit: false, macros: {} } })
         after.current?.(el)
       })

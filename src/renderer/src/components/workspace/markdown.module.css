@@ -109,15 +109,26 @@
   color: var(--ss-text-3);
 }
 
+/*
+ * 表格：按内容排，说明这类长文字在单元格里换行；还是放不下时在表格里横向滚动，不伸出正文被裁掉。
+ * 单元格里的行内代码（--model、distilgpt2）不拆开（行内代码本来可以在任意位置断开，表格会把那一列挤成一个字母宽）。
+ * Vditor 的偶数行白底（选择器更具体，深色主题下就成了白底浅字）也改成透明
+ */
 .typo :global(.vditor-reset) table {
-  display: table;
-  width: auto;
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  /* 只横向滚动。不写 overflow-y 时它也会变成 auto：一直显示的滚动条占地方，纵向滚动条出现又让宽度变窄、横向滚动条跟着出现……
+     编辑器里打字时会在这几种布局之间来回切换、整个页面卡死 */
+  overflow-x: auto;
+  overflow-y: hidden;
   margin: 0 0 20px;
   border-collapse: collapse;
   font-size: 14px;
   line-height: 22px;
 }
-.typo :global(.vditor-reset) table tr {
+.typo :global(.vditor-reset) table tr,
+.typo :global(.vditor-reset) table tbody tr:nth-child(2n) {
   background: transparent;
   border: 0;
 }
@@ -126,6 +137,53 @@
   padding: 6px 16px;
   border: 1px solid var(--ss-border);
   text-align: left;
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: normal;
+}
+/*
+ * 表格比正文宽时，浏览器会把能换行的列挤到最窄：短的单元格（7 个字以内：资源、第一题、20 分，data-short 见 tableCells.ts）不换行；
+ * 其它能换行的至少 6 个字宽（放不下要横向滚动时不会一个字一行）。只有短内容的列（成绩表）不受影响，放得下就不滚动
+ */
+.typo :global(.vditor-reset) table th[data-short],
+.typo :global(.vditor-reset) table td[data-short] {
+  white-space: nowrap;
+}
+.typo :global(.vditor-reset) table th:not([data-short]),
+.typo :global(.vditor-reset) table td:not([data-short]) {
+  min-width: 6em;
+}
+/* 有网址的单元格可以在任意位置断开，不然它那一列占掉大半、旁边的说明被挤成几个字一行（data-url）；别的链接一个词都放不下时才断开 */
+.typo :global(.vditor-reset) table a {
+  overflow-wrap: break-word;
+}
+.typo :global(.vditor-reset) table th[data-url],
+.typo :global(.vditor-reset) table td[data-url],
+.typo :global(.vditor-reset) table th[data-url] a,
+.typo :global(.vditor-reset) table td[data-url] a {
+  overflow-wrap: anywhere;
+}
+/* 对齐行（:---: / ---:）：Lute 写在 align 上 */
+.typo :global(.vditor-reset) table th[align='center'],
+.typo :global(.vditor-reset) table td[align='center'] {
+  text-align: center;
+}
+.typo :global(.vditor-reset) table th[align='right'],
+.typo :global(.vditor-reset) table td[align='right'] {
+  text-align: right;
+}
+.typo :global(.vditor-reset) table code:not(.hljs):not(.highlight-chroma),
+.typo :global(.vditor-reset) table :global(.katex) {
+  white-space: nowrap;
+  word-break: normal;
+}
+/* 放不下时滚动条一直看得见（macOS 的浮动滚动条不滚不显示，右边的列看起来像不存在） */
+.typo :global(.vditor-reset) table::-webkit-scrollbar {
+  height: 6px;
+}
+.typo :global(.vditor-reset) table::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: var(--ss-border-strong);
 }
 .typo :global(.vditor-reset) table th {
   background: var(--ss-paper);
