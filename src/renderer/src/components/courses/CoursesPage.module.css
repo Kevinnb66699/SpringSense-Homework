@@ -36,6 +36,12 @@
 .addBtn {
   padding: 0 16px 0 12px;
 }
+.addActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
 
 .empty {
   flex: 1 1 auto;

@@ -8,6 +8,7 @@ import {
   listCourseStatuses,
   relocateCourse,
   removeCourse,
+  scanFolders,
   updateCourse
 } from '../core/courses'
 import { retryRestoreAutostash, syncCourse } from '../core/sync'
@@ -23,6 +24,7 @@ export function createCoursesApi(ctx: AppContext): Api['courses'] {
     restoreStash: (id) => retryRestoreAutostash(ctx, id),
     reveal: async (id) => ctx.shell.reveal(requireCourse(ctx, id).localPath),
     inspectFolder: (target, folder) => inspectFolder(ctx, target, folder),
-    relocate: async (id, folder, opts) => getCourseStatus(ctx, (await relocateCourse(ctx, id, folder, opts)).id)
+    relocate: async (id, folder, opts) => getCourseStatus(ctx, (await relocateCourse(ctx, id, folder, opts)).id),
+    scanFolders: (folders) => scanFolders(ctx, folders)
   }
 }

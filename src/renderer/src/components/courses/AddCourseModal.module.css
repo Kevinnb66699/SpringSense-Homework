@@ -506,3 +506,55 @@
   background: var(--ss-neutral-tint);
   color: var(--ss-text-3);
 }
+
+/* ---- 从文件夹添加 ---- */
+
+/* 第一步下面：电脑上已经有作业库了？ */
+.fromFolder {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px dashed var(--ss-border-strong);
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ss-text-2);
+}
+.fromFolder > svg {
+  flex: none;
+}
+.fromFolder strong {
+  font-weight: 600;
+  color: var(--ss-text);
+}
+.introRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.introRow > .intro {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+/* 第二步的分组：新课程 / 已经添加的课程 / 不添加 */
+.section {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--ss-text-3);
+}
+/* 没勾的：只显示一行 */
+.cardOff {
+  background: var(--ss-surface-sunken);
+}
+.cardOff .cardTitle {
+  color: var(--ss-text-3);
+}
+/* 句子里的路径：可以在任意位置换行 */
+.pathInline {
+  font-family: var(--ss-font-mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}

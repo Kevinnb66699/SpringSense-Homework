@@ -72,7 +72,8 @@ function errorText(err: unknown): string {
 
 function kindOf(text: string): DetailEntry['kind'] {
   if (/认证|Token|权限|SSH|publickey|密钥/i.test(text)) return 'auth'
-  if (/网络|超时|连不上|resolve host|unable to access|timed out/i.test(text)) return 'network'
+  // 「网络共享盘」说的是文件夹在哪里（git 不信任这个文件夹），不是连不上网
+  if (/网络(?!共享)|超时|连不上|resolve host|unable to access|timed out/i.test(text)) return 'network'
   return 'error'
 }
 

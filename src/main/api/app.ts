@@ -25,6 +25,10 @@ export function createAppApi(ctx: AppContext, updater: Updater): Api['app'] {
       if (!opts || typeof opts.title !== 'string') throw new UserError('参数不对')
       return ctx.shell.pickFolder({ title: opts.title, defaultPath: typeof opts.defaultPath === 'string' ? opts.defaultPath : undefined })
     },
+    async pickFolders(opts) {
+      if (!opts || typeof opts.title !== 'string') throw new UserError('参数不对')
+      return ctx.shell.pickFolders({ title: opts.title, defaultPath: typeof opts.defaultPath === 'string' ? opts.defaultPath : undefined })
+    },
     getUpdateState: async () => updater.getState(),
     checkForUpdates: () => updater.check(),
     restartToUpdate: async () => updater.restart(),

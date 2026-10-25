@@ -10,7 +10,7 @@ import Btn from './Btn'
 import { IconDownload, IconInfo } from './icons'
 import { panelModalStyles } from './modalStyles'
 import { tildePath } from './paths'
-import { detectedDiffers, upstreamConflict, type AddCoursesFlow, type AddProgress, type Candidate } from './useAddCourses'
+import { detectedDiffers, moveConflict, upstreamConflict, type AddCoursesFlow, type AddMode, type AddProgress, type Candidate, type Move } from './useAddCourses'
 import styles from './AddCourseModal.module.css'
 
 interface Props {
@@ -28,7 +28,7 @@ interface Props {
 }
 
 const PROTO_LABEL: Record<GitProtocol, string> = { https: 'HTTPS', ssh: 'SSH' }
-const STEPS = ['粘贴链接', '确认课程库', '下载到本地']
+const STEPS: Record<AddMode, string[]> = { links: ['粘贴链接', '确认课程库', '下载到本地'], folders: ['选择文件夹', '确认课程库', '添加'] }
 const MONO: React.CSSProperties = { fontFamily: 'var(--ss-font-mono)' }
 
 /** 识别不了的行给一句人话说明 */
@@ -37,16 +37,17 @@ function badReason(line: string): string {
   return '看不懂这个链接，应该像 https://github.com/用户名/仓库名 或 git@github.com:用户名/仓库名.git'
 }
 
-function Steps({ current }: { current: number }): React.JSX.Element {
+function Steps({ current, mode }: { current: number; mode: AddMode }): React.JSX.Element {
+  const steps = STEPS[mode]
   return (
     <ol className={styles.steps} aria-label="添加课程的步骤">
-      {STEPS.map((label, i) => (
+      {steps.map((label, i) => (
         <Fragment key={label}>
           <li className={cx(styles.step, i < current && styles.stepDone, i === current && styles.stepCurrent)} aria-current={i === current ? 'step' : undefined}>
             <span className={styles.stepNum}>{i < current ? <IconCheck size={13} strokeWidth={3} /> : i + 1}</span>
             <span className={styles.stepLabel}>{label}</span>
           </li>
-          {i < STEPS.length - 1 && <li aria-hidden="true" className={cx(styles.stepLine, i < current && styles.stepLineDone)} />}
+          {i < steps.length - 1 && <li aria-hidden="true" className={cx(styles.stepLine, i < current && styles.stepLineDone)} />}
         </Fragment>
       ))}
     </ol>
@@ -148,8 +149,18 @@ function FolderRow({ c, reposRoot, flow }: { c: Candidate; reposRoot: string; fl
   )
 }
 
-/** 第二步：一门课的课程库确认卡片 */
-function InspectCard({ c, owners, flow, reposRoot }: { c: Candidate; owners: string[]; flow: AddCoursesFlow; reposRoot: string }): React.JSX.Element {
+/** 从文件夹找到、没自动勾上的仓库：为什么没勾 */
+function uncheckedReason(c: Candidate): string {
+  // GitHub 没给出回答（没网、Token 失效或没有 Token）：说真正的原因，而不是猜它不是作业库
+  const failed = c.inspectError ?? (c.inspect?.isFork === null && !c.inspect.upstreamUrl ? c.inspect.warning : undefined)
+  if (failed) return `没能检测它的课程库（${failed}）`
+  const up = c.inspect?.upstreamUrl ? parseRepoUrl(c.inspect.upstreamUrl) : null
+  if (up) return `它的课程库是 ${up.owner}/${up.repo}，不在已知的老师组织下，可能不是作业库`
+  return '没找到它的课程库，可能不是作业库'
+}
+
+/** 第二步：一门课的课程库确认卡片；selectable：从文件夹找到的，可以不勾（不勾的只显示一行） */
+function InspectCard({ c, owners, flow, reposRoot, selectable }: { c: Candidate; owners: string[]; flow: AddCoursesFlow; reposRoot: string; selectable: boolean }): React.JSX.Element {
   const onChange = flow.updateCandidate
   const [editing, setEditing] = useState(false)
   const [renaming, setRenaming] = useState(!!c.name)
@@ -157,7 +168,7 @@ function InspectCard({ c, owners, flow, reposRoot }: { c: Candidate; owners: str
   const detected = c.inspect?.upstreamFrom && c.inspect.upstreamUrl ? parseRepoUrl(c.inspect.upstreamUrl) : null
   const sameName = c.inspect?.upstreamFrom === 'same-name'
   const auto = !!detected && !editing && c.upstreamUrl === c.inspect?.upstreamUrl
-  const ready = !c.inspecting && !c.inspect?.alreadyAdded
+  const ready = !c.inspecting && !c.inspect?.alreadyAdded && c.selected
   const manual = ready && !auto
   const warn = manual && !c.upstreamUrl.trim() && !ownUpstream(c)
   const inputId = `upstream-${c.id}`
@@ -168,8 +179,11 @@ function InspectCard({ c, owners, flow, reposRoot }: { c: Candidate; owners: str
   const showGuess = manual && parseRepoUrl(c.upstreamUrl)?.owner !== guessOwner
 
   return (
-    <div className={cx(styles.card, warn && styles.cardWarn)}>
+    <div className={cx(styles.card, warn && styles.cardWarn, !c.selected && styles.cardOff)}>
       <div className={styles.cardHead}>
+        {selectable && (
+          <Checkbox checked={c.selected} aria-label={`添加 ${c.parsed.owner}/${c.parsed.repo}`} onChange={(e) => onChange(c.id, { selected: e.target.checked })} />
+        )}
         <Proto protocol={c.parsed.protocol} />
         <span className={styles.cardTitle}>
           {c.parsed.owner} / {c.parsed.repo}
@@ -185,6 +199,14 @@ function InspectCard({ c, owners, flow, reposRoot }: { c: Candidate; owners: str
         <span className={cx(styles.line, styles.muted)}>
           <IconSpinner size={14} className={styles.spin} />
           正在检测课程库…
+        </span>
+      )}
+      {!c.selected && (
+        <span className={cx(styles.line, styles.muted)}>
+          <span className={styles.lineText}>
+            {c.folder && <span className={styles.pathInline}>{tildePath(c.folder.localPath)}</span>}
+            {!c.inspecting && !c.touched && ` · ${uncheckedReason(c)}，默认不添加；是作业库的话勾上它`}
+          </span>
         </span>
       )}
       {c.inspect?.alreadyAdded && <span className={cx(styles.line, styles.muted)}>这门课已经添加过了，将跳过</span>}
@@ -262,6 +284,143 @@ function InspectCard({ c, owners, flow, reposRoot }: { c: Candidate; owners: str
       )}
 
       {ready && <FolderRow c={c} reposRoot={reposRoot} flow={flow} />}
+    </div>
+  )
+}
+
+/** 从文件夹添加：已添加的课程改用找到的文件夹 */
+function MoveCard({ m, flow }: { m: Move; flow: AddCoursesFlow }): React.JSX.Element {
+  const conflict = moveConflict(m)
+  return (
+    <div className={cx(styles.card, !m.selected && styles.cardOff)}>
+      <div className={styles.cardHead}>
+        <Checkbox
+          checked={m.selected}
+          disabled={!!m.blocked}
+          aria-label={`「${m.name}」改用这个文件夹`}
+          onChange={(e) => flow.updateMove(m.id, { selected: e.target.checked })}
+        />
+        <span className={cx(styles.cardTitle, styles.grow)}>{m.name}</span>
+        <span className={styles.folderTag}>已添加</span>
+      </div>
+      <span className={cx(styles.line, styles.muted)}>
+        <span className={styles.lineText}>
+          现在用的是 <span className={styles.pathInline}>{tildePath(m.from)}</span>
+          {m.oldGone && '（已经找不到了）'}
+        </span>
+      </span>
+      {m.blocked ? (
+        <span className={cx(styles.line, styles.warnLine)}>
+          <IconAlertCircle size={16} className={styles.warnIcon} />
+          <span className={styles.lineText}>{m.blocked}</span>
+        </span>
+      ) : (
+        m.selected && (
+          <>
+            <span className={cx(styles.line, styles.okLine)}>
+              <IconCheckCircle size={16} className={styles.okIcon} />
+              <span className={styles.lineText}>
+                改用 <strong className={styles.repoRef}>{tildePath(m.folder.localPath)}</strong>（分支 {m.folder.branch}
+                {m.folder.dirtyFiles > 0 && `，${m.folder.dirtyFiles} 个未提交的修改会保留`}）。{m.oldGone ? '' : '原来的文件夹不动、不会删除；'}这门课的作业设置都还在。
+              </span>
+            </span>
+            {m.leftBehind.length > 0 && (
+              <span className={cx(styles.line, styles.warnLine)}>
+                <IconAlertCircle size={16} className={styles.warnIcon} />
+                <span className={styles.lineText}>
+                  原来的文件夹里还有 {m.leftBehind.join('、')}，换了之后应用里就看不到它们了{m.oldGone ? '。' : '（文件还在原来的文件夹里）。'}
+                </span>
+              </span>
+            )}
+            {conflict && (
+              <div className={cx(styles.line, styles.warnLine)} role="alert">
+                <IconAlertCircle size={16} className={styles.warnIcon} />
+                <span className={styles.lineText}>
+                  你的仓库里 upstream 指向 <strong className={styles.repoRef}>{m.folder.upstreamUrl}</strong>，和这门课的课程库{' '}
+                  <strong className={styles.repoRef}>{m.courseUpstream}</strong> 不同。
+                  <Checkbox checked={m.replaceUpstream} onChange={(e) => flow.updateMove(m.id, { replaceUpstream: e.target.checked })}>
+                    把我仓库的 upstream 改成这门课的课程库
+                  </Checkbox>
+                </span>
+              </div>
+            )}
+          </>
+        )
+      )}
+    </div>
+  )
+}
+
+/** 从文件夹添加：已经在用的、不能用的仓库 */
+function OthersList({ flow, onShowDetail }: { flow: AddCoursesFlow; onShowDetail(reason: string, detail: string): void }): React.JSX.Element {
+  return (
+    <ul className={styles.rows} aria-label="不添加的文件夹">
+      {flow.others.map((o, i) => (
+        <li key={i} className={cx(styles.row, styles.rowSkip)}>
+          <IconInfo size={16} className={styles.mutedIcon} />
+          <span className={styles.lineText}>
+            <span className={styles.pathInline}>{tildePath(o.folder)}</span> ·{' '}
+            {o.action === 'current'
+              ? `「${o.course?.name}」已经在用这个文件夹`
+              : o.course
+                ? `「${o.course.name}」已经添加过，但不能改用这个文件夹：${o.reason}`
+                : o.reason}
+          </span>
+          {o.detail && (
+            <Btn variant="link" size="sm" className={styles.detailLink} onClick={() => onShowDetail(o.reason ?? '', o.detail ?? '')}>
+              查看详情
+            </Btn>
+          )}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** 第三步：已添加的课程改用文件夹的结果 */
+function MoveResultCard({ m, p, onShowError }: { m: Move; p: AddProgress | undefined; onShowError(p: AddProgress): void }): React.JSX.Element {
+  const state = p?.state ?? 'waiting'
+  return (
+    <div className={styles.card}>
+      <div className={styles.cardHead}>
+        <span className={cx(styles.cardTitle, styles.grow)}>{m.name}</span>
+        {state === 'done' && (
+          <span className={cx(styles.result, styles.resultOk)}>
+            <IconCheckCircle size={16} className={styles.okIcon} />
+            已改用这个文件夹
+          </span>
+        )}
+        {state === 'running' && (
+          <span className={cx(styles.result, styles.muted)}>
+            <IconSpinner size={14} className={styles.spin} />
+            正在改用这个文件夹
+          </span>
+        )}
+        {state === 'waiting' && <span className={cx(styles.result, styles.muted)}>等待中</span>}
+        {state === 'failed' && (
+          <span className={cx(styles.result, styles.resultBad)}>
+            <IconXCircle size={16} className={styles.badIcon} />
+            没有改成
+          </span>
+        )}
+      </div>
+      {state === 'failed' ? (
+        <div className={cx(styles.line, styles.badLine)}>
+          <span className={styles.lineText}>{p?.error}</span>
+          {p?.detail && (
+            <Btn variant="link" size="sm" className={styles.detailLink} onClick={() => p && onShowError(p)}>
+              查看详情
+            </Btn>
+          )}
+        </div>
+      ) : (
+        <span className={cx(styles.line, styles.muted)}>
+          <span className={styles.lineText}>
+            {tildePath(m.from)} → <strong className={styles.repoRef}>{tildePath(m.folder.localPath)}</strong>
+            {state === 'done' && !m.oldGone && '。原来的文件夹还在、不再使用，确认不需要的话可以自己删掉'}
+          </span>
+        </span>
+      )}
     </div>
   )
 }
@@ -382,11 +541,18 @@ export default function AddCourseModal({ flow, hasToken, tokenUnreadable, sshCon
   const httpsLines = hasToken ? '' : linesOf('https')
 
   const owners = upstreamOwners([...knownUpstreams, ...flow.candidates.map((c) => c.inspect?.upstreamUrl)])
-  const missing = flow.candidates.filter((c) => !c.inspecting && !c.inspect?.alreadyAdded && !c.upstreamUrl.trim() && !ownUpstream(c)).length
-  const inspecting = flow.candidates.some((c) => c.inspecting)
-  const badFolders = flow.candidates.filter((c) => c.folderError).length
-  const unconfirmed = flow.candidates.filter((c) => upstreamConflict(c) && !c.replaceUpstream).length
-  const failed = flow.candidates.filter((c) => flow.progress[c.id]?.state === 'failed').length
+  const folders = flow.mode === 'folders'
+  // 只看要添加的（从文件夹找到、没勾的不算）
+  const chosen = flow.candidates.filter((c) => c.selected)
+  // 开始之后：按开始时的那一份（课程的状态之后会变：换位置时正在获取课程库、原来的文件夹找不到了等）
+  const moving = flow.step === 'adding' ? flow.startedMoves : flow.moves.filter((m) => m.selected)
+  const missing = chosen.filter((c) => !c.inspecting && !c.inspect?.alreadyAdded && !c.upstreamUrl.trim() && !ownUpstream(c)).length
+  // 从文件夹找到的：没勾的也要检测完（检测完可能会自动勾上）
+  const inspecting = (folders ? flow.candidates : chosen).some((c) => c.inspecting)
+  const badFolders = chosen.filter((c) => c.folderError).length
+  const unconfirmed = chosen.filter((c) => upstreamConflict(c) && !c.replaceUpstream).length + moving.filter((m) => moveConflict(m) && !m.replaceUpstream).length
+  const failed = [...chosen, ...moving].filter((c) => flow.progress[c.id]?.state === 'failed').length
+  const todo = chosen.filter((c) => !c.inspect?.alreadyAdded).length + moving.length
 
   const hint =
     flow.step === 'input'
@@ -400,6 +566,10 @@ export default function AddCourseModal({ flow, hasToken, tokenUnreadable, sshCon
       : flow.step === 'inspect'
         ? inspecting
           ? '正在检测课程库…'
+          : folders && todo === 0
+            ? flow.candidates.length + flow.moves.length > 0
+              ? '勾选要添加、或改用这个文件夹的课程'
+              : '没有找到可以添加的课程'
           : badFolders > 0
             ? `有 ${badFolders} 门课选的文件夹不能用，请换一个，或点「用默认位置」`
             : unconfirmed > 0
@@ -408,10 +578,16 @@ export default function AddCourseModal({ flow, hasToken, tokenUnreadable, sshCon
             ? `还有 ${missing} 门课没填课程库链接，没有课程库就拿不到老师发布的作业`
             : '都确认好了'
         : flow.running
-          ? '正在下载，完成前请不要关闭这个窗口'
+          ? folders
+            ? '正在添加，完成前请不要关闭这个窗口'
+            : '正在下载，完成前请不要关闭这个窗口'
           : failed > 0
-            ? `有 ${failed} 门课没添加成功，可以检查链接后重新添加`
-            : '全部添加好了，新作业会出现在看板上'
+            ? folders
+              ? `有 ${failed} 门课没成功，可以看看原因后重新选择`
+              : `有 ${failed} 门课没添加成功，可以检查链接后重新添加`
+            : folders
+              ? '全部好了，新作业会出现在看板上'
+              : '全部添加好了，新作业会出现在看板上'
 
   const footer = (
     <div className={styles.footer}>
@@ -432,9 +608,15 @@ export default function AddCourseModal({ flow, hasToken, tokenUnreadable, sshCon
           <Btn size="lg" onClick={flow.back}>
             上一步
           </Btn>
-          <Btn variant="primary" size="lg" icon={<IconDownload size={15} />} disabled={!flow.canStart} onClick={flow.start}>
-            开始下载
-          </Btn>
+          {folders ? (
+            <Btn variant="primary" size="lg" icon={<IconCheck size={15} />} disabled={!flow.canStart} onClick={flow.start}>
+              {todo > 0 ? `开始 · ${todo} 门课` : '开始'}
+            </Btn>
+          ) : (
+            <Btn variant="primary" size="lg" icon={<IconDownload size={15} />} disabled={!flow.canStart} onClick={flow.start}>
+              开始下载
+            </Btn>
+          )}
         </>
       )}
       {flow.step === 'adding' && (
@@ -457,7 +639,7 @@ export default function AddCourseModal({ flow, hasToken, tokenUnreadable, sshCon
       styles={panelModalStyles(22, '16px 56px 12px 22px', '0')}
       onCancel={flow.close}
     >
-      <Steps current={current} />
+      <Steps current={current} mode={flow.mode} />
 
       {flow.step === 'input' && (
         <div className={styles.content}>
@@ -532,30 +714,85 @@ export default function AddCourseModal({ flow, hasToken, tokenUnreadable, sshCon
               </Btn>
             </div>
           )}
+          <div className={styles.fromFolder}>
+            <IconFolder size={16} className={styles.mutedIcon} />
+            <span className={styles.lineText}>
+              <strong>电脑上已经有作业库了？</strong>选它的文件夹，或放着几门课的上级文件夹，会从里面的 .git 认出作业库和课程库，直接用这些仓库。
+            </span>
+            <Btn size="md" icon={<IconFolder size={14} />} loading={flow.scanning} onClick={flow.fromFolders}>
+              从文件夹添加…
+            </Btn>
+          </div>
+          {flow.scanError && (
+            <span className={cx(styles.line, styles.badLine)} role="alert">
+              <IconXCircle size={16} className={styles.badIcon} />
+              <span className={styles.lineText}>{flow.scanError}</span>
+            </span>
+          )}
         </div>
       )}
 
-      {flow.step === 'inspect' && (
+      {flow.step === 'inspect' && folders && (
+        <div className={styles.content}>
+          <div className={styles.introRow}>
+            <div className={styles.intro}>
+              <span className={styles.introTitle}>在选的文件夹里找到的课程</span>
+              <span className={styles.introText}>用的是你电脑上的这些仓库，不会重新下载；应用不改它们的 origin 和提交身份，移除课程时也不会删除它们。</span>
+            </div>
+            <Btn size="sm" icon={<IconFolder size={13} />} loading={flow.scanning} disabled={flow.scanning} onClick={flow.fromFolders}>
+              重新选择…
+            </Btn>
+          </div>
+          {flow.scanError && (
+            <span className={cx(styles.line, styles.badLine)} role="alert">
+              <IconXCircle size={16} className={styles.badIcon} />
+              <span className={styles.lineText}>重新选择的文件夹没能读取：{flow.scanError}</span>
+            </span>
+          )}
+          {flow.candidates.length > 0 && <span className={styles.section}>新课程 · 确认对应的课程库</span>}
+          {flow.candidates.map((c) => (
+            <InspectCard key={c.id} c={c} owners={owners} flow={flow} reposRoot={reposRoot} selectable />
+          ))}
+          {flow.moves.length > 0 && <span className={styles.section}>已经添加的课程 · 改用这个文件夹</span>}
+          {flow.moves.map((m) => (
+            <MoveCard key={m.id} m={m} flow={flow} />
+          ))}
+          {flow.others.length > 0 && <span className={styles.section}>不添加</span>}
+          {flow.others.length > 0 && (
+            <OthersList flow={flow} onShowDetail={(reason, detail) => fb.error(new ApiError(reason, detail), '不能使用这个文件夹', { openDetail: true })} />
+          )}
+        </div>
+      )}
+
+      {flow.step === 'inspect' && !folders && (
         <div className={styles.content}>
           <div className={styles.intro}>
             <span className={styles.introTitle}>确认每门课对应的课程库</span>
             <span className={styles.introText}>课程库是老师发布作业的地方，新作业都从这里拉下来。</span>
           </div>
           {flow.candidates.map((c) => (
-            <InspectCard key={c.id} c={c} owners={owners} flow={flow} reposRoot={reposRoot} />
+            <InspectCard key={c.id} c={c} owners={owners} flow={flow} reposRoot={reposRoot} selectable={false} />
           ))}
         </div>
       )}
 
       {flow.step === 'adding' && (
         <div className={styles.content}>
-          <span className={styles.introTitle}>下载到这台电脑</span>
-          {flow.candidates.map((c) => (
+          <span className={styles.introTitle}>{folders ? '添加到应用' : '下载到这台电脑'}</span>
+          {chosen.map((c) => (
             <DownloadCard
               key={c.id}
               c={c}
               p={flow.progress[c.id]}
               onShowError={(p) => fb.error(new ApiError(p.error ?? '添加失败', p.detail), '添加失败')}
+            />
+          ))}
+          {moving.map((m) => (
+            <MoveResultCard
+              key={m.id}
+              m={m}
+              p={flow.progress[m.id]}
+              onShowError={(p) => fb.error(new ApiError(p.error ?? '没有改成', p.detail), '改用文件夹失败', { openDetail: true })}
             />
           ))}
         </div>

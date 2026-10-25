@@ -6,6 +6,7 @@ import { CourseTag } from '../../ui'
 import Btn from './Btn'
 import { panelModalStyles } from './modalStyles'
 import { tildePath } from './paths'
+import { leftBehind, oldFolderGone, relocateBlockedReason } from './relocation'
 import styles from './CourseModals.module.css'
 
 interface Props {
@@ -39,22 +40,10 @@ export default function EditCourseModal({ course, status, onOk, onCancel, onReve
   const conflict = reusable && !!plan.upstreamUrl && !!course.upstreamUrl && !sameRepoUrl(plan.upstreamUrl, course.upstreamUrl)
   const upstreamChanged = (upstream.trim() || null) !== course.upstreamUrl
   // 原来文件夹里还没处理完的东西换了位置就找不到了；课程库链接改了一半时，换文件夹会按保存的链接核对你的仓库
-  const relocateBlocked = status?.stashPending && status.state.kind !== 'not_cloned'
-    ? '原来的文件夹里有自动暂存、还没恢复的修改。请先在课程卡片上点「恢复暂存的修改」，再换文件夹'
-    : status?.state.kind === 'conflict'
-      ? '原来的文件夹里还有没解决的冲突。请先解决冲突，再换文件夹'
-      : status?.state.kind === 'busy'
-        ? '正在同步或提交，等它完成后再换文件夹'
-        : upstreamChanged
-          ? '课程库链接改了还没保存：请先保存（或改回原来的链接），再换文件夹'
-          : null
-  // 原来的文件夹已经找不到了（被移动了、在没插上的移动硬盘上）
-  const oldGone = status?.state.kind === 'not_cloned'
-  const leftBehind: string[] = []
-  if (status && status.myUnpushedCommits > 0) leftBehind.push(`${status.myUnpushedCommits} 次没推送到 GitHub 的提交`)
-  if (status && status.dirtyFiles > 0) leftBehind.push(`${status.dirtyFiles} 个没提交的修改`)
-  // 选的不是原来那个文件夹（移走的）的话，自动暂存的修改留在原来文件夹的 git stash 里
-  if (status?.stashPending && oldGone) leftBehind.push('被自动暂存、尚未恢复的修改（选的不是原来那个文件夹的话，它们留在原来文件夹的 git stash「springsense-autostash」里）')
+  const relocateBlocked =
+    relocateBlockedReason(status) ?? (upstreamChanged ? '课程库链接改了还没保存：请先保存（或改回原来的链接），再换文件夹' : null)
+  const oldGone = oldFolderGone(status)
+  const left = leftBehind(status)
   // 正在换文件夹时不能关闭或保存：关掉之后换好了又会打开
   const cancel = (): void => {
     if (!moving) onCancel()
@@ -209,8 +198,8 @@ export default function EditCourseModal({ course, status, onOk, onCancel, onReve
                 改成用 <strong className={styles.pathText}>{tildePath(plan.localPath)}</strong>（分支 {plan.branch}
                 {plan.dirtyFiles > 0 && `，${plan.dirtyFiles} 个未提交的修改会保留`}）。{oldGone ? '原来的位置已经找不到了。' : `原来的文件夹不动，还在 ${tildePath(course.localPath)}。`}
               </span>
-              {leftBehind.length > 0 && (
-                <span className={`${styles.hint} ${styles.error}`}>原来的文件夹里还有 {leftBehind.join('、')}，换了之后应用里就看不到它们了{oldGone ? '。' : '（文件还在原来的文件夹里）。'}</span>
+              {left.length > 0 && (
+                <span className={`${styles.hint} ${styles.error}`}>原来的文件夹里还有 {left.join('、')}，换了之后应用里就看不到它们了{oldGone ? '。' : '（文件还在原来的文件夹里）。'}</span>
               )}
               {conflict && (
                 <Checkbox checked={replaceUpstream} onChange={(e) => setReplaceUpstream(e.target.checked)}>

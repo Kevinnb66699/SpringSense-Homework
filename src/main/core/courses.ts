@@ -1,8 +1,8 @@
 // 课程（作业库 fork + 课程库 upstream）的添加、clone、状态、修改与移除
-import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, statSync, type Dirent } from 'node:fs'
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { buildRepoUrl, courseIdOf, parseRepoUrl } from '@shared/githubUrl'
-import type { AddCourseInput, Course, CourseInspectResult, CourseStatus, LocalFolderPlan, ParsedRepoUrl } from '@shared/types'
+import type { AddCourseInput, Course, CourseInspectResult, CourseStatus, FolderScan, FolderScanItem, LocalFolderPlan, ParsedRepoUrl } from '@shared/types'
 import type { CourseRuntimeState } from './config'
 import { getConflictState } from './conflicts'
 import {
@@ -19,7 +19,7 @@ import {
 } from './context'
 import { errorDetail, UserError } from './errors'
 import { getRepo, NETWORK_UNREACHABLE, TOKEN_INVALID } from './githubApi'
-import { isEmptyDir, isInside, OS_JUNK, planLocalFolder, remoteUrl, resolveReusedUpstream, sameDir, sameRepo } from './localFolder'
+import { enclosingRepo, isEmptyDir, isInside, OS_JUNK, planLocalFolder, remoteUrl, resolveReusedUpstream, sameDir, sameRepo } from './localFolder'
 import { countCommits, countMyUnpushed, courseRepoProblem, currentBranch, isRepo, ownEntries, statusEntries } from './repo'
 import { findAutostash, mergeIncoming, withFetchLock } from './sync'
 
@@ -669,6 +669,135 @@ export async function relocateCourse(ctx: AppContext, courseId: string, folder: 
   ctx.emit({ type: 'assignments-changed' })
   await emitCourseStatus(ctx, courseId)
   return requireCourse(ctx, courseId)
+}
+
+/** 下面一层子文件夹里的仓库（名字不以 . 开头：应用下载到一半的 .<仓库名>.cloning 等不看；指向仓库的符号链接也算），按名字排序 */
+function childRepos(dir: string): string[] | { reason: string } {
+  let entries: Dirent[]
+  try {
+    entries = readdirSync(dir, { withFileTypes: true })
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    if (code === 'EACCES' || code === 'EPERM') return { reason: `没有权限读取这个文件夹：${dir}` }
+    throw err
+  }
+  return entries
+    .filter((e) => (e.isDirectory() || e.isSymbolicLink()) && !e.name.startsWith('.') && isRepo(join(dir, e.name)))
+    .map((e) => join(dir, e.name))
+    .sort((a, b) => a.localeCompare(b))
+}
+
+/**
+ * 选的一个文件夹里有哪些仓库：
+ * - 本身就是一个仓库（origin 是认得出的仓库链接），下面一层没有别的仓库 → 就是它；下面一层还有仓库时（作业库里还放着别的项目；
+ *   家目录是 dotfiles 仓库、作业直接 clone 在里面）都列出来、都不算直接选的（像不像作业库看认没认出老师的课程库）。家目录本身不列：
+ *   它不会是作业库，而且检查它要对整个家目录跑 git status；
+ * - 否则看下面一层的子文件夹（选的是放着几门课的上级文件夹；这个上级文件夹自己被 git init 过、或在别的仓库里面也一样）；
+ * - 下面一层没有仓库时：本身是仓库（认不出 origin，下一步说明原因）就是它；在某个仓库里面（如作业库里的 assignment-01）就是那个仓库。
+ * direct：选的就是这个仓库本身（不是在上级文件夹里找到的，也不是它所在的仓库）
+ */
+async function reposIn(ctx: AppContext, folder: string): Promise<{ repos: string[]; direct: boolean } | { reason: string }> {
+  if (!folder || !isAbsolute(folder)) return { reason: '请选择一个文件夹' }
+  const dir = resolve(folder)
+  if (dir.split(sep).includes('.git')) return { reason: '不能选 .git 文件夹或它里面的文件夹，请选它外面的仓库文件夹' }
+  if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return { reason: `找不到这个文件夹：${dir}` }
+  const self = isRepo(dir)
+  if (self) {
+    const origin = await remoteUrl(ctx, dir, 'origin')
+    if (origin && parseRepoUrl(origin)) {
+      const kids = childRepos(dir)
+      if (!Array.isArray(kids) || kids.length === 0) return { repos: [dir], direct: true }
+      return { repos: sameDir(dir, ctx.paths.home) ? kids : [dir, ...kids], direct: false }
+    }
+  }
+  const kids = childRepos(dir)
+  if (!Array.isArray(kids)) return kids
+  if (kids.length) return { repos: kids, direct: false }
+  if (self) return { repos: [dir], direct: true }
+  const top = await enclosingRepo(ctx, dir).catch(() => null)
+  if (top) return { repos: [top], direct: false }
+  return { reason: '这个文件夹不是 git 仓库，下面一层的子文件夹里也没有找到仓库' }
+}
+
+/** 一个仓库：按它的 origin 认出作业库，再看是新课程、已添加的课程换位置、已经在用，还是不能用。key：作业库（不分大小写），认不出时 null */
+async function scanRepo(ctx: AppContext, dir: string, direct: boolean): Promise<{ item: FolderScanItem; key: string | null }> {
+  const skip = (reason: string, err?: unknown, originUrl: string | null = null): FolderScanItem => {
+    const detail = err === undefined ? undefined : errorDetail(err)
+    return { folder: dir, originUrl, action: 'skip', direct, reason, ...(detail ? { detail } : {}) }
+  }
+  try {
+    // git 能不能在这里操作（移动硬盘、别的账号建的文件夹会被拒绝，见 explainGitError；要运行的命令在详情里）
+    await ctx.git.runOk(['rev-parse', '--git-dir'], { cwd: dir })
+  } catch (err) {
+    return { item: skip(err instanceof Error ? err.message : String(err), err), key: null }
+  }
+  const origin = await remoteUrl(ctx, dir, 'origin')
+  if (!origin) return { item: skip('这个仓库没有 origin 远端，认不出是哪个作业库'), key: null }
+  const parsed = parseRepoUrl(origin)
+  if (!parsed) return { item: skip(`认不出 origin 的地址（${origin}），它应该是你在 GitHub 上的作业库链接`, undefined, origin), key: null }
+  const key = courseIdOf(parsed).toLowerCase()
+  const existing = addedCourse(ctx, parsed)
+  const course = existing && { id: existing.id, name: existing.name, localPath: existing.localPath, upstreamUrl: existing.upstreamUrl }
+  try {
+    if (!existing) return { item: { folder: dir, originUrl: origin, action: 'add', direct, plan: await planLocalFolder(ctx, parsed, dir) }, key }
+    if (sameDir(existing.localPath, dir)) return { item: { folder: dir, originUrl: origin, action: 'current', direct, course }, key }
+    return { item: { folder: dir, originUrl: origin, action: 'relocate', direct, course, plan: await inspectFolder(ctx, { courseId: existing.id }, dir) }, key }
+  } catch (err) {
+    return { item: { ...skip(err instanceof Error ? err.message : String(err), err, origin), ...(course ? { course } : {}) }, key }
+  }
+}
+
+/** 已知的老师组织：已添加课程的课程库所在的组织（不含任何作业库的 owner），加上默认的老师组织 */
+function knownTeacherOwners(ctx: AppContext): string[] {
+  const courses = ctx.config.get().courses
+  const students = new Set(courses.map((c) => c.owner.toLowerCase()))
+  const owners = new Map<string, string>()
+  for (const c of courses) {
+    const up = c.upstreamUrl ? parseRepoUrl(c.upstreamUrl) : null
+    if (up && !students.has(up.owner.toLowerCase())) owners.set(up.owner.toLowerCase(), up.owner)
+  }
+  for (const org of ctx.teacherOrgs) owners.set(org.toLowerCase(), org)
+  return [...owners.values()]
+}
+
+/**
+ * 选的文件夹里有哪些作业库（见 reposIn、scanRepo），按选的顺序；同一个文件夹只算一次。只检查，不改任何东西。
+ * 同一个作业库找到了几份：课程正在用的那份为准；否则只有一份能用就用它；能用的有好几份时一份都不用（不替你猜哪份是在用的）。
+ * teacherOwners：已知的老师组织（界面上用来判断找到的课程库像不像老师的，见 knownTeacherOwners）
+ */
+export async function scanFolders(ctx: AppContext, folders: string[]): Promise<FolderScan> {
+  if (!Array.isArray(folders) || folders.some((f) => typeof f !== 'string')) throw new UserError('参数不对')
+  const scanned: { item: FolderScanItem; key: string | null }[] = []
+  const dirs: string[] = []
+  for (const folder of folders) {
+    const found = await reposIn(ctx, folder)
+    if ('reason' in found) {
+      scanned.push({ item: { folder, originUrl: null, action: 'skip', direct: true, reason: found.reason }, key: null })
+      continue
+    }
+    for (const dir of found.repos) {
+      if (dirs.some((d) => sameDir(d, dir))) continue
+      dirs.push(dir)
+      scanned.push(await scanRepo(ctx, dir, found.direct))
+    }
+  }
+  const toSkip = (s: { item: FolderScanItem }, reason: string): void => {
+    const { folder, originUrl, direct, course } = s.item
+    s.item = { folder, originUrl, action: 'skip', direct, reason, ...(course ? { course } : {}) }
+  }
+  for (const key of new Set(scanned.flatMap((s) => (s.key ? [s.key] : [])))) {
+    const copies = scanned.filter((s) => s.key === key)
+    if (copies.length < 2) continue
+    const current = copies.find((s) => s.item.action === 'current')
+    const usable = copies.filter((s) => s.item.action === 'add' || s.item.action === 'relocate')
+    if (current) {
+      for (const s of usable) toSkip(s, `「${current.item.course?.name}」已经在用 ${current.item.folder}`)
+    } else if (usable.length > 1) {
+      const where = usable.map((s) => s.item.folder).join('、')
+      for (const s of usable) toSkip(s, `同一个作业库找到了 ${usable.length} 份（${where}），不知道你在用哪一份。请只选你在用的那一份`)
+    }
+  }
+  return { items: scanned.map((s) => s.item), teacherOwners: knownTeacherOwners(ctx) }
 }
 
 /** 从配置中移除课程及其手动设置、备忘、运行状态；deleteLocal 时把本地副本移到废纸篓（复用的、你自己的仓库永远不删） */

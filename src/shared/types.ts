@@ -43,6 +43,34 @@ export interface LocalFolderPlan {
   originUrl: string | null
 }
 
+/**
+ * 选了文件夹后在里面找到的一个仓库（courses.scanFolders 的结果）。
+ * add：还没添加的课程，用这个仓库添加；relocate：已添加的课程，改用这个文件夹；current：已添加的课程已经在用这个文件夹；skip：不能用（见 reason）
+ */
+export interface FolderScanItem {
+  /** 仓库文件夹（选的文件夹本身或它所在的仓库，或它下面一层的子文件夹）；选的文件夹里什么都没找到时是选的文件夹 */
+  folder: string
+  /** 仓库 origin 的地址（没有 origin、不是仓库时为 null） */
+  originUrl: string | null
+  action: 'add' | 'relocate' | 'current' | 'skip'
+  /** 直接选的就是这个仓库（不是在上级文件夹里找到的） */
+  direct: boolean
+  /** 已添加的课程（relocate / current） */
+  course?: { id: string; name: string; localPath: string; upstreamUrl: string | null }
+  /** add / relocate：这个文件夹的检查结果（分支、未提交的修改、仓库里的 upstream） */
+  plan?: LocalFolderPlan
+  /** skip 的原因；detail：git 的原始输出（如要运行的 safe.directory 命令） */
+  reason?: string
+  detail?: string
+}
+
+/** courses.scanFolders 的结果 */
+export interface FolderScan {
+  items: FolderScanItem[]
+  /** 已知的老师组织（已添加课程的课程库所在的组织 + 默认的老师组织）：找到的课程库在这些组织下才像作业库 */
+  teacherOwners: string[]
+}
+
 export type CourseSyncPhase = 'clone' | 'fetch' | 'merge' | 'push'
 
 export type CourseState =

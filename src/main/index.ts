@@ -399,6 +399,11 @@ async function start(): Promise<void> {
         const r = mainWindow && !mainWindow.isDestroyed() ? await dialog.showOpenDialog(mainWindow, opts) : await dialog.showOpenDialog(opts)
         return r.canceled ? null : (r.filePaths[0] ?? null)
       },
+      async pickFolders({ title, defaultPath }) {
+        const opts: Electron.OpenDialogOptions = { title, defaultPath, buttonLabel: '选择', properties: ['openDirectory', 'multiSelections'] }
+        const r = mainWindow && !mainWindow.isDestroyed() ? await dialog.showOpenDialog(mainWindow, opts) : await dialog.showOpenDialog(opts)
+        return r.canceled ? [] : r.filePaths
+      },
       // 通知只会在下面建好 api 之后才发出（定时器在那之后才开始）
       notify: (n) => showNotification(n, () => openFromNotification(api, n)),
       idleMs: () => powerMonitor.getSystemIdleTime() * 1000

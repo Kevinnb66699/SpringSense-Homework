@@ -52,6 +52,7 @@ export function testContext(
       openPath: async () => {},
       openExternal: async () => {},
       pickFolder: async () => null,
+      pickFolders: async () => [],
       notify: (n) => {
         notifications.push(n)
         return true

@@ -88,7 +88,7 @@ function originMatches(origin: string | null, parsed: ParsedRepoUrl): boolean {
 }
 
 /** 选的文件夹在某个 git 仓库的工作区里面（但不是仓库的根）时，返回那个仓库的根（尽量按选的路径的写法） */
-async function enclosingRepo(ctx: AppContext, dir: string): Promise<string | null> {
+export async function enclosingRepo(ctx: AppContext, dir: string): Promise<string | null> {
   const r = await ctx.git.run(['rev-parse', '--show-cdup'], { cwd: dir })
   const up = r.exitCode === 0 ? r.stdout.trim() : ''
   if (!up) return null

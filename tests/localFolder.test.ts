@@ -1,16 +1,17 @@
 // 课程的本地存放位置：复用电脑上已有的仓库、下载到自己选的文件夹、改已有课程的位置、默认存放目录
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createSettingsApi } from '../src/main/api/settings'
 import { ConfigStore } from '../src/main/core/config'
 import { reposRoot } from '../src/main/core/context'
 import { explainGitError } from '../src/main/core/errors'
 import { getConflictState } from '../src/main/core/conflicts'
-import { addCourse, getCourseStatus, inspectFolder, relocateCourse, removeCourse, updateCourse, updateCourseState } from '../src/main/core/courses'
+import { addCourse, getCourseStatus, inspectFolder, relocateCourse, removeCourse, scanFolders, updateCourse, updateCourseState } from '../src/main/core/courses'
 import { scanCourse } from '../src/main/core/assignments'
 import { push, submit } from '../src/main/core/submit'
 import { syncCourse } from '../src/main/core/sync'
+import type { FolderScanItem } from '../src/shared/types'
 import { createCourseFixture, git, makeTempDir, removeDir, testContext, type CourseFixture, type TestContext } from './helpers/fixtures'
 
 const ORIGIN = 'https://github.com/student/origin'
@@ -490,6 +491,177 @@ describe('moving an existing course to a folder you already have', () => {
     expect(r.newCommits).toBeGreaterThan(0)
     expect(ctx.config.course(course.id)?.upstreamBranch).toBe('main')
     expect(existsSync(join(course.localPath, 'assignment-03', 'README.md'))).toBe(true)
+  })
+})
+
+describe('adding courses from folders you already have (scanFolders)', () => {
+  /** 只在本地的仓库（扫描不访问网络）：一个提交，origin / upstream 按给的地址 */
+  async function localRepo(dir: string, origin: string | null, upstream?: string): Promise<string> {
+    mkdirSync(dir, { recursive: true })
+    await git(dir, ['init', '-b', 'main'])
+    await git(dir, ['commit', '--allow-empty', '-m', 'init'])
+    if (origin) await git(dir, ['remote', 'add', 'origin', origin])
+    if (upstream) await git(dir, ['remote', 'add', 'upstream', upstream])
+    return dir
+  }
+  const scan = async (folders: string[]): Promise<FolderScanItem[]> => (await scanFolders(ctx, folders)).items
+  const brief = (items: FolderScanItem[]): [string, string, string?][] =>
+    items.map((i) => (i.reason ? [basename(i.folder), i.action, i.reason] : [basename(i.folder), i.action]))
+
+  it('a parent folder: each repo one level down is a new course, a course to move here, one already here, or skipped with a reason', async () => {
+    const course = await addCourse(ctx, { originUrl: ORIGIN, upstreamUrl: UPSTREAM })
+    const parent = join(root, 'Course')
+    // 和已添加的课程是同一个作业库（课程现在在默认位置）
+    const mine = await myClone(parent)
+    const phy = await localRepo(join(parent, '2026-PHY1'), 'git@github.com:student/2026-PHY1.git', 'git@github.com:teacher/2026-PHY1.git')
+    writeFileSync(join(phy, 'draft.md'), '还没交\n')
+    await localRepo(join(parent, '2026-Math1'), 'https://github.com/student/2026-Math1')
+    await localRepo(join(parent, 'no-origin'), null)
+    await localRepo(join(parent, 'local-path'), '/Users/someone/bare.git')
+    // 隐藏的（应用下载到一半的 .xxx.cloning）、普通文件夹、文件都不看
+    await localRepo(join(parent, '.2026-AIL.cloning'), 'https://github.com/student/2026-AIL')
+    mkdirSync(join(parent, 'notes'))
+    writeFileSync(join(parent, 'readme.txt'), 'x')
+
+    const { items, teacherOwners } = await scanFolders(ctx, [parent])
+    expect(brief(items)).toEqual([
+      ['2026-Math1', 'add'],
+      ['2026-PHY1', 'add'],
+      ['local-path', 'skip', '认不出 origin 的地址（/Users/someone/bare.git），它应该是你在 GitHub 上的作业库链接'],
+      ['no-origin', 'skip', '这个仓库没有 origin 远端，认不出是哪个作业库'],
+      ['origin', 'relocate']
+    ])
+    expect(items.every((i) => !i.direct)).toBe(true)
+    expect(items[1]).toMatchObject({
+      originUrl: 'git@github.com:student/2026-PHY1.git',
+      plan: { localPath: phy, mode: 'reuse', branch: 'main', dirtyFiles: 1, upstreamUrl: 'git@github.com:teacher/2026-PHY1.git' }
+    })
+    expect(items[4]).toMatchObject({
+      folder: mine,
+      originUrl: ORIGIN_SSH,
+      course: { id: course.id, name: course.name, localPath: course.localPath, upstreamUrl: course.upstreamUrl },
+      plan: { localPath: mine, mode: 'reuse' }
+    })
+    // 已添加课程的课程库所在的组织（测试里没有默认的老师组织）
+    expect(teacherOwners).toEqual(['teacher'])
+    // 只检查，不改任何东西
+    expect(ctx.config.get().courses.map((c) => c.id)).toEqual([course.id])
+    expect(ctx.config.course(course.id)?.localPath).toBe(course.localPath)
+  })
+
+  it('the repo itself is used directly; a folder inside it means that repo; picking it twice counts once', async () => {
+    const dir = await myClone(join(root, 'mine'))
+    mkdirSync(join(dir, 'assignment-01'), { recursive: true })
+    const items = await scan([dir, join(dir, 'assignment-01')])
+    expect(brief(items)).toEqual([['origin', 'add']])
+    expect(items[0]).toMatchObject({ folder: dir, direct: true })
+    // 只选了作业库里的子文件夹：是那个仓库，但不算直接选的（像不像作业库要看认没认出课程库）
+    expect(await scan([join(dir, 'assignment-01')])).toMatchObject([{ folder: dir, action: 'add', direct: false }])
+  })
+
+  it('a parent folder that was git init-ed itself, or lives inside another repo (dotfiles in ~), is still searched one level down', async () => {
+    const home = await localRepo(join(root, 'home'), 'https://github.com/student/dotfiles')
+    const course = join(home, 'Course')
+    await localRepo(join(course, '2026-Math1'), 'https://github.com/student/2026-Math1')
+    expect(brief(await scan([course]))).toEqual([['2026-Math1', 'add']])
+    await git(course, ['init', '-b', 'main'])
+    expect(brief(await scan([course]))).toEqual([['2026-Math1', 'add']])
+    // 下面一层什么都没有：它所在的仓库（不算直接选的）
+    mkdirSync(join(home, 'Documents'))
+    expect(await scan([join(home, 'Documents')])).toMatchObject([{ folder: home, action: 'add', direct: false }])
+    // 选的就是家目录这个仓库（origin 认得出），作业直接 clone 在下面：列出下面的作业库，家目录本身不列
+    expect(home).toBe(ctx.paths.home)
+    await localRepo(join(home, '2026-PHY1'), 'https://github.com/student/2026-PHY1')
+    // （上面 git init 过的 Course 也在下面一层，没有 origin，跳过）
+    const items = await scan([home])
+    expect(brief(items)).toEqual([
+      ['2026-PHY1', 'add'],
+      ['Course', 'skip', '这个仓库没有 origin 远端，认不出是哪个作业库']
+    ])
+    expect(items[0].direct).toBe(false)
+
+    // 作业库里还放着别的项目（没有 upstream 的手动 clone 也一样）：都列出来，都不算直接选的
+    const mine = await myClone(join(root, 'mine'))
+    await localRepo(join(mine, 'lib'), 'https://github.com/someone/lib')
+    expect((await scan([mine])).map((i) => [basename(i.folder), i.action, i.direct])).toEqual([
+      ['origin', 'add', false],
+      ['lib', 'add', false]
+    ])
+  })
+
+  it('a symlink to a repo under the parent folder is found too', async () => {
+    const real = await localRepo(join(root, 'disk', '2026-PHY1'), 'https://github.com/student/2026-PHY1')
+    mkdirSync(join(root, 'Course'))
+    symlinkSync(real, join(root, 'Course', '2026-PHY1'))
+    symlinkSync(join(root, 'nowhere'), join(root, 'Course', 'dangling'))
+    expect(brief(await scan([join(root, 'Course')]))).toEqual([['2026-PHY1', 'add']])
+  })
+
+  it('the same homework repo in several folders: the one the course uses wins; several usable copies are not guessed; an unusable copy does not hide a good one', async () => {
+    // 课程在用 Course/zzz-current；Backup 里有一份旧的
+    const current = join(root, 'Course', 'zzz-current')
+    await git(root, ['clone', ORIGIN, current])
+    const course = await addCourse(ctx, { originUrl: ORIGIN, upstreamUrl: UPSTREAM, localPath: current })
+    await myClone(join(root, 'Backup'))
+    expect(brief(await scan([join(root, 'Backup'), join(root, 'Course')]))).toEqual([
+      ['origin', 'skip', `「${course.name}」已经在用 ${current}`],
+      ['zzz-current', 'current']
+    ])
+    await removeCourse(ctx, course.id, { deleteLocal: false })
+
+    // 新课程：两份都能用 → 都不用；一份在 dev 分支上（不能用）→ 用另一份
+    const a = await myClone(join(root, 'A'))
+    const b = await myClone(join(root, 'B'))
+    const twice = `同一个作业库找到了 2 份（${a}、${b}），不知道你在用哪一份。请只选你在用的那一份`
+    expect(brief(await scan([join(root, 'A'), join(root, 'B')]))).toEqual([
+      ['origin', 'skip', twice],
+      ['origin', 'skip', twice]
+    ])
+    await git(a, ['checkout', '--detach'])
+    const items = await scan([join(root, 'A'), join(root, 'B')])
+    expect(items.map((i) => [i.folder, i.action])).toEqual([
+      [a, 'skip'],
+      [b, 'add']
+    ])
+    expect(items[0].reason).toContain('分离的 HEAD')
+  })
+
+  it('a course already using the folder; one that cannot move there (another branch); folders with nothing in them', async () => {
+    const dir = await myClone(join(root, 'mine'))
+    const course = await addCourse(ctx, { originUrl: ORIGIN, upstreamUrl: UPSTREAM, localPath: dir })
+    expect(brief(await scan([join(root, 'mine')]))).toEqual([['origin', 'current']])
+
+    const other = await myClone(join(root, 'other'))
+    await git(other, ['checkout', '-b', 'dev'])
+    const [moving] = await scan([other])
+    expect(moving).toMatchObject({ action: 'skip', course: { id: course.id } })
+    expect(moving.reason).toContain('dev 分支上')
+
+    mkdirSync(join(root, 'empty'))
+    expect(await scan([join(root, 'empty'), join(root, 'nope'), join(dir, '.git'), 'relative'])).toEqual([
+      { folder: join(root, 'empty'), originUrl: null, action: 'skip', direct: true, reason: '这个文件夹不是 git 仓库，下面一层的子文件夹里也没有找到仓库' },
+      { folder: join(root, 'nope'), originUrl: null, action: 'skip', direct: true, reason: `找不到这个文件夹：${join(root, 'nope')}` },
+      { folder: join(dir, '.git'), originUrl: null, action: 'skip', direct: true, reason: '不能选 .git 文件夹或它里面的文件夹，请选它外面的仓库文件夹' },
+      { folder: 'relative', originUrl: null, action: 'skip', direct: true, reason: '请选择一个文件夹' }
+    ])
+    await expect(scanFolders(ctx, [42 as unknown as string])).rejects.toThrow('参数不对')
+  })
+
+  it('skips keep the git output as details (the safe.directory command for folders git does not trust)', async () => {
+    const dir = await localRepo(join(root, 'usb', '2026-CSF'), 'https://github.com/student/2026-CSF')
+    // 不信任这个文件夹的 git（和 U 盘、别的账号建的文件夹一样）
+    await git(dir, ['config', 'core.repositoryformatversion', '99'])
+    const [item] = await scan([join(root, 'usb')])
+    expect(item.action).toBe('skip')
+    expect(item.detail).toBeTruthy()
+  })
+
+  it('a repo that cannot be reused as a new course (a rebase in progress) is skipped with the reason', async () => {
+    const dir = await localRepo(join(root, 'busy', '2026-CSF'), 'https://github.com/student/2026-CSF')
+    mkdirSync(join(dir, '.git', 'rebase-merge'))
+    const [item] = await scan([join(root, 'busy')])
+    expect(item).toMatchObject({ action: 'skip', originUrl: 'https://github.com/student/2026-CSF' })
+    expect(item.reason).toContain('正在变基')
   })
 })
 

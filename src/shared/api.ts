@@ -24,6 +24,7 @@ import type {
   MemoInput,
   FileContent,
   FileNode,
+  FolderScan,
   GitSource,
   ImportResult,
   RefreshState,
@@ -58,6 +59,8 @@ export interface Api {
     revealReposRoot(): Promise<void>
     /** 弹出选择文件夹的对话框；取消返回 null */
     pickFolder(opts: { title: string; defaultPath?: string }): Promise<string | null>
+    /** 可以一次选几个文件夹；取消返回 [] */
+    pickFolders(opts: { title: string; defaultPath?: string }): Promise<string[]>
     /** 热更新：当前状态 */
     getUpdateState(): Promise<UpdateState>
     /** 热更新：立即检查（有新版本就在后台下载并校验） */
@@ -122,6 +125,8 @@ export interface Api {
     inspectFolder(target: { originUrl?: string; courseId?: string }, folder: string): Promise<LocalFolderPlan>
     /** 改成用电脑上已有的、同一个作业库的仓库（不搬文件）；仓库里 upstream 指向别处时要 replaceUpstream 确认 */
     relocate(id: string, folder: string, opts: { replaceUpstream?: boolean }): Promise<CourseStatus>
+    /** 选的文件夹里有哪些作业库（文件夹本身是仓库就是它，否则看下面一层的子文件夹），各自是新课程、已添加课程换位置、已经在用还是不能用；只检查不改动 */
+    scanFolders(folders: string[]): Promise<FolderScan>
   }
   assignments: {
     list(): Promise<AssignmentInfo[]>

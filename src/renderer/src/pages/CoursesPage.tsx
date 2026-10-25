@@ -16,7 +16,7 @@ import { api, ApiError } from '../lib/api'
 import { useFeedback } from '../lib/feedback'
 import { useCourses } from '../store/courses'
 import { useSettings } from '../store/settings'
-import { IconLibrary } from '../ui/icons'
+import { IconFolder, IconLibrary } from '../ui/icons'
 import styles from '../components/courses/CoursesPage.module.css'
 
 export default function CoursesPage(): React.JSX.Element {
@@ -27,7 +27,7 @@ export default function CoursesPage(): React.JSX.Element {
   const restoreStash = useRestoreStash()
   const { statuses, loaded, error, syncing, restoring, load } = useCourses()
   const view = useSettings((s) => s.view)
-  const add = useAddCourses(statuses.map((s) => s.course.id))
+  const add = useAddCourses(statuses)
   const local = useLocalChanges(statuses)
   const [editing, setEditing] = useState<Course | null>(null)
   const [removing, setRemoving] = useState<CourseStatus | null>(null)
@@ -52,9 +52,15 @@ export default function CoursesPage(): React.JSX.Element {
   }
 
   const addButton = (
-    <Btn variant="primary" size="lg" className={styles.addBtn} icon={<IconPlus size={16} />} onClick={add.openModal}>
-      添加课程
-    </Btn>
+    <div className={styles.addActions}>
+      {/* 电脑上已经有的作业库：选文件夹，从 .git 认出作业库和课程库 */}
+      <Btn size="lg" icon={<IconFolder size={15} />} loading={add.scanning} onClick={add.fromFolders}>
+        从文件夹添加…
+      </Btn>
+      <Btn variant="primary" size="lg" className={styles.addBtn} icon={<IconPlus size={16} />} onClick={add.openModal}>
+        添加课程
+      </Btn>
+    </div>
   )
 
   return (
