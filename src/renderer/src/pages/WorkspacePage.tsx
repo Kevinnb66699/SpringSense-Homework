@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { Button, Spin } from 'antd'
 import type { ChangedFile, CommitInfo } from '@shared/types'
@@ -10,8 +10,10 @@ import NewFileModal from '../components/workspace/NewFileModal'
 import ResizeHandle from '../components/workspace/ResizeHandle'
 import RevertConfirm from '../components/workspace/RevertConfirm'
 import SidePanel, { CollapsedSide, type SideTab } from '../components/workspace/SidePanel'
+import TerminalPanel from '../components/workspace/TerminalPanel'
 import WorkspaceHeader, { ConflictBanner } from '../components/workspace/WorkspaceHeader'
 import { findNode } from '../hooks/fileKind'
+import { terminalSupported, useTerminal } from '../hooks/useTerminal'
 import { useWorkspace } from '../hooks/useWorkspace'
 import { ApiError } from '../lib/api'
 import { openErrorDetail } from '../lib/feedback'
@@ -30,15 +32,19 @@ export default function WorkspacePage(): React.JSX.Element {
   return <Workspace key={`${courseId}/${dir}`} courseId={courseId} dir={dir} openPath={openPath} />
 }
 
-/** 三栏的宽度和收起状态，记在本机（换作业、重启后保持） */
+/** 三栏的宽度和收起状态、终端面板的高度，记在本机（换作业、重启后保持） */
 interface Layout {
   leftW: number
   rightW: number
   leftOpen: boolean
   rightOpen: boolean
+  termH: number
 }
 const LAYOUT_KEY = 'ss.workspace.layout'
-const DEFAULT_LAYOUT: Layout = { leftW: 244, rightW: 340, leftOpen: true, rightOpen: true }
+const DEFAULT_LAYOUT: Layout = { leftW: 244, rightW: 340, leftOpen: true, rightOpen: true, termH: 240 }
+
+/** 打开过终端面板的作业（这次运行期间）：回到这个作业时面板还开着。不记在本机：每个作业都开着的话，打开一个作业就会多一个在后台跑的 shell */
+const terminalOpenFor = new Set<string>()
 
 function loadLayout(): Layout {
   try {
@@ -58,6 +64,41 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
   const login = useSettings((s) => s.view?.github.login ?? null)
   const [side, setSide] = useState<SideTab>('submit')
   const [layout, setLayout] = useState<Layout>(loadLayout)
+  const termKey = `${courseId}/${dir}`
+  const canTerminal = terminalSupported()
+  const term = useTerminal(termKey)
+  const [termOpen, setTermOpen] = useState(() => canTerminal && terminalOpenFor.has(termKey))
+  const toggleTerminal = (): void => {
+    const next = !termOpen
+    if (next) terminalOpenFor.add(termKey)
+    else terminalOpenFor.delete(termKey)
+    setTermOpen(next)
+    // 打开后光标放进终端（xterm 在面板挂上时才创建）
+    if (next) setTimeout(() => term.focus(), 50)
+  }
+  // 终端面板的高度不超过窗口能放下的（窗口变小、换到小屏幕时，编辑区不会被挤没）
+  const [winH, setWinH] = useState(() => window.innerHeight)
+  useEffect(() => {
+    const onResize = (): void => setWinH(window.innerHeight)
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+  const termMax = Math.max(160, winH - 240)
+  const termH = Math.min(layout.termH, termMax)
+  const toggleRef = useRef(toggleTerminal)
+  toggleRef.current = toggleTerminal
+  // ⌃`（和 VS Code 一样）开关终端
+  useEffect(() => {
+    if (!canTerminal) return
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'Backquote') {
+        e.preventDefault()
+        toggleRef.current()
+      }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [canTerminal])
   const [revertTarget, setRevertTarget] = useState<CommitInfo | null>(null)
   // 提交中显示的文件（点「提交并推送」时的勾选）
   const [runningFiles, setRunningFiles] = useState<ChangedFile[] | null>(null)
@@ -214,7 +255,12 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
   const dialog = tree.dialog
   return (
     <div className={styles.page}>
-      <WorkspaceHeader info={info} onBack={back} onReveal={ws.reveal} />
+      <WorkspaceHeader
+        info={info}
+        onBack={back}
+        onReveal={ws.reveal}
+        terminal={canTerminal ? { open: termOpen, onToggle: toggleTerminal } : undefined}
+      />
       {ws.conflict && <ConflictBanner conflict={ws.conflict} courseId={courseId} onGoConflict={ws.goConflict} />}
       <div className={styles.cols}>
         {layout.leftOpen ? (
@@ -253,23 +299,40 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
         )}
 
         <div className={styles.center}>
-          <EditorTabs
-            courseId={courseId}
-            dir={dir}
-            info={info}
-            tabs={tabs.tabs}
-            active={tabs.active}
-            onActivate={tabs.setActive}
-            onClose={(p) => void tabs.close(p)}
-            onChange={tabs.change}
-            onEdited={tabs.markEdited}
-            onSave={() => void tabs.save()}
-            onOpenExternal={tree.openExternal}
-            onReveal={tree.reveal}
-            registerGetter={tabs.registerGetter}
-            uploadImage={tabs.uploadImage}
-            sizeOf={(p) => findNode(tree.root, p)?.size}
-          />
+          <div className={styles.centerStack}>
+            <div className={styles.editorArea}>
+              <EditorTabs
+                courseId={courseId}
+                dir={dir}
+                info={info}
+                tabs={tabs.tabs}
+                active={tabs.active}
+                onActivate={tabs.setActive}
+                onClose={(p) => void tabs.close(p)}
+                onChange={tabs.change}
+                onEdited={tabs.markEdited}
+                onSave={() => void tabs.save()}
+                onOpenExternal={tree.openExternal}
+                onReveal={tree.reveal}
+                registerGetter={tabs.registerGetter}
+                uploadImage={tabs.uploadImage}
+                sizeOf={(p) => findNode(tree.root, p)?.size}
+              />
+            </div>
+            {termOpen && (
+              <>
+                <ResizeHandle
+                  label="拖动调整终端高度"
+                  side="top"
+                  value={termH}
+                  min={120}
+                  max={termMax}
+                  onChange={(h) => patchLayout({ termH: h })}
+                />
+                <TerminalPanel term={term} height={termH} onHide={toggleTerminal} />
+              </>
+            )}
+          </div>
         </div>
 
         {layout.rightOpen ? (

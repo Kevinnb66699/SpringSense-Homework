@@ -1,0 +1,63 @@
+/* 编辑区下面的终端面板 */
+.panel {
+  flex: none;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--ss-border);
+  background: var(--ss-surface);
+}
+
+.bar {
+  flex: none;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 0 14px;
+  border-bottom: 1px solid var(--ss-divider);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-2);
+}
+.icon {
+  flex: none;
+  color: var(--ss-text-3);
+}
+.title {
+  flex: none;
+  font-weight: 600;
+  color: var(--ss-text);
+}
+.where {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--ss-font-mono);
+  color: var(--ss-text-3);
+}
+.state {
+  flex: none;
+  color: var(--ss-text-3);
+}
+.bad {
+  color: var(--ss-danger-strong);
+}
+.grow {
+  flex: 1 1 auto;
+}
+
+/* xterm 自己按这个框的大小排（FitAddon） */
+.body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 6px 0 4px 12px;
+  overflow: hidden;
+}
+.body :global(.xterm) {
+  height: 100%;
+}
+.body :global(.xterm-viewport) {
+  background: transparent !important;
+}

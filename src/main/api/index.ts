@@ -1,5 +1,6 @@
 import type { Api } from '@shared/api'
 import type { AppContext } from '../core/context'
+import type { TerminalManager } from '../core/terminal'
 import type { Updater } from '../core/updater'
 import { createAppApi } from './app'
 import { createAssignmentsApi } from './assignments'
@@ -12,8 +13,9 @@ import { createGithubApi } from './github'
 import { createMemosApi } from './memos'
 import { createSettingsApi } from './settings'
 import { createSshApi } from './ssh'
+import { createTerminalApi } from './terminal'
 
-export function createApi(ctx: AppContext, updater: Updater, wallpaper: Api['wallpaper']): Api {
+export function createApi(ctx: AppContext, updater: Updater, wallpaper: Api['wallpaper'], terminals: TerminalManager): Api {
   return {
     wallpaper,
     app: createAppApi(ctx, updater),
@@ -24,6 +26,7 @@ export function createApi(ctx: AppContext, updater: Updater, wallpaper: Api['wal
     assignments: createAssignmentsApi(ctx),
     classmates: createClassmatesApi(ctx),
     memos: createMemosApi(ctx),
+    terminal: createTerminalApi(ctx, terminals),
     files: createFilesApi(ctx),
     git: createGitApi(ctx),
     conflicts: createConflictsApi(ctx)

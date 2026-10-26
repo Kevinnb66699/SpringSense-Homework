@@ -77,6 +77,25 @@
 .btn:hover {
   border-color: var(--ss-border-hover);
 }
+/* 终端面板开着 */
+.btnOn {
+  border-color: var(--ss-primary);
+  color: var(--ss-primary-text);
+}
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+/* 窗口窄时（最小 1024）两个按钮只留图标，作业标题不会被挤没 */
+@media (max-width: 1200px) {
+  .btnLabel {
+    display: none;
+  }
+  .actions .btn {
+    padding: 0 8px;
+  }
+}
 
 /* 冲突横幅 */
 .banner {

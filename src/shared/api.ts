@@ -33,6 +33,7 @@ import type {
   SshKeyInfo,
   SubmitResult,
   SyncResult,
+  TerminalSession,
   UpdateState
 } from './types'
 
@@ -127,6 +128,19 @@ export interface Api {
     relocate(id: string, folder: string, opts: { replaceUpstream?: boolean }): Promise<CourseStatus>
     /** 选的文件夹里有哪些作业库（文件夹本身是仓库就是它，否则看下面一层的子文件夹），各自是新课程、已添加课程换位置、已经在用还是不能用；只检查不改动 */
     scanFolders(folders: string[]): Promise<FolderScan>
+  }
+  /** 作业工作区里的终端（只支持 macOS）：每个作业一个，离开页面也在后台继续跑 */
+  terminal: {
+    /** 打开这个作业的终端：没有（或已经结束了）就在作业文件夹里启动登录 shell，有就接上它（带最近的输出） */
+    open(key: string, size: { cols: number; rows: number }): Promise<TerminalSession>
+    write(id: string, data: string): Promise<void>
+    resize(id: string, cols: number, rows: number): Promise<void>
+    /** 结束这个终端（连同里面在跑的程序） */
+    close(id: string): Promise<void>
+    /** 已经把这么多字符的输出画出来了（流量控制：没确认的太多时主进程先不读程序的输出） */
+    ack(id: string, chars: number): Promise<void>
+    /** 不再显示这个终端（收起面板、离开页面）：主进程不再等它确认 */
+    detach(id: string): Promise<void>
   }
   assignments: {
     list(): Promise<AssignmentInfo[]>

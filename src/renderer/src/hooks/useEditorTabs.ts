@@ -214,6 +214,8 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
   saveRef.current = save
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
+      // 终端里的 Ctrl+S 是给 shell / 里面的程序的（nano 保存、zsh 向前搜索历史）；⌘S 照样保存编辑器
+      if (e.ctrlKey && !e.metaKey && e.target instanceof Element && e.target.closest('.xterm')) return
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
         e.preventDefault()
         void saveRef.current()

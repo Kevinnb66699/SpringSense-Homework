@@ -30,13 +30,15 @@ export async function launchApp(opts: { userData?: string; env?: Record<string, 
       ...opts.env
     } as Record<string, string>
   })
-  // 窗口隐藏时，关闭前「有未保存的修改」的询问照样作为系统对话框弹到屏幕上（测试中途失败、打了字没保存就关闭时）：一律回答「不保存」
+  // 窗口隐藏时，关闭前的询问照样作为系统对话框弹到屏幕上（测试中途失败、打了字没保存就关闭时）：「有未保存的修改」一律「不保存」，
+  // 「终端里还有程序在运行」一律「结束并退出」
   if (!process.env.E2E_SHOW)
     await app.evaluate(({ dialog }) => {
       const show = dialog.showMessageBox.bind(dialog)
       dialog.showMessageBox = (async (...args: unknown[]) => {
         const opts = (args.length > 1 ? args[1] : args[0]) as { message?: string } | undefined
         if (opts?.message === '有未保存的修改') return { response: 1, checkboxChecked: false }
+        if (opts?.message === '终端里还有程序在运行') return { response: 0, checkboxChecked: false }
         return (show as (...a: unknown[]) => Promise<unknown>)(...args)
       }) as typeof dialog.showMessageBox
     })

@@ -20,6 +20,7 @@ import { importPaths } from './core/files'
 import { createMemoReminderScheduler, type MemoReminderScheduler } from './core/memoReminders'
 import { ensureMemosMigrated } from './core/memos'
 import { createReminderScheduler, type ReminderScheduler } from './core/reminders'
+import { createTerminalManager, type TerminalManager } from './core/terminal'
 import { createUpdater, updateBaseFromEnv } from './core/updater'
 import { registerApi, registerFileImport } from './ipc'
 import { keepNotification } from './notifications'
@@ -49,6 +50,28 @@ let relaunchOnQuit = false
 function cancelQuit(): void {
   quitting = false
   relaunchOnQuit = false
+  terminalsQuitConfirmed = false
+}
+
+/** 这次退出已经问过终端里在跑的程序（或者没有在跑的）：接下来的关闭不再问；任何一处取消了退出（cancelQuit）就要重新问 */
+let terminalsQuitConfirmed = false
+let terminalsQuitPrompting = false
+
+/** 终端里还有程序在运行（前台、后台或暂停的）时问要不要结束它们；返回 true = 可以接着退出。没有窗口时（macOS 上关了窗口）不挂在窗口上 */
+async function confirmQuitTerminals(win: BrowserWindow | null): Promise<boolean> {
+  const running = (await terminals?.busy().catch(() => [])) ?? []
+  if (!running.length) return true
+  const opts: Electron.MessageBoxOptions = {
+    type: 'warning',
+    message: '终端里还有程序在运行',
+    detail: `${running.join('、')} 还在运行，退出后它们会被结束。`,
+    buttons: ['结束并退出', '取消'],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true
+  }
+  const { response } = win && !win.isDestroyed() ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts)
+  return response === 0
 }
 
 const secrets: SecretCodec = {
@@ -68,6 +91,8 @@ const secrets: SecretCodec = {
 let reminders: ReminderScheduler | null = null
 /** 备忘提醒的定时器：备忘有变化时重新检查 */
 let memoReminders: MemoReminderScheduler | null = null
+/** 作业工作区里的终端（每个作业一个，离开页面也继续跑；退出应用时结束） */
+let terminals: TerminalManager | null = null
 
 function emit(event: AppEvent): void {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('app-event', event)
@@ -158,10 +183,22 @@ function registerUnsavedTracking(): void {
     const req = typeof r?.id === 'number' ? saveRequests.get(r.id) : undefined
     if (req && req.wcId === e.sender.id) req.done(r?.ok === true)
   })
-  app.on('before-quit', () => {
+  app.on('before-quit', (e) => {
     quitting = true
+    // 没有窗口时（macOS 上关了窗口，终端还在后台跑）不会有窗口的关闭询问：在这里问终端里在跑的程序
+    if (terminalsQuitConfirmed || BrowserWindow.getAllWindows().length > 0 || !terminals?.live()) return
+    e.preventDefault()
+    if (terminalsQuitPrompting) return
+    terminalsQuitPrompting = true
+    void confirmQuitTerminals(null).then((ok) => {
+      terminalsQuitPrompting = false
+      if (!ok) return cancelQuit()
+      terminalsQuitConfirmed = true
+      app.quit()
+    })
   })
   app.on('will-quit', () => {
+    terminals?.closeAll()
     if (relaunchOnQuit) app.relaunch()
   })
 }
@@ -177,9 +214,29 @@ function guardUnsaved(win: BrowserWindow): void {
   let closing = false // 关闭已放行，接下来的 will-prevent-unload 属于关闭而不是重新加载
   let prompting = false
 
+  // 退出应用时终端里还有程序在跑（如 python 训练）：先问一下，确认后再接着走未保存的询问。
+  // 接着退出要放在 prompting 复位之后：app.quit() 会马上再触发 close，未保存的询问看到 prompting 还在就会什么都不做
+  const confirmTerminals = async (): Promise<void> => {
+    if (prompting) return
+    prompting = true
+    let ok = false
+    try {
+      ok = await confirmQuitTerminals(win)
+    } finally {
+      prompting = false
+    }
+    if (!ok) return cancelQuit()
+    terminalsQuitConfirmed = true
+    if (win.isDestroyed()) return
+    if (quitting) app.quit()
+    else win.close()
+  }
+
   const resolveUnsaved = async (action: 'close' | 'reload'): Promise<void> => {
     if (prompting) return
     prompting = true
+    // 用户作出决定后接着做的事：和 confirmTerminals 一样放在 prompting 复位之后（接着退出时终端的询问才不会什么都不做）
+    let next: 'reload' | 'quit' | 'close' | null = null
     try {
       const verb = action === 'reload' ? '重新加载' : quitting ? '退出' : '关闭'
       const { response } = await dialog.showMessageBox(win, {
@@ -217,15 +274,26 @@ function guardUnsaved(win: BrowserWindow): void {
       }
       if (win.isDestroyed()) return
       allowUnload = true
-      if (action === 'reload') wc.reload()
-      else if (quitting) app.quit()
-      else win.close()
+      next = action === 'reload' ? 'reload' : quitting ? 'quit' : 'close'
     } finally {
       prompting = false
     }
+    if (!next || win.isDestroyed()) return
+    if (next === 'reload') {
+      // 询问开着时来过的退出已经被拦下了：不再算在退出中（不然之后关窗口会被当成退出）
+      if (quitting) cancelQuit()
+      wc.reload()
+    } else if (next === 'quit') app.quit()
+    else win.close()
   }
 
   win.on('close', (e) => {
+    // 退出应用（⌘Q、重启以更新；Windows / Linux 上关窗口就是退出）时问终端里在跑的程序；macOS 上只关窗口不结束终端，重新打开窗口还在
+    if ((quitting || process.platform !== 'darwin') && !terminalsQuitConfirmed && terminals?.live()) {
+      e.preventDefault()
+      void confirmTerminals()
+      return
+    }
     if (allowUnload || !unsavedContents.has(wcId)) {
       closing = true
       return
@@ -241,7 +309,11 @@ function guardUnsaved(win: BrowserWindow): void {
     void resolveUnsaved(action)
   })
   // 重新加载后是全新的页面
+  // 界面没了（窗口关了、渲染进程崩了、重新加载）：终端不再等界面确认收到输出（见 TerminalManager.ack）
+  win.on('closed', () => terminals?.detachAll())
+  wc.on('render-process-gone', () => terminals?.detachAll())
   wc.on('did-navigate', () => {
+    terminals?.detachAll()
     allowUnload = false
     unsavedContents.delete(wcId)
   })
@@ -432,7 +504,8 @@ async function start(): Promise<void> {
   if (existsSync(builtinRoot)) try { builtins = await loadBuiltinWallpapers(builtinRoot) } catch (error) { console.error('[wallpaper] 内置场景无法加载:', error) }
   const library = new WallpaperLibrary(app.getPath('userData'), builtins)
   registerWallpaperProtocol(library)
-  const api = createApi(ctx, updater, createWallpaperApi(library))
+  terminals = createTerminalManager({ emit })
+  const api = createApi(ctx, updater, createWallpaperApi(library), terminals)
   registerApi(api)
   registerFileImport((courseId, destDir, paths) => importPaths(ctx, courseId, destDir, paths))
   reminders = createReminderScheduler(ctx)

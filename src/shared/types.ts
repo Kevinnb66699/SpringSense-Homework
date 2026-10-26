@@ -71,6 +71,22 @@ export interface FolderScan {
   teacherOwners: string[]
 }
 
+/** 作业工作区里的一个终端（terminal.open 的结果） */
+export interface TerminalSession {
+  id: string
+  /** 作业 key（courseId/dir），每个作业一个终端 */
+  key: string
+  /** 起始文件夹（作业文件夹） */
+  cwd: string
+  /** shell 的名字，如 zsh */
+  shell: string
+  /** 最近的输出（重新打开面板时先显示这些） */
+  output: string
+  /** output 包含到第几块输出（之后的 terminal-output 事件只取 seq 更大的） */
+  seq: number
+  exited: { code: number | null } | null
+}
+
 export type CourseSyncPhase = 'clone' | 'fetch' | 'merge' | 'push'
 
 export type CourseState =
@@ -516,3 +532,7 @@ export type AppEvent =
   | { type: 'memos-changed' }
   /** 点了备忘提醒的系统通知：打开备忘录并定位到这条备忘 */
   | { type: 'open-memo'; id: string }
+  /** 终端的输出（seq 从 1 开始递增；打开终端时拿到的 output 已经包含序号 ≤ TerminalSession.seq 的块） */
+  | { type: 'terminal-output'; id: string; seq: number; data: string }
+  /** 终端里的 shell 退出了（code 为 null：被结束或启动失败） */
+  | { type: 'terminal-exit'; id: string; code: number | null }

@@ -5,17 +5,20 @@ import DeadlineCountdown from '../../ui/DeadlineCountdown'
 import SubmissionStatusTag from '../../ui/SubmissionStatusTag'
 import { courseCode } from '../../ui/courseColors'
 import { IconAlertTriangle, IconArrowRight, IconFolder } from '../../ui/icons'
-import { IconChevronLeft } from './icons'
+import { cx } from '../../ui/format'
+import { IconChevronLeft, IconTerminal } from './icons'
 import styles from './WorkspaceHeader.module.css'
 
 interface Props {
   info: AssignmentInfo
   onBack(): void
   onReveal(): void
+  /** 终端面板开关（不支持终端的系统上没有） */
+  terminal?: { open: boolean; onToggle(): void }
 }
 
-/** 工作区顶栏（放进外壳的顶栏）：‹ 看板 | 课程 标题 倒计时 提交状态 …… 在 Finder 中打开 */
-export default function WorkspaceHeader({ info, onBack, onReveal }: Props): React.JSX.Element {
+/** 工作区顶栏（放进外壳的顶栏）：‹ 看板 | 课程 标题 倒计时 提交状态 …… 终端 在 Finder 中打开 */
+export default function WorkspaceHeader({ info, onBack, onReveal, terminal }: Props): React.JSX.Element {
   return (
     <PageHeader
       title={
@@ -39,10 +42,25 @@ export default function WorkspaceHeader({ info, onBack, onReveal }: Props): Reac
         </div>
       }
       extra={
-        <button type="button" className={styles.btn} onClick={onReveal}>
-          <IconFolder size={16} />
-          在 Finder 中打开
-        </button>
+        <div className={styles.actions}>
+          {terminal && (
+            <button
+              type="button"
+              className={cx(styles.btn, terminal.open && styles.btnOn)}
+              aria-pressed={terminal.open}
+              aria-label="终端"
+              title="在作业文件夹里打开终端（⌃`）"
+              onClick={terminal.onToggle}
+            >
+              <IconTerminal size={16} />
+              <span className={styles.btnLabel}>终端</span>
+            </button>
+          )}
+          <button type="button" className={styles.btn} aria-label="在 Finder 中打开" title="在 Finder 中打开" onClick={onReveal}>
+            <IconFolder size={16} />
+            <span className={styles.btnLabel}>在 Finder 中打开</span>
+          </button>
+        </div>
       }
     />
   )

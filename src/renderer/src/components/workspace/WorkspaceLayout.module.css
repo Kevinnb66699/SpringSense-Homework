@@ -64,6 +64,43 @@
   background: var(--ss-primary);
 }
 
+/* 横着的拖动条（终端面板的上边） */
+.handleRow {
+  position: relative;
+  z-index: 2;
+  flex: 0 0 9px;
+  margin: -4px 0;
+  cursor: row-resize;
+  outline: none;
+}
+.handleRow .handleLine {
+  top: 4px;
+  bottom: auto;
+  left: 0;
+  right: 0;
+  width: auto;
+  height: 1px;
+}
+.handleRow:hover .handleLine,
+.handleRow:active .handleLine,
+.handleRow:focus-visible .handleLine {
+  top: 3px;
+  height: 3px;
+  background: var(--ss-primary);
+}
+
+/* 中间一栏：编辑区在上，终端面板在下 */
+.centerStack {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.editorArea {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
 .missing {
   height: 100%;
   display: flex;
