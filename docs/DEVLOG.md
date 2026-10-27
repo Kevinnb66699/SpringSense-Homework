@@ -660,3 +660,13 @@ UI 接入时各区域 agent 报告的四个小遗留，每项都有单元测试�
 - **部署**（2026-10-27）：`node scripts/deploy-ai-relay.mjs --set-key`。服务器上：服务 active、DynamicUser、约 44 MB 内存；Key 文件 600 root；站点配置只多一行 include（备份在 `/home/ubuntu/springsense-homework.nginx.*.bak`）；其他网站照常 200。公网实测：没有编号 401、流式 400、`deepseek-chat` + `max_tokens: 20` 被换成 flash 和 1024、1 秒返回 `{"ok":true}`、思考过程没传回来、用量 95 记进 usage.json。本地构建的应用（不填 Key）连线上转发：3 份作业都由 AI 识别（截止时间对）、估计用时、设置里「测试连接」成功；AI 检查的同意提示写着「免费 AI（homework.jiling.chat，由它转给 DeepSeek）」，同意后 2.9 秒出结果。
 - **坑**：Playwright 把测试文件转成 CommonJS，静态 import `.mjs` 报 `exports is not defined in ES module scope`，要在 beforeAll 里动态 import。完整 E2E 里 `table-layout.spec.ts` 的「成绩表不该滚动」失败是环境原因：接了鼠标后 macOS 改用常驻滚动条（测试应用里量到 15px），正文窄了，成绩表多出 6px 要滚动；悬浮滚动条时通过。这条测试对常驻滚动条不稳，另外处理。
 - 安装包兼容指纹没变（b039f553ede75315），应用这边要发热更新同学们才会用上免费 AI；转发服务已经在线。
+
+---
+
+## 2026-10-27 · 热更新 0.2.11：免费 AI
+
+- **内容**（main f270b87）：上一条的免费 AI（没填 Key 时通过服务器上的转发用 DeepSeek）。安装包兼容指纹没变（b039f553ede75315），更新包 12 个文件、1720 KB。
+- **从干净的导出构建**：发布时另一个会话正在同一个工作区里改代码（DeepSeek 官方默认模型），所以用 `git archive f270b87` 导出到 scratchpad，链上 node_modules、复制 Vditor 资源，在那里 `--dry-run` 和 `--no-build` 发布，不带工作区里没提交的改动。坑：导出里没有 `src/renderer/public/`，`cp -R .../vditor .../public/` 把 vditor 复制成了 public 本身（少了一层），编辑器资源没被排除，更新包变成 544 个文件、7468 KB；先建目录再复制后恢复成 12 个文件。
+- **本地实测**（`--dry-run`，打包版 0.2.0，隐藏窗口、临时数据目录，不设 `SPRINGSENSE_AI_RELAY_URL`，用线上的转发）：0.2.0 → 0.2.10（线上那份包：没填 Key 时设置显示「未配置」、卡片显示「配置 DeepSeek 后会自动提取…」、没有调用 AI）→ 0.2.11：作业由免费 AI 识别（缓存 source = ai，截止时间对，标题变成 AI 起的「运行终端脚本」）；设置显示「免费」「当前使用：免费 AI · deepseek-flash」、没有 Key 输入框、测试连接成功；AI 检查的同意提示写着「免费 AI（homework.jiling.chat，由它转给 DeepSeek）」，同意后 5.3 秒出结果；之后「已是最新」。
+- **发布**：`--no-build` 用同一份导出的 `out/`，上传的包与实测的逐字节相同（sha256 024a9be8…）。**线上复核**：打包版 0.2.0 按内置默认地址直接更新到 0.2.11，同样的检查全部通过（AI 检查 3.3 秒）。转发服务当天累计 24 次请求、约 1.9 万 token（都是测试）。
+- 发版仓库 SpringSense-Homework-Releases 的 CHANGELOG 补上了 0.2.11。
