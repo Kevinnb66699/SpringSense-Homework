@@ -1,0 +1,31 @@
+# SpringSense Homework 免费 AI 转发（server/ai-relay/relay.mjs），由 scripts/deploy-ai-relay.mjs 安装到 /etc/systemd/system/
+[Unit]
+Description=SpringSense Homework AI relay (DeepSeek)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/node /opt/springsense-ai-relay/relay.mjs
+# DEEPSEEK_API_KEY 和可选的额度设置（RELAY_DEVICE_DAILY 等，见 README.md）；只有 root 能读，systemd 读好后交给服务
+EnvironmentFile=/etc/springsense-ai-relay.env
+Environment=RELAY_PORT=8742
+# 每次启动用一个临时的系统用户；计数文件在 /var/lib/springsense-ai-relay/usage.json
+DynamicUser=yes
+StateDirectory=springsense-ai-relay
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

@@ -23,13 +23,14 @@ export interface AppConfig {
   ssh: { mode: SshMode; keyPath: string | null; verifiedLogin?: string | null }
   /**
    * apiKeyEnc / model / baseUrl：DeepSeek 官方（旧版本也只认这几项）；providers：用户添加的兼容 OpenAI 接口的供应商；
-   * providerId：当前用的供应商，没有 = 官方（见 aiProvider.ts）
+   * providerId：当前用的供应商，没有 = 官方（见 aiProvider.ts）；relayDevice：这台电脑在免费转发那里的随机编号
    */
   deepseek: {
     apiKeyEnc: string | null
     model: string
     baseUrl: string
     providerId?: string
+    relayDevice?: string
     providers?: { id: string; name: string; baseUrl: string; model: string; apiKeyEnc: string | null; jsonMode?: boolean }[]
   }
   identity: { name: string | null; email: string | null }

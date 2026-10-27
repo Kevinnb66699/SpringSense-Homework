@@ -640,3 +640,23 @@ UI 接入时各区域 agent 报告的四个小遗留，每项都有单元测试�
 - **发布前检查**：解开 app.asar 和安装包资源目录、out/ 共 1381 个文件，查 `.env.local` 里的 DeepSeek Key、热更新签名私钥、GitHub Token / `sk-` 形式的 Key、`PRIVATE KEY`：都没有。
 - **发布后检查**：不登录访问仓库是公开的；从 `releases/latest/download/…` 匿名下载（HTTP 200，169,974,151 字节，90 秒）回来的 dmg 和本地 SHA-256 一致。上传 170 MB 超过 10 分钟（`gh release create` 超过命令时限被放到后台，正常完成）。
 - 主仓库 README 的「打包」里记了以后发安装包的步骤。
+
+---
+
+## 2026-10-27 · 免费 AI：服务器上的 DeepSeek 转发，同学不用自己配模型
+
+- **用户的决定**：不设门槛，只限额（安装包是公开的，转发地址谁都能找到；花钱的上限靠全站每天的 token 额度）；模型固定用 flash（DeepSeek 现在的 `deepseek-flash` = DeepSeek-V4.1-Flash，会先思考）；额度「适中」：每台电脑每天 60 次、全站每天 500 万 token；Key 用 `.env.local` 里现有的那个。
+- **服务器**（`server/ai-relay/`，部署脚本 `scripts/deploy-ai-relay.mjs`，说明见那里的 README）：Node 20 写的小服务，不依赖第三方包，只监听 `127.0.0.1:8742`，nginx 的 `location /ai/v1/` 转过来（站点里只加了一行 include，片段在 `/etc/nginx/snippets/`）。systemd 用 DynamicUser 跑，Key 在只有 root 能读的 `/etc/springsense-ai-relay.env`，计数在 `/var/lib/springsense-ai-relay/usage.json`。
+  - 只放行 `/chat/completions`：固定模型，只放行文字消息和 `response_format` / `temperature` / `max_tokens`（1024–16384：思考也算在 max_tokens 里，应用「测试连接」发的 20 会只有思考没有回答），不支持流式，一次最多 15 万字、1 MB。回答里的思考过程去掉再传回去。
+  - 限额：每台电脑（应用生成的随机编号 `ss-<32 位十六进制>`，放在 Authorization 里）每天 60 次；每个 IP 每天 2000 次、每分钟 60 次、200 万 token；全站每天 500 万 token；北京时间 0 点重置。同时最多 16 个请求在等 DeepSeek，加上正在读请求体的最多 32 个。
+  - 记账：按 DeepSeek 返回的实际用量；正在进行的请求先按「输入字数 + max_tokens」占着；结果不明的（超时、连接中途断了、回答读到一半）按这个估计记上、不退次数；DeepSeek 直接报错的、请求没发出去的（连不上、证书不对、本地异常）不算、退回次数。应用断开了也不停掉 DeepSeek 那边，等它算完记实际用量。退出时等 10 秒，没结束的按估计记上再保存。额度配置只认纯数字，写错（`5,000,000`、`5M`）就不启动。
+  - 只记次数和 token 数，不记内容；日志每个请求一行。
+- **应用**：内置供应商「免费 AI」（`aiProvider.ts`：`RELAY_ID = 'free'`，地址 `https://homework.jiling.chat/ai/v1`，模型 deepseek-flash）。选的供应商没有能用的 Key（没填、重装后读不出来）时自动用它；也可以在设置里设为当前供应商。它的「Key」是这台电脑的随机编号（`deepseek.relayDevice`，第一次用时生成）。`chosenAiProvider`（设置里改 Key、模型针对的）和 `activeAiProvider`（实际用的）分开。设置页选中它时不显示 Key / 模型 / JSON 模式，显示说明，徽标「免费」。转发服务的说明（次数用完了等）原样显示；服务停了（nginx 的错误页）说「免费 AI 暂时不能用（502）…也可以在设置里填自己的 DeepSeek Key」。AI 检查第一次要同意发给「免费 AI（homework.jiling.chat，由它转给 DeepSeek）」。
+  - **没有课程库的课程不自动发给免费 AI**：作业说明读的是同学自己的仓库（可能就是答案）。列表扫描时这些作业算「没配置 AI」（按规则识别）；后台队列发请求前再看一次（中途换成免费 AI 的不发）；「重新 AI 提取」拒绝并说明，卡片上这一项不可用。填了自己的 Key 照常。
+  - 测试和 E2E 默认不用免费转发（`SPRINGSENSE_AI_RELAY_URL=off`，单元测试的 `aiRelayUrl` 默认 null），要测的用例指向本地起的真转发服务。
+- **实测**：flash 识别一个作业约 2.4 秒、约 1800 token（500 万 token 一天大约够识别 2700 个作业）。DeepSeek 已经没有单独的 `deepseek-chat` 模型，它成了 flash 关掉思考的别名；用它加 JSON 模式试的一次回了坏掉的 JSON（`{"ok":\`\n}\`:true}`）。应用里 DeepSeek 官方的默认模型还是 deepseek-chat，自己填 Key 的同学可能受影响，另外处理。
+- **对抗式审查**（4 个方向 + 每条一个反驳者，再加一轮只看修复的复查）：确认并修了——断开 / 超时的请求退回次数、记 0 token，能绕过全站上限（最要紧）；预占只算输入没算 max_tokens；一个 IP 换着编号刷能用完全站额度；请求体在限额检查前就读进内存；额度写错时悄悄失效；停止时计数保存得太早；连接阶段失败（证书、本地异常）被当成可能已计费；没有课程库的课程把同学自己的文件自动发出去（包括后台队列中途换供应商、手动「重新 AI 提取」两条路）；服务停了时提示不清楚；AI 检查的同意提示没说会转给 DeepSeek；部署脚本改 nginx 片段失败不还原、`--set-key` 冲掉额度设置、新版起不来没有回滚、出错时不清理临时目录。
+- **测试**：`tests/aiRelay.test.ts`（14 个，真起 HTTP 服务、DeepSeek 换成假的）、`tests/aiFreeRelay.test.ts`（12 个）、`tests/aiCheck.test.ts` 加 1 个、E2E `e2e/free-ai.spec.ts`（本机起真的转发服务，没填 Key 的同学打开应用作业由 AI 识别，设置页显示「免费 AI」、测试连接、次数用完了的说明）。几处关键修复做了反向检查（去掉修复测试失败）。
+- **部署**（2026-10-27）：`node scripts/deploy-ai-relay.mjs --set-key`。服务器上：服务 active、DynamicUser、约 44 MB 内存；Key 文件 600 root；站点配置只多一行 include（备份在 `/home/ubuntu/springsense-homework.nginx.*.bak`）；其他网站照常 200。公网实测：没有编号 401、流式 400、`deepseek-chat` + `max_tokens: 20` 被换成 flash 和 1024、1 秒返回 `{"ok":true}`、思考过程没传回来、用量 95 记进 usage.json。本地构建的应用（不填 Key）连线上转发：3 份作业都由 AI 识别（截止时间对）、估计用时、设置里「测试连接」成功；AI 检查的同意提示写着「免费 AI（homework.jiling.chat，由它转给 DeepSeek）」，同意后 2.9 秒出结果。
+- **坑**：Playwright 把测试文件转成 CommonJS，静态 import `.mjs` 报 `exports is not defined in ES module scope`，要在 beforeAll 里动态 import。完整 E2E 里 `table-layout.spec.ts` 的「成绩表不该滚动」失败是环境原因：接了鼠标后 macOS 改用常驻滚动条（测试应用里量到 15px），正文窄了，成绩表多出 6px 要滚动；悬浮滚动条时通过。这条测试对常驻滚动条不稳，另外处理。
+- 安装包兼容指纹没变（b039f553ede75315），应用这边要发热更新同学们才会用上免费 AI；转发服务已经在线。

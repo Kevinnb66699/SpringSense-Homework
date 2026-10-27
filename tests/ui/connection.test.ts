@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { SettingsView } from '@shared/types'
 import { githubConnection } from '../../src/renderer/src/lib/connection'
 
-const OFFICIAL = { id: 'official', name: 'DeepSeek 官方', model: 'deepseek-chat', baseUrl: 'https://api.deepseek.com', hasKey: false, jsonMode: true, official: true }
+const OFFICIAL = { id: 'official', name: 'DeepSeek 官方', model: 'deepseek-chat', baseUrl: 'https://api.deepseek.com', hasKey: false, jsonMode: true, official: true, free: false }
 
 const view = (hasToken: boolean, login: string | null, verifiedLogin: string | null): SettingsView => ({
   git: { source: 'bundled', bundledVersion: null, systemPath: null, systemVersion: null },

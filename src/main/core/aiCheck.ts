@@ -4,7 +4,7 @@
 import { lstat, readFile } from 'node:fs/promises'
 import { posix } from 'node:path'
 import type { AiCheckFile, AiCheckPreview, AiCheckResult, AiCheckStatus, Course } from '@shared/types'
-import { activeAiProvider, decryptProviderKey, OFFICIAL_ID, requestBaseUrl, type AiProvider } from './aiProvider'
+import { activeAiProvider, decryptProviderKey, OFFICIAL_ID, RELAY_ID, requestBaseUrl, type AiProvider } from './aiProvider'
 import { findScanned, README_NAME, type ScannedAssignment } from './assignments'
 import type { AppContext } from './context'
 import { UserError } from './errors'
@@ -262,7 +262,9 @@ function hasConsent(ctx: AppContext, p: AiProvider): boolean {
 
 function providerHost(p: AiProvider): string {
   try {
-    return new URL(requestBaseUrl(p)).host
+    const host = new URL(requestBaseUrl(p)).host
+    // 免费 AI 的服务器只是转发：文件最后是发给 DeepSeek 的
+    return p.id === RELAY_ID ? `${host}，由它转给 DeepSeek` : host
   } catch {
     return p.baseUrl
   }
@@ -367,6 +369,8 @@ export function normalizeCheckResult(
 /** 把接口的报错换成 AI 检查里更具体的说法（内容太长、请求太频繁、超时） */
 function explainCheckError(err: unknown, p: AiProvider): unknown {
   if (err instanceof AiHttpError) {
+    // 免费 AI 的报错本来就是具体的说明（次数用完了、内容太长、暂时不能用）
+    if (p.id === RELAY_ID) return err
     const detail = err.detail ?? ''
     if (err.status === 413 || (err.status === 400 && /context.length|maximum context|too long|too large|reduce the length/i.test(detail)))
       return new UserError(`发送的内容超出了 ${p.name}（${p.model}）一次能处理的长度。可以把不需要检查的长文件移出作业文件夹，或换一个上下文更长的模型再试`, err.detail)

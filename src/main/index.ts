@@ -13,6 +13,7 @@ import { FILE_SCHEME, fromFileUrl } from '@shared/fileUrl'
 import type { AppEvent, AppVersionInfo } from '@shared/types'
 import type { ShellInfo } from '../boot/hot'
 import { createApi } from './api'
+import { aiRelayFromEnv } from './core/aiProvider'
 import { createAutoRefresh } from './core/autoRefresh'
 import { serveClassmateFile } from './core/classmates'
 import { createContext, type AppContext, type SecretCodec, type ShellOps } from './core/context'
@@ -455,6 +456,8 @@ async function start(): Promise<void> {
     emit,
     // E2E 测试：GitHub API 请求发到本地桩（或不可达的地址），不访问 api.github.com
     githubApiBase: process.env.SPRINGSENSE_GITHUB_API_BASE,
+    // 没填 AI Key 时用的免费转发（E2E 默认关掉，或指向本地桩）
+    aiRelayUrl: aiRelayFromEnv(),
     shell: {
       trash: (abs) => shell.trashItem(abs),
       reveal: (abs) => shell.showItemInFolder(abs),

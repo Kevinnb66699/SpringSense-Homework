@@ -1,6 +1,9 @@
-// 识别截止时间用的 AI 供应商：DeepSeek 官方，和用户添加的兼容 OpenAI 接口的供应商（如中转站）。
+// 识别截止时间用的 AI 供应商：DeepSeek 官方，免费转发，和用户添加的兼容 OpenAI 接口的供应商（如中转站）。
 // DeepSeek 官方的 Key 和模型存在 deepseek.apiKeyEnc / model（和以前一样，旧版本也只认这几项，退回旧版本时不会把 Key 发到别处），地址固定；
 // 自定义供应商只存在 deepseek.providers 里；deepseek.providerId 是当前用的那个（没有 = 官方）。
+// 免费转发（服务器上的 DeepSeek，见 server/ai-relay）不用 Key：当前供应商没有能用的 Key 时（没填、重装后读不出来）就用它，
+// 也可以在设置里设为当前供应商。它的「Key」是这台电脑的随机编号（deepseek.relayDevice），服务器按它限额。
+import { randomBytes } from 'node:crypto'
 import type { ConfigStore } from './config'
 import type { AppContext } from './context'
 import { UserError } from './errors'
@@ -9,6 +12,25 @@ export const OFFICIAL_ID = 'official'
 export const OFFICIAL_NAME = 'DeepSeek'
 /** DeepSeek 官方的接口地址固定，不从配置读（早期的开发版本曾把它改成中转站的地址） */
 export const OFFICIAL_BASE_URL = 'https://api.deepseek.com'
+
+export const RELAY_ID = 'free'
+export const RELAY_NAME = '免费 AI'
+export const RELAY_BASE_URL = 'https://homework.jiling.chat/ai/v1'
+/** 服务器固定用这个模型（应用发什么都换成它） */
+export const RELAY_MODEL = 'deepseek-flash'
+const RELAY_DEVICE_RE = /^ss-[0-9a-f]{32}$/
+
+/** 免费转发的地址：默认 https；SPRINGSENSE_AI_RELAY_URL 可改（off = 不用免费转发；http 只允许本机，供测试） */
+export function aiRelayFromEnv(env: NodeJS.ProcessEnv = process.env): string | null {
+  const raw = env.SPRINGSENSE_AI_RELAY_URL
+  if (raw === 'off') return null
+  if (!raw) return RELAY_BASE_URL
+  try {
+    return normalizeAiBaseUrl(raw)
+  } catch {
+    return null
+  }
+}
 
 export interface AiProvider {
   id: string
@@ -24,8 +46,9 @@ export interface AiProvider {
 export function aiProviders(ctx: AppContext): AiProvider[] {
   const d = ctx.config.get().deepseek
   const official: AiProvider = { id: OFFICIAL_ID, name: OFFICIAL_NAME, baseUrl: OFFICIAL_BASE_URL, model: d.model, apiKeyEnc: d.apiKeyEnc, jsonMode: true }
-  const custom = (d.providers ?? []).filter((p) => p.id !== OFFICIAL_ID).map((p) => ({ ...p, jsonMode: p.jsonMode !== false }))
-  return [official, ...custom]
+  const relay: AiProvider[] = ctx.aiRelayUrl ? [{ id: RELAY_ID, name: RELAY_NAME, baseUrl: ctx.aiRelayUrl, model: RELAY_MODEL, apiKeyEnc: null, jsonMode: true }] : []
+  const custom = (d.providers ?? []).filter((p) => p.id !== OFFICIAL_ID && p.id !== RELAY_ID).map((p) => ({ ...p, jsonMode: p.jsonMode !== false }))
+  return [official, ...relay, ...custom]
 }
 
 /**
@@ -57,13 +80,33 @@ export function requestBaseUrl(p: AiProvider): string {
   }
 }
 
-export function activeAiProvider(ctx: AppContext): AiProvider {
+/** 用户选的供应商（没选过 = DeepSeek 官方）：设置里改 Key、模型针对的是它 */
+export function chosenAiProvider(ctx: AppContext): AiProvider {
   const list = aiProviders(ctx)
   const id = ctx.config.get().deepseek.providerId
   return list.find((p) => p.id === id) ?? list[0]
 }
 
+/** 实际用的供应商：选的那个没有能用的 Key（没填、重装后读不出来）时用免费转发 */
+export function activeAiProvider(ctx: AppContext): AiProvider {
+  const chosen = chosenAiProvider(ctx)
+  if (chosen.id === RELAY_ID || decryptProviderKey(ctx, chosen)) return chosen
+  return aiProviders(ctx).find((p) => p.id === RELAY_ID) ?? chosen
+}
+
+/** 这台电脑在免费转发那里的编号（第一次用时生成，存在配置里） */
+function relayDevice(ctx: AppContext): string {
+  const saved = ctx.config.get().deepseek.relayDevice
+  if (saved && RELAY_DEVICE_RE.test(saved)) return saved
+  const id = `ss-${randomBytes(16).toString('hex')}`
+  ctx.config.update((c) => {
+    c.deepseek.relayDevice = id
+  })
+  return id
+}
+
 export function decryptProviderKey(ctx: AppContext, p: AiProvider): string | null {
+  if (p.id === RELAY_ID) return relayDevice(ctx)
   if (!p.apiKeyEnc) return null
   try {
     return ctx.secrets.decrypt(p.apiKeyEnc)

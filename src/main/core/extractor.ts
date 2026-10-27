@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { activeAiProvider, aiProviders, decryptProviderKey, normalizeAiBaseUrl, OFFICIAL_ID, requestBaseUrl, type AiProvider } from './aiProvider'
+import { activeAiProvider, aiProviders, decryptProviderKey, normalizeAiBaseUrl, OFFICIAL_ID, RELAY_ID, requestBaseUrl, type AiProvider } from './aiProvider'
 import type { AppContext } from './context'
 import { beijingDate, beijingParts, toBeijingIso } from './deadlineRules'
 import { UserError } from './errors'
@@ -117,6 +117,16 @@ function httpErrorMessage(name: string, status: number): string {
   return `${name} 请求失败（${status}）`
 }
 
+/** 免费 AI 转发返回的 {"error":{"message"}}（中文说明）；不是这个格式返回 null */
+function relayMessage(detail: string): string | null {
+  try {
+    const m = (JSON.parse(detail) as { error?: { message?: unknown } }).error?.message
+    return typeof m === 'string' && m.trim() ? m.trim().slice(0, 200) : null
+  } catch {
+    return null
+  }
+}
+
 /** 请求体里和供应商有关的部分：提取和「测试」都用它，测试才能测出提取时会不会失败 */
 export function providerOptions(p: AiProvider): Record<string, unknown> {
   return { model: p.model, ...(p.jsonMode ? { response_format: { type: 'json_object' } } : {}) }
@@ -166,7 +176,9 @@ export async function chat(
   }
   if (!res.ok) {
     const detail = (await res.text().catch(() => '')).split(apiKey).join('[已隐藏 Key]')
-    throw new AiHttpError(httpErrorMessage(p.name, res.status), res.status, detail || undefined)
+    // 免费 AI 的报错本来就是给用户看的说明（今天的次数用完了、内容太长等）；不是它的格式（服务停了，nginx 回的错误页）就说暂时不能用
+    const own = p.id === RELAY_ID ? (relayMessage(detail) ?? `免费 AI 暂时不能用（${res.status}），请稍后再试；也可以在设置里填自己的 DeepSeek Key`) : null
+    throw new AiHttpError(own ?? httpErrorMessage(p.name, res.status), res.status, detail || undefined)
   }
   const data = await res.json().catch(() => null)
   if (opts.signal?.aborted) throw new UserError(AI_CANCELLED)
@@ -297,10 +309,10 @@ export async function testDeepseek(ctx: AppContext): Promise<{ ok: boolean; mess
     return { ok: true, message: `连接成功（${p.model}）` }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
-    // 附上接口返回的错误说明（如 Model Not Exist）
-    const reason = providerErrorText(err)
+    // 附上接口返回的错误说明（如 Model Not Exist）；免费 AI 的说明已经是 message 了
+    const reason = p.id === RELAY_ID ? null : providerErrorText(err)
     // 有的中转站不支持 response_format（DeepSeek 官方支持，也不能关）
-    const hint = p.id !== OFFICIAL_ID && p.jsonMode && /请求失败（(400|415|422)）/.test(message) ? '。如果这个供应商不支持 JSON 模式，关掉「JSON 模式」再试' : ''
+    const hint = p.id !== OFFICIAL_ID && p.id !== RELAY_ID && p.jsonMode && /请求失败（(400|415|422)）/.test(message) ? '。如果这个供应商不支持 JSON 模式，关掉「JSON 模式」再试' : ''
     return { ok: false, message: message + (reason ? `：${reason}` : '') + hint }
   }
 }

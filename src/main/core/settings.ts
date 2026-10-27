@@ -9,7 +9,7 @@ import { promisify } from 'node:util'
 import type { AIProviderUpdate } from '@shared/aiProvider'
 import { normalizeAutoRefreshMinutes } from '@shared/autoRefresh'
 import type { GitSource, SettingsView } from '@shared/types'
-import { activeAiProvider, aiFingerprint, aiProviders, decryptProviderKey, normalizeAiBaseUrl, OFFICIAL_ID } from './aiProvider'
+import { activeAiProvider, aiFingerprint, aiProviders, chosenAiProvider, decryptProviderKey, normalizeAiBaseUrl, OFFICIAL_ID, RELAY_ID } from './aiProvider'
 import type { AppConfig } from './config'
 import { getGithubToken, githubTokenUnreadable, reposRoot, type AppContext } from './context'
 import { UserError } from './errors'
@@ -203,7 +203,8 @@ function deepseekView(ctx: AppContext): SettingsView['deepseek'] {
     model: p.model,
     hasKey: decryptProviderKey(ctx, p) !== null,
     jsonMode: p.jsonMode,
-    official: p.id === OFFICIAL_ID
+    official: p.id === OFFICIAL_ID,
+    free: p.id === RELAY_ID
   }))
   const view = providers.find((p) => p.id === active.id) ?? providers[0]
   return { ...view, providerId: view.id, providerName: view.name, providers }
@@ -255,8 +256,9 @@ export function updateDeepseek(
     addAiProvider(ctx, { name: opts.name ?? '', baseUrl: opts.baseUrl ?? '', model: opts.model ?? '', apiKey: opts.apiKey ?? undefined, jsonMode: opts.jsonMode }, false)
     return
   }
-  const p = opts.providerId === undefined ? activeAiProvider(ctx) : aiProviders(ctx).find(p => p.id === opts.providerId)
+  const p = opts.providerId === undefined ? chosenAiProvider(ctx) : aiProviders(ctx).find(p => p.id === opts.providerId)
   if (!p) throw new UserError('找不到这个供应商')
+  if (p.id === RELAY_ID) throw new UserError('免费 AI 不用设置 Key 和模型')
   const official = p.id === OFFICIAL_ID
   if (official && (opts.name !== undefined || opts.baseUrl !== undefined || opts.jsonMode !== undefined))
     throw new UserError('DeepSeek 官方的名称、接口地址和 JSON 模式不能修改')
@@ -309,6 +311,7 @@ export function selectAiProvider(ctx: AppContext, id: string): void {
 /** 删除自定义供应商（连同它的 Key）；删的是当前的就切回 DeepSeek 官方 */
 export function removeAiProvider(ctx: AppContext, id: string): void {
   if (id === OFFICIAL_ID) throw new UserError('DeepSeek 官方不能删除')
+  if (id === RELAY_ID) throw new UserError('免费 AI 不能删除')
   if (!aiProviders(ctx).some((p) => p.id === id)) throw new UserError('找不到这个供应商')
   changeAi(ctx, (d) => {
     d.providers = (d.providers ?? []).filter((p) => p.id !== id)

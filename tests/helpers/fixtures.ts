@@ -34,7 +34,7 @@ export interface TestContext extends AppContext {
 /** 测试用 AppContext：配置写在 root/userData，密钥明文编码，shell 操作只记录不执行 */
 export function testContext(
   root: string,
-  opts: { fetch?: typeof fetch; now?: () => Date; githubApiBase?: string; teacherOrgs?: string[] } = {}
+  opts: { fetch?: typeof fetch; now?: () => Date; githubApiBase?: string; teacherOrgs?: string[]; aiRelayUrl?: string | null } = {}
 ): TestContext {
   const events: AppEvent[] = []
   const trashed: string[] = []
@@ -64,6 +64,8 @@ export function testContext(
     githubApiBase: opts.githubApiBase,
     // 默认不到 SpringSense 组织下找同名课程库：单元测试不访问网络
     teacherOrgs: opts.teacherOrgs ?? [],
+    // 默认不用免费 AI 转发（没填 Key 时和以前一样不调用 AI）
+    aiRelayUrl: opts.aiRelayUrl ?? null,
     now: opts.now
   }) as TestContext
   ctx.events = events

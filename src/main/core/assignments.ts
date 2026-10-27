@@ -1,7 +1,7 @@
 // 作业看板：扫描课程库的顶层文件夹，结合提交记录、未提交改动、AI/规则提取结果和手动设置生成 AssignmentInfo
 import { topDirOf } from '@shared/fileUrl'
 import type { AssignmentInfo, AssignmentOverride, AssignmentTime, Course, SubmissionStatus } from '@shared/types'
-import { aiFingerprint } from './aiProvider'
+import { activeAiProvider, aiFingerprint, RELAY_ID } from './aiProvider'
 import { setEstimateMinutes, timeRecord } from './assignmentTime'
 import { getDeepseekKey, type AppContext } from './context'
 import { deadlineLine, extractByRules, looksLikeAssignmentDir } from './deadlineRules'
@@ -26,7 +26,12 @@ export interface ScannedAssignment {
   input: ExtractInput
   /** 课程库版本里作业的 README 路径（input.readme 读的就是它；input.files 有数量上限，不一定包含它）；没有为 null */
   readmePath: string | null
+  /** 作业说明读自课程库（老师的）；false = 没有课程库，读的是你自己的仓库 */
+  fromCourseRepo: boolean
 }
+
+/** 免费 AI 只拿来读课程库里老师写的作业说明（见 scanCourse）：发请求前再看一次，期间换成了免费 AI 的也不发 */
+const relayBlocked = (ctx: AppContext, s: ScannedAssignment): boolean => !s.fromCourseRepo && activeAiProvider(ctx).id === RELAY_ID
 
 type FailureStore = WeakMap<AppContext, { provider: string; errors: Map<string, string> }>
 const extractFailed: FailureStore = new WeakMap()
@@ -261,7 +266,8 @@ export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: stri
   )
 
   const now = ctx.now()
-  const hasKey = !!getDeepseekKey(ctx)
+  // 免费 AI 只拿来读课程库里老师写的作业说明：没有课程库时读的是你自己的仓库（「作业说明」可能就是你的答案），不自动发出去
+  const hasKey = !!getDeepseekKey(ctx) && (!!upstreamSha || activeAiProvider(ctx).id !== RELAY_ID)
   const { overrides } = ctx.config.get()
   const failed = extractionFailures(ctx)
   const estimateFailed = estimateFailures(ctx)
@@ -330,7 +336,7 @@ export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: stri
       time: assignmentTime(ctx, key, input, hasKey && !hidden && category === 'ongoing', estimateFailed)
     }
     if (extractionError) info.extractionError = extractionError
-    return { info, input, readmePath: readmePath ?? null }
+    return { info, input, readmePath: readmePath ?? null, fromCourseRepo: !!upstreamSha }
   })
 }
 
@@ -411,7 +417,9 @@ function runJob(ctx: AppContext, jobs: WeakMap<AppContext, BackgroundJob>, once:
  */
 export function scheduleExtraction(ctx: AppContext): Promise<void> {
   return runJob(ctx, extractionJobs, (c) =>
-    processPending(c, (s) => s.info.extraction === 'pending', EXTRACT_CONCURRENCY, extractionFailures(c), (s) => extractAssignment(c, s.input))
+    processPending(c, (s) => s.info.extraction === 'pending', EXTRACT_CONCURRENCY, extractionFailures(c), (s) =>
+      relayBlocked(c, s) ? Promise.resolve() : extractAssignment(c, s.input)
+    )
   )
 }
 
@@ -422,7 +430,9 @@ export function scheduleExtraction(ctx: AppContext): Promise<void> {
 export function scheduleEstimates(ctx: AppContext): Promise<void> {
   return runJob(ctx, estimateJobs, async (c) => {
     await extractionJobs.get(c)?.promise.catch(() => {})
-    await processPending(c, (s) => waitsForEstimate(s.info), ESTIMATE_CONCURRENCY, estimateFailures(c), (s) => estimateAssignment(c, s.input))
+    await processPending(c, (s) => waitsForEstimate(s.info), ESTIMATE_CONCURRENCY, estimateFailures(c), (s) =>
+      relayBlocked(c, s) ? Promise.resolve() : estimateAssignment(c, s.input)
+    )
   })
 }
 
@@ -527,6 +537,7 @@ export async function setAssignmentOverride(ctx: AppContext, key: string, overri
 export async function reextractAssignment(ctx: AppContext, key: string): Promise<AssignmentInfo> {
   const found = await findScanned(ctx, key)
   if (!found) throw new UserError('找不到该作业')
+  if (relayBlocked(ctx, found)) throw new UserError('这门课没有课程库，作业说明读的是你自己的仓库，不会发给免费 AI；在设置里填自己的 DeepSeek Key 后可以重新提取')
   const estimating = found.info.hidden
     ? null
     : estimateAssignment(ctx, found.input, { force: true }).then(

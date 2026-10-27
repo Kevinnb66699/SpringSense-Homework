@@ -90,11 +90,11 @@ const STUDENT = { GIT_AUTHOR_NAME: 'Test Student', GIT_AUTHOR_EMAIL: 'student@ex
 let root = ''
 afterEach(() => removeDir(root))
 
-async function setup(reply?: (call: Call) => unknown): Promise<{ ctx: AppContext; course: Course; ai: ReturnType<typeof fakeAi> }> {
+async function setup(reply?: (call: Call) => unknown, opts: { aiRelayUrl?: string } = {}): Promise<{ ctx: AppContext; course: Course; ai: ReturnType<typeof fakeAi> }> {
   root = makeTempDir('ai-check-')
   const fx = await createCourseFixture(root, COURSE_FILES)
   const ai = fakeAi(reply)
-  const ctx = testContext(root, { fetch: ai.fetch })
+  const ctx = testContext(root, { fetch: ai.fetch, aiRelayUrl: opts.aiRelayUrl })
   const course = await cloneFixtureCourse(ctx, fx, ID)
   return { ctx, course, ai }
 }
@@ -503,6 +503,20 @@ describe('runAiCheck', () => {
     useRelay(ctx, { baseUrl: 'https://other.example.com/v1' })
     expect((await aiCheckPreview(ctx, KEY)).needsConsent).toBe(true)
     expect(ctx.config.get().aiCheckConsent).toEqual(['official\nhttps://api.deepseek.com', 'relay\nhttps://relay.example.com/v1'])
+  })
+
+  it('免费 AI（没填 Key 时）：第一次要同意发给它（说清楚服务器会转给 DeepSeek）；次数用完了的说明原样显示', async () => {
+    const quota = { error: { message: '这台电脑今天的免费 AI 次数（60 次）用完了，明天再试；也可以在设置里填自己的 DeepSeek Key', code: 'quota_device' } }
+    let reply: unknown = REPLY
+    const { ctx, course, ai } = await setup(() => reply, { aiRelayUrl: 'https://homework.jiling.chat/ai/v1' })
+    writeLocal(course, { 'assignment-01/answer.md': '我的答案' })
+    expect(await aiCheckPreview(ctx, KEY)).toMatchObject({ provider: { name: '免费 AI', host: 'homework.jiling.chat，由它转给 DeepSeek', model: 'deepseek-flash' }, hasKey: true, needsConsent: true })
+    await expect(runAiCheck(ctx, KEY)).rejects.toThrow('要先确认同意把作业文件发送给 免费 AI')
+    expect(ai.calls).toHaveLength(0)
+    expect((await runAiCheck(ctx, KEY, { consent: true })).verdict).toBe('needs_work')
+    expect(ai.calls[0]).toMatchObject({ url: 'https://homework.jiling.chat/ai/v1/chat/completions', auth: expect.stringMatching(/^Bearer ss-[0-9a-f]{32}$/) })
+    reply = new Response(JSON.stringify(quota), { status: 429 })
+    await expect(runAiCheck(ctx, KEY)).rejects.toThrow(quota.error.message)
   })
 
   it('没有可以检查的文件时说清楚，不发请求', async () => {

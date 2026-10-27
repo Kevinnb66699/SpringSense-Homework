@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import type { AppEvent, Course, CourseSyncPhase, RefreshState } from '@shared/types'
-import { activeAiProvider, decryptProviderKey, repairAiConfig } from './aiProvider'
+import { activeAiProvider, decryptProviderKey, RELAY_BASE_URL, repairAiConfig } from './aiProvider'
 import { ConfigStore } from './config'
 import { UserError } from './errors'
 import { createGitRunner, type GitRunner } from './gitRunner'
@@ -66,6 +66,8 @@ export interface AppContext {
    * 本应用面向 SpringSense 的课程，默认是 SpringSense-Innovation-Institute
    */
   teacherOrgs: string[]
+  /** 免费 AI 转发的地址（不带结尾的 /）；null = 不用免费转发（测试默认关掉，不访问网络） */
+  aiRelayUrl: string | null
   now(): Date
   runtime: {
     /** courseId → 正在进行的操作（按开始顺序；同一课程可以同时有几个，如同步在获取更新时开始推送） */
@@ -87,6 +89,8 @@ export interface CreateContextOptions {
   githubApiBase?: string
   /** 不传时用 SpringSense-Innovation-Institute（单元测试传 []，不访问网络） */
   teacherOrgs?: string[]
+  /** 不传时用 https://homework.jiling.chat/ai/v1；null = 不用免费转发（单元测试默认传 null） */
+  aiRelayUrl?: string | null
   now?: () => Date
 }
 
@@ -111,6 +115,7 @@ export function createContext(opts: CreateContextOptions): AppContext {
     fetch: opts.fetch ?? fetch,
     githubApiBase: (opts.githubApiBase || 'https://api.github.com').replace(/\/+$/, ''),
     teacherOrgs: opts.teacherOrgs ?? ['SpringSense-Innovation-Institute'],
+    aiRelayUrl: opts.aiRelayUrl === undefined ? RELAY_BASE_URL : opts.aiRelayUrl,
     now: opts.now ?? (() => new Date()),
     runtime: { busy: new Map(), refresh: { running: false, lastAt: config.get().lastRefreshAt } },
     git: createGitRunner({
@@ -152,7 +157,7 @@ export function githubTokenUnreadable(ctx: AppContext): boolean {
   return !!ctx.config.get().github.tokenEnc && getGithubToken(ctx) === null
 }
 
-/** 当前 AI 供应商（DeepSeek 官方或自定义供应商，见 aiProvider.ts）的 API Key；没有或读不出来返回 null */
+/** 当前 AI 供应商（DeepSeek 官方、免费转发或自定义供应商，见 aiProvider.ts）的 API Key（免费转发是这台电脑的编号）；没有或读不出来返回 null */
 export function getDeepseekKey(ctx: AppContext): string | null {
   return decryptProviderKey(ctx, activeAiProvider(ctx))
 }

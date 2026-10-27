@@ -202,7 +202,7 @@ export default function DashboardPage(): React.JSX.Element {
               key={a.key}
               item={a}
               now={now}
-              canReextract={!!view?.deepseek.hasKey}
+              canReextract={!!view?.deepseek.hasKey && a.extraction !== 'skipped'}
               extracting={extracting.includes(a.key)}
               onOpen={() => navigate(`/assignment/${encodeURIComponent(a.courseId)}/${encodeURIComponent(a.dir)}`)}
               onAction={onAction}
