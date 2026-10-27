@@ -67,7 +67,7 @@ test('没填 Key：作业由免费 AI 识别；设置里显示「免费 AI」、
     await expect(s.getByText(/当前使用：免费 AI · deepseek-flash（不用 Key/)).toBeVisible()
     await expect(s.getByLabel('API Key', { exact: true })).toHaveCount(0)
     await expect(s.getByRole('button', { name: '保存配置' })).toHaveCount(0)
-    await expect(s.getByText(/不用填 Key：通过 SpringSense 的服务器使用 DeepSeek/)).toBeVisible()
+    await expect(s.getByText(/不用填 Key：通过 @fable fan 的服务器使用 DeepSeek/)).toBeVisible()
     await s.getByRole('button', { name: '测试连接' }).click()
     await expect(s.getByText('连接成功（deepseek-flash）')).toBeVisible()
     await page.screenshot({ path: 'test-results/free-ai-settings.png' })
