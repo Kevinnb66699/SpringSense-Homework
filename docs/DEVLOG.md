@@ -629,3 +629,14 @@ UI 接入时各区域 agent 报告的四个小遗留，每项都有单元测试�
 - **检查**：DMG `hdiutil verify` 通过、带 Applications 快捷方式；应用 `codesign --verify --deep --strict` 通过（ad-hoc 签名）；Info.plist 和 app.asar 里的 package.json 都是 0.2.10，shell.json 指纹 b039f553ede75315，带终端的代码、内置 git 都在。挂载 DMG 直接运行里面的应用（隐藏窗口、临时数据目录）：设置页「当前版本 0.2.10（安装包自带）」、内置 Git 可选；对线上地址检查更新 →「已是最新版本」，没有下载热更新；添加课程、打开终端（作业文件夹、中文、真终端、环境里没有 NODE_PATH 和应用自己的变量）、退出时终端里的程序一起结束。打包版热更新 E2E（`e2e/hot-update.spec.ts`，本地签一个 0.2.11 测试包、用完删掉、不上传）：新安装包下载、校验、重启后运行 0.2.11，内置 git 照常可用。这个 E2E 原来写死了安装包 0.2.0 / 热更新 0.2.1，改成从 `package.json` 和更新包目录的 `latest.json` 读版本。
 - **注意（装到已有的应用上时）**：没有开发者证书，每次打包的 ad-hoc 签名都不同，新装的应用读不到旧应用存在钥匙串里的密钥（见 0.2.2 那条）：GitHub Token、AI 的 Key 要重新导入 / 填写（设置页会提示「读不出来的 Token」），除非在系统弹窗里点了「允许」。课程、作业文件、草稿都不受影响。
 - **坑**：`npx asar extract-file <asar> package.json` 会把文件解到**当前目录**；在项目根目录里跑、随后 `rm package.json` 删掉了项目自己的 package.json（打包已经在这之前完成，不受影响）。用 `git checkout -- package.json` 恢复、重新改版本号。以后解 asar 里的文件先 cd 到临时目录。
+
+---
+
+## 2026-10-27 · 发版仓库 SpringSense-Homework-Releases
+
+- **用户的决定**：建一个公开的发版仓库放安装包（和 Cell-War / Cell-War-Releases 一样：源码仓库私有，发版仓库公开、没有源代码，同学不用加权限就能下载）。
+- **仓库** https://github.com/Kevinnb66699/SpringSense-Homework-Releases ：`README.md`（下载、系统要求 macOS 13+ / Apple 芯片、第一次打开怎么放行、应用里的自动更新、重装后 Token / Key 要重新填）、`CHANGELOG.md`（0.2.0 到 0.2.10 每一版的改动，取自每次热更新的说明）。
+- **Release v0.2.10**：附件 `SpringSense-Homework-0.2.10-arm64.dmg`（上一条打的安装包，改成不带空格的文件名：GitHub 会把附件名里的空格换成点），说明里附 SHA-256 d1e4e5c8…。
+- **发布前检查**：解开 app.asar 和安装包资源目录、out/ 共 1381 个文件，查 `.env.local` 里的 DeepSeek Key、热更新签名私钥、GitHub Token / `sk-` 形式的 Key、`PRIVATE KEY`：都没有。
+- **发布后检查**：不登录访问仓库是公开的；从 `releases/latest/download/…` 匿名下载（HTTP 200，169,974,151 字节，90 秒）回来的 dmg 和本地 SHA-256 一致。上传 170 MB 超过 10 分钟（`gh release create` 超过命令时限被放到后台，正常完成）。
+- 主仓库 README 的「打包」里记了以后发安装包的步骤。

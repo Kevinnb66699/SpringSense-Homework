@@ -44,6 +44,8 @@ E2E_EXECUTABLE="release/mac-arm64/SpringSense Homework.app/Contents/MacOS/Spring
 npm run dist:mac     # 产出 release/SpringSense Homework-<版本>-arm64.dmg（Apple Silicon）
 ```
 
+给同学下载的安装包放在公开仓库 [SpringSense-Homework-Releases](https://github.com/Kevinnb66699/SpringSense-Homework-Releases)（只有 README、CHANGELOG 和 Releases 里的安装包，没有源代码）。发新安装包时：把 dmg 复制成不带空格的文件名 `SpringSense-Homework-<版本>-arm64.dmg`，`gh release create v<版本> <dmg> -R Kevinnb66699/SpringSense-Homework-Releases --title "SpringSense Homework <版本>" --notes-file <说明>`（说明里附 SHA-256），再在那个仓库的 CHANGELOG.md 里补上这一版。
+
 Windows 安装包的配置已写好（`electron-builder.yml`），但**必须在 Windows 上** `npm install` 后再运行 `npx electron-vite build && npx electron-builder --win`：内置 git 只会下载当前系统的版本，在 Mac 上打的 Windows 包里是 macOS 的 git，无法使用。
 
 ## 发布更新（热更新）
