@@ -1,12 +1,15 @@
 // 截止提醒：还没提交、没隐藏、没归档的作业，在截止前（设置里选的提前量，默认 1 天和 2 小时）发一条系统通知，点通知打开这个作业。
+// 手动添加的作业：这一期还没点完成的同样提醒（点通知回到应用）。
 // 发过的提醒按「作业 + 截止时间」记在配置里（remindersSent），重启后不会重复；截止时间改了就按新的重新提醒。
 // 错过的提醒（应用没开着、电脑在睡眠）：只要截止时间还没到，下次检查时补一条——几个提前量都错过了也只发一条。
 // 设置里后来加了更早的提前量（如已经提醒过「还有 2 小时」，再勾上「提前 1 天」）：已经过了的不再补。
+import { manualCards, nextDeadline, type ManualAssignment } from '@shared/manualAssignments'
 import { DEFAULT_REMINDER_LEADS } from '@shared/reminders'
 import type { AppEvent, AssignmentInfo, ReminderSettings } from '@shared/types'
 import { scanCourseAssignments } from './assignments'
 import type { AppContext } from './context'
 import { UserError } from './errors'
+import { listManualAssignments } from './manualAssignments'
 import { isRepo } from './repo'
 import { withFetchLock } from './sync'
 
@@ -111,6 +114,48 @@ async function allAssignments(ctx: AppContext): Promise<AssignmentInfo[]> {
   return lists.flat()
 }
 
+/** 一项要按截止时间提醒的东西：课程里的作业，或手动添加的作业的这一期 */
+interface Remindable {
+  /** 发过的提醒按它记（remindersSent 的 key） */
+  key: string
+  deadline: string
+  /** 课程里的作业：发之前看一眼作业库的最新状态，交了就不发 */
+  assignment?: AssignmentInfo
+  text(now: Date): { title: string; body: string }
+  open?: { courseId: string; dir: string }
+  /** 点通知打开作业看板（手动添加的作业） */
+  openBoard?: boolean
+}
+
+function manualList(ctx: AppContext): ManualAssignment[] {
+  try {
+    return listManualAssignments(ctx)
+  } catch (err) {
+    console.error('[reminders] 读手动添加的作业失败:', err)
+    return []
+  }
+}
+
+/** 手动添加的作业：这一期还没完成（截止时间还没到）的 */
+function manualRemindables(ctx: AppContext, now: Date): Remindable[] {
+  return manualList(ctx).flatMap((m) =>
+    manualCards(m, now)
+      .filter((c) => c.state === 'current')
+      .map((c) => {
+        const course = m.courseId ? ctx.config.course(m.courseId) : undefined
+        return {
+          key: `manual/${m.id}`,
+          deadline: c.deadline,
+          openBoard: true,
+          text: (at: Date) => ({
+            title: `还有 ${formatTimeLeft(Date.parse(c.deadline) - at.getTime())}截止：${m.title}`,
+            body: `${course ? `${course.name} · ` : ''}还没点完成\n截止时间 ${formatWhen(c.deadline)}`
+          })
+        }
+      })
+  )
+}
+
 /** 检查一次：发该发的提醒（先记下来再发，出错也不会重复发），返回下一次有提醒要发的时间（毫秒，没有为 null） */
 async function checkOnce(ctx: AppContext, listAll: () => Promise<AssignmentInfo[]>): Promise<number | null> {
   const { enabled, leadMinutes } = reminderSettings(ctx)
@@ -118,15 +163,20 @@ async function checkOnce(ctx: AppContext, listAll: () => Promise<AssignmentInfo[
   const list = leads.length ? await listAll() : []
   const now = ctx.now()
   const t = now.getTime()
+  const items: Remindable[] = [
+    ...list
+      .filter(needsReminder)
+      .map((a) => ({ key: a.key, deadline: a.deadline!, assignment: a, text: (at: Date) => reminderText(a, at), open: { courseId: a.courseId, dir: a.dir } })),
+    ...(leads.length ? manualRemindables(ctx, now) : [])
+  ]
   const sent = ctx.config.get().remindersSent ?? {}
-  const due: { a: AssignmentInfo; record: SentRecord; notify: boolean }[] = []
+  const due: { item: Remindable; record: SentRecord; notify: boolean }[] = []
   let next: number | null = null
-  for (const a of list) {
-    if (!needsReminder(a)) continue
-    const deadline = Date.parse(a.deadline!)
+  for (const item of items) {
+    const deadline = Date.parse(item.deadline)
     if (!(deadline > t)) continue
-    const prev = sent[a.key]
-    // 截止时间改了（老师延期、手动改了、AI 重新提取）就按新的截止时间重新算
+    const prev = sent[item.key]
+    // 截止时间改了（老师延期、手动改了、AI 重新提取、手动作业到了下一期）就按新的截止时间重新算
     const done = prev && Array.isArray(prev.leads) && Date.parse(prev.deadline) === deadline ? prev.leads : []
     const fired: number[] = []
     let notify = false
@@ -141,34 +191,47 @@ async function checkOnce(ctx: AppContext, listAll: () => Promise<AssignmentInfo[
       // 已经按更短的提前量提醒过（那条离截止更近）：这个提前量是后来在设置里加的，记下就行，不再补一条
       if (!done.some((l) => l < lead)) notify = true
     }
-    if (fired.length) due.push({ a, record: { deadline: a.deadline!, leads: [...done, ...fired].sort((x, y) => y - x) }, notify })
+    if (fired.length) due.push({ item, record: { deadline: item.deadline, leads: [...done, ...fired].sort((x, y) => y - x) }, notify })
   }
+  // 每周的手动作业：这一期截止（不管完成没有）就到了下一期，那时再检查一次，下一期的提醒才排得上
+  if (leads.length)
+    for (const m of manualList(ctx)) {
+      if (m.schedule.kind !== 'weekly') continue
+      const d = nextDeadline(m.schedule, now, new Date(m.since))?.getTime()
+      if (d !== undefined && (next === null || d < next)) next = d
+    }
   // 截止时间已经过了的记录用不上了（过了截止时间不会再提醒）
   const stale = Object.keys(sent).filter((k) => !(Date.parse(sent[k]?.deadline) > t))
   if (due.length || stale.length) {
     ctx.config.update((c) => {
       const m = { ...c.remindersSent }
       for (const k of stale) delete m[k]
-      for (const d of due) m[d.a.key] = d.record
+      for (const d of due) m[d.item.key] = d.record
       c.remindersSent = m
     })
   }
-  if (due.some((d) => d.notify)) {
+  const courseDue = due.filter((d) => d.notify && d.item.assignment)
+  if (courseDue.length) {
     // 发之前看一眼作业库的最新状态：电脑睡过、窗口关着没在定时刷新时，提交状态可能是几个小时前的（在别的电脑上交了也会显示没交）。
     // 获取失败（离线）照样提醒
-    for (const courseId of new Set(due.filter((d) => d.notify).map((d) => d.a.courseId))) {
+    for (const courseId of new Set(courseDue.map((d) => d.item.assignment!.courseId))) {
       const course = ctx.config.course(courseId)
       if (course && isRepo(course.localPath))
         await withFetchLock(ctx, courseId, () => ctx.git.runOk(['fetch', '--prune', 'origin'], { cwd: course.localPath, network: true })).catch(() => {})
     }
     const still = new Set((await listAll()).filter(needsReminder).map((a) => a.key))
     // 已经交了：这个提前量照样记下（不再提醒），只是不发
-    for (const d of due) if (!still.has(d.a.key)) d.notify = false
+    for (const d of courseDue) if (!still.has(d.item.key)) d.notify = false
   }
-  for (const { a, notify } of due) {
+  // 手动作业：发之前再看一眼（等作业库的时候可能点了完成）
+  if (due.some((d) => d.notify && !d.item.assignment)) {
+    const still = new Set(manualRemindables(ctx, ctx.now()).map((r) => `${r.key}@${Date.parse(r.deadline)}`))
+    for (const d of due) if (d.notify && !d.item.assignment && !still.has(`${d.item.key}@${Date.parse(d.item.deadline)}`)) d.notify = false
+  }
+  for (const { item, notify } of due) {
     if (!notify) continue
     try {
-      ctx.shell.notify({ ...reminderText(a, now), open: { courseId: a.courseId, dir: a.dir } })
+      ctx.shell.notify({ ...item.text(now), ...(item.open ? { open: item.open } : {}), ...(item.openBoard ? { openBoard: true } : {}) })
     } catch (err) {
       console.error('[reminders] 发通知失败:', err)
     }
@@ -263,7 +326,7 @@ export function createReminderScheduler(ctx: AppContext, opts: { list?: () => Pr
     },
     onEvent(e) {
       if (e.type === 'refresh-state' && !e.state.running) later(SOON_MS)
-      else if (started && (e.type === 'assignments-changed' || e.type === 'courses-changed')) later(CHANGED_DELAY_MS)
+      else if (started && (e.type === 'assignments-changed' || e.type === 'courses-changed' || e.type === 'manual-assignments-changed')) later(CHANGED_DELAY_MS)
     },
     poke() {
       if (started) later(SOON_MS)

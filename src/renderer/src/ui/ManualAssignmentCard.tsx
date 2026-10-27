@@ -1,0 +1,96 @@
+import { Dropdown, type MenuProps } from 'antd'
+import { scheduleLabel, type ManualCard } from '@shared/manualAssignments'
+import Btn from '../components/courses/Btn'
+import CourseTag from './CourseTag'
+import DeadlineCountdown from './DeadlineCountdown'
+import { cx, formatDeadline, formatShortTime, urgencyOf } from './format'
+import { useNow } from './useNow'
+import { IconCheck, IconMore, IconPencil, IconRepeat, IconUndo, IconX } from './icons'
+import styles from './AssignmentCard.module.css'
+import own from './ManualAssignmentCard.module.css'
+
+export type ManualCardAction = 'complete' | 'uncomplete' | 'edit' | 'delete'
+
+export interface ManualAssignmentCardProps {
+  card: ManualCard
+  /** 属于的课程的名字（悬停课程标签时显示）；不属于任何课时不用 */
+  courseName?: string
+  /** 当前时间；看板里所有卡片传同一个值 */
+  now?: Date
+  /** 正在完成 / 撤销（按钮转圈） */
+  busy?: boolean
+  onAction(action: ManualCardAction, card: ManualCard): void
+}
+
+/**
+ * 手动添加的作业的一期（样子沿用作业卡片）：左上角课程标签（不属于任何课时是「我的」）和循环规则，右上角「…」菜单（编辑 / 删除）；
+ * 中间是名称和说明、截止时间；底部：没完成的有「完成」按钮，完成了的显示完成时间和「撤销」，更早没完成的写「这一期没完成」。
+ */
+export default function ManualAssignmentCard({ card, courseName, now: fixedNow, busy = false, onAction }: ManualAssignmentCardProps): React.JSX.Element {
+  const now = useNow(fixedNow)
+  const { item, state } = card
+  const open = state === 'current' || state === 'overdue'
+  const urgent = state === 'current' && urgencyOf(card.deadline, now) === 'urgent'
+  const act = (a: ManualCardAction): void => onAction(a, card)
+  // 同一个作业的「已截止」和「这一期」两张卡片并存：名字里带上截止时间，读屏时分得清
+  const when = formatDeadline(card.deadline, now)
+  const menu: MenuProps = {
+    items: [
+      { key: 'edit', label: '编辑', icon: <IconPencil /> },
+      { type: 'divider' as const },
+      { key: 'delete', label: '删除这个作业', icon: <IconX />, danger: true }
+    ],
+    onClick: ({ key, domEvent }) => {
+      domEvent.stopPropagation()
+      act(key as ManualCardAction)
+    }
+  }
+  return (
+    <article className={cx(styles.card, urgent && styles.urgent, state === 'missed' && own.missedCard)} aria-label={`${item.title}（手动添加的作业 · ${when} 截止）`}>
+      <div className={styles.head}>
+        {item.courseId ? <CourseTag courseId={item.courseId} courseName={courseName} /> : <span className={own.mine}>我的</span>}
+        <span className={own.schedule} title={item.schedule.kind === 'weekly' ? '每周循环：这一期截止后出现下一期' : '一次性的作业'}>
+          {item.schedule.kind === 'weekly' && <IconRepeat size={12} />}
+          {scheduleLabel(item.schedule)}
+        </span>
+        <span className={own.spacer} />
+        <Dropdown menu={menu} trigger={['click']} placement="bottomRight">
+          <button type="button" className={styles.more} aria-label="更多操作" onClick={(e) => e.stopPropagation()}>
+            <IconMore />
+          </button>
+        </Dropdown>
+      </div>
+
+      <div className={styles.body}>
+        <h3 className={styles.title}>{item.title}</h3>
+        {item.note && <p className={cx(styles.summary, styles.clamp, own.note)}>{item.note}</p>}
+      </div>
+
+      <div className={styles.grow} />
+
+      <DeadlineCountdown deadline={card.deadline} now={now} />
+
+      <div className={cx(styles.foot, own.foot)}>
+        {open ? (
+          <Btn variant="primary" size="sm" icon={<IconCheck size={13} />} loading={busy} onClick={() => act('complete')} aria-label={`完成「${item.title}」${when} 截止的这一期`}>
+            完成
+          </Btn>
+        ) : state === 'done' ? (
+          <>
+            <span className={own.done}>
+              <IconCheck size={13} />
+              已完成{card.doneAt ? ` · ${formatShortTime(card.doneAt, now)}` : ''}
+            </span>
+            {!card.legacy && (
+              <Btn variant="link" size="sm" icon={<IconUndo size={13} />} loading={busy} onClick={() => act('uncomplete')} aria-label={`撤销完成「${item.title}」${when} 截止的这一期`}>
+                撤销
+              </Btn>
+            )}
+          </>
+        ) : (
+          <span className={own.missed}>这一期没完成</span>
+        )}
+      </div>
+    </article>
+  )
+}

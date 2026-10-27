@@ -1,0 +1,66 @@
+/* 手动添加的作业卡片：只放和作业卡片（AssignmentCard.module.css）不一样的部分 */
+
+/* 不属于任何课：和课程标签一样大的中性标签 */
+.mine {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 4px;
+  background: var(--ss-neutral-tint);
+  color: var(--ss-neutral);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+}
+
+/* 循环规则：「每周四 21:00」/「一次性」 */
+.schedule {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ss-text-3);
+  white-space: nowrap;
+}
+
+.spacer {
+  flex: 1 1 auto;
+}
+
+.note {
+  white-space: pre-line;
+}
+
+.foot {
+  gap: 10px;
+}
+
+.done {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--ss-success);
+}
+
+.missed {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+}
+
+/* 更早的、没完成的一期（在历史里）：灰一点，但不用「已隐藏」的虚线框 */
+.missedCard {
+  background: var(--ss-surface-muted);
+}
+.missedCard h3 {
+  color: var(--ss-text-2);
+}

@@ -1,8 +1,10 @@
 import { githubConnection } from '../lib/connection'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { manualCards, scheduleLabel, type ManualAssignment, type ManualAssignmentInput, type ManualCard } from '@shared/manualAssignments'
 import type { AssignmentInfo, AssignmentOverride } from '@shared/types'
 import AssignmentCard, { type AssignmentCardAction } from '../ui/AssignmentCard'
+import ManualAssignmentCard, { type ManualCardAction } from '../ui/ManualAssignmentCard'
 import { courseCode } from '../ui/courseColors'
 import { useNow } from '../ui/useNow'
 import ClassmatesModal from '../components/dashboard/ClassmatesModal'
@@ -11,6 +13,7 @@ import DashboardFilters from '../components/dashboard/DashboardFilters'
 import { CardGridSkeleton, EmptyAssignments } from '../components/dashboard/DashboardStates'
 import DeadlineModal from '../components/dashboard/DeadlineModal'
 import EstimateModal from '../components/dashboard/EstimateModal'
+import ManualAssignmentModal from '../components/dashboard/ManualAssignmentModal'
 import OnboardingChecklist from '../components/dashboard/OnboardingChecklist'
 import { useRestoreStash, useSyncCourse } from '../components/courses/useSyncCourse'
 import { useClassmateViewer } from '../hooks/useClassmateViewer'
@@ -19,12 +22,39 @@ import { openErrorDetail, useFeedback } from '../lib/feedback'
 import { useAssignments } from '../store/assignments'
 import { cardClassmates, classmatesFor, useClassmates } from '../store/classmates'
 import { useCourses } from '../store/courses'
+import { useManual } from '../store/manualAssignments'
 import { useRefresh } from '../store/refresh'
 import { useSettings } from '../store/settings'
 import styles from '../components/dashboard/DashboardPage.module.css'
 
 /** 同学的提交情况多久重新看一次缓存（过期的主进程会在后台重新查） */
 const CLASSMATES_POLL_MS = 5 * 60_000
+
+/** 看板上的一张卡片：课程里的作业，或手动添加的作业的一期 */
+type Entry = { kind: 'course'; a: AssignmentInfo } | { kind: 'manual'; c: ManualCard }
+
+/** 把手动作业的卡片按截止时间插进课程作业里（课程作业已经排好）：进行中早的在前，历史晚的在前；没有截止时间的课程作业在最后 */
+function mergeByDeadline(course: AssignmentInfo[], manual: ManualCard[], tab: 'ongoing' | 'history'): Entry[] {
+  const time = (e: Entry): number | null => {
+    const d = e.kind === 'course' ? e.a.deadline : e.c.deadline
+    return d ? Date.parse(d) : null
+  }
+  const before = (x: Entry, y: Entry): boolean => {
+    const tx = time(x)
+    const ty = time(y)
+    if (tx === null) return false
+    if (ty === null) return true
+    return tab === 'ongoing' ? tx < ty : tx > ty
+  }
+  const rest: Entry[] = [...manual].sort((x, y) => (tab === 'ongoing' ? 1 : -1) * (Date.parse(x.deadline) - Date.parse(y.deadline))).map((c) => ({ kind: 'manual', c }))
+  const out: Entry[] = []
+  for (const a of course) {
+    const e: Entry = { kind: 'course', a }
+    while (rest.length && before(rest[0], e)) out.push(rest.shift()!)
+    out.push(e)
+  }
+  return [...out, ...rest]
+}
 
 export default function DashboardPage(): React.JSX.Element {
   const navigate = useNavigate()
@@ -39,6 +69,14 @@ export default function DashboardPage(): React.JSX.Element {
   const [editing, setEditing] = useState<AssignmentInfo | null>(null)
   const [estimating, setEstimating] = useState<AssignmentInfo | null>(null)
   const [extracting, setExtracting] = useState<string[]>([])
+  const manualItems = useManual((s) => s.items)
+  const manualLoaded = useManual((s) => s.loaded)
+  const manualError = useManual((s) => s.error)
+  // 手动作业：添加 / 编辑的弹窗（null = 关着，'new' = 新建）；正在完成 / 撤销的卡片
+  const [manualEditing, setManualEditing] = useState<ManualAssignment | 'new' | null>(null)
+  const [manualBusy, setManualBusy] = useState<string[]>([])
+  // 每一期的卡片按当前时间算：到了截止时间自己换成下一期
+  const manualAll = useMemo(() => manualItems.flatMap((m) => manualCards(m, now)), [manualItems, now])
   const classmates = useClassmates((s) => s.byCourse)
   const classmatesRefreshing = useClassmates((s) => s.refreshing > 0)
   // 正在看哪个作业的同学提交情况
@@ -53,7 +91,10 @@ export default function DashboardPage(): React.JSX.Element {
     return () => clearInterval(timer)
   }, [])
 
-  if (coursesLoaded && !coursesError && statuses.length === 0) {
+  // 没有课程（也没有手动添加的作业）时只显示首次使用引导；手动作业还没读出来时先等等，读失败了照常显示看板（上面有出错的提示和重试）
+  const noCourses = coursesLoaded && !coursesError && statuses.length === 0
+  if (noCourses && !manualLoaded) return <CardGridSkeleton />
+  if (noCourses && !manualError && manualItems.length === 0) {
     return (
       <OnboardingChecklist
         github={githubConnection(view)}
@@ -100,6 +141,65 @@ export default function DashboardPage(): React.JSX.Element {
     }
   }
 
+  const setManualDone = async (c: ManualCard, done: boolean): Promise<void> => {
+    setManualBusy((ks) => [...ks, c.key])
+    try {
+      useManual.getState().upsert(await api.manual.setDone(c.item.id, c.cycle, done))
+      if (done)
+        fb.success(`「${c.item.title}」这一期已完成`, {
+          action: { label: '撤销', onClick: () => void setManualDone(c, false) }
+        })
+      else fb.success('已撤销完成')
+    } catch (err) {
+      fb.error(err, done ? '没能标为完成' : '没能撤销')
+    } finally {
+      setManualBusy((ks) => ks.filter((k) => k !== c.key))
+    }
+  }
+
+  const saveManual = async (input: ManualAssignmentInput): Promise<boolean> => {
+    const editing = manualEditing
+    try {
+      const saved = editing && editing !== 'new' ? await api.manual.update(editing.id, input) : await api.manual.create(input)
+      useManual.getState().upsert(saved)
+      fb.success(editing && editing !== 'new' ? '已保存' : `已添加「${saved.title}」`)
+      setManualEditing(null)
+      return true
+    } catch (err) {
+      fb.error(err, '保存失败')
+      return false
+    }
+  }
+
+  const onManualAction = async (action: ManualCardAction, c: ManualCard): Promise<void> => {
+    switch (action) {
+      case 'complete':
+        return setManualDone(c, true)
+      case 'uncomplete':
+        return setManualDone(c, false)
+      case 'edit':
+        setManualEditing(c.item)
+        return
+      case 'delete': {
+        const ok = await fb.confirm({
+          title: '删除这个作业？',
+          content: '所有期和完成记录都会删掉，不能恢复。',
+          okText: '删除',
+          danger: true,
+          subject: { title: c.item.title, meta: scheduleLabel(c.item.schedule) }
+        })
+        if (!ok) return
+        try {
+          await api.manual.delete(c.item.id)
+          useManual.getState().drop(c.item.id)
+          fb.success('已删除')
+        } catch (err) {
+          fb.error(err, '删除失败')
+        }
+      }
+    }
+  }
+
   const onAction = (action: AssignmentCardAction, a: AssignmentInfo): void => {
     // setOverride 是整体替换：在当前的手动设置上修改
     const o: AssignmentOverride = { ...a.override }
@@ -139,11 +239,25 @@ export default function DashboardPage(): React.JSX.Element {
   const courseIds = filter.courseIds.filter((id) => statuses.some((s) => s.course.id === id))
   const inFilter = items.filter((a) => courseIds.length === 0 || courseIds.includes(a.courseId))
   const inTab = (tab: 'ongoing' | 'history'): AssignmentInfo[] => inFilter.filter((a) => a.category === tab)
-  const counts = { ongoing: inTab('ongoing').filter((a) => !a.hidden).length, history: inTab('history').filter((a) => !a.hidden).length }
+  // 手动作业：按课程筛选时只看属于这些课的（不属于任何课的只在「全部」里）
+  const manualIn = (tab: 'ongoing' | 'history'): ManualCard[] =>
+    manualAll.filter((c) => c.category === tab && (courseIds.length === 0 || (c.item.courseId !== null && courseIds.includes(c.item.courseId))))
+  const counts = {
+    ongoing: inTab('ongoing').filter((a) => !a.hidden).length + manualIn('ongoing').length,
+    history: inTab('history').filter((a) => !a.hidden).length + manualIn('history').length
+  }
   const current = inTab(filter.tab)
   const hidden = current.filter((a) => a.hidden)
-  // 已隐藏的排在最后（列表本身已按截止时间排好）
-  const shown = [...current.filter((a) => !a.hidden), ...(filter.showHidden ? hidden : [])]
+  // 已隐藏的排在最后（列表本身已按截止时间排好）；手动作业按截止时间插进去
+  const shown: Entry[] = [
+    ...mergeByDeadline(
+      current.filter((a) => !a.hidden),
+      manualIn(filter.tab),
+      filter.tab
+    ),
+    ...(filter.showHidden ? hidden.map((a): Entry => ({ kind: 'course', a })) : [])
+  ]
+  const courseName = (id: string | null): string | undefined => (id ? statuses.find((s) => s.course.id === id)?.course.name : undefined)
 
   const showSyncDetail = (courseId: string): void => {
     const s = statuses.find((x) => x.course.id === courseId)
@@ -168,6 +282,7 @@ export default function DashboardPage(): React.JSX.Element {
         onTabChange={(tab) => setFilter({ tab })}
         onSelectedChange={(ids) => setFilter({ courseIds: ids })}
         onShowHiddenChange={(showHidden) => setFilter({ showHidden })}
+        onAdd={() => setManualEditing('new')}
       />
       <CourseBanners
         statuses={statuses}
@@ -186,6 +301,14 @@ export default function DashboardPage(): React.JSX.Element {
           </button>
         </div>
       )}
+      {manualError && (
+        <div className={styles.loadError} role="alert">
+          <span>读取手动添加的作业失败：{manualError}</span>
+          <button type="button" className={styles.loadRetry} onClick={() => void useManual.getState().load()}>
+            重试
+          </button>
+        </div>
+      )}
       {!loaded ? (
         <CardGridSkeleton />
       ) : shown.length === 0 ? (
@@ -197,20 +320,31 @@ export default function DashboardPage(): React.JSX.Element {
         )
       ) : (
         <div className={styles.grid}>
-          {shown.map((a) => (
-            <AssignmentCard
-              key={a.key}
-              item={a}
-              now={now}
-              canReextract={!!view?.deepseek.hasKey && a.extraction !== 'skipped'}
-              extracting={extracting.includes(a.key)}
-              onOpen={() => navigate(`/assignment/${encodeURIComponent(a.courseId)}/${encodeURIComponent(a.dir)}`)}
-              onAction={onAction}
-              onConfigureAi={() => navigate('/settings')}
-              classmates={cardClassmates(classmatesFor(classmates[a.courseId], a.dir))}
-              onOpenClassmates={setPeers}
-            />
-          ))}
+          {shown.map((e) =>
+            e.kind === 'manual' ? (
+              <ManualAssignmentCard
+                key={e.c.key}
+                card={e.c}
+                courseName={courseName(e.c.item.courseId)}
+                now={now}
+                busy={manualBusy.includes(e.c.key)}
+                onAction={(action, c) => void onManualAction(action, c)}
+              />
+            ) : (
+              <AssignmentCard
+                key={e.a.key}
+                item={e.a}
+                now={now}
+                canReextract={!!view?.deepseek.hasKey && e.a.extraction !== 'skipped'}
+                extracting={extracting.includes(e.a.key)}
+                onOpen={() => navigate(`/assignment/${encodeURIComponent(e.a.courseId)}/${encodeURIComponent(e.a.dir)}`)}
+                onAction={onAction}
+                onConfigureAi={() => navigate('/settings')}
+                classmates={cardClassmates(classmatesFor(classmates[e.a.courseId], e.a.dir))}
+                onOpenClassmates={setPeers}
+              />
+            )
+          )}
         </div>
       )}
       {peers && peersInfo && (
@@ -237,6 +371,14 @@ export default function DashboardPage(): React.JSX.Element {
           onOk={async (deadline) => {
             if (await save(editing, { ...editing.override, deadline }, '截止时间已更新')) setEditing(null)
           }}
+        />
+      )}
+      {manualEditing && (
+        <ManualAssignmentModal
+          initial={manualEditing === 'new' ? undefined : manualEditing}
+          courses={statuses.map((s) => ({ id: s.course.id, name: s.course.name }))}
+          onOk={saveManual}
+          onCancel={() => setManualEditing(null)}
         />
       )}
       {estimating && (

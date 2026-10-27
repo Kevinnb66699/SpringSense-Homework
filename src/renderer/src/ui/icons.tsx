@@ -216,6 +216,18 @@ export const IconAlertCircle = make(
 
 export const IconCheck = make(<path d="M20 6 9 17l-5-5" />, 2.4)
 
+export const IconPlus = make(<path d="M12 5v14M5 12h14" />, 2)
+
+export const IconRepeat = make(
+  <>
+    <path d="m17 2 4 4-4 4" />
+    <path d="M3 11v-1a4 4 0 0 1 4-4h14" />
+    <path d="m7 22-4-4 4-4" />
+    <path d="M21 13v1a4 4 0 0 1-4 4H3" />
+  </>,
+  2
+)
+
 export const IconCheckCircle = make(
   <>
     <circle cx="12" cy="12" r="10" />

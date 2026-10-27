@@ -390,12 +390,14 @@ function loadPage(win: BrowserWindow, route?: string): void {
 }
 
 /** 点了通知：回到应用，带作业的打开这个作业，带备忘的打开备忘录、定位到这条备忘（窗口关掉了就新开一个，直接打开它） */
-function openFromNotification(api: Api, { open, openMemo }: NotifyRequest): void {
+function openFromNotification(api: Api, { open, openMemo, openBoard }: NotifyRequest): void {
   const route = openMemo
     ? `/memos?memo=${encodeURIComponent(openMemo)}`
     : open
       ? `/assignment/${encodeURIComponent(open.courseId)}/${encodeURIComponent(open.dir)}`
-      : undefined
+      : openBoard
+        ? '/'
+        : undefined
   const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null
   if (!win) return createWindow(api, route)
   if (!HIDE_WINDOW) {
@@ -408,6 +410,7 @@ function openFromNotification(api: Api, { open, openMemo }: NotifyRequest): void
   if (win.webContents.isLoading()) loadPage(win, route)
   else if (openMemo) emit({ type: 'open-memo', id: openMemo })
   else if (open) emit({ type: 'open-assignment', courseId: open.courseId, dir: open.dir })
+  else if (openBoard) emit({ type: 'open-board' })
 }
 
 /**

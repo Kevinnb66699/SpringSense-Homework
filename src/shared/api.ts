@@ -1,6 +1,7 @@
 // 渲染进程可调用的全部主进程接口。IPC 通道名 = `${namespace}.${method}`。
 // 主进程中每个 namespace 由 src/main/api/<namespace>.ts 实现。
 import type { AIProviderUpdate } from './aiProvider'
+import type { ManualAssignment, ManualAssignmentInput } from './manualAssignments'
 import type { AppearanceSettings, AuthorValue, WallpaperState, WallpaperImportResult, WallpaperRuntime } from './wallpaper'
 import type {
   AddCourseInput,
@@ -169,6 +170,19 @@ export interface Api {
     update(id: string, patch: Partial<MemoInput> & { done?: boolean }): Promise<Memo>
     /** 已经删掉了也算成功 */
     delete(id: string): Promise<void>
+  }
+  /** 手动添加的作业（存在这台电脑上的 manual-assignments.json；每次有变化发 manual-assignments-changed）。每一期的卡片由界面按当前时间算 */
+  manual: {
+    /** 新建的在前 */
+    list(): Promise<ManualAssignment[]>
+    /** 名称必填、最多 200 字，说明最多 2000 字；courseId：属于哪门课，null = 不属于任何课 */
+    create(input: ManualAssignmentInput): Promise<ManualAssignment>
+    /** 整体替换填的内容；改了循环规则就从现在开始重新算期 */
+    update(id: string, input: ManualAssignmentInput): Promise<ManualAssignment>
+    /** 已经删掉了也算成功 */
+    delete(id: string): Promise<void>
+    /** 完成 / 撤销完成某一期（cycle：卡片上的 cycle） */
+    setDone(id: string, cycle: string, done: boolean): Promise<ManualAssignment>
   }
   /** 同学的提交情况（只读，数据来自 GitHub 接口；需要 GitHub Token） */
   classmates: {

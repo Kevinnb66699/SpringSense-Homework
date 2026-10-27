@@ -138,3 +138,30 @@
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
+
+/* 「添加作业」 */
+.add {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border: 1px solid var(--ss-rail-border);
+  border-radius: 8px;
+  background: var(--ss-surface);
+  color: var(--ss-primary-text);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.add:hover {
+  border-color: var(--ss-primary);
+  background: var(--ss-primary-tint);
+}
+.add:focus-visible {
+  outline: none;
+  box-shadow: var(--ss-focus-ring);
+}

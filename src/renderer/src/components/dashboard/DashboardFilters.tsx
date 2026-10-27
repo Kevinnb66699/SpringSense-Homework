@@ -1,6 +1,7 @@
 import { Segmented, Switch } from 'antd'
 import { courseCode, courseColorVars } from '../../ui/courseColors'
 import { cx } from '../../ui/format'
+import { IconPlus } from '../../ui/icons'
 import styles from './DashboardFilters.module.css'
 
 export type DashboardTab = 'ongoing' | 'history'
@@ -18,9 +19,11 @@ interface Props {
   onTabChange(tab: DashboardTab): void
   onSelectedChange(ids: string[]): void
   onShowHiddenChange(show: boolean): void
+  /** 「添加作业」：手动添加一个作业（一次性或每周循环）；不传不显示 */
+  onAdd?(): void
 }
 
-/** 看板顶部一行：进行中 / 历史作业（Segmented）+ 课程筛选（多选）+「显示已隐藏的项目」开关 */
+/** 看板顶部一行：进行中 / 历史作业（Segmented）+「添加作业」+ 课程筛选（多选）+「显示已隐藏的项目」开关 */
 export default function DashboardFilters(p: Props): React.JSX.Element {
   const toggle = (id: string): void => {
     const next = p.selected.includes(id) ? p.selected.filter((x) => x !== id) : [...p.selected, id]
@@ -47,6 +50,12 @@ export default function DashboardFilters(p: Props): React.JSX.Element {
         ]}
       />
       <div className={styles.right}>
+        {p.onAdd && (
+          <button type="button" className={styles.add} onClick={p.onAdd}>
+            <IconPlus size={14} />
+            添加作业
+          </button>
+        )}
         {p.courses.length > 0 && (
           <div role="group" aria-label="按课程筛选" className={styles.chips}>
             <button type="button" aria-pressed={all} className={cx(styles.chip, styles.chipAll, all && styles.allOn)} onClick={() => p.onSelectedChange([])}>

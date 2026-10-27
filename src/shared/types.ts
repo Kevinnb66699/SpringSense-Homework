@@ -534,6 +534,10 @@ export type AppEvent =
   | { type: 'memos-changed' }
   /** 点了备忘提醒的系统通知：打开备忘录并定位到这条备忘 */
   | { type: 'open-memo'; id: string }
+  /** 手动添加的作业有变化（新建、修改、删除、完成）：重新取 manual.list */
+  | { type: 'manual-assignments-changed' }
+  /** 点了手动添加的作业的截止提醒：打开作业看板 */
+  | { type: 'open-board' }
   /** 终端的输出（seq 从 1 开始递增；打开终端时拿到的 output 已经包含序号 ≤ TerminalSession.seq 的块） */
   | { type: 'terminal-output'; id: string; seq: number; data: string }
   /** 终端里的 shell 退出了（code 为 null：被结束或启动失败） */

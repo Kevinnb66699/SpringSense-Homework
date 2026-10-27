@@ -1,0 +1,95 @@
+.title {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+.icon {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ss-primary-tint);
+  color: var(--ss-primary-text);
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 8px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.label {
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--ss-text-2);
+}
+
+/* 透明的 radio 铺满整项并接收点击：按 role=radio 定位（读屏、测试）时也能直接点（同看板顶部的进行中 / 历史作业） */
+.segmented {
+  align-self: flex-start;
+}
+.segmented :global(.ant-segmented-item-input) {
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.weekly {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.days {
+  display: flex;
+  gap: 6px;
+}
+
+.day {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--ss-border);
+  border-radius: 8px;
+  background: var(--ss-surface);
+  color: var(--ss-text-2);
+  font-family: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.day:hover {
+  border-color: var(--ss-primary);
+  color: var(--ss-primary-text);
+}
+.day:focus-visible {
+  outline: none;
+  box-shadow: var(--ss-focus-ring);
+}
+.dayOn {
+  background: var(--ss-primary-tint);
+  border-color: var(--ss-primary);
+  color: var(--ss-primary-text);
+  font-weight: 600;
+}
+
+.hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+}

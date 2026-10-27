@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { createPortal } from 'react-dom'
 import { useLocation, useNavigate } from 'react-router-dom'
 import UiAppLayout, { type NavKey } from '../ui/AppLayout'
+import { useAssignments } from '../store/assignments'
 import { connectStores } from '../store/events'
 import { useRefresh } from '../store/refresh'
 import { useSettings } from '../store/settings'
@@ -61,9 +62,14 @@ export default function AppLayout({ children }: { children: React.ReactNode }): 
 
   useEffect(() => connectStores(), [])
   // 点了截止提醒的系统通知：打开那个作业；点了备忘提醒：打开备忘录、定位到那条备忘（工作区里没保存的修改离开页面时会自动保存）
-  useAppEvent(['open-assignment', 'open-memo'], (e) => {
+  useAppEvent(['open-assignment', 'open-memo', 'open-board'], (e) => {
     if (e.type === 'open-assignment') navigate(`/assignment/${encodeURIComponent(e.courseId)}/${encodeURIComponent(e.dir)}`)
     else if (e.type === 'open-memo') navigate(`/memos?memo=${encodeURIComponent(e.id)}`)
+    else if (e.type === 'open-board') {
+      // 看板上可能还选着别的分类、别的课：换回「进行中」「全部」，提醒的那个作业才看得见
+      useAssignments.getState().setFilter({ tab: 'ongoing', courseIds: [] })
+      navigate('/')
+    }
   })
   // 界面已经正常显示：告诉主进程这个版本启动成功（热更新的新版本据此确认可用，否则会退回旧版本）
   useEffect(() => {
