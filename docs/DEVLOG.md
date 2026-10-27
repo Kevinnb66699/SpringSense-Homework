@@ -686,3 +686,13 @@ UI 接入时各区域 agent 报告的四个小遗留，每项都有单元测试�
 - **兼容**：热更新退回旧版本时，旧版本读到的是 deepseek-flash，提取照常（不限 max_tokens）；它的「测试连接」发 20 会只有思考没有回答，但 HTTP 200，仍显示成功。
 - **测试**：`tests/aiProviders.test.ts` 加 1 个（重启后官方的 deepseek-chat 换成 flash 并写回文件、Key 不变、自定义供应商的 deepseek-chat 和官方的 v4-pro / reasoner 不动；去掉迁移这一行它和早期配置还原的那条都失败）；默认模型、testDeepseek 的 max_tokens 相关断言改成新值；E2E `ai-providers.spec.ts` 的默认模型改成 deepseek-flash（跑过，通过）。`npm run typecheck`、`npx vitest run`（810 通过）。
 - 没有发热更新（等用户决定）。
+
+---
+
+## 2026-10-27 · 热更新 0.2.12：DeepSeek 官方默认模型换成 deepseek-flash
+
+- **内容**（main 2e60f76，另一个会话做的）：DeepSeek 已经不再单独列出 `deepseek-chat`（它成了 flash 关掉思考的别名）。新配置默认 `deepseek-flash`；启动时把官方模型正好是 `deepseek-chat` 的配置换过去，别的模型不动；「测试连接」的 max_tokens 从 20 改成 1024（推理模型的思考也算在里面）。识别和估计用时的缓存键里没有模型名，换了模型不会把已经识别过的作业重新识别一遍（只清掉失败记录）。那个会话用真 Key 发了 10 个请求，之前那次坏 JSON 没有复现。安装包兼容指纹没变（b039f553ede75315），更新包 12 个文件、1720 KB。
+- **构建**：和 0.2.11 一样从 `git archive 2e60f76` 的干净导出构建（先建 `src/renderer/public/` 再复制 Vditor 资源）。发布前在工作区跑过类型检查和 810 个单元测试。
+- **本地实测**（`--dry-run`，打包版 0.2.0，隐藏窗口、临时数据目录，免费 AI 用线上的转发）：0.2.0 → 0.2.11（线上那份包：config.json 和设置页里 DeepSeek 官方的模型都是 deepseek-chat，免费 AI 识别作业）→ 0.2.12：两处都变成 deepseek-flash；免费 AI 照常识别作业、测试连接成功；之后「已是最新」。
+- **发布**：`--no-build` 用同一份导出的 `out/`，上传的包与实测的逐字节相同（sha256 a5dbca30…）。**线上复核**：打包版 0.2.0 按内置默认地址直接更新到 0.2.12，同样的检查全部通过。
+- 发版仓库的 CHANGELOG 补上了 0.2.12。
