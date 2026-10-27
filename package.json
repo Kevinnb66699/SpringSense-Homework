@@ -1,7 +1,7 @@
 {
   "name": "springsense-homework",
   "productName": "SpringSense Homework",
-  "version": "0.2.0",
+  "version": "0.2.10",
   "description": "用图形界面完成 fork 课程库作业的拉取、编辑与提交",
   "main": "out/main/boot.js",
   "private": true,
