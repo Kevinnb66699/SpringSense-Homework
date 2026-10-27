@@ -78,7 +78,7 @@ describe('extractAssignment', () => {
     expect(init.method).toBe('POST')
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer sk-test')
     expect(init.signal).toBeInstanceOf(AbortSignal)
-    expect(body.model).toBe('deepseek-chat')
+    expect(body.model).toBe('deepseek-flash')
     expect(body.temperature).toBe(0)
     expect(body.response_format).toEqual({ type: 'json_object' })
     expect(body.messages.map((m) => m.role)).toEqual(['system', 'user'])
@@ -242,9 +242,9 @@ describe('testDeepseek', () => {
     const ds = fakeDeepseek(() => 'ok')
     const ctx = testContext(root, { fetch: ds.fetch })
     setKey(ctx)
-    expect(await testDeepseek(ctx)).toEqual({ ok: true, message: '连接成功（deepseek-chat）' })
-    // 和提取时的请求方式一样（DeepSeek 官方用 JSON 模式，提示词里要有 json）
-    expect(ds.calls[0].body).toMatchObject({ model: 'deepseek-chat', max_tokens: 20, response_format: { type: 'json_object' } })
+    expect(await testDeepseek(ctx)).toEqual({ ok: true, message: '连接成功（deepseek-flash）' })
+    // 和提取时的请求方式一样（DeepSeek 官方用 JSON 模式，提示词里要有 json）；deepseek-flash 先思考，max_tokens 要留够
+    expect(ds.calls[0].body).toMatchObject({ model: 'deepseek-flash', max_tokens: 1024, response_format: { type: 'json_object' } })
     expect(JSON.stringify(ds.calls[0].body.messages)).toContain('json')
   })
 

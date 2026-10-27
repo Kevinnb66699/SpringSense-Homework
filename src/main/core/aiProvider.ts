@@ -4,7 +4,7 @@
 // 免费转发（服务器上的 DeepSeek，见 server/ai-relay）不用 Key：当前供应商没有能用的 Key 时（没填、重装后读不出来）就用它，
 // 也可以在设置里设为当前供应商。它的「Key」是这台电脑的随机编号（deepseek.relayDevice），服务器按它限额。
 import { randomBytes } from 'node:crypto'
-import type { ConfigStore } from './config'
+import { defaultConfig, type ConfigStore } from './config'
 import type { AppContext } from './context'
 import { UserError } from './errors'
 
@@ -51,14 +51,18 @@ export function aiProviders(ctx: AppContext): AiProvider[] {
   return [official, ...relay, ...custom]
 }
 
+/** DeepSeek 官方以前的默认模型：DeepSeek 已经不列出它了，现在是 deepseek-flash 关掉思考的别名，加 JSON 模式回过坏掉的 JSON */
+const RETIRED_OFFICIAL_MODEL = 'deepseek-chat'
+
 /**
  * 修复早期开发版本（PR #1 最初的提交）写下的配置：它把当前供应商复制进了顶层字段，DeepSeek 官方的真实设置存在
- * providers 里 id 为 official 的一项。把官方的 Key 和模型还原到顶层、地址改回官方的，再从列表里删掉这一项。启动时调用一次。
+ * providers 里 id 为 official 的一项。把官方的 Key 和模型还原到顶层、地址改回官方的，再从列表里删掉这一项。
+ * 官方的模型是以前的默认值 deepseek-chat 的，换成现在的默认值（别的模型是用户自己选的，不动）。启动时调用一次。
  */
 export function repairAiConfig(config: ConfigStore): void {
   const d = config.get().deepseek
   const legacy = d.providers?.find((p) => p.id === OFFICIAL_ID)
-  if (!legacy && d.baseUrl === OFFICIAL_BASE_URL) return
+  if (!legacy && d.baseUrl === OFFICIAL_BASE_URL && d.model !== RETIRED_OFFICIAL_MODEL) return
   // 顶层是当时那个自定义供应商的副本时才还原；不一样说明之后旧版本改过（用户在旧版本里填的是 DeepSeek 的），保留
   const mirrored = d.providers?.find((p) => p.id === d.providerId && p.id !== OFFICIAL_ID)
   config.update((c) => {
@@ -68,6 +72,7 @@ export function repairAiConfig(config: ConfigStore): void {
       c.deepseek.providers = (c.deepseek.providers ?? []).filter((p) => p.id !== OFFICIAL_ID)
     }
     c.deepseek.baseUrl = OFFICIAL_BASE_URL
+    if (c.deepseek.model === RETIRED_OFFICIAL_MODEL) c.deepseek.model = defaultConfig().deepseek.model
   })
 }
 

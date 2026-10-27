@@ -99,7 +99,7 @@ describe('AI providers', () => {
     expect(getDeepseekKey(ctx)).toBe('sk-relay')
     expect(changed(ctx)).toBe(before + 1)
     // 旧版本只认的顶层字段仍然是 DeepSeek 官方的
-    expect(ctx.config.get().deepseek).toMatchObject({ baseUrl: 'https://api.deepseek.com', model: 'deepseek-chat' })
+    expect(ctx.config.get().deepseek).toMatchObject({ baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash' })
     expect(ctx.secrets.decrypt(ctx.config.get().deepseek.apiKeyEnc!)).toBe('sk-official')
   })
 
@@ -179,7 +179,8 @@ describe('AI providers', () => {
     const ai = fakeAi()
     const ctx = testContext(root, { fetch: ai.fetch })
     const api = createSettingsApi(ctx)
-    expect(ctx.config.get().deepseek).toMatchObject({ baseUrl: 'https://api.deepseek.com', model: 'deepseek-chat' })
+    // 还原出来的官方模型是以前的默认值 deepseek-chat，顺带换成 deepseek-flash
+    expect(ctx.config.get().deepseek).toMatchObject({ baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash' })
     expect(ctx.config.get().deepseek.providers?.map((p) => p.id)).toEqual(['custom-1'])
     // 中转站还是当前的，但它保存的 http 地址不能用：不发请求，提示改成 https
     expect((await api.testDeepseek()).message).toContain('中转站 的接口地址无效')
@@ -218,6 +219,29 @@ describe('AI providers', () => {
     await createSettingsApi(ctx).selectAiProvider('official')
     expect(getDeepseekKey(ctx)).toBe('sk-official-new')
     expect(ctx.config.get().deepseek).toMatchObject({ model: 'deepseek-reasoner', baseUrl: 'https://api.deepseek.com' })
+  })
+
+  it('the official model left at the old default deepseek-chat becomes deepseek-flash on start; other models stay', () => {
+    root = makeTempDir('ai-')
+    const ctx0 = testContext(root)
+    ctx0.config.update((c) => {
+      c.deepseek.apiKeyEnc = ctx0.secrets.encrypt('sk-official')
+      c.deepseek.model = 'deepseek-chat'
+      c.deepseek.providers = [{ id: 'custom-1', name: '中转站', baseUrl: 'https://relay.example.com/v1', model: 'deepseek-chat', apiKeyEnc: ctx0.secrets.encrypt('sk-relay'), jsonMode: true }]
+    })
+    // 重新启动：官方的换成 deepseek-flash 并写回配置文件，Key 不变；中转站的模型是用户自己填的，不动
+    const ctx = testContext(root)
+    expect(ctx.config.get().deepseek).toMatchObject({ model: 'deepseek-flash', baseUrl: 'https://api.deepseek.com' })
+    expect(getDeepseekKey(ctx)).toBe('sk-official')
+    expect(ctx.config.get().deepseek.providers?.[0].model).toBe('deepseek-chat')
+    expect(testContext(root).config.get().deepseek.model).toBe('deepseek-flash')
+    // 用户选的其它模型不动
+    for (const model of ['deepseek-v4-pro', 'deepseek-reasoner']) {
+      ctx.config.update((c) => {
+        c.deepseek.model = model
+      })
+      expect(testContext(root).config.get().deepseek.model).toBe(model)
+    }
   })
 
   it('upgrading a provider address from http to https on the same host keeps its key', async () => {

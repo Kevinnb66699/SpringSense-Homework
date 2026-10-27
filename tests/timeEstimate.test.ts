@@ -75,7 +75,7 @@ describe('estimateAssignment', () => {
     setKey(ctx)
     expect(await estimateAssignment(ctx, INPUT)).toEqual({ minutes: 120, basis: '3 道计算题' })
     const body = ai.state.bodies[0]
-    expect(body.model).toBe('deepseek-chat')
+    expect(body.model).toBe('deepseek-flash')
     expect(body.temperature).toBe(0)
     expect(body.response_format).toEqual({ type: 'json_object' })
     expect(body.messages[0].content).toContain('JSON')

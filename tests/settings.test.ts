@@ -159,7 +159,7 @@ describe('settings api', () => {
     expect(view.git.source).toBe('bundled')
     expect(view.git.bundledVersion).toMatch(/^\d+\.\d+/)
     expect(view.ssh).toEqual({ mode: 'default', keyPath: null, publicKey: null, verifiedLogin: null })
-    expect(view.deepseek).toMatchObject({ hasKey: false, model: 'deepseek-chat', baseUrl: 'https://api.deepseek.com', providerId: 'official' })
+    expect(view.deepseek).toMatchObject({ hasKey: false, model: 'deepseek-flash', baseUrl: 'https://api.deepseek.com', providerId: 'official' })
     expect(view.reposRoot).toBe(join(root, 'userData', 'repos'))
   })
 

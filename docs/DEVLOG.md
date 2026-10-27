@@ -670,3 +670,19 @@ UI 接入时各区域 agent 报告的四个小遗留，每项都有单元测试�
 - **本地实测**（`--dry-run`，打包版 0.2.0，隐藏窗口、临时数据目录，不设 `SPRINGSENSE_AI_RELAY_URL`，用线上的转发）：0.2.0 → 0.2.10（线上那份包：没填 Key 时设置显示「未配置」、卡片显示「配置 DeepSeek 后会自动提取…」、没有调用 AI）→ 0.2.11：作业由免费 AI 识别（缓存 source = ai，截止时间对，标题变成 AI 起的「运行终端脚本」）；设置显示「免费」「当前使用：免费 AI · deepseek-flash」、没有 Key 输入框、测试连接成功；AI 检查的同意提示写着「免费 AI（homework.jiling.chat，由它转给 DeepSeek）」，同意后 5.3 秒出结果；之后「已是最新」。
 - **发布**：`--no-build` 用同一份导出的 `out/`，上传的包与实测的逐字节相同（sha256 024a9be8…）。**线上复核**：打包版 0.2.0 按内置默认地址直接更新到 0.2.11，同样的检查全部通过（AI 检查 3.3 秒）。转发服务当天累计 24 次请求、约 1.9 万 token（都是测试）。
 - 发版仓库 SpringSense-Homework-Releases 的 CHANGELOG 补上了 0.2.11。
+
+---
+
+## 2026-10-27 · DeepSeek 官方的默认模型改成 deepseek-flash
+
+- **背景**：DeepSeek 的 `/models` 现在只列出 `deepseek-flash`（DeepSeek-V4.1-Flash，会先思考）和 `deepseek-v4-pro`；`deepseek-chat` 不再列出，请求它回来的是关掉思考的 flash。上一条记录里用它加 JSON 模式试过一次，回了坏掉的 JSON（`{"ok":\`\n}\`:true}`）。应用里 DeepSeek 官方的默认模型还是 deepseek-chat，自己填了 Key、没改模型的同学可能遇到「返回的内容无法解析」。
+- **实测**（`.env.local` 的 Key，共 10 个请求）：deepseek-chat + JSON 模式 6 次都能解析（「只回复 json」2 次、估计用时 1 次、按真实的提取提示词识别一份 README 3 次，截止时间都对）——**坏 JSON 没有复现**；但「只回复 json」两次都回了 `{"ok":\ntrue}`，在坏掉那次插入乱码的同一个位置多了换行，关掉思考的 JSON 输出不太稳。deepseek-flash 不限 max_tokens 时 3 次都正常（识别 README 1.1–1.5 秒，思考 26–203 token）；`max_tokens: 20` 时 20 个 token 全用在思考上，`finish_reason: length`、回答是空的，但 HTTP 200——旧的「测试连接」照样会说成功。
+- **决定**：别名已经不在模型列表里（DeepSeek 哪天删掉它，所有还用默认值的同学都会失败），免费 AI 也一直用 flash，所以默认改成 deepseek-flash；虽然坏 JSON 没复现，也照样改。
+- **改动**：
+  - `config.ts` 默认模型 `deepseek-flash`。
+  - `repairAiConfig`（启动时调用）：DeepSeek 官方的模型正好是 `deepseek-chat` 的换成现在的默认值（`defaultConfig().deepseek.model`），写回配置文件；别的模型（deepseek-v4-pro、deepseek-reasoner、自定义供应商里填的 deepseek-chat）是用户自己选的，不动。早期开发版本配置的还原在前，还原出来的 deepseek-chat 也一并换掉。模型变了，提取 / 估计的失败记录会因为供应商指纹变化作废（下次刷新重试）；提取结果的缓存不含模型，不会重新发请求。
+  - `testDeepseek` 的 `max_tokens` 20 → 1024：flash 的思考也算在里面，给少了只有思考没有回答（提取、估计用时、AI 检查本来就不限 max_tokens）。
+  - 设置页的界面文字里没有写模型名；`docs/UI设计提示词.md` 的「默认 deepseek-chat」、`docs/SPEC.md` 里 testDeepseek 的 max_tokens 跟着改了。
+- **兼容**：热更新退回旧版本时，旧版本读到的是 deepseek-flash，提取照常（不限 max_tokens）；它的「测试连接」发 20 会只有思考没有回答，但 HTTP 200，仍显示成功。
+- **测试**：`tests/aiProviders.test.ts` 加 1 个（重启后官方的 deepseek-chat 换成 flash 并写回文件、Key 不变、自定义供应商的 deepseek-chat 和官方的 v4-pro / reasoner 不动；去掉迁移这一行它和早期配置还原的那条都失败）；默认模型、testDeepseek 的 max_tokens 相关断言改成新值；E2E `ai-providers.spec.ts` 的默认模型改成 deepseek-flash（跑过，通过）。`npm run typecheck`、`npx vitest run`（810 通过）。
+- 没有发热更新（等用户决定）。

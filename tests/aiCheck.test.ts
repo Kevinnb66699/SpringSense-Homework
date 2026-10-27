@@ -437,7 +437,7 @@ describe('runAiCheck', () => {
 
     const preview = await aiCheckPreview(ctx, KEY)
     expect(preview).toEqual({
-      provider: { name: 'DeepSeek', host: 'api.deepseek.com', model: 'deepseek-chat' },
+      provider: { name: 'DeepSeek', host: 'api.deepseek.com', model: 'deepseek-flash' },
       hasKey: true,
       needsConsent: true,
       readme: 'assignment-01/README.md',
@@ -458,7 +458,7 @@ describe('runAiCheck', () => {
       verdict: 'needs_work',
       summary: '两道题都做了，第 2 题缺少推导过程。',
       files: ['assignment-01/answer.md'],
-      provider: 'DeepSeek · deepseek-chat',
+      provider: 'DeepSeek · deepseek-flash',
       suggestions: [{ file: 'assignment-01/answer.md', text: '第 2 题补上推导步骤。' }, { file: null, text: '图片加上说明。' }]
     })
     expect(r.checklist[1]).toEqual({ requirement: '计算同步卫星轨道半径', status: 'partly', note: '只有结果' })
@@ -542,7 +542,7 @@ describe('runAiCheck', () => {
     expect(err.detail).not.toContain('sk-official')
 
     reply = new Response('{"error":{"message":"This model\'s maximum context length is 65536 tokens."}}', { status: 400 })
-    expect((await fail()).message).toContain('发送的内容超出了 DeepSeek（deepseek-chat）一次能处理的长度')
+    expect((await fail()).message).toContain('发送的内容超出了 DeepSeek（deepseek-flash）一次能处理的长度')
     reply = new Response('too big', { status: 413 })
     expect((await fail()).message).toContain('超出了')
     reply = new Response('bad', { status: 400 })

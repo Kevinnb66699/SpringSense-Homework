@@ -35,7 +35,7 @@ describe('供应商配置隔离', () => {
     updateDeepseek(ctx, { activateProvider: id })
     expect(getDeepseekKey(ctx)).toBe('relay-key-2')
     expect(activeAiProvider(ctx).model).toBe('new-model')
-    expect(ctx.config.get().deepseek.model).toBe('deepseek-chat')
+    expect(ctx.config.get().deepseek.model).toBe('deepseek-flash')
     updateDeepseek(ctx, { providerId: 'official', apiKey: 'official-key-2' })
     expect(getDeepseekKey(ctx)).toBe('relay-key-2')
     updateDeepseek(ctx, { activateProvider: 'official' })

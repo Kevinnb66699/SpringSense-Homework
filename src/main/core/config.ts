@@ -66,7 +66,7 @@ export function defaultConfig(): AppConfig {
     git: { source: 'bundled', systemPath: null },
     github: { tokenEnc: null, tokenSource: null, login: null, scopes: [] },
     ssh: { mode: 'default', keyPath: null },
-    deepseek: { apiKeyEnc: null, model: 'deepseek-chat', baseUrl: 'https://api.deepseek.com' },
+    deepseek: { apiKeyEnc: null, model: 'deepseek-flash', baseUrl: 'https://api.deepseek.com' },
     identity: { name: null, email: null },
     reposRoot: null,
     overrides: {},

@@ -168,7 +168,7 @@ tests/               vitest（node 环境），tests/helpers/fixtures.ts 提供�
   - user 消息：课程名、文件夹名、发布时间（北京时间，带星期几）、当前时间、文件列表、README 全文。
   - 校验：deadline 必须能被 `new Date()` 解析，否则 null；统一输出带 `+08:00` 的 ISO 字符串；字段缺失给默认值。
   - HTTP 401 → `UserError('DeepSeek API Key 无效')`；402 → `'DeepSeek 账户余额不足'`；429 → `'DeepSeek 请求过于频繁'`；其它 → `'DeepSeek 请求失败（<status>）'`。
-- `testDeepseek(ctx)`：未配置 Key → `{ ok: false, message: '尚未填写 API Key' }`；发 `max_tokens: 5` 的极小请求，成功 → `{ ok: true, message: '连接成功（<model>）' }`。
+- `testDeepseek(ctx)`：未配置 Key → `{ ok: false, message: '尚未填写 API Key' }`；发 `max_tokens: 1024` 的极小请求（推理模型的思考也算在里面），成功 → `{ ok: true, message: '连接成功（<model>）' }`。
 - 并发上限 3（refresh 中使用）。
 
 ### 2.3 deadlineRules.ts（无 Key 时的兜底）

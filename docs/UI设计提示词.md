@@ -156,7 +156,7 @@
    - 单选：内置 Git（推荐，2.53.0）/ 系统 Git（/usr/bin/git · 2.50.1）
    - 说明：内置 Git 只在本应用内使用，不会影响电脑上已安装的 git。
 4. DeepSeek（识别截止时间）
-   - API Key 密码框、模型（默认 deepseek-chat）、「测试」按钮
+   - API Key 密码框、模型（默认 deepseek-flash）、「测试」按钮
    - 说明：未配置时用规则识别截止时间，准确度较低。
 5. 提交身份：姓名、邮箱（默认取自 GitHub 账号）
 6. 存储位置：课程文件保存在 ~/Library/Application Support/SpringSense Homework/repos ·「在 Finder 中打开」

@@ -108,7 +108,7 @@ test('供应商草稿独立保存、模型选择、显式启用、JSON 模式和
     await expect(s.getByLabel('API Key', { exact: true })).toHaveValue('')
     await expect(s.getByLabel('API Key', { exact: true })).toHaveAttribute('placeholder', '粘贴此供应商的 API Key')
     await expect(s.getByText(/当前使用：本地中转/)).toBeVisible()
-    await expect(s.getByLabel('模型', { exact: true })).toHaveValue('deepseek-chat')
+    await expect(s.getByLabel('模型', { exact: true })).toHaveValue('deepseek-flash')
     await choose(page, s.getByRole('combobox', { name: '编辑供应商' }), '本地中转')
     await expect(s.getByLabel('模型', { exact: true })).toHaveValue('other-model')
     await s.getByRole('button', { name: '删除供应商' }).click()

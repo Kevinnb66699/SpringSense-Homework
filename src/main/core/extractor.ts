@@ -304,8 +304,8 @@ export async function testDeepseek(ctx: AppContext): Promise<{ ok: boolean; mess
   const apiKey = decryptProviderKey(ctx, p)
   if (!apiKey) return { ok: false, message: '尚未填写 API Key' }
   try {
-    // JSON 模式要求提示词里出现 json
-    await chat(ctx, p, apiKey, { ...providerOptions(p), max_tokens: 20, messages: [{ role: 'user', content: '只回复 json：{"ok":true}' }] })
+    // JSON 模式要求提示词里出现 json；推理模型（如 deepseek-flash）的思考也算在 max_tokens 里，给少了只有思考没有回答
+    await chat(ctx, p, apiKey, { ...providerOptions(p), max_tokens: 1024, messages: [{ role: 'user', content: '只回复 json：{"ok":true}' }] })
     return { ok: true, message: `连接成功（${p.model}）` }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
