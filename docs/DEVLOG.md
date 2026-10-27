@@ -705,3 +705,12 @@ UI 接入时各区域 agent 报告的四个小遗留，每项都有单元测试�
 - **打包**：`electron-builder --mac dmg --arm64 -c.directories.output=release/0.2.12`（`release/mac-arm64/` 还是 0.2.0，热更新实测要用它）。`SpringSense Homework-0.2.12-arm64.dmg`，169,978,356 字节，sha256 a223bce0…。
 - **检查**：Info.plist 和 app.asar 里的 package.json 都是 0.2.12、指纹对；`codesign --verify --deep --strict`、`hdiutil verify` 通过；app.asar（解到 scratchpad 里，不在项目根目录）和安装包资源共 1101 个文件里没有 DeepSeek Key、签名私钥、GitHub Token。挂载 DMG 直接运行里面的应用：「0.2.12（安装包自带）」、内置 Git、对线上「已是最新」（没下载热更新）、添加课程、免费 AI（线上转发）识别作业和测试连接、DeepSeek 官方默认模型 deepseek-flash、终端（中文）都正常。打包版热更新 E2E：本地签 0.2.13 测试包（用完删掉、不上传），新安装包下载、校验、重启后运行 0.2.13，内置 git 照常。
 - **发布**：发版仓库 [v0.2.12](https://github.com/Kevinnb66699/SpringSense-Homework-Releases/releases/tag/v0.2.12)（设为 Latest，v0.2.10 留着），附件 `SpringSense-Homework-0.2.12-arm64.dmg`，说明里写了比 0.2.10 安装包新增的（免费 AI、默认模型）、安装步骤、重装后 Token / Key 要重新填、SHA-256；CHANGELOG 的 0.2.12 下补了一行安装包。不登录从 `releases/latest/download/…` 下载回来（87 秒）SHA-256 一致。
+
+---
+
+## 2026-10-27 · 热更新 0.2.13：免费 AI 的说明写成 @fable fan 的服务器
+
+- **内容**（main bdac9eb，用户要求）：设置里免费 AI 的说明从「通过 SpringSense 的服务器使用 DeepSeek」改成「通过 @fable fan 的服务器使用 DeepSeek」（`e2e/free-ai.spec.ts` 跟着改）。安装包兼容指纹没变（b039f553ede75315），更新包 12 个文件、1719 KB。
+- **本地实测**（`--dry-run`，打包版 0.2.0，隐藏窗口、临时数据目录，免费 AI 用线上的转发）：0.2.0 → 0.2.12（线上那份包，说明是「SpringSense 的服务器」）→ 0.2.13：说明变成「@fable fan 的服务器」、不再出现 SpringSense；免费 AI 照常识别作业、测试连接成功；之后「已是最新」。
+- **发布**：`--no-build` 用同一份 `out/`（工作区干净、没有别的会话在改），上传的包与实测的逐字节相同（sha256 06655c58…）。**线上复核**：打包版 0.2.0 按内置默认地址直接更新到 0.2.13，同样的检查全部通过。
+- 发版仓库的 CHANGELOG 补上了 0.2.13（之前 0.2.11 和 v0.2.12 说明里的「SpringSense 的服务器」没改）。
