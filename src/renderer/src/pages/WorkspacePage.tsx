@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { Button, Spin } from 'antd'
+import { MANUAL_NO_AI_CHECK } from '@shared/manualAssignments'
 import type { ChangedFile, CommitInfo } from '@shared/types'
 import AiCheckPanel from '../components/workspace/AiCheckPanel'
 import EditorTabs from '../components/workspace/EditorTabs'
@@ -104,11 +105,12 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
   const [runningFiles, setRunningFiles] = useState<ChangedFile[] | null>(null)
   const back = (): void => void navigate('/')
 
-  // 打开「AI 检查」时读一遍会发送的内容
+  // 打开「AI 检查」时读一遍会发送的内容（你自己添加的作业不能 AI 检查，不读）
   const loadCheckPreview = check.loadPreview
+  const noCheck = !!ws.info?.manualId
   useEffect(() => {
-    if (side === 'check') void loadCheckPreview()
-  }, [side, loadCheckPreview])
+    if (side === 'check' && !noCheck) void loadCheckPreview()
+  }, [side, loadCheckPreview, noCheck])
 
   useEffect(() => {
     try {
@@ -200,10 +202,14 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
       onDiscard={(f) => void submit.discard(f, { confirmed: true })}
       onDismissResult={submit.clearResult}
       onShowDetail={showPushDetail}
-      onAiCheck={() => {
-        setSide('check')
-        void check.quickStart()
-      }}
+      onAiCheck={
+        noCheck
+          ? undefined
+          : () => {
+              setSide('check')
+              void check.quickStart()
+            }
+      }
     />
   )
 
@@ -221,6 +227,7 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
       onCancel={check.cancel}
       onOpenFile={(path) => void tabs.open(path)}
       onConfigureAi={() => void navigate('/settings')}
+      unavailable={noCheck ? MANUAL_NO_AI_CHECK : undefined}
       onShowErrorDetail={
         checkError?.detail
           ? () => openErrorDetail(checkError, 'AI 检查没有完成', { courseId, courseName: info.courseName, context: `${info.courseName} · ${dir}` })

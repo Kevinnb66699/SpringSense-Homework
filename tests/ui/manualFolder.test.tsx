@@ -1,0 +1,72 @@
+// 手动作业在作业库里的文件夹（#18）：卡片上的「打开」和提交状态、工作区里不能 AI 检查的说明（试渲染，按北京时间断言）
+declare const process: { env: Record<string, string | undefined> }
+process.env.TZ = 'Asia/Shanghai'
+import { describe, expect, it } from 'vitest'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { ConfigProvider } from 'antd'
+import { manualCards, MANUAL_NO_AI_CHECK, type ManualAssignment } from '@shared/manualAssignments'
+import AiCheckPanel from '../../src/renderer/src/components/workspace/AiCheckPanel'
+import ManualAssignmentCard from '../../src/renderer/src/ui/ManualAssignmentCard'
+import { lightTheme } from '../../src/renderer/src/theme'
+
+const NOW = new Date('2026-10-26T09:00:00+08:00')
+const noop = (): void => {}
+const html = (node: React.ReactNode): string => renderToStaticMarkup(<ConfigProvider theme={lightTheme}>{node}</ConfigProvider>).replace(/<!-- -->/g, '')
+
+const item: ManualAssignment = {
+  id: 'm-1',
+  title: '每周物理练习',
+  note: '',
+  courseId: 'student__2026-PHY1',
+  schedule: { kind: 'weekly', weekdays: [4], time: '21:00' },
+  since: '2026-10-26T01:00:00.000Z',
+  done: {},
+  folder: { courseId: 'student__2026-PHY1', dir: '每周物理练习', created: true },
+  createdAt: '2026-10-26T01:00:00.000Z',
+  updatedAt: '2026-10-26T01:00:00.000Z'
+}
+const card = manualCards(item, NOW)[0]
+
+describe('ManualAssignmentCard：作业库里的文件夹', () => {
+  it('能打开时有「打开」，建好了显示提交状态；「完成」照样在', () => {
+    const out = html(
+      <ManualAssignmentCard card={card} now={NOW} canOpen folder={{ status: 'submitted', changedFiles: 0, lastSubmittedAt: '2026-10-26T08:30:00+08:00' }} onAction={noop} />
+    )
+    expect(out).toContain('aria-label="打开「每周物理练习」在作业库里的文件夹"')
+    expect(out).toContain('已提交 · 08:30')
+    expect(out).toMatch(/aria-label="完成「每周物理练习」.+截止的这一期"/)
+    const editing = html(<ManualAssignmentCard card={card} now={NOW} canOpen folder={{ status: 'editing', changedFiles: 1, lastSubmittedAt: null }} onAction={noop} />)
+    expect(editing).toContain('编辑中 · 1 个文件未提交')
+  })
+
+  it('不能打开（不属于任何课、课不在了、还没下载）：没有「打开」和提交状态', () => {
+    const out = html(<ManualAssignmentCard card={card} now={NOW} onAction={noop} />)
+    expect(out).not.toContain('在作业库里的文件夹')
+    expect(out).not.toContain('已提交')
+  })
+})
+
+describe('AiCheckPanel：不能 AI 检查', () => {
+  it('只显示原因，没有「开始检查」和要发送的内容', () => {
+    const out = html(
+      <AiCheckPanel
+        dir="每周物理练习"
+        preview={null}
+        previewLoading={false}
+        previewError={null}
+        running={false}
+        result={null}
+        error={null}
+        unavailable={MANUAL_NO_AI_CHECK}
+        onStart={noop}
+        onCancel={noop}
+        onOpenFile={noop}
+        onConfigureAi={noop}
+      />
+    )
+    expect(out).toContain('这份作业不能用 AI 检查')
+    expect(out).toContain(MANUAL_NO_AI_CHECK)
+    expect(out).not.toContain('开始检查')
+    expect(out).not.toContain('会发送的内容')
+  })
+})

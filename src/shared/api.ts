@@ -183,6 +183,10 @@ export interface Api {
     delete(id: string): Promise<void>
     /** 完成 / 撤销完成某一期（cycle：卡片上的 cycle） */
     setDone(id: string, cycle: string, done: boolean): Promise<ManualAssignment>
+    /** 「打开」：在这门课的作业库里建好这个作业的文件夹（第一次；放一个 README.md），返回在哪门课、哪个文件夹（界面打开作业工作区） */
+    openFolder(id: string): Promise<{ courseId: string; dir: string }>
+    /** 已经建好的文件夹的提交状态（manualId = 哪个手动作业）；不在 assignments.list 里 */
+    folders(): Promise<AssignmentInfo[]>
   }
   /** 同学的提交情况（只读，数据来自 GitHub 接口；需要 GitHub Token） */
   classmates: {

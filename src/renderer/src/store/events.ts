@@ -28,6 +28,7 @@ export function connectStores(): () => void {
     switch (e.type) {
       case 'assignments-changed':
         useAssignments.getState().scheduleLoad()
+        useManual.getState().scheduleLoadFolders()
         break
       case 'course-status':
         useCourses.getState().applyStatus(e.status)

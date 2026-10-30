@@ -22,6 +22,8 @@ export interface AiCheckPanelProps {
   onConfigureAi(): void
   /** 出错时的「查看详情」（有技术详情时才传） */
   onShowErrorDetail?(): void
+  /** 这份作业不能 AI 检查（你自己添加的作业：没有老师写的作业要求）的原因：只显示这句 */
+  unavailable?: string
 }
 
 const VERDICT: Record<AiCheckResult['verdict'], { title: string; tone: 'ok' | 'warn' | 'danger' }> = {
@@ -56,6 +58,20 @@ export default function AiCheckPanel(p: AiCheckPanelProps): React.JSX.Element {
   }
 
   const verdict = p.result ? VERDICT[p.result.verdict] : null
+  if (p.unavailable)
+    return (
+      <section className={styles.panel} aria-label="AI 检查">
+        <div className={styles.scroll}>
+          <div className={cx(styles.notice, styles.noticeWarn)} role="status">
+            <IconAlertTriangle size={16} className={styles.noticeIcon} />
+            <div className={styles.noticeBody}>
+              <strong className={styles.noticeTitle}>这份作业不能用 AI 检查</strong>
+              <span>{p.unavailable}</span>
+            </div>
+          </div>
+        </div>
+      </section>
+    )
   return (
     <section className={styles.panel} aria-label="AI 检查">
       <div className={styles.scroll}>

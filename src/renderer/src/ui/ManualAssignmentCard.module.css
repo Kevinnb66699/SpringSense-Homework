@@ -57,6 +57,11 @@
   color: var(--ss-text-3);
 }
 
+/* 作业库里的文件夹的提交状态：靠右 */
+.status {
+  margin-left: auto;
+}
+
 /* 更早的、没完成的一期（在历史里）：灰一点，但不用「已隐藏」的虚线框 */
 .missedCard {
   background: var(--ss-surface-muted);

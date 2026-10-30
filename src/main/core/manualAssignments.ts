@@ -1,25 +1,32 @@
 // 手动添加的作业（看板上「添加作业」）：标题、说明、属于哪门课、一次性或每周循环，以及完成了哪几期（每一期怎么排见 shared/manualAssignments.ts）。
 // 单独存在 userData/manual-assignments.json（写法同备忘录的 memos.json）：热更新退回的旧版本完全不碰这个文件。
+// 属于某门课的可以在那门课的作业库里建一个文件夹（第一次「打开」时），在作业工作区里写、提交并推送（ManualFolder）。
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   cycleKey,
   cycles,
   keyTime,
+  MANUAL_FOLDER_MAX,
   MANUAL_NOTE_MAX,
   MANUAL_TITLE_MAX,
   manualCards,
+  manualFolderName,
   nextDeadline,
   sameSchedule,
   validCycleKey,
   validTime,
   type ManualAssignment,
   type ManualAssignmentInput,
+  type ManualFolder,
   type ManualSchedule
 } from '@shared/manualAssignments'
-import type { AppContext } from './context'
+import type { Course } from '@shared/types'
+import { withWorktreeLock, type AppContext } from './context'
 import { UserError } from './errors'
+import { notifyRepoChanged, requireRepoCourse } from './files'
+import { revParse } from './repo'
 
 interface ManualData {
   /** 文件的版本：以后的版本写的（大于 1）照原样写回去，不改小 */
@@ -96,7 +103,18 @@ function readItem(raw: unknown): ManualAssignment | null {
   } as ManualAssignment
   if (carried) item.carried = carried
   else delete item.carried
+  const folder = readFolder(r.folder, item.courseId)
+  if (folder) item.folder = folder
+  else delete item.folder
   return item
+}
+
+/** 作业库里的文件夹：不是现在这门课的（在热更新退回的旧版本里改了课，旧版本原样留着它）、名字不对的不要 */
+function readFolder(v: unknown, courseId: string | null): ManualFolder | null {
+  if (!courseId || !v || typeof v !== 'object' || Array.isArray(v)) return null
+  const f = v as Record<string, unknown>
+  if (f.courseId !== courseId || typeof f.dir !== 'string' || !f.dir || manualFolderName(f.dir) !== f.dir || typeof f.created !== 'boolean') return null
+  return { ...f, courseId, dir: f.dir, created: f.created } as ManualFolder
 }
 
 /**
@@ -196,13 +214,28 @@ function cleanInput(ctx: AppContext, input: unknown, keepCourse?: string | null)
     const s = i.schedule as { kind?: unknown; weekdays?: unknown } | undefined
     throw new UserError(s?.kind === 'weekly' && Array.isArray(s.weekdays) && !s.weekdays.length ? '请选择每周哪几天截止' : '截止时间的格式不对')
   }
-  return { title, note, courseId, schedule }
+  // 作业库里的文件夹名：去掉不能用的字符；剩下空的 = 没填（用作业名称）
+  const folder = typeof i.folder === 'string' ? manualFolderName(i.folder) : undefined
+  return { title, note, courseId, schedule, ...(folder !== undefined ? { folder } : {}) }
+}
+
+/**
+ * 修改后的作业库文件夹：不属于任何课了就没有；改了课就不算原来的了（建好的文件夹留在原来的作业库里，不删）；
+ * 建好了的不改名；还没建好的用填的名字（name 为 undefined = 没传，照原样；'' = 用作业名称）
+ */
+function nextFolder(cur: ManualFolder | undefined, courseId: string | null, name: string | undefined): ManualFolder | undefined {
+  if (!courseId) return undefined
+  const same = cur?.courseId === courseId ? cur : undefined
+  if (same?.created || name === undefined) return same
+  return name ? { courseId, dir: name, created: false } : undefined
 }
 
 export function createManualAssignment(ctx: AppContext, input: ManualAssignmentInput): ManualAssignment {
-  const clean = cleanInput(ctx, input)
+  const { folder: name, ...clean } = cleanInput(ctx, input)
   const now = ctx.now().toISOString()
   const item: ManualAssignment = { id: `m-${randomUUID()}`, ...clean, since: now, done: {}, createdAt: now, updatedAt: now }
+  const folder = nextFolder(undefined, clean.courseId, name)
+  if (folder) item.folder = folder
   const data = load(ctx)
   save(ctx, { ...data, items: [...data.items, item] })
   return item
@@ -223,11 +256,14 @@ function requireItem(data: ManualData, id: unknown): ManualAssignment {
 export function updateManualAssignment(ctx: AppContext, id: string, input: ManualAssignmentInput): ManualAssignment {
   const data = load(ctx)
   const cur = requireItem(data, id)
-  const clean = cleanInput(ctx, input, cur.courseId)
+  const { folder: name, ...clean } = cleanInput(ctx, input, cur.courseId)
   const now = ctx.now()
   const same = sameSchedule(cur.schedule, clean.schedule)
   // 规则没变：用存着的（里面可能有以后的版本加的字段）
   const next: ManualAssignment = { ...cur, ...clean, schedule: same ? cur.schedule : clean.schedule, updatedAt: now.toISOString() }
+  const folder = nextFolder(cur.folder, clean.courseId, name)
+  if (folder) next.folder = folder
+  else delete next.folder
   if (!same) {
     next.since = now.toISOString()
     const cards = manualCards(cur, now)
@@ -252,7 +288,7 @@ export function updateManualAssignment(ctx: AppContext, id: string, input: Manua
   return next
 }
 
-/** 已经删掉了也算成功 */
+/** 已经删掉了也算成功。作业库里建好的文件夹不删（里面可能有你写的、已经提交的东西） */
 export function deleteManualAssignment(ctx: AppContext, id: string): void {
   const data = load(ctx)
   if (!data.items.some((m) => m.id === id)) return
@@ -282,4 +318,74 @@ export function setManualDone(ctx: AppContext, id: string, cycle: string, done: 
   const next: ManualAssignment = { ...cur, done: Object.fromEntries(keep.map((k) => [k, marks[k]])), updatedAt: now.toISOString() }
   save(ctx, { ...data, items: data.items.map((m) => (m.id === cur.id ? next : m)) })
   return next
+}
+
+/** 这门课里已经建好文件夹的手动作业：文件夹名 → 作业（扫描作业时用）。文件暂时读不出来（被别的程序占着）时当作没有 */
+export function manualFolders(ctx: AppContext, courseId: string): Map<string, ManualAssignment> {
+  let items: ManualAssignment[]
+  try {
+    items = load(ctx).items
+  } catch (err) {
+    console.error('[manual] 读手动添加的作业失败:', err)
+    return new Map()
+  }
+  return new Map(items.filter((m) => m.courseId === courseId && m.folder?.created).map((m) => [m.folder!.dir, m]))
+}
+
+/** 文件夹里的 README.md：作业名称和说明（git 不能提交空文件夹） */
+function folderReadme(m: ManualAssignment): string {
+  return `# ${m.title}\n${m.note ? `\n${m.note}\n` : ''}`
+}
+
+/** 新建文件夹不能用的名字（不区分大小写）：课程库（老师的作业）和作业库里已有的顶层文件夹、文件，本地仓库里的，别的手动作业的文件夹 */
+async function takenNames(ctx: AppContext, course: Course, items: ManualAssignment[], id: string): Promise<Set<string>> {
+  const cwd = course.localPath
+  const upstream = `upstream/${course.upstreamBranch}`
+  const refs = ['HEAD', ...(course.upstreamUrl && (await revParse(ctx, cwd, upstream)) ? [upstream] : [])]
+  const names: string[] = readdirSync(cwd)
+  for (const ref of refs) {
+    const r = await ctx.git.run(['ls-tree', '--name-only', '-z', ref], { cwd })
+    if (r.exitCode === 0) names.push(...r.stdout.split('\0'))
+  }
+  for (const m of items) if (m.id !== id && m.courseId === course.id && m.folder?.created) names.push(m.folder.dir)
+  return new Set(names.filter(Boolean).map((n) => n.toLowerCase()))
+}
+
+/**
+ * 「打开」：这个手动作业在它那门课的作业库里的文件夹，第一次打开时建好，放一个写着作业名称和说明的 README.md。
+ * 名字用填的（没填用作业名称）；和课程库、作业库里已有的重名（老师的作业、你自己的文件夹）就加 -2、-3。
+ * 建好了的再打开还是它（被删掉了就重新建）。返回课程和文件夹名，界面打开作业工作区
+ */
+export async function openManualFolder(ctx: AppContext, id: string): Promise<{ courseId: string; dir: string }> {
+  const courseId = requireItem(load(ctx), id).courseId
+  if (!courseId) throw new UserError('这个作业不属于任何课，没有作业库可以放文件。先在「编辑」里选一门课')
+  let wrote = false
+  const dir = await withWorktreeLock(ctx, courseId, async () => {
+    // 等锁的时候可能又改过：按最新的
+    const data = load(ctx)
+    const cur = requireItem(data, id)
+    if (cur.courseId !== courseId) throw new UserError('这个作业刚改了属于哪门课，请再点一次「打开」')
+    const course = requireRepoCourse(ctx, courseId)
+    const create = (name: string): void => {
+      mkdirSync(join(course.localPath, name), { recursive: true })
+      writeFileSync(join(course.localPath, name, 'README.md'), folderReadme(cur), { flag: 'wx' })
+      wrote = true
+    }
+    if (cur.folder?.created) {
+      if (!existsSync(join(course.localPath, cur.folder.dir))) create(cur.folder.dir)
+      return cur.folder.dir
+    }
+    const base = cur.folder?.dir || manualFolderName(cur.title) || '我的作业'
+    const taken = await takenNames(ctx, course, data.items, cur.id)
+    // 加了 -2 也不超过 80 个字（超过的话下次读出来就不认了）
+    const suffixed = (n: number): string => `${Array.from(base).slice(0, MANUAL_FOLDER_MAX - `-${n}`.length).join('')}-${n}`
+    let name = base
+    for (let n = 2; taken.has(name.toLowerCase()); n++) name = suffixed(n)
+    // 先记下来再建：建到一半出错的话，下次打开时照样是这个文件夹（重新建），不会又换个名字另建一个
+    save(ctx, { ...data, items: data.items.map((m) => (m.id === cur.id ? { ...cur, folder: { courseId, dir: name, created: true } } : m)) })
+    create(name)
+    return name
+  })
+  if (wrote) await notifyRepoChanged(ctx, courseId)
+  return { courseId, dir }
 }

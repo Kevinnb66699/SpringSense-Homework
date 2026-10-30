@@ -3,6 +3,7 @@
 // 只发文本（图片、PDF 等不发），单个文件和总量都有上限；第一次发给某个供应商前要你确认（换了供应商或接口地址再确认一次）。
 import { lstat, readFile } from 'node:fs/promises'
 import { posix } from 'node:path'
+import { MANUAL_NO_AI_CHECK } from '@shared/manualAssignments'
 import type { AiCheckFile, AiCheckPreview, AiCheckResult, AiCheckStatus, Course } from '@shared/types'
 import { activeAiProvider, decryptProviderKey, OFFICIAL_ID, RELAY_ID, requestBaseUrl, type AiProvider } from './aiProvider'
 import { findScanned, README_NAME, type ScannedAssignment } from './assignments'
@@ -235,6 +236,7 @@ interface Collected {
 async function collect(ctx: AppContext, key: string): Promise<Collected> {
   const scanned = await findScanned(ctx, key)
   if (!scanned) throw new UserError('找不到该作业')
+  if (scanned.info.manualId) throw new UserError(MANUAL_NO_AI_CHECK)
   const course = requireRepoCourse(ctx, scanned.info.courseId)
   const { dir } = scanned.info
   // 课程库里的 README 是老师写的作业要求。没有课程库时扫描读的是你自己仓库里的版本：只认名字是 README 的；

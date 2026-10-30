@@ -3,13 +3,15 @@ import { scheduleLabel, type ManualCard } from '@shared/manualAssignments'
 import Btn from '../components/courses/Btn'
 import CourseTag from './CourseTag'
 import DeadlineCountdown from './DeadlineCountdown'
+import SubmissionStatusTag from './SubmissionStatusTag'
 import { cx, formatDeadline, formatShortTime, urgencyOf } from './format'
+import type { AssignmentInfo } from './types'
 import { useNow } from './useNow'
-import { IconCheck, IconMore, IconPencil, IconRepeat, IconUndo, IconX } from './icons'
+import { IconCheck, IconFolderOpen, IconMore, IconPencil, IconRepeat, IconUndo, IconX } from './icons'
 import styles from './AssignmentCard.module.css'
 import own from './ManualAssignmentCard.module.css'
 
-export type ManualCardAction = 'complete' | 'uncomplete' | 'edit' | 'delete'
+export type ManualCardAction = 'complete' | 'uncomplete' | 'edit' | 'delete' | 'open'
 
 export interface ManualAssignmentCardProps {
   card: ManualCard
@@ -19,14 +21,30 @@ export interface ManualAssignmentCardProps {
   now?: Date
   /** 正在完成 / 撤销（按钮转圈） */
   busy?: boolean
+  /** 有「打开」：属于某门课、课还在、仓库已经下载到本地（在作业库里的文件夹里写、提交） */
+  canOpen?: boolean
+  /** 正在建文件夹、打开（「打开」转圈） */
+  opening?: boolean
+  /** 作业库里的文件夹的提交状态（建好了才有） */
+  folder?: Pick<AssignmentInfo, 'status' | 'changedFiles' | 'lastSubmittedAt'> | null
   onAction(action: ManualCardAction, card: ManualCard): void
 }
 
 /**
  * 手动添加的作业的一期（样子沿用作业卡片）：左上角课程标签（不属于任何课时是「我的」）和循环规则，右上角「…」菜单（编辑 / 删除）；
  * 中间是名称和说明、截止时间；底部：没完成的有「完成」按钮，完成了的显示完成时间和「撤销」，更早没完成的写「这一期没完成」。
+ * 属于某门课的还有「打开」（进作业工作区）和作业库里那个文件夹的提交状态；「完成」照样自己点。
  */
-export default function ManualAssignmentCard({ card, courseName, now: fixedNow, busy = false, onAction }: ManualAssignmentCardProps): React.JSX.Element {
+export default function ManualAssignmentCard({
+  card,
+  courseName,
+  now: fixedNow,
+  busy = false,
+  canOpen = false,
+  opening = false,
+  folder,
+  onAction
+}: ManualAssignmentCardProps): React.JSX.Element {
   const now = useNow(fixedNow)
   const { item, state } = card
   const open = state === 'current' || state === 'overdue'
@@ -89,6 +107,14 @@ export default function ManualAssignmentCard({ card, courseName, now: fixedNow, 
           </>
         ) : (
           <span className={own.missed}>这一期没完成</span>
+        )}
+        {canOpen && (
+          <Btn size="sm" icon={<IconFolderOpen size={13} />} loading={opening} onClick={() => act('open')} aria-label={`打开「${item.title}」在作业库里的文件夹`}>
+            打开
+          </Btn>
+        )}
+        {folder && (
+          <SubmissionStatusTag status={folder.status} changedFiles={folder.changedFiles} lastSubmittedAt={folder.lastSubmittedAt} now={now} className={own.status} />
         )}
       </div>
     </article>

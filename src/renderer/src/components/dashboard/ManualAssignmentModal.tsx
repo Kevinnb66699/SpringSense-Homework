@@ -2,8 +2,11 @@ import { useState } from 'react'
 import { DatePicker, Input, Modal, Segmented, Select, TimePicker } from 'antd'
 import dayjs, { type Dayjs } from 'dayjs'
 import {
+  MANUAL_FOLDER_BAD_CHARS,
+  MANUAL_FOLDER_MAX,
   MANUAL_NOTE_MAX,
   MANUAL_TITLE_MAX,
+  manualFolderName,
   nextDeadline,
   WEEKDAY_NAMES,
   WEEKDAY_ORDER,
@@ -31,12 +34,17 @@ type Kind = ManualSchedule['kind']
 /** 新建一次性作业时默认的截止时间：明天 21:00 */
 const tomorrowEvening = (): Dayjs => dayjs().add(1, 'day').hour(21).minute(0).second(0).millisecond(0)
 
-/** 添加 / 修改手动作业（挂载即打开）：名称、属于哪门课、每周循环（星期几 + 时间）或一次性（一个截止时间）、说明 */
+/** 添加 / 修改手动作业（挂载即打开）：名称、属于哪门课（和作业库里的文件夹）、每周循环（星期几 + 时间）或一次性（一个截止时间）、说明 */
 export default function ManualAssignmentModal({ initial, courses, onOk, onCancel }: Props): React.JSX.Element {
   const now = useNow()
   const s = initial?.schedule
   const [title, setTitle] = useState(initial?.title ?? '')
   const [courseId, setCourseId] = useState<string>(initial?.courseId ?? '')
+  // 作业库里的文件夹：自己改过名字才有（null = 跟着作业名称走）；建好了的不能改名
+  const saved = initial?.folder
+  const [folderDraft, setFolderDraft] = useState<string | null>(saved && saved.dir !== manualFolderName(initial?.title ?? '') ? saved.dir : null)
+  const created = saved?.created && saved.courseId === courseId ? saved : null
+  const folder = created ? created.dir : (folderDraft ?? manualFolderName(title))
   const [note, setNote] = useState(initial?.note ?? '')
   const [kind, setKind] = useState<Kind>(s?.kind ?? 'weekly')
   const [weekdays, setWeekdays] = useState<number[]>(s?.kind === 'weekly' ? s.weekdays : [])
@@ -90,7 +98,7 @@ export default function ManualAssignmentModal({ initial, courses, onOk, onCancel
         if (!ready || !schedule) return
         setSaving(true)
         try {
-          await onOk({ title: title.trim(), note, courseId: courseId || null, schedule })
+          await onOk({ title: title.trim(), note, courseId: courseId || null, schedule, ...(courseId ? { folder: manualFolderName(folder) } : {}) })
         } finally {
           setSaving(false)
         }
@@ -114,6 +122,28 @@ export default function ManualAssignmentModal({ initial, courses, onOk, onCancel
             ]}
           />
         </label>
+        {courseId && (
+          <div className={styles.field}>
+            <label className={styles.label} htmlFor="ss-manual-folder">
+              作业库里的文件夹
+            </label>
+            <Input
+              id="ss-manual-folder"
+              value={folder}
+              disabled={!!created}
+              maxLength={MANUAL_FOLDER_MAX}
+              placeholder={manualFolderName(title) || '我的作业'}
+              onChange={(e) => touch(setFolderDraft)(e.target.value.replace(MANUAL_FOLDER_BAD_CHARS, ''))}
+            />
+            <p className={styles.hint}>
+              {created
+                ? '已经建在这门课的作业库里了，名字不能再改。'
+                : `第一次点「打开」时在这门课的作业库里建这个文件夹（里面放一个 README.md），作业写在里面，和老师的作业一样提交；重名的会加 -2。${
+                    saved?.created ? `原来的文件夹「${saved.dir}」留在原来那门课的作业库里，不会删。` : ''
+                  }`}
+            </p>
+          </div>
+        )}
         <div className={styles.field}>
           <span className={styles.label}>截止时间</span>
           <Segmented<Kind>

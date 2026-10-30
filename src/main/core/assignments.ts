@@ -1,5 +1,6 @@
 // 作业看板：扫描课程库的顶层文件夹，结合提交记录、未提交改动、AI/规则提取结果和手动设置生成 AssignmentInfo
 import { topDirOf } from '@shared/fileUrl'
+import { cycles, type ManualAssignment } from '@shared/manualAssignments'
 import type { AssignmentInfo, AssignmentOverride, AssignmentTime, Course, SubmissionStatus } from '@shared/types'
 import { activeAiProvider, aiFingerprint, RELAY_ID } from './aiProvider'
 import { setEstimateMinutes, timeRecord } from './assignmentTime'
@@ -8,6 +9,7 @@ import { deadlineLine, extractByRules, looksLikeAssignmentDir } from './deadline
 import { GitError, UserError } from './errors'
 import { cachedEstimate, estimateAssignment } from './estimate'
 import { cachedExtraction, extractAssignment, type ExtractInput, type Extracted } from './extractor'
+import { manualFolders } from './manualAssignments'
 import { isRepo, ownEntries, resolvedMerges, revParse, statusEntries } from './repo'
 
 export const README_NAME = /^readme(\.(md|markdown|txt))?$/i
@@ -19,6 +21,8 @@ const EXTRACT_CONCURRENCY = 3
 const ESTIMATE_CONCURRENCY = 2
 const GIT_LOG_CONCURRENCY = 4
 const EMIT_INTERVAL_MS = 500
+/** 手动作业的文件夹没有老师写的作业说明：标题、截止时间不提取，也不在这里改 */
+const MANUAL_EDIT_ON_BOARD = '这是你自己添加的作业，名称和截止时间请在看板上「编辑」它'
 
 export interface ScannedAssignment {
   info: AssignmentInfo
@@ -192,14 +196,57 @@ function assignmentTime(ctx: AppContext, key: string, input: ExtractInput, wants
   }
 }
 
+/** 手动作业的文件夹：标题、说明、截止时间（这一期的）来自手动作业；没有老师写的作业说明，不提取、不找 AI 估计用时 */
+function manualScanned(
+  ctx: AppContext,
+  course: Course,
+  dir: string,
+  m: ManualAssignment,
+  sub: Pick<AssignmentInfo, 'status' | 'lastSubmittedAt' | 'changedFiles'>,
+  now: Date,
+  estimateFailed: Map<string, string>
+): ScannedAssignment {
+  const key = `${course.id}/${dir}`
+  const input: ExtractInput = { courseName: course.name, dir, readme: null, files: [], publishedAt: null, deadlineWrittenAt: null, now: now.toISOString() }
+  // 这一期：最后一期就是还没截止的那期（一次性的只有一期）
+  const deadline = cycles(m, now).at(-1)?.toISOString() ?? null
+  const info: AssignmentInfo = {
+    key,
+    courseId: course.id,
+    courseName: course.name,
+    dir,
+    title: m.title,
+    summary: m.note || null,
+    requirements: [],
+    deadline,
+    deadlineText: null,
+    deadlineSource: deadline ? 'manual' : null,
+    isAssignment: true,
+    hidden: false,
+    archived: false,
+    publishedAt: null,
+    updatedAt: null,
+    ...sub,
+    category: sub.status === 'submitted' ? 'history' : 'ongoing',
+    extraction: 'skipped',
+    override: {},
+    time: assignmentTime(ctx, key, input, false, estimateFailed),
+    manualId: m.id
+  }
+  return { info, input, readmePath: null, fromCourseRepo: false }
+}
+
 /**
  * 扫描一门课的作业（课程库里的顶层文件夹）。git 查询按课程批量执行，与文件夹数量无关。
  * onlyDir：只返回这个文件夹（单个作业查询时用）。
  *
  * 已提交 = 作业库（origin）里该文件夹与课程库有差异（安全撤回后差异消失，回到未提交）；提交时间取最近一次改动它的学生提交。
  * 没有课程库（未配置 upstream）时无从比较：作业库里作者邮箱等于提交身份邮箱的提交算学生的提交（撤回无法识别）。
+ *
+ * 手动添加的作业建在作业库里的文件夹（manualFolders）不是课程里的作业：manualOnly 时只扫描它们（提交状态的算法同上），
+ * 不传 onlyDir 时不在课程的作业里；onlyDir 是这样的文件夹时返回它。课程库里也有同名文件夹的是老师的作业，不算
  */
-export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: string): Promise<ScannedAssignment[]> {
+export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: string, manualOnly = false): Promise<ScannedAssignment[]> {
   const cwd = course.localPath
   if (!isRepo(cwd)) return []
   const upstreamRef = `upstream/${course.upstreamBranch}`
@@ -221,7 +268,14 @@ export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: stri
     if (list) list.push(path)
     else filesByDir.set(dir, [path])
   }
-  const dirs = [...filesByDir.keys()]
+  // 手动作业的文件夹：没有课程库时作业库（HEAD）里有它们也不算课程里的作业
+  const manualByDir = new Map<string, ManualAssignment>()
+  for (const [dir, m] of manualFolders(ctx, course.id)) {
+    if ((onlyDir !== undefined && dir !== onlyDir) || (upstreamSha && filesByDir.has(dir))) continue
+    filesByDir.delete(dir)
+    manualByDir.set(dir, m)
+  }
+  const dirs = onlyDir !== undefined ? [...filesByDir.keys(), ...manualByDir.keys()] : manualOnly ? [...manualByDir.keys()] : [...filesByDir.keys()]
   if (!dirs.length) return []
   const readmePaths = dirs.map((dir) => pickReadme(dir, filesByDir.get(dir) ?? []))
   const email = upstreamSha ? null : await studentEmail(ctx, cwd)
@@ -274,6 +328,13 @@ export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: stri
 
   return dirs.map((dir, i) => {
     const key = `${course.id}/${dir}`
+    const sub = studentCommits?.dirs.get(dir)
+    const submitted = submittedDirs ? submittedDirs.has(dir) : !!sub
+    const changedFiles = changed.get(dir) ?? 0
+    const status = submissionStatus(unpushedDirs.has(dir), submitted, changedFiles)
+    const lastSubmittedAt = submitted ? (sub?.last ?? null) : null
+    const m = manualByDir.get(dir)
+    if (m) return manualScanned(ctx, course, dir, m, { status, lastSubmittedAt, changedFiles }, now, estimateFailed)
     const pub = published.dirs.get(dir)
     const readmePath = readmePaths[i]
     const input: ExtractInput = {
@@ -304,10 +365,6 @@ export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: stri
     const manual = ov.deadline !== undefined
     const deadline = manual ? (ov.deadline ?? null) : ex.deadline
     const archived = ov.archived ?? false
-    const sub = studentCommits?.dirs.get(dir)
-    const submitted = submittedDirs ? submittedDirs.has(dir) : !!sub
-    const changedFiles = changed.get(dir) ?? 0
-    const status = submissionStatus(unpushedDirs.has(dir), submitted, changedFiles)
     const hidden = ov.hidden ?? !(ex.isAssignment || looksLikeAssignmentDir(dir))
     const category = archived || status === 'submitted' ? 'history' : 'ongoing'
     const info: AssignmentInfo = {
@@ -327,7 +384,7 @@ export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: stri
       publishedAt: pub?.first ?? null,
       updatedAt: pub?.last ?? null,
       status,
-      lastSubmittedAt: submitted ? (sub?.last ?? null) : null,
+      lastSubmittedAt,
       changedFiles,
       category,
       extraction,
@@ -495,7 +552,26 @@ function throttle(fn: () => void, ms: number): { call(): void; flush(): void } {
   }
 }
 
-/** key = `${courseId}/${dir}`：扫描这一个作业；找不到返回 null */
+/**
+ * 手动作业建在作业库里的文件夹的提交状态（看板上手动作业的卡片显示）：不在 listAssignments 里，同一个文件夹不会又是一张课程作业的卡片。
+ * 一门课扫描失败不影响别的课
+ */
+export async function listManualFolders(ctx: AppContext): Promise<AssignmentInfo[]> {
+  const perCourse = await Promise.all(
+    ctx.config.get().courses.map(async (course) => {
+      if (!manualFolders(ctx, course.id).size) return []
+      try {
+        return (await scanCourse(ctx, course, undefined, true)).map((s) => s.info)
+      } catch (err) {
+        console.error(`[assignments] 扫描 ${course.id} 的手动作业文件夹失败:`, err)
+        return []
+      }
+    })
+  )
+  return perCourse.flat()
+}
+
+/** key = `${courseId}/${dir}`：扫描这一个作业（也可以是手动作业的文件夹，info.manualId）；找不到返回 null */
 export async function findScanned(ctx: AppContext, key: string): Promise<ScannedAssignment | null> {
   const slash = key.indexOf('/')
   if (slash <= 0) return null
@@ -514,7 +590,9 @@ export async function getAssignment(ctx: AppContext, key: string): Promise<Assig
 
 /** 整体替换该作业的手动设置；{} 表示删除 */
 export async function setAssignmentOverride(ctx: AppContext, key: string, override: AssignmentOverride): Promise<AssignmentInfo> {
-  if (!(await findScanned(ctx, key))) throw new UserError('找不到该作业')
+  const found = await findScanned(ctx, key)
+  if (!found) throw new UserError('找不到该作业')
+  if (found.info.manualId) throw new UserError(MANUAL_EDIT_ON_BOARD)
   const clean: AssignmentOverride = {}
   if (override.title !== undefined) clean.title = override.title
   if (override.deadline !== undefined) {
@@ -537,6 +615,7 @@ export async function setAssignmentOverride(ctx: AppContext, key: string, overri
 export async function reextractAssignment(ctx: AppContext, key: string): Promise<AssignmentInfo> {
   const found = await findScanned(ctx, key)
   if (!found) throw new UserError('找不到该作业')
+  if (found.info.manualId) throw new UserError(MANUAL_EDIT_ON_BOARD)
   if (relayBlocked(ctx, found)) throw new UserError('这门课没有课程库，作业说明读的是你自己的仓库，不会发给免费 AI；在设置里填自己的 DeepSeek Key 后可以重新提取')
   const estimating = found.info.hidden
     ? null
