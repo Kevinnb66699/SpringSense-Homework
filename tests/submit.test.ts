@@ -5,6 +5,7 @@ import type { ConflictState, Course } from '@shared/types'
 import { withWorktreeLock } from '../src/main/core/context'
 import { getCourseStatus } from '../src/main/core/courses'
 import { addToGitignore } from '../src/main/core/files'
+import { revertCommit } from '../src/main/core/history'
 import { statusEntries } from '../src/main/core/repo'
 import { listChanges, localChanges, push, submit } from '../src/main/core/submit'
 import { mergeIncoming, syncCourse } from '../src/main/core/sync'
@@ -423,7 +424,8 @@ describe('.DS_Store 和仓库根目录的 .gitignore', () => {
     ctx = testContext(root)
     course = await cloneFixtureCourse(ctx, fx)
   }
-  const committed = async (): Promise<string> => (await git(course.localPath, ['show', '--name-status', '--format=', 'HEAD'])).trim()
+  const committed = async (rev = 'HEAD'): Promise<string> => (await git(course.localPath, ['show', '--name-status', '--format=', rev])).trim()
+  const subject = async (rev = 'HEAD'): Promise<string> => (await git(course.localPath, ['log', '-1', '--format=%s', rev])).trim()
   const gitignore = (): string => readFileSync(join(course.localPath, '.gitignore'), 'utf8')
   const statusOf = async (): Promise<string[]> => (await statusEntries(ctx, course.localPath)).map((e) => `${e.x}${e.y} ${e.path}`).sort()
   const byPath = <T extends { path: string }>(list: T[]): T[] => [...list].sort((a, b) => (a.path < b.path ? -1 : 1))
@@ -453,12 +455,16 @@ describe('.DS_Store 和仓库根目录的 .gitignore', () => {
     expect((await listChanges(ctx, course, 'assignment-01')).find((f) => f.path === '.gitignore')).toEqual({ path: '.gitignore', status: 'deleted', inAssignment: false })
   })
 
-  it('有 .DS_Store 时提交：根目录的 .gitignore 补上 .DS_Store 一行，和作业一起提交，.DS_Store 本身不提交', async () => {
+  it('有 .DS_Store 时提交：根目录的 .gitignore 补上 .DS_Store 一行，在作业前面单独提交、一起推送，.DS_Store 本身不提交', async () => {
     await setup()
     writeLocal(course, { 'assignment-01/答案.md': 'a', 'assignment-01/.DS_Store': 'x' })
     const r = await submit(ctx, course.id, { paths: ['assignment-01/答案.md'], message: '交作业' })
-    expect(r).toMatchObject({ committed: true, pushed: true })
-    expect(await committed()).toBe('A\t.gitignore\nA\tassignment-01/答案.md')
+    expect(r).toMatchObject({ committed: true, pushed: true, commit: (await git(course.localPath, ['rev-parse', 'HEAD'])).trim() })
+    expect(await committed()).toBe('A\tassignment-01/答案.md')
+    expect(await subject()).toBe('交作业')
+    expect(await committed('HEAD~1')).toBe('A\t.gitignore')
+    expect(await subject('HEAD~1')).toBe('更新忽略规则（.gitignore）')
+    expect((await git(fx.originBare, ['rev-parse', 'main'])).trim()).toBe((await git(course.localPath, ['rev-parse', 'HEAD'])).trim())
     expect(gitignore()).toBe('.DS_Store\n')
     expect(await statusOf()).toEqual([])
     // 已经有这一行了：之后再交作业不再动它
@@ -475,7 +481,8 @@ describe('.DS_Store 和仓库根目录的 .gitignore', () => {
     expect(gitignore()).toBe('# 老师的\r\n*.log')
     writeLocal(course, { 'assignment-01/b.md': 'b', 'assignment-01/.DS_Store': 'x' })
     await submit(ctx, course.id, { paths: ['assignment-01/b.md'], message: 'b' })
-    expect(await committed()).toBe('M\t.gitignore\nA\tassignment-01/b.md')
+    expect(await committed()).toBe('A\tassignment-01/b.md')
+    expect(await committed('HEAD~1')).toBe('M\t.gitignore')
     expect(gitignore()).toBe('# 老师的\r\n*.log\r\n.DS_Store\r\n')
   })
 
@@ -491,10 +498,53 @@ describe('.DS_Store 和仓库根目录的 .gitignore', () => {
 
     writeLocal(course, { 'assignment-01/答案.md': 'b' })
     await submit(ctx, course.id, { paths: ['assignment-01/答案.md', '.gitignore'], message: '一起交' })
-    expect(await committed()).toBe('A\t.gitignore\nM\tassignment-01/答案.md')
+    expect(await committed()).toBe('M\tassignment-01/答案.md')
+    expect(await committed('HEAD~1')).toBe('A\t.gitignore')
     expect(gitignore()).toBe('/assignment-01/data.csv\n.DS_Store\n')
     expect(await statusOf()).toEqual([])
     expect((await git(course.localPath, ['ls-files'])).split('\n')).not.toContain('assignment-01/data.csv')
+  })
+
+  it('以前提交过的 .DS_Store 这类文件改了、删了照常算改动：列出来、数进去，提交之后作业库里也删掉了', async () => {
+    await setup({ ...DEFAULT_COURSE_FILES, 'assignment-01/图片/a.png': 'png', 'assignment-01/图片/.DS_Store': 'x', 'assignment-01/Thumbs.db': 'x' })
+    rmSync(join(course.localPath, 'assignment-01/图片'), { recursive: true })
+    writeLocal(course, { 'assignment-01/Thumbs.db': 'y', 'assignment-01/新/.DS_Store': 'x' })
+    const changes = await listChanges(ctx, course, 'assignment-01')
+    expect(byPath(changes).map((f) => `${f.status} ${f.path}`)).toEqual([
+      'modified assignment-01/Thumbs.db',
+      'deleted assignment-01/图片/.DS_Store',
+      'deleted assignment-01/图片/a.png'
+    ])
+    expect(await getCourseStatus(ctx, course.id)).toMatchObject({ dirtyFiles: 3 })
+    expect((await localChanges(ctx, course)).totalFiles).toBe(3)
+    await submit(ctx, course.id, { paths: changes.map((f) => f.path), message: '删掉图片' })
+    expect(await git(course.localPath, ['ls-tree', '-r', '--name-only', 'HEAD', '--', 'assignment-01/图片'])).toBe('')
+    expect(await statusOf()).toEqual([])
+  })
+
+  it('只勾了 .gitignore：用你写的说明提交它一个', async () => {
+    await setup()
+    writeLocal(course, { 'assignment-01/data.csv': 'x' })
+    await addToGitignore(ctx, course.id, 'assignment-01/data.csv')
+    const before = (await git(course.localPath, ['rev-list', '--count', 'HEAD'])).trim()
+    await submit(ctx, course.id, { paths: ['.gitignore'], message: '忽略数据文件' })
+    expect(await committed()).toBe('A\t.gitignore')
+    expect(await subject()).toBe('忽略数据文件')
+    expect((await git(course.localPath, ['rev-list', '--count', 'HEAD'])).trim()).toBe(String(Number(before) + 1))
+  })
+
+  it('撤回带着忽略规则交的作业：只撤回作业，规则留着；.gitignore 又改了也能撤回', async () => {
+    await setup()
+    writeLocal(course, { 'assignment-01/答案.md': 'a', 'assignment-01/data.csv': 'x', 'assignment-01/.DS_Store': 'x' })
+    await addToGitignore(ctx, course.id, 'assignment-01/data.csv')
+    const r = await submit(ctx, course.id, { paths: ['assignment-01/答案.md', '.gitignore'], message: '交作业' })
+    writeLocal(course, { 'assignment-01/其它.md': 'o' })
+    await addToGitignore(ctx, course.id, 'assignment-01/其它.md')
+    await revertCommit(ctx, course.id, r.commit!)
+    expect(await committed()).toBe('D\tassignment-01/答案.md')
+    expect(gitignore()).toBe('/assignment-01/data.csv\n.DS_Store\n/assignment-01/其它.md\n')
+    expect(await git(course.localPath, ['show', 'HEAD:.gitignore'])).toBe('/assignment-01/data.csv\n.DS_Store\n')
+    expect(await statusOf()).toEqual([' M .gitignore'])
   })
 
   it('删掉了的 .gitignore 不会被补回来；所选文件没有改动时不动 .gitignore', async () => {

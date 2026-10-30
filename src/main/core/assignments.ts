@@ -251,7 +251,7 @@ export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: stri
   const unpushedDirs = new Set([...unpushed.dirs.keys(), ...merges.flatMap((m) => m.files.map(topDirOf))])
   // 合并进行中：合并带进来的条目不算学生的改动；.DS_Store 这类系统放的文件也不算
   const changed = new Map<string, number>()
-  for (const e of ownEntries(cwd, status).filter((x) => !isOsJunk(x.path))) changed.set(topDirOf(e.path), (changed.get(topDirOf(e.path)) ?? 0) + 1)
+  for (const e of ownEntries(cwd, status).filter((x) => !isOsJunk(x))) changed.set(topDirOf(e.path), (changed.get(topDirOf(e.path)) ?? 0) + 1)
 
   const readmeTexts = readmes.map((b) => b?.text.replace(/^\uFEFF/, '').slice(0, README_MAX_CHARS) ?? null)
   const writtenAt: (string | null)[] = dirs.map(() => null)

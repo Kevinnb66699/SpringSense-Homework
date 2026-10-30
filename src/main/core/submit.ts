@@ -6,7 +6,7 @@ import { setBusy, withWorktreeLock, type AppContext } from './context'
 import { emitCourseStatus } from './courses'
 import { errorDetail, explainGitError, GitError, UserError } from './errors'
 import type { GitResult } from './gitRunner'
-import { appendIgnoreLine, MAX_FILE_SIZE, normalizeRepoPath, notifyRepoChanged, requireRepoCourse, resolveInRepo, ROOT_GITIGNORE } from './files'
+import { appendIgnoreLine, MAX_FILE_SIZE, normalizeRepoPath, notifyRepoChanged, requireRepoCourse, resolveInRepo, ROOT_GITIGNORE, unionMergeRules } from './files'
 import { isOsJunk } from './localFolder'
 import { countCommits, courseRepoProblem, hasMergeHead, identityArgs, ownEntries, resolvedMerges, revParse, statusEntries, unmergedPaths, unpushedRange } from './repo'
 import { mergeIncoming, withFetchLock } from './sync'
@@ -41,7 +41,7 @@ const carriedRules = (e: { path: string; status: FileGitStatus }): boolean =>
 export async function listChanges(ctx: AppContext, course: Course, dir?: string): Promise<ChangedFile[]> {
   const entries = await statusEntries(ctx, course.localPath)
   return entries
-    .filter((e) => !isOsJunk(e.path))
+    .filter((e) => !isOsJunk(e))
     .map((e) => ({
       path: e.path,
       status: e.status,
@@ -65,7 +65,7 @@ export async function localChanges(ctx: AppContext, course: Course): Promise<Loc
     course.upstreamUrl ? revParse(ctx, cwd, upstream) : Promise.resolve(null)
   ])
   // 合并冲突中：合并带进来的老师的文件不是我改的（和课程卡片上的数字一样不算）；.DS_Store 这类系统放的文件也不算
-  const entries = ownEntries(cwd, status).filter((e) => !isOsJunk(e.path))
+  const entries = ownEntries(cwd, status).filter((e) => !isOsJunk(e))
   // 能在作业工作区打开的文件夹 = 课程库里的顶层文件夹（和 scanCourse 一样；没有课程库时看 HEAD）
   const tree = await ctx.git.run(['ls-tree', '-d', '--name-only', '-z', upstreamSha ? upstream : 'HEAD'], { cwd })
   const dirs = tree.exitCode === 0 ? tree.stdout.split('\0').filter((d) => d && !d.startsWith('.')) : []
@@ -142,6 +142,7 @@ async function stageIgnoreRules(ctx: AppContext, course: Course, paths: string[]
   const after = (await statusEntries(ctx, cwd, [ROOT_GITIGNORE])).find((e) => e.path === ROOT_GITIGNORE)
   if (!after || !carriedRules(after)) return false
   await ctx.git.runOk(['add', '-A', '--', ROOT_GITIGNORE], { cwd })
+  await unionMergeRules(ctx, cwd)
   return true
 }
 
@@ -170,8 +171,11 @@ export async function submit(ctx: AppContext, courseId: string, input: { paths: 
         if (!changed.length) throw new UserError('所选文件没有改动')
         // 根目录的 .gitignore 跟着作业一起提交；出了问题（如它是指到仓库外的链接）就不带它，不耽误提交作业
         const rules = await stageIgnoreRules(ctx, course, paths).catch(() => false)
+        // 它在作业前面单独提交：撤回这次作业时不会连规则一起撤回，规则又改了也不挡撤回。只勾了 .gitignore 时就用你写的说明
+        const work = rules ? changed.filter((p) => p !== ROOT_GITIGNORE) : changed
+        if (rules && work.length) await commitWithIdentity(ctx, cwd, ['-m', '更新忽略规则（.gitignore）', '--', ROOT_GITIGNORE])
         // 带路径的 commit（--only 语义）：只提交所选路径，其它已暂存的改动不受影响
-        await commitWithIdentity(ctx, cwd, ['-m', message, '--', ...new Set([...changed, ...(rules ? [ROOT_GITIGNORE] : [])])])
+        await commitWithIdentity(ctx, cwd, ['-m', message, '--', ...(work.length ? work : [ROOT_GITIGNORE])])
         return (await ctx.git.runOk(['rev-parse', 'HEAD'], { cwd })).trim()
       })
       // 推送不在工作区锁内：推送期间照常保存文件

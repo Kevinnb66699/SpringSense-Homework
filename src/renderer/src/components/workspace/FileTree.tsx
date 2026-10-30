@@ -28,7 +28,7 @@ interface Props {
   /** 右键菜单里的「新建文件 / 新建文件夹」：建在 dir 里（文件夹行 = 这个文件夹，作业文件夹那一行和空白处 = 作业文件夹） */
   onCreateIn(dir: string, type: 'file' | 'dir'): void
   onRefresh(): void
-  /** 正在手动刷新：刷新按钮转圈、不能再点 */
+  /** 正在手动刷新：刷新按钮转圈、不能再点（焦点留在按钮上） */
   refreshing?: boolean
   onCollapse(): void
   onRename(node: FileNode): void
@@ -172,6 +172,8 @@ export default function FileTree(props: Props): React.JSX.Element {
             onOpenChange={(open) => setMenuFor(open ? n.path : null)}
             autoFocus
             classNames={{ root: styles.menu }}
+            // 菜单浮层在 React 里也算这一行的子孙：在里面右键同样不能冒泡到外面空白处的菜单
+            popupRender={(menu) => <div onContextMenu={(e) => e.stopPropagation()}>{menu}</div>}
           >
             {/* 行的右键菜单不再冒泡到外面空白处的菜单（不然会同时打开两个） */}
             <div
@@ -210,7 +212,7 @@ export default function FileTree(props: Props): React.JSX.Element {
         <IconButton label="新建文件夹" onClick={props.onNewFolder}>
           <IconFolderPlus size={16} />
         </IconButton>
-        <IconButton label="刷新文件列表" disabled={props.refreshing} onClick={props.onRefresh}>
+        <IconButton label="刷新文件列表" busy={props.refreshing} onClick={props.onRefresh}>
           <IconRefresh size={15} className={props.refreshing ? styles.spinning : undefined} />
         </IconButton>
         <IconButton label="收起文件栏" onClick={props.onCollapse}>

@@ -21,7 +21,7 @@ import { errorDetail, UserError } from './errors'
 import { getRepo, NETWORK_UNREACHABLE, TOKEN_INVALID } from './githubApi'
 import { enclosingRepo, isEmptyDir, isInside, isOsJunk, OS_JUNK, planLocalFolder, remoteUrl, resolveReusedUpstream, sameDir, sameRepo } from './localFolder'
 import { countCommits, countMyUnpushed, courseRepoProblem, currentBranch, isRepo, ownEntries, statusEntries } from './repo'
-import { findAutostash, mergeIncoming, withFetchLock } from './sync'
+import { findAutostash, mergeIncoming, mergeWouldDisturb, withFetchLock } from './sync'
 
 /** Windows 上杀毒软件/索引服务会短暂占用刚写完的文件夹，改名偶尔 EPERM/EBUSY：重试几次 */
 function renameWithRetry(from: string, to: string): void {
@@ -331,9 +331,12 @@ async function mergeUpstreamAfterClone(ctx: AppContext, courseId: string): Promi
   try {
     // 你的仓库不在这门课的分支上 / 终端里有没完成的操作：先不合并（课程卡片上会说明）
     if (await courseRepoProblem(ctx, course)) return
-    // 你的仓库里有没提交的修改或新文件：先不合并。合并可能要暂存它们、把挡路的文件改名，这些要在同步结果里告诉你（课程卡片显示课程库有新提交）
-    if (course.reused && (await statusEntries(ctx, course.localPath)).some((e) => !isOsJunk(e.path))) return
+    // 你的仓库里有没提交的修改或新文件：先不合并。合并可能要暂存它们、把挡路的文件改名，这些要在同步结果里告诉你（课程卡片显示课程库有新提交）。
+    // 只有 Finder 放的 .DS_Store 这类新文件时照常合并，除非课程库新来的改动正好碰到它们（要改名挪开）或合并会冲突
+    const dirt = course.reused ? await statusEntries(ctx, course.localPath) : []
+    if (dirt.some((e) => !isOsJunk(e))) return
     if (!(await verifySameNameUpstream(ctx, courseId))) return
+    if (dirt.length && (await mergeWouldDisturb(ctx, course))) return
     const r = await mergeIncoming(ctx, course, 'upstream')
     updateCourseState(ctx, courseId, (s) => {
       if (r.ok) {
@@ -525,7 +528,7 @@ export async function getCourseStatus(ctx: AppContext, courseId: string): Promis
     status.myUnpushedCommits = mine
     status.behindUpstream = behind
     // 合并冲突中：合并带进来的老师的文件不算我改了还没提交的；.DS_Store 这类系统放的文件也不算
-    status.dirtyFiles = ownEntries(cwd, entries).filter((e) => !isOsJunk(e.path)).length
+    status.dirtyFiles = ownEntries(cwd, entries).filter((e) => !isOsJunk(e)).length
     if (busy) status.state = { kind: 'busy', ...busy }
     else if (conflict) status.state = { kind: 'conflict', conflict }
     else if (problem) status.state = { kind: 'error', message: problem }

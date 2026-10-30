@@ -7,6 +7,7 @@ import { topDirOf } from '@shared/fileUrl'
 import { requireCourse, withWorktreeLock, type AppContext } from './context'
 import { emitCourseStatus } from './courses'
 import { UserError } from './errors'
+import { isOsJunk } from './localFolder'
 import { isRepo, statusEntries } from './repo'
 
 const MAX_TEXT_SIZE = 5 * 1024 * 1024
@@ -173,7 +174,8 @@ export async function tree(ctx: AppContext, courseId: string, dir: string): Prom
   const course = requireRepoCourse(ctx, courseId)
   const rel = normalizeRepoPath(dir, true)
   const status = new Map<string, FileGitStatus>()
-  for (const e of await statusEntries(ctx, course.localPath, rel ? [rel] : [])) status.set(e.path, e.status)
+  // .DS_Store 这类系统放的新文件不标「新文件」、不让文件夹显示有改动（和提交面板一样不算改动）
+  for (const e of await statusEntries(ctx, course.localPath, rel ? [rel] : [])) if (!isOsJunk(e)) status.set(e.path, e.status)
   const seen = new Set<string>()
   const root: FileNode = {
     name: rel ? posix.basename(rel) : course.name,
@@ -407,8 +409,23 @@ export async function appendIgnoreLine(abs: string, line: string): Promise<boole
 }
 
 /**
+ * 只在这台电脑上（不提交）给仓库根目录的 .gitignore 设 merge=union：你和老师都在 .gitignore 末尾加了规则时，
+ * 合并课程更新、恢复暂存都保留两边的行，不会冲突。写不进去就算了，不耽误加规则
+ */
+export async function unionMergeRules(ctx: AppContext, cwd: string): Promise<void> {
+  try {
+    const abs = resolve(cwd, (await ctx.git.runOk(['rev-parse', '--git-path', 'info/attributes'], { cwd })).trim())
+    await fsp.mkdir(dirname(abs), { recursive: true })
+    await appendIgnoreLine(abs, `/${ROOT_GITIGNORE} merge=union`)
+  } catch {
+    // 只是少了合并时的这点照顾
+  }
+}
+
+/**
  * 右键「添加到 .gitignore」：在仓库根目录的 .gitignore 里加一条只匹配它的规则（见 gitignoreEntry），提交作业时这条规则一起提交。
- * 已经被忽略的不重复加（already）；已经提交过的不加：加了规则 git 也照样跟踪它，从作业库里去不掉
+ * 已经被忽略的不重复加（already）；已经提交过的不加：加了规则 git 也照样跟踪它，从作业库里去不掉。
+ * 只是暂存了、还没提交过的（如提交失败后留在暂存区的）先移出暂存区（文件留着），不然规则对它不起作用
  */
 export async function addToGitignore(ctx: AppContext, courseId: string, path: string): Promise<{ already: boolean }> {
   const result = await withWorktreeLock(ctx, courseId, async () => {
@@ -421,15 +438,22 @@ export async function addToGitignore(ctx: AppContext, courseId: string, path: st
     const st = await fsp.lstat(resolveEntryInRepo(course, rel)).catch(() => null)
     if (!st) throw new UserError('文件不存在或已被删除')
     const isDir = st.isDirectory()
-    if ((await ctx.git.runOk(['ls-files', '-z', '--', rel], { cwd })).split('\0').some(Boolean))
+    const committed = await ctx.git.run(['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', rel], { cwd })
+    if (committed.exitCode === 0 && committed.stdout.split('\0').some(Boolean))
       throw new UserError(
         isDir ? `「${name}」里有已经提交过的文件，加到 .gitignore 也不会把它们从作业库里去掉` : `「${name}」已经提交过了，加到 .gitignore 也不会把它从作业库里去掉`
       )
-    // 已经被忽略：文件在被忽略的列表里；文件夹（--directory）是它自己或上级文件夹整个被忽略（里面全是被忽略的文件时 git 也这样报）
+    // 已经被忽略：文件在被忽略的列表里；文件夹（--directory）是上级文件夹整个被忽略。它自己被列出来不算：里面碰巧全是被忽略的文件时 git 也这样报，
+    // 之后新放进去的文件照样会出现；它自己真被一模一样的规则忽略了的，下面 appendIgnoreLine 不重复加
     const ignoredArgs = ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', ...(isDir ? ['--directory'] : []), '--', rel]
     const ignored = (await ctx.git.runOk(ignoredArgs, { cwd })).split('\0').filter(Boolean)
-    if (isDir ? ignored.some((p) => p.endsWith('/') && `${rel}/`.startsWith(p)) : ignored.includes(rel)) return { already: true }
-    return { already: !(await appendIgnoreLine(resolveInRepo(course, ROOT_GITIGNORE), gitignoreEntry(rel, isDir))) }
+    if (isDir ? ignored.some((p) => p.endsWith('/') && p !== `${rel}/` && `${rel}/`.startsWith(p)) : ignored.includes(rel)) return { already: true }
+    // 在暂存区里（上面查过不在 HEAD 里，就是还没提交过的）：移出暂存区，文件留着
+    const staged = (await ctx.git.runOk(['ls-files', '-z', '--', rel], { cwd })).split('\0').some(Boolean)
+    if (staged) await ctx.git.runOk(['rm', '--cached', '-r', '-f', '-q', '--', rel], { cwd })
+    const added = await appendIgnoreLine(resolveInRepo(course, ROOT_GITIGNORE), gitignoreEntry(rel, isDir))
+    if (added) await unionMergeRules(ctx, cwd)
+    return { already: !added && !staged }
   })
   if (!result.already) scheduleNotify(ctx, courseId)
   return result

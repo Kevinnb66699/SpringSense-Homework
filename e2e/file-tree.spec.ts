@@ -1,4 +1,4 @@
-// 文件栏（离线）：有改动的文件夹第一次打开时收起、手动刷新有反馈、右键在文件夹里 / 空白处新建、
+// 文件栏（离线）：有改动的文件夹第一次打开时收起（从课程卡片点开的文件只展开它所在的文件夹）、手动刷新有反馈、右键在文件夹里 / 空白处新建、
 // 右键「添加到 .gitignore」（规则写在仓库根目录的 .gitignore，和作业一起提交）、Finder 的 .DS_Store 不出现在提交面板里。
 // 本地裸仓库扮演 GitHub 上的作业库 / 课程库，GitHub API 由本地桩扮演；「在别的程序里新建的文件」直接写到磁盘上。
 import { execFileSync } from 'node:child_process'
@@ -104,6 +104,8 @@ test('点「刷新文件列表」：转圈、不能再点，读完提示「文�
   await page.screenshot({ path: 'test-results/file-tree-2-refreshing.png', animations: 'disabled' })
   await expect(toast('文件列表已刷新')).toBeVisible()
   await expect(button).toBeEnabled()
+  // 刷新时焦点留在按钮上（不掉到 body，文件栏里照常能 ⌘V 粘贴）
+  expect(await page.evaluate(() => document.activeElement?.getAttribute('aria-label'))).toBe('刷新文件列表')
   await expect(button.locator('svg')).not.toHaveAttribute('class', /spinning/)
   await expect(row('新文件.py')).toHaveAttribute('aria-description', '新文件')
   // 收起的文件夹里的也读进来了
@@ -128,6 +130,11 @@ test('右键文件夹「新建文件」：只打开一个菜单，建在这个�
   await expect(page.getByRole('tab', { name: '笔记.md' })).toHaveAttribute('aria-selected', 'true')
   // 文件行的右键菜单没有新建
   await row('README.md').click({ button: 'right' })
+  await expect(openMenus()).toHaveCount(1)
+  await expect(menuItem('重命名')).toBeVisible()
+  await expect(menuItem('新建文件')).toHaveCount(0)
+  // 在打开的菜单里再右键：不会换成空白处的「新建」菜单
+  await menuItem('重命名').click({ button: 'right' })
   await expect(openMenus()).toHaveCount(1)
   await expect(menuItem('重命名')).toBeVisible()
   await expect(menuItem('新建文件')).toHaveCount(0)
@@ -182,8 +189,27 @@ test('右键「添加到 .gitignore」：文件不再是新文件；提交过的
 
   await page.getByRole('button', { name: /提交并推送/ }).click()
   await expect(page.getByText(/已提交到你的作业库/)).toBeVisible({ timeout: 30_000 })
+  // .gitignore 在作业前面单独提交（撤回作业时不连规则一起撤回），一起推送
   const files = git(repo, '-c', 'core.quotepath=false', 'show', '--name-only', '--format=', 'HEAD').trim().split('\n').sort()
-  expect(files).toEqual(['.gitignore', 'assignment-01/data/out.txt', 'assignment-01/data/笔记.md', 'assignment-01/data/草稿.md'])
+  expect(files).toEqual(['assignment-01/data/out.txt', 'assignment-01/data/笔记.md', 'assignment-01/data/草稿.md'])
+  expect(git(repo, 'show', '--name-only', '--format=%s', 'HEAD~1').trim()).toBe('更新忽略规则（.gitignore）\n\n.gitignore')
   expect(git(repo, 'show', 'HEAD:.gitignore')).toBe('*.log\n/assignment-01/新文件.py\n.DS_Store\n')
   expect(git(repo, 'status', '--porcelain', '--untracked-files=all')).toBe('')
+})
+
+test('从课程卡片点开文件夹里改过的文件：展开它所在的文件夹，别的有改动的文件夹照样收起', async () => {
+  writeFileSync(inRepo('assignment-01/data/新草稿.md'), '草稿\n')
+  writeFileSync(inRepo('assignment-01/figures/图.txt'), 'x\n')
+  await nav(page, '课程管理').click()
+  const card = page.getByRole('article', { name: '2026-TREE' })
+  // 文件是直接写到磁盘上的：同步一下，卡片重新读改动
+  await card.getByRole('button', { name: '立即同步' }).click()
+  await expect(card.getByText(/有 2 个文件改了还没提交/)).toBeVisible({ timeout: 30_000 })
+  await card.getByRole('button', { name: '查看是哪些' }).click()
+  await card.getByRole('button', { name: /^assignment-01\/data\/新草稿\.md/ }).click()
+  await expect(page.getByRole('tab', { name: '新草稿.md' })).toHaveAttribute('aria-selected', 'true')
+  await expect(row('data')).toHaveAttribute('aria-expanded', 'true')
+  await expect(row('新草稿.md')).toBeVisible()
+  await expect(row('figures')).toHaveAttribute('aria-expanded', 'false')
+  await expect(row('figures')).toHaveAttribute('aria-description', '里面有改动')
 })

@@ -22,3 +22,6 @@
   cursor: not-allowed;
   opacity: 0.45;
 }
+.btn[aria-busy='true'] {
+  cursor: progress;
+}

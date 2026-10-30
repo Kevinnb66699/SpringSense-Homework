@@ -4,7 +4,7 @@ import type { AssignmentInfo, ConflictState, FileNode } from '@shared/types'
 import { api } from '../lib/api'
 import { useFeedback } from '../lib/feedback'
 import { useAppEvent } from '../lib/useAppEvent'
-import { findNode, isMarkdownPath } from './fileKind'
+import { findNode, isMarkdownPath, parentDir } from './fileKind'
 import { useActiveTime } from './useActiveTime'
 import { useAiCheck } from './useAiCheck'
 import { useCommitHistory } from './useCommitHistory'
@@ -112,7 +112,7 @@ export function useWorkspace(courseId: string, dir: string, openPath?: string) {
     }
   })
 
-  /** byHand：点了「刷新文件列表」（按钮转圈、刷新完提示）；参数是对象，直接交给 onClick 时鼠标事件不会被当成 byHand */
+  /** byHand：点了「刷新文件列表」（按钮转圈、刷新完提示） */
   const refresh = (opts: { byHand?: boolean } = {}): void => {
     void loadInfo()
     void loadConflict()
@@ -160,6 +160,10 @@ export function useWorkspace(courseId: string, dir: string, openPath?: string) {
     openedDefault.current = true
     const target = openPath ? findNode(root, openPath) : undefined
     if (target?.type === 'file') {
+      // 展开它所在的文件夹（只这一条路径），在文件树里看得见是哪个文件
+      const up: string[] = []
+      for (let p = parentDir(target.path); p && p !== dir; p = parentDir(p)) up.push(p)
+      if (up.length) tree.setExpanded((keys) => [...new Set([...keys, ...up])])
       openFile(target)
       return
     }
@@ -182,7 +186,6 @@ export function useWorkspace(courseId: string, dir: string, openPath?: string) {
     inConflict,
     conflict,
     goConflict,
-    refresh,
     refreshFiles: () => refresh({ byHand: true }),
     reveal: () => {
       api.files.reveal(courseId, dir).catch((err) => feedback.error(err))
