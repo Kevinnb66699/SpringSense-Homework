@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Course, FileNode } from '@shared/types'
 import { withWorktreeLock } from '../src/main/core/context'
 import * as files from '../src/main/core/files'
+import { statusEntries } from '../src/main/core/repo'
 import { submit } from '../src/main/core/submit'
 import {
   cloneFixtureCourse,
@@ -93,6 +94,20 @@ describe('files on a fixture course', () => {
     expect(names(whole)).toEqual(['assignment-01', 'assignment-02', 'CODE', 'README.md'])
     expect(child(whole, 'README.md').gitStatus).toBeUndefined()
     await expect(files.tree(ctx, course.id, '../')).rejects.toThrow('非法路径')
+  })
+
+  it('tree: Thumbs.db、desktop.ini 这类系统放的新文件照常显示，但不标新文件（和提交面板一样不算改动）；提交过的改了照常标', async () => {
+    await setup()
+    writeLocal(course, { 'assignment-01/旧/Thumbs.db': 'x' })
+    await git(course.localPath, ['add', '-A'])
+    await git(course.localPath, ['commit', '-m', '以前提交过的'])
+    writeLocal(course, { 'assignment-01/图片/Thumbs.db': 'x', 'assignment-01/图片/desktop.ini': 'x', 'assignment-01/旧/Thumbs.db': 'y' })
+    const t = await files.tree(ctx, course.id, 'assignment-01')
+    expect(child(t, '图片').children!.map((c) => [c.name, c.gitStatus])).toEqual([
+      ['desktop.ini', undefined],
+      ['Thumbs.db', undefined]
+    ])
+    expect(child(child(t, '旧'), 'Thumbs.db').gitStatus).toBe('modified')
   })
 
   it('read: text, binary, large and missing files', async () => {
@@ -290,5 +305,129 @@ describe('files on a fixture course', () => {
     writeFileSync(join(outside, 'inner.md'), 'x')
     await expect(files.trash(ctx, course.id, 'assignment-01/shared/inner.md')).rejects.toThrow('非法路径')
     await expect(files.rename(ctx, course.id, 'assignment-01/README.md', 'assignment-01/shared/README.md')).rejects.toThrow('非法路径')
+  })
+})
+
+describe('添加到 .gitignore', () => {
+  it('gitignoreEntry：从仓库根目录算、只匹配这一个路径；通配符和结尾的空格转义，文件夹后面加 /', () => {
+    expect(files.gitignoreEntry('assignment-01/答案.md', false)).toBe('/assignment-01/答案.md')
+    expect(files.gitignoreEntry('assignment-01/data', true)).toBe('/assignment-01/data/')
+    expect(files.gitignoreEntry('a1/[ab].txt', false)).toBe(String.raw`/a1/\[ab].txt`)
+    expect(files.gitignoreEntry('a1/s*x?y', false)).toBe(String.raw`/a1/s\*x\?y`)
+    expect(files.gitignoreEntry(String.raw`a1/back\slash`, false)).toBe(String.raw`/a1/back\\slash`)
+    expect(files.gitignoreEntry('a1/trail  ', false)).toBe(String.raw`/a1/trail\ \ `)
+    expect(files.gitignoreEntry('a1/a b.md', false)).toBe('/a1/a b.md')
+    // 规则以 / 开头：# 和 ! 不在行首，不是注释也不是取反
+    expect(files.gitignoreEntry('a1/#hash', false)).toBe('/a1/#hash')
+    expect(files.gitignoreEntry('a1/!bang', false)).toBe('/a1/!bang')
+  })
+
+  describe('on a fixture course', () => {
+    let root = ''
+    let ctx: TestContext
+    let course: Course
+    afterEach(() => removeDir(root))
+
+    async function setup(): Promise<void> {
+      root = makeTempDir('gitignore-test-')
+      const fx = await createCourseFixture(root, { ...DEFAULT_COURSE_FILES, 'assignment-01/data/input.txt': '1 2 3\n' })
+      ctx = testContext(root)
+      course = await cloneFixtureCourse(ctx, fx)
+    }
+    const untracked = async (): Promise<string[]> =>
+      (await statusEntries(ctx, course.localPath))
+        .filter((e) => e.status === 'untracked')
+        .map((e) => e.path)
+        .sort()
+    const gitignore = (): string => readFileSync(join(course.localPath, '.gitignore'), 'utf8')
+
+    it('特殊的名字也只忽略它自己（用真的 git 检查），文件夹整个忽略；没有 .gitignore 就新建', async () => {
+      await setup()
+      const special = ['a b ', '#hash', '!bang', '[ab].txt', 'star*x', 'q?x', 'trail ', '中文 文件.md', 'sub/x y.md']
+      // 规则没转义好的话会被一起忽略的
+      const decoys = ['a.txt', 'b.txt', 'star-x', 'qzx', 'trail', 'a b', 'sub/xy.md', 'dir 1/k.md']
+      writeLocal(course, Object.fromEntries([...special, ...decoys, 'dir [1]/k.md'].map((n) => [`assignment-01/${n}`, 'x'])))
+      for (const n of special) expect(await files.addToGitignore(ctx, course.id, `assignment-01/${n}`)).toEqual({ already: false })
+      expect(await files.addToGitignore(ctx, course.id, 'assignment-01/dir [1]')).toEqual({ already: false })
+      expect(await untracked()).toEqual([...decoys.map((n) => `assignment-01/${n}`), '.gitignore'].sort())
+      expect(gitignore().split('\n')).toEqual([...special.map((n) => files.gitignoreEntry(`assignment-01/${n}`, false)), String.raw`/assignment-01/dir \[1]/`, ''])
+      expect(gitignore()).toContain(String.raw`/assignment-01/\[ab].txt` + '\n' + String.raw`/assignment-01/star\*x` + '\n')
+    })
+
+    it('原来的 .gitignore 一个字节不动：没有结尾换行先补上，CRLF 的接着用 CRLF', async () => {
+      await setup()
+      writeLocal(course, { '.gitignore': '*.log', 'assignment-01/a.md': 'a', 'assignment-01/b.md': 'b' })
+      await files.addToGitignore(ctx, course.id, 'assignment-01/a.md')
+      expect(gitignore()).toBe('*.log\n/assignment-01/a.md\n')
+      writeLocal(course, { '.gitignore': '# 老师的\r\n*.log' })
+      await files.addToGitignore(ctx, course.id, 'assignment-01/b.md')
+      expect(gitignore()).toBe('# 老师的\r\n*.log\r\n/assignment-01/b.md\r\n')
+    })
+
+    it('已经被忽略的不重复加：被别的规则忽略的文件、被忽略的文件夹和里面的文件、加过一次的', async () => {
+      await setup()
+      writeLocal(course, { '.gitignore': '*.log\n/assignment-01/build/\n', 'assignment-01/run.log': 'x', 'assignment-01/build/sub/a.o': 'x', 'assignment-01/c.md': 'c' })
+      const before = gitignore()
+      expect(await files.addToGitignore(ctx, course.id, 'assignment-01/run.log')).toEqual({ already: true })
+      expect(await files.addToGitignore(ctx, course.id, 'assignment-01/build')).toEqual({ already: true })
+      expect(await files.addToGitignore(ctx, course.id, 'assignment-01/build/sub')).toEqual({ already: true })
+      expect(await files.addToGitignore(ctx, course.id, 'assignment-01/build/sub/a.o')).toEqual({ already: true })
+      expect(gitignore()).toBe(before)
+      expect(await files.addToGitignore(ctx, course.id, 'assignment-01/c.md')).toEqual({ already: false })
+      expect(await files.addToGitignore(ctx, course.id, 'assignment-01/c.md')).toEqual({ already: true })
+      expect(gitignore()).toBe(`${before}/assignment-01/c.md\n`)
+    })
+
+    it('文件夹里碰巧全是被别的规则忽略的文件：照样给文件夹加一条，之后放进去的新文件也被忽略', async () => {
+      await setup()
+      writeLocal(course, { '.gitignore': '*.log\n', 'assignment-01/output/run.log': 'x' })
+      expect(await files.addToGitignore(ctx, course.id, 'assignment-01/output')).toEqual({ already: false })
+      expect(gitignore()).toBe('*.log\n/assignment-01/output/\n')
+      writeLocal(course, { 'assignment-01/output/result.csv': 'x' })
+      expect(await untracked()).toEqual(['.gitignore'])
+    })
+
+    it('只是暂存了、还没提交过的（如提交失败后留下的）：移出暂存区（文件留着）再加规则，不说「已经提交过了」', async () => {
+      await setup()
+      writeLocal(course, { 'assignment-01/a.csv': 'x', 'assignment-01/out/b.csv': 'y' })
+      await git(course.localPath, ['add', '-A'])
+      expect(await files.addToGitignore(ctx, course.id, 'assignment-01/a.csv')).toEqual({ already: false })
+      expect(await files.addToGitignore(ctx, course.id, 'assignment-01/out')).toEqual({ already: false })
+      expect(gitignore()).toBe('/assignment-01/a.csv\n/assignment-01/out/\n')
+      expect((await git(course.localPath, ['ls-files', 'assignment-01'])).split('\n').filter(Boolean)).toEqual(['assignment-01/README.md', 'assignment-01/data/input.txt'])
+      expect(readFileSync(join(course.localPath, 'assignment-01/a.csv'), 'utf8')).toBe('x')
+      expect(await untracked()).toEqual(['.gitignore'])
+    })
+
+    it('不能忽略的：提交过的文件和含有提交过的文件的文件夹、.gitignore 本身、不存在的、仓库外和 .git 里的', async () => {
+      await setup()
+      writeLocal(course, { 'assignment-01/data/new.csv': 'x', 'assignment-01/.gitignore': '' })
+      await expect(files.addToGitignore(ctx, course.id, 'assignment-01/README.md')).rejects.toThrow(
+        '「README.md」已经提交过了，加到 .gitignore 也不会把它从作业库里去掉'
+      )
+      await expect(files.addToGitignore(ctx, course.id, 'assignment-01/data')).rejects.toThrow('「data」里有已经提交过的文件，加到 .gitignore 也不会把它们从作业库里去掉')
+      await expect(files.addToGitignore(ctx, course.id, 'assignment-01/.gitignore')).rejects.toThrow('.gitignore 本身不能加进 .gitignore')
+      await expect(files.addToGitignore(ctx, course.id, '.gitignore')).rejects.toThrow('.gitignore 本身不能加进 .gitignore')
+      await expect(files.addToGitignore(ctx, course.id, 'assignment-01/nope.md')).rejects.toThrow('文件不存在')
+      await expect(files.addToGitignore(ctx, course.id, '../x')).rejects.toThrow('非法路径')
+      await expect(files.addToGitignore(ctx, course.id, 'assignment-01/.git')).rejects.toThrow('非法路径')
+      expect(existsSync(join(course.localPath, '.gitignore'))).toBe(false)
+      expect(await files.addToGitignore(ctx, course.id, 'assignment-01/data/new.csv')).toEqual({ already: false })
+    })
+
+    it('在工作区锁内写（不会插进同步的暂存和恢复中间），写完通知刷新', async () => {
+      await setup()
+      writeLocal(course, { 'assignment-01/a.md': 'a' })
+      let release!: () => void
+      const held = withWorktreeLock(ctx, course.id, () => new Promise<void>((r) => (release = r)))
+      const adding = files.addToGitignore(ctx, course.id, 'assignment-01/a.md')
+      await new Promise((r) => setTimeout(r, 50))
+      expect(existsSync(join(course.localPath, '.gitignore'))).toBe(false)
+      release()
+      await held
+      await adding
+      expect(gitignore()).toBe('/assignment-01/a.md\n')
+      await vi.waitFor(() => expect(ctx.events).toContainEqual({ type: 'assignments-changed' }), { timeout: 3000 })
+    })
   })
 })

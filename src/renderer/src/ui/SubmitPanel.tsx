@@ -83,8 +83,9 @@ export default function SubmitPanel(p: SubmitPanelProps): React.JSX.Element {
   const checkedCount = p.files.filter((f) => selected.has(f.path)).length
   const allChecked = p.files.length > 0 && checkedCount === p.files.length
   const canSubmit = !p.inConflict && checkedCount > 0 && p.message.trim().length > 0
-  const inside = p.files.filter((f) => f.inAssignment)
-  const outside = p.files.filter((f) => !f.inAssignment)
+  // 仓库根目录的 .gitignore（忽略规则）和作业的改动放在一起：提交作业时一起提交
+  const inside = p.files.filter((f) => f.inAssignment || f.ignoreRules)
+  const outside = p.files.filter((f) => !f.inAssignment && !f.ignoreRules)
   const running = p.runningFiles ?? p.files.filter((f) => selected.has(f.path))
 
   /** 作业文件夹内的显示成相对路径；外面的前面加 ../ */
@@ -135,6 +136,7 @@ export default function SubmitPanel(p: SubmitPanelProps): React.JSX.Element {
               <span className={styles.pathDir}>{dir}</span>
               {name}
             </span>
+            {f.ignoreRules && <span className={styles.rulesNote}>忽略规则，会和作业一起提交</span>}
             <button type="button" className={styles.discard} title="丢弃此改动" onClick={() => setConfirming(f.path)}>
               <IconUndo size={13} />
               丢弃此改动

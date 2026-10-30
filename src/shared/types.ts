@@ -273,6 +273,8 @@ export interface ChangedFile {
   status: FileGitStatus
   oldPath?: string // renamed 时的原路径
   inAssignment: boolean // 是否位于当前作业文件夹内
+  /** 仓库根目录的 .gitignore（忽略规则）有新增或修改：提交面板里和作业的改动放在一起、默认勾选，提交作业时一起提交 */
+  ignoreRules?: boolean
 }
 
 /** 课程卡片上点开看的：这台电脑上改了还没提交的文件、还没推送的提交（git.localChanges）。列表有条数上限，total 是总数 */

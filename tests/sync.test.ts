@@ -5,6 +5,7 @@ import type { Course } from '@shared/types'
 import { completeConflict, resolveConflict } from '../src/main/core/conflicts'
 import { getCourseStatus } from '../src/main/core/courses'
 import * as files from '../src/main/core/files'
+import { submit } from '../src/main/core/submit'
 import { asideName, mergeIncoming, retryRestoreAutostash, syncCourse } from '../src/main/core/sync'
 import {
   cloneFixtureCourse,
@@ -497,5 +498,52 @@ describe('mergeIncoming from origin', () => {
       source: 'origin',
       files: [{ path: 'assignment-01/answer.md', mineExists: true, incomingExists: true, baseExists: false, resolved: false }]
     })
+  })
+})
+
+describe('「添加到 .gitignore」改了根目录的 .gitignore 之后同步', () => {
+  it('老师没动 .gitignore：照常合并，加的规则留着；新建的 .gitignore 和老师新加的同名：改名挪开并说明', async () => {
+    writeLocal(course, { 'assignment-01/data.csv': 'x' })
+    await files.addToGitignore(ctx, course.id, 'assignment-01/data.csv')
+    await fx.teacherCommit({ 'assignment-03/README.md': '# 作业 3' }, 'Publish 03')
+    expect(await syncCourse(ctx, course.id)).toMatchObject({ ok: true, newCommits: 1 })
+    expect(read('.gitignore')).toBe('/assignment-01/data.csv\n')
+
+    await fx.teacherCommit({ '.gitignore': '*.log\n' }, 'Add gitignore')
+    const r = await syncCourse(ctx, course.id)
+    expect(r).toMatchObject({ ok: true, newCommits: 1 })
+    expect(r.notice).toContain('课程库新增的 .gitignore 与你未提交的文件同名，你的文件已改名为 .gitignore（我的）')
+    expect(read('.gitignore')).toBe('*.log\n')
+  })
+
+  it('老师也在 .gitignore 末尾加了规则：两边加的都留下，不冲突（本地给 .gitignore 设了 merge=union，不提交）', async () => {
+    await fx.teacherCommit({ '.gitignore': '*.log\n' }, 'Add gitignore')
+    expect((await syncCourse(ctx, course.id)).ok).toBe(true)
+    writeLocal(course, { 'assignment-01/data.csv': 'x' })
+    await files.addToGitignore(ctx, course.id, 'assignment-01/data.csv')
+    expect(read('.git/info/attributes')).toBe('/.gitignore merge=union\n')
+    await fx.teacherCommit({ '.gitignore': '*.log\n*.tmp\n' }, 'Ignore tmp')
+    // 还没提交的规则：暂存 → 合并 → 恢复暂存
+    expect(await syncCourse(ctx, course.id)).toMatchObject({ ok: true, newCommits: 1 })
+    expect(read('.gitignore')).toBe('*.log\n*.tmp\n/assignment-01/data.csv\n')
+    expect(await getCourseStatus(ctx, course.id)).toMatchObject({ state: { kind: 'ok' }, stashPending: false })
+
+    // 规则跟着作业提交了（.DS_Store 一行也补上），老师之后又加了一条：合并照样不冲突
+    writeLocal(course, { 'assignment-01/答案.md': 'a', 'assignment-01/.DS_Store': 'x' })
+    await submit(ctx, course.id, { paths: ['assignment-01/答案.md', '.gitignore'], message: '交作业' })
+    await fx.teacherCommit({ '.gitignore': '*.log\n*.tmp\n*.bak\n' }, 'Ignore bak')
+    expect(await syncCourse(ctx, course.id)).toMatchObject({ ok: true, newCommits: 1 })
+    expect(read('.gitignore')).toBe('*.log\n*.tmp\n/assignment-01/data.csv\n.DS_Store\n*.bak\n')
+    expect(read('.git/info/attributes')).toBe('/.gitignore merge=union\n')
+    expect(await statusLines()).toEqual([])
+  })
+
+  it('你提交时新建了 .gitignore，老师之后也新建了一个：两边的规则合在一起，不冲突', async () => {
+    writeLocal(course, { 'assignment-01/答案.md': 'a', 'assignment-01/.DS_Store': 'x' })
+    await submit(ctx, course.id, { paths: ['assignment-01/答案.md'], message: '交作业' })
+    await fx.teacherCommit({ '.gitignore': '*.log\n' }, 'Add gitignore')
+    expect(await syncCourse(ctx, course.id)).toMatchObject({ ok: true, newCommits: 1 })
+    expect(read('.gitignore').split('\n').sort()).toEqual(['', '*.log', '.DS_Store'])
+    expect(await statusLines()).toEqual([])
   })
 })

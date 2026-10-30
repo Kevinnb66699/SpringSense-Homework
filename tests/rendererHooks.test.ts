@@ -828,6 +828,160 @@ describe('文件树：从 Finder 拖进来 / 粘贴文件', () => {
   })
 })
 
+describe('文件树：手动刷新、右键新建 / 添加到 .gitignore、不自动展开；提交面板里的 .gitignore', () => {
+  const treeOf = (...names: string[]) => ({ name: 'a1', path: 'a1', type: 'dir', children: names.map((n) => ({ name: n, path: `a1/${n}`, type: 'file' })) })
+  const names = (h: { current: { root: { children: { name: string }[] } } }): string[] => h.current.root.children.map((c) => c.name)
+  /** 结果由测试决定什么时候给的 api 调用 */
+  function deferred() {
+    let resolve!: (v: unknown) => void
+    const promise = new Promise((r) => (resolve = r))
+    return { promise, resolve }
+  }
+  async function mountTree(opts: Record<string, unknown> = {}) {
+    const { useFileTree } = await load('hooks/useFileTree')
+    const h = rt.mount(() => useFileTree('c1', 'a1', opts))
+    await flush()
+    return h
+  }
+
+  it('点「刷新文件列表」：读的时候按钮转圈（至少 0.4 秒），再点不重复读；读完提示「文件列表已刷新」', async () => {
+    const h = await mountTree()
+    const d = deferred()
+    api.files.tree.mockClear()
+    api.files.tree.mockReturnValueOnce(d.promise)
+    const started = Date.now()
+    const done = h.current.refresh()
+    await flush()
+    expect(h.current.refreshing).toBe(true)
+    await h.current.refresh()
+    expect(api.files.tree).toHaveBeenCalledTimes(1)
+    d.resolve(treeOf('新文件.py'))
+    await done
+    await flush()
+    expect(Date.now() - started).toBeGreaterThanOrEqual(390)
+    expect(h.current.refreshing).toBe(false)
+    expect(names(h)).toEqual(['新文件.py'])
+    expect(feedback.success).toHaveBeenCalledWith('文件列表已刷新')
+    expect(feedback.error).not.toHaveBeenCalled()
+  })
+
+  it('手动刷新失败：提示原因，原来的文件树照常显示；自动刷新（reload）成功或失败都不提示', async () => {
+    api.files.tree.mockResolvedValueOnce(treeOf('a.md'))
+    const h = await mountTree()
+    const err = new FakeApiError('没有权限读取「data」')
+    api.files.tree.mockRejectedValueOnce(err)
+    await h.current.refresh()
+    await flush()
+    expect(feedback.error).toHaveBeenCalledWith(err, '刷新文件列表失败')
+    expect(h.current.refreshing).toBe(false)
+    expect(names(h)).toEqual(['a.md'])
+    api.files.tree.mockResolvedValueOnce(treeOf('b.md'))
+    await h.current.reload()
+    api.files.tree.mockRejectedValueOnce(new FakeApiError('读不出来'))
+    await h.current.reload()
+    await flush()
+    expect(names(h)).toEqual(['b.md'])
+    expect(feedback.success).not.toHaveBeenCalled()
+    expect(feedback.error).toHaveBeenCalledTimes(1)
+  })
+
+  it('先发出、后返回的旧结果不覆盖新的文件树', async () => {
+    const h = await mountTree()
+    const first = deferred()
+    const second = deferred()
+    api.files.tree.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    const a = h.current.reload()
+    const b = h.current.reload()
+    second.resolve(treeOf('新.md'))
+    await b
+    first.resolve(treeOf('旧.md'))
+    await a
+    await flush()
+    expect(names(h)).toEqual(['新.md'])
+  })
+
+  it('第一次打开时，有改动的文件夹也不自动展开（文件夹名后面有橙点提示）', async () => {
+    const changed = { name: 'x.csv', path: 'a1/data/x.csv', type: 'file', gitStatus: 'untracked' }
+    api.files.tree.mockResolvedValue({ name: 'a1', path: 'a1', type: 'dir', children: [{ name: 'data', path: 'a1/data', type: 'dir', children: [changed] }] })
+    const h = await mountTree()
+    expect(names(h)).toEqual(['data'])
+    expect(h.current.expanded).toEqual([])
+  })
+
+  it('右键文件夹「新建文件」：建在这个文件夹里、展开它；工具条的新建照旧按选中的位置', async () => {
+    const files = api.files as typeof api.files & Record<'create', ReturnType<typeof vi.fn>>
+    files.create = vi.fn(async () => {})
+    const onCreated = vi.fn()
+    const h = await mountTree({ onCreated })
+    h.current.openCreate('file', 'a1/sub')
+    await flush()
+    expect(h.current.dialog).toEqual({ mode: 'file', parent: 'a1/sub' })
+    await h.current.submitDialog('x.md')
+    await flush()
+    expect(files.create).toHaveBeenCalledWith('c1', 'a1/sub/x.md', 'file')
+    expect(onCreated).toHaveBeenCalledWith('a1/sub/x.md', 'file')
+    expect(h.current.expanded).toEqual(['a1/sub'])
+    expect(h.current.dialog).toBe(null)
+
+    h.current.select({ name: 'data', path: 'a1/data', type: 'dir' })
+    await flush()
+    h.current.openCreate('dir')
+    await flush()
+    expect(h.current.dialog).toEqual({ mode: 'dir', parent: 'a1/data' })
+    // 作业文件夹那一行、空白处
+    h.current.openCreate('dir', 'a1')
+    await flush()
+    expect(h.current.dialog).toEqual({ mode: 'dir', parent: 'a1' })
+  })
+
+  it('右键「添加到 .gitignore」：提示加好了，刷新文件树和提交面板；本来就被忽略的说一声；提交过的显示主进程的说明', async () => {
+    const files = api.files as typeof api.files & Record<'addToGitignore', ReturnType<typeof vi.fn>>
+    files.addToGitignore = vi.fn(async () => ({ already: false }))
+    const onIgnored = vi.fn()
+    const h = await mountTree({ onIgnored })
+    api.files.tree.mockClear()
+    const node = { name: 'data.csv', path: 'a1/data.csv', type: 'file', gitStatus: 'untracked' }
+    await h.current.ignore(node)
+    expect(files.addToGitignore).toHaveBeenCalledWith('c1', 'a1/data.csv')
+    expect(feedback.success).toHaveBeenLastCalledWith('已把「data.csv」添加到 .gitignore，提交作业时会一起提交这条规则')
+    expect(onIgnored).toHaveBeenCalledTimes(1)
+    expect(api.files.tree).toHaveBeenCalledTimes(1)
+
+    files.addToGitignore.mockResolvedValueOnce({ already: true })
+    await h.current.ignore(node)
+    expect(feedback.success).toHaveBeenLastCalledWith('「data.csv」已经被忽略了')
+    expect(onIgnored).toHaveBeenCalledTimes(1)
+
+    const err = new FakeApiError('「README.md」已经提交过了，加到 .gitignore 也不会把它从作业库里去掉')
+    files.addToGitignore.mockRejectedValueOnce(err)
+    await h.current.ignore({ name: 'README.md', path: 'a1/README.md', type: 'file' })
+    expect(feedback.error).toHaveBeenCalledWith(err)
+  })
+
+  it('提交面板：根目录的 .gitignore（忽略规则）不打开「显示作业文件夹外的改动」也显示、默认勾选；取消勾选就不交给主进程', async () => {
+    const { useSubmitPanel } = await load('hooks/useSubmitPanel')
+    api.git.changes.mockResolvedValue([
+      { path: 'hw1/a.md', status: 'untracked', inAssignment: true },
+      { path: '.gitignore', status: 'modified', inAssignment: false, ignoreRules: true },
+      { path: 'notes.md', status: 'untracked', inAssignment: false }
+    ])
+    const h = rt.mount(() => useSubmitPanel('c1', 'hw1'))
+    await flush()
+    expect(h.current.items.map((i: { file: { path: string }; checked: boolean }) => [i.file.path, i.checked])).toEqual([
+      ['hw1/a.md', true],
+      ['.gitignore', true]
+    ])
+    expect(h.current.outsideCount).toBe(1)
+    api.git.submit.mockResolvedValue({ committed: true, pushed: true, commit: 'abc1234' })
+    await h.current.submit()
+    expect(api.git.submit).toHaveBeenLastCalledWith('c1', { paths: ['hw1/a.md', '.gitignore'], message: expect.any(String) })
+    h.current.toggle('.gitignore', false)
+    await flush()
+    await h.current.submit()
+    expect(api.git.submit).toHaveBeenLastCalledWith('c1', { paths: ['hw1/a.md'], message: expect.any(String) })
+  })
+})
+
 describe('实际用时（useActiveTime）：窗口在前台、有操作的时间；每分钟、到后台、离开作业时报给主进程', () => {
   const KEY = 'c1/assignment-01'
   const S = 1000

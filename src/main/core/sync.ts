@@ -211,7 +211,7 @@ async function doSync(ctx: AppContext, courseId: string, onFolder: (cwd: string)
  * 现在合并课程库会不会打扰你：没提交的修改或新文件和课程库新来的改动碰到同一个路径（合并要暂存它们、把挡路的文件改名），
  * 或者合并会冲突（git merge-tree 预演，不动工作区和索引）。调用方须已 fetch 过 upstream。
  */
-async function mergeWouldDisturb(ctx: AppContext, course: Course): Promise<boolean> {
+export async function mergeWouldDisturb(ctx: AppContext, course: Course): Promise<boolean> {
   const cwd = course.localPath
   const ref = `upstream/${course.upstreamBranch}`
   if (!(await revParse(ctx, cwd, ref)) || (await isAncestor(ctx, cwd, ref, 'HEAD'))) return false

@@ -22,11 +22,14 @@ export function buildCommitMessage(dir: string, files: ChangedFile[]): string {
   return parts.length ? `提交 ${dir}：${parts.join('，')}` : `提交 ${dir}`
 }
 
-/** 显示的改动（作业文件夹外的只在 showOutside 时显示）与勾选状态；没手动改过的默认勾选作业文件夹内的改动 */
+/**
+ * 显示的改动（作业文件夹外的只在 showOutside 时显示）与勾选状态；没手动改过的默认勾选作业文件夹内的改动。
+ * 仓库根目录的 .gitignore（ignoreRules）和作业的改动一样一直显示、默认勾选：提交作业时一起提交
+ */
 function pickItems(changes: ChangedFile[], picked: Record<string, boolean>, showOutside: boolean) {
   return changes
-    .filter((f) => f.inAssignment || showOutside)
-    .map((file) => ({ file, checked: picked[file.path] ?? file.inAssignment }))
+    .filter((f) => f.inAssignment || f.ignoreRules || showOutside)
+    .map((file) => ({ file, checked: picked[file.path] ?? (file.inAssignment || !!file.ignoreRules) }))
 }
 
 interface Options {
@@ -175,7 +178,7 @@ export function useSubmitPanel(courseId: string, dir: string, opts: Options = {}
 
   return {
     items,
-    outsideCount: changes.filter((f) => !f.inAssignment).length,
+    outsideCount: changes.filter((f) => !f.inAssignment && !f.ignoreRules).length,
     loading,
     error,
     reload,

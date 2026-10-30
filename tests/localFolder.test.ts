@@ -287,6 +287,28 @@ describe('adding a course with a chosen folder', () => {
     expect(r.notice).toContain('README（我的）.md')
   })
 
+  it('a reused repo with only Finder’s .DS_Store files counts as clean: no dirty files in the plan, merged right after adding', async () => {
+    const dir = await myClone(join(root, 'mine'))
+    await fx.teacherCommit({ 'assignment-03/README.md': '# 作业 3（老师）\n' }, 'Publish 03')
+    writeFileSync(join(dir, '.DS_Store'), 'x')
+    mkdirSync(join(dir, 'assignment-01'), { recursive: true })
+    writeFileSync(join(dir, 'assignment-01', '.DS_Store'), 'x')
+    expect(await inspectFolder(ctx, { originUrl: ORIGIN }, dir)).toMatchObject({ mode: 'reuse', dirtyFiles: 0 })
+    const course = await addCourse(ctx, { originUrl: ORIGIN, upstreamUrl: UPSTREAM, localPath: dir })
+    expect(readFileSync(join(dir, 'assignment-03', 'README.md'), 'utf8')).toBe('# 作业 3（老师）\n')
+    expect(await getCourseStatus(ctx, course.id)).toMatchObject({ behindUpstream: 0, dirtyFiles: 0 })
+  })
+
+  it('a reused repo whose .DS_Store is in the way of a .DS_Store the teacher committed is not merged right after adding (a sync explains the rename)', async () => {
+    const dir = await myClone(join(root, 'mine'))
+    await fx.teacherCommit({ 'assignment-01/.DS_Store': 'teacher', 'assignment-03/README.md': '# 作业 3（老师）\n' }, 'Publish 03')
+    writeFileSync(join(dir, 'assignment-01', '.DS_Store'), 'mine')
+    const course = await addCourse(ctx, { originUrl: ORIGIN, upstreamUrl: UPSTREAM, localPath: dir })
+    expect(existsSync(join(dir, 'assignment-03'))).toBe(false)
+    expect(readFileSync(join(dir, 'assignment-01', '.DS_Store'), 'utf8')).toBe('mine')
+    expect(await getCourseStatus(ctx, course.id)).toMatchObject({ behindUpstream: 1, dirtyFiles: 0 })
+  })
+
   it('a failed download into an existing empty folder leaves it empty (a retry does not mistake the clone for yours)', async () => {
     const target = join(root, 'courses', 'origin')
     mkdirSync(target, { recursive: true })

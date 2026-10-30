@@ -248,6 +248,13 @@
 .outside .path {
   color: var(--ss-text-2);
 }
+/* 仓库根目录的 .gitignore 后面的小字 */
+.rulesNote {
+  flex: none;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ss-text-3);
+}
 
 /* 悬停或键盘聚焦到这一行时才显示「丢弃此改动」；浮在路径上面，平时不占路径的宽度 */
 .discard {

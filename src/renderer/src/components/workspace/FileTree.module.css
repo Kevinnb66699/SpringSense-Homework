@@ -105,6 +105,16 @@
   min-width: 200px;
 }
 
+/* 手动刷新时刷新按钮的图标转圈 */
+.spinning {
+  animation: ftSpin 0.9s linear infinite;
+}
+@keyframes ftSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .empty,
 .error {
   margin: 8px 10px;
@@ -160,7 +170,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sk {
+  .sk,
+  .spinning {
     animation: none;
   }
 }
