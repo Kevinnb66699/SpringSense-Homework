@@ -33,10 +33,13 @@ function makeElectron(userData: string, lock: boolean) {
     sent: unknown[][] = []
     reload = vi.fn()
     isLoading = vi.fn(() => false)
+    openHandler?: (d: { url: string; referrer: { url: string } }) => { action: string }
     send(...args: unknown[]): void {
       this.sent.push(args)
     }
-    setWindowOpenHandler(): void {}
+    setWindowOpenHandler(handler: NonNullable<FakeWebContents['openHandler']>): void {
+      this.openHandler = handler
+    }
     setWebRTCIPHandlingPolicy(): void {}
     getURL(): string {
       return 'file:///app/index.html'
@@ -285,6 +288,23 @@ describe('权限', () => {
     const main = vi.fn()
     request!(null, 'fullscreen', main, { isMainFrame: true })
     expect(main).toHaveBeenCalledWith(true)
+  })
+})
+
+describe('链接', () => {
+  it('窗口从不跳转：网页、邮件链接交给系统打开，本地文件、hwfile: 等不打开；壁纸里打开的一律不管', async () => {
+    const e = await loadMain()
+    const wc = e.windows[0].webContents
+    for (const url of ['http://example.com/a', 'mailto:t@example.com', 'file:///etc/passwd', 'hwfile://repo/c/a.md']) {
+      const ev = fakeEvent()
+      wc.emit('will-navigate', ev, url)
+      expect(ev.defaultPrevented, url).toBe(true)
+    }
+    const page = { url: 'file:///app/index.html' }
+    expect(wc.openHandler!({ url: 'https://example.com/b', referrer: page })).toEqual({ action: 'deny' })
+    expect(wc.openHandler!({ url: 'javascript:alert(1)', referrer: page })).toEqual({ action: 'deny' })
+    expect(wc.openHandler!({ url: 'https://example.com/c', referrer: { url: 'sswallpaper://w/index.html' } })).toEqual({ action: 'deny' })
+    expect(e.module.shell.openExternal.mock.calls.map((c) => c[0])).toEqual(['http://example.com/a', 'mailto:t@example.com', 'https://example.com/b'])
   })
 })
 

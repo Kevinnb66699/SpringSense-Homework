@@ -8,6 +8,10 @@ import styles from './ReadmeView.module.css'
 interface Props {
   markdown: string
   linkBase: string
+  /** README 在仓库里的路径（链接里的相对路径相对它） */
+  docPath: string
+  /** 点了指向仓库里文件的链接 */
+  onOpenFile(path: string): void
   /** 课程库里首次发布这个作业的时间 */
   publishedAt: string | null
   deadline: string | null
@@ -83,6 +87,8 @@ export default function ReadmeView(props: Props): React.JSX.Element {
         <MarkdownPreview
           markdown={props.markdown}
           linkBase={props.linkBase}
+          docPath={props.docPath}
+          onOpenFile={props.onOpenFile}
           onRendered={
             deadline && deadlineText && recognized
               ? (el) => markDeadline(el, deadlineText, `这句被识别为截止时间：${formatDeadline(deadline)}`)

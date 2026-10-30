@@ -1,5 +1,6 @@
 // 公式排版（离线）：行内公式不能画出盖住上下行文字的底色框；很宽的块级公式不能伸出它的框（放不下时框里横向滚动，
-// 滚动条一直看得见，滚到最右也留着内边距）；\tag 编号不能叠在公式上。作业说明（只读预览）和编辑器（即时渲染）各查一遍。
+// 滚动条一直看得见，滚到最右也留着内边距）；\tag 编号不能叠在公式上；$ 后面紧跟数字也是行内公式（#25，和 Obsidian 一样）。
+// 作业说明（只读预览）和编辑器（即时渲染）各查一遍。
 import { expect, test, type Locator } from '@playwright/test'
 import { cloneFixtureCourse, createCourseFixture, makeTempDir, removeDir, testContext, writeLocal } from '../tests/helpers/fixtures'
 import { launchApp } from './app'
@@ -23,9 +24,23 @@ const MATH = [
   '$$',
   'E=mc^2 \\tag{1}',
   '$$',
+  '',
+  // issue #25：第 3 个公式以数字开头，以前它的 $ 被当成文字，后面的 $ 全配错了对
+  '在本题简化模型中，设最大垂直加速度不得超过 $k = 1385\\,\\text{km/h}^2$ （加速度单位为 $\\text{km/h}^2$，约合 $0.107\\text{ m/s}^2$）。如果一架客机的巡航高度为 $h = 11,000\\text{ m} = 11\\text{ km}$，水平巡航速度为 $v = 480\\text{ km/h}$，那么飞行员至少应该在距离机场多远处（即求最小水平距离 $l$，单位：$\\text{km}$）开始下降？',
   ''
 ].join('\n')
-const FORMULAS = 6
+const FORMULAS = 13
+
+/** 公式外面的文字里落单的 $（公式没认出来、配错了对）；编辑器里公式的 $ 标记、块级公式的 $$ 不算 */
+async function strayDollars(scope: Locator): Promise<string[]> {
+  return scope.evaluate((root) => {
+    const found: string[] = []
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    for (let n = walker.nextNode(); n; n = walker.nextNode())
+      if (n.textContent?.includes('$') && !n.parentElement?.closest('.language-math, .vditor-ir__marker, [data-type="math-block"]')) found.push(n.textContent)
+    return found
+  })
+}
 
 /**
  * 在 scope 里找公式排版问题：
@@ -111,6 +126,8 @@ test('公式：行内公式的底色不盖住上下行文字，宽的块级公�
     await expect(readme.locator('.katex')).toHaveCount(FORMULAS)
     await page.screenshot({ path: 'test-results/math-readme.png' })
     expect(await mathProblems(readme)).toEqual([])
+    expect(await strayDollars(readme)).toEqual([])
+    await expect(readme.locator('p').filter({ hasText: '巡航高度' }).locator('.katex')).toHaveCount(7)
 
     // 编辑器（即时渲染）
     await page.getByRole('tree').getByText('answer.md', { exact: true }).click()
@@ -118,6 +135,8 @@ test('公式：行内公式的底色不盖住上下行文字，宽的块级公�
     await expect(editor.locator('.vditor-ir__preview .katex')).toHaveCount(FORMULAS)
     await page.screenshot({ path: 'test-results/math-editor.png' })
     expect(await mathProblems(editor)).toEqual([])
+    expect(await strayDollars(editor)).toEqual([])
+    await expect(editor.locator('p').filter({ hasText: '巡航高度' }).locator('.vditor-ir__preview .katex')).toHaveCount(7)
   } finally {
     await app.close()
     removeDir(root)

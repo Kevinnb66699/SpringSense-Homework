@@ -9,6 +9,7 @@ import { join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { app, BrowserWindow, dialog, ipcMain, net, Notification, powerMonitor, protocol, safeStorage, session, shell, type WebContents } from 'electron'
 import type { Api } from '@shared/api'
+import { externalUrl } from '@shared/externalUrl'
 import { FILE_SCHEME, fromFileUrl } from '@shared/fileUrl'
 import type { AppEvent, AppVersionInfo } from '@shared/types'
 import type { ShellInfo } from '../boot/hot'
@@ -365,13 +366,15 @@ function createWindow(api: Api, route?: string): void {
   win.webContents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
   win.webContents.setWindowOpenHandler(({ url, referrer }) => {
     if (referrer.url.startsWith('sswallpaper:') || referrer.url.startsWith('blob:sswallpaper:')) return { action: 'deny' }
-    if (url.startsWith('https://')) void shell.openExternal(url)
+    const target = externalUrl(url)
+    if (target) void shell.openExternal(target)
     return { action: 'deny' }
   })
   win.webContents.on('will-navigate', (e, url) => {
     if (url === win.webContents.getURL()) return
     e.preventDefault()
-    if (url.startsWith('https://')) void shell.openExternal(url)
+    const target = externalUrl(url)
+    if (target) void shell.openExternal(target)
   })
   guardUnsaved(win)
   // 每次打开窗口都自动刷新（同步课程库 + 提取作业信息），包括 macOS 上从 Dock 重新打开；refreshAll 自带去重
@@ -469,8 +472,9 @@ async function start(): Promise<void> {
         if (err) throw new Error(err)
       },
       async openExternal(url) {
-        if (!url.startsWith('https://')) throw new Error('只允许打开 https 链接')
-        await shell.openExternal(url)
+        const target = externalUrl(url)
+        if (!target) throw new Error('只允许打开网页或邮件链接')
+        await shell.openExternal(target)
       },
       async pickFolder({ title, defaultPath }) {
         const opts: Electron.OpenDialogOptions = { title, defaultPath, buttonLabel: '选择', properties: ['openDirectory', 'createDirectory'] }

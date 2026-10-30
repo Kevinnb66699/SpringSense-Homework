@@ -55,7 +55,7 @@ export interface Api {
     getRefreshState(): Promise<RefreshState>
     /** 定时自动刷新：间隔和下一次的时间 */
     getAutoRefreshState(): Promise<AutoRefreshState>
-    /** 只允许 https:// 链接 */
+    /** 只允许 http(s) 网页和 mailto 邮件链接（见 externalUrl.ts） */
     openExternal(url: string): Promise<void>
     /** 在 Finder 中打开课程仓库根目录 */
     revealReposRoot(): Promise<void>

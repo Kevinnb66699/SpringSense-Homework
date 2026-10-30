@@ -4,7 +4,7 @@ import type { AssignmentInfo, ConflictState, FileNode } from '@shared/types'
 import { api } from '../lib/api'
 import { useFeedback } from '../lib/feedback'
 import { useAppEvent } from '../lib/useAppEvent'
-import { findNode, isMarkdownPath } from './fileKind'
+import { findNode, isMarkdownPath, isUnder, parentDir } from './fileKind'
 import { useActiveTime } from './useActiveTime'
 import { useAiCheck } from './useAiCheck'
 import { useCommitHistory } from './useCommitHistory'
@@ -173,6 +173,23 @@ export function useWorkspace(courseId: string, dir: string, openPath?: string) {
     else void tabs.open(node.path)
   }
 
+  /**
+   * 点了 Markdown 里指向仓库里文件的链接（以 / 结尾的是写成文件夹的链接）：文件夹在文件树里展开并选中；文件和在文件树里点它一样；
+   * 作业文件夹外的、不存在的也打开标签（不存在时标签里会说）；作业文件夹外的文件夹文件树里没有，给个提示
+   */
+  const openLinked = (link: string): void => {
+    const path = link.replace(/\/$/, '')
+    const node = findNode(tree.root, path)
+    if (node?.type === 'dir') {
+      const keys: string[] = []
+      for (let p = node.path; p.startsWith(`${dir}/`); p = parentDir(p)) keys.push(p)
+      tree.setExpanded((cur) => [...new Set([...cur, ...keys])])
+      tree.select(node)
+    } else if (node) openFile(node)
+    else if (link.endsWith('/') && !isUnder(path, dir)) feedback.warning('这个文件夹不在当前作业里')
+    else void tabs.open(path)
+  }
+
   return {
     info,
     infoLoading,
@@ -185,6 +202,7 @@ export function useWorkspace(courseId: string, dir: string, openPath?: string) {
     },
     tree,
     openFile,
+    openLinked,
     tabs,
     submit,
     history,

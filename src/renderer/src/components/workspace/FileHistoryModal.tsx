@@ -34,6 +34,8 @@ interface Props {
   /** 返回是否恢复成功 */
   onRestore(): Promise<boolean>
   onClose(): void
+  /** 点了 Markdown 里指向仓库里文件的链接（仓库内路径） */
+  onOpenFile?(path: string): void
 }
 
 /** 图片：棋盘格底 + 标题行（哪个版本、格式、尺寸、大小） */
@@ -99,7 +101,7 @@ export default function FileHistoryModal(props: Props): React.JSX.Element {
   /** 某个版本的内容 */
   const content = (c: FileContent, url?: string, title = ''): React.ReactNode => {
     if (c.kind === 'text') {
-      if (isMarkdownPath(path)) return <MarkdownPreview markdown={c.content} linkBase={linkBase} size="compact" />
+      if (isMarkdownPath(path)) return <MarkdownPreview markdown={c.content} linkBase={linkBase} docPath={path} onOpenFile={props.onOpenFile} size="compact" />
       return (
         <div className={styles.code}>
           <CodeEditor path={path} value={c.content} readOnly />

@@ -131,7 +131,14 @@ export default function ClassmatesModal(props: Props): React.JSX.Element {
         if (isMarkdownPath(file.path))
           return (
             <div className={cx(styles.scroll, v.maximized && styles.wide)}>
-              <MarkdownPreview markdown={c.data.content} linkBase={v.linkBase(file.path)} size={v.maximized ? 'normal' : 'compact'} untrusted />
+              <MarkdownPreview
+                markdown={c.data.content}
+                linkBase={v.linkBase(file.path)}
+                docPath={file.path}
+                onOpenFile={(p) => (folder?.files.some((f) => f.path === p) ? v.open(p) : openWeb(v.webUrl(p)))}
+                size={v.maximized ? 'normal' : 'compact'}
+                untrusted
+              />
             </div>
           )
         return (
