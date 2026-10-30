@@ -31,13 +31,14 @@ function caretAt(el: HTMLTextAreaElement, edge: 'first' | 'last'): boolean {
 
 /**
  * 按键归类：回车 = 记下这一条 / 到下一行；空的一行按删除 = 删掉这一行；第一行按上、最后一行按下 = 到上一行 / 下一行。
- * 输入法正在选字时（回车是确认候选词，删除是删拼音）一概不管，不然每打一个中文词都会记下一条
+ * 输入法正在选字时（回车是确认候选词，删除是删拼音）一概不管，不然每打一个中文词都会记下一条。
+ * 按住删除键不放（自动重复）删到空了就停下：要再按一下才删这一行，不然会接着删到上面几行去
  */
 export function memoKey(e: React.KeyboardEvent<HTMLTextAreaElement>): MemoKey | null {
   if (e.nativeEvent.isComposing || e.keyCode === 229) return null
   const el = e.currentTarget
   if (e.key === 'Enter') return 'enter'
-  if (e.key === 'Backspace') return el.value ? null : 'erase'
+  if (e.key === 'Backspace') return el.value || e.repeat ? null : 'erase'
   if (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return null
   if (e.key === 'ArrowUp') return caretAt(el, 'first') ? 'up' : null
   if (e.key === 'ArrowDown') return caretAt(el, 'last') ? 'down' : null
@@ -50,7 +51,7 @@ const oneLine = (text: string): string => text.replace(/[\r\n]+/g, ' ')
 /**
  * 备忘录页（像待办清单一样直接打字）的数据和操作：
  * - 最下面一直有一行空的，打字、回车就记下一条，接着写下一条；很快地连着回车也按打字的先后存
- * - 点一条的字就地改，停笔一会儿、离开这一行时自动保存；改成空的离开时，没有备注和提醒就删掉，有的话恢复原来的标题
+ * - 点一条的字就地改，停笔一会儿、离开这一行时自动保存；改成空的离开时（或者再按删除），没有备注、提醒、作业就删掉，有的话恢复原来的标题
  * - 打勾不弹提示，没保存成功再改回来；这次勾掉的留在原地，离开页面再回来才收进「已完成」（默认收起）
  * - 每条的 ⓘ 弹层里写备注（同样自动保存）、设提醒时间、打开搬自作业备忘的那个作业、删除
  * - 删除不用确认，提示里可以「撤销」；回车、删除、上下键在行之间移动光标
@@ -81,6 +82,10 @@ export function useMemoChecklist() {
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
   /** 新建的一条接一条排队存 */
   const queue = useRef<Promise<void>>(Promise.resolve())
+  /** 排着队、还没存好的新建，按打字的先后 */
+  const pending = useRef<{ title: string }[]>([])
+  /** 上一次列表里各条的先后（备忘的 id） */
+  const shown = useRef<string[]>([])
   /** 每一行的输入框（id = 备忘的 id 或 NEW_LINE）：上下移动、删掉一行之后把光标放过去 */
   const inputs = useRef(new Map<string, HTMLTextAreaElement>())
   const binders = useRef(new Map<string, (el: HTMLTextAreaElement | null) => void>())
@@ -99,7 +104,11 @@ export function useMemoChecklist() {
     if (loaded && !target) inputs.current.get(NEW_LINE)?.focus({ preventScroll: true })
   }, [loaded])
 
-  const rows = items.filter((m) => !m.done || justDone.has(m.id)).sort((a, b) => created(a) - created(b))
+  // 新建时间一样的（一起搬过来的作业备忘）照上一次显示的先后：store 里完成了的排在后面，勾掉的那条不能因此挪下去
+  const before = new Map(shown.current.map((id, i) => [id, i]))
+  const at = (m: Memo): number => before.get(m.id) ?? before.size
+  const rows = items.filter((m) => !m.done || justDone.has(m.id)).sort((a, b) => created(a) - created(b) || at(a) - at(b))
+  shown.current = rows.map((m) => m.id)
   const done = items.filter((m) => m.done && !justDone.has(m.id))
   const find = (id: string): Memo | undefined => useMemos.getState().items.find((m) => m.id === id)
   const keyOf = (field: Field, id: string): string => `${field}:${id}`
@@ -168,7 +177,10 @@ export function useMemoChecklist() {
     if ((await write(field, id)) && draftsRef.current[field][id] === value) setDraft(field, id, undefined)
   }
 
-  /** 删掉之后「撤销」：按原来的标题、备注、提醒时间重新记一条（还没提醒过的才带上提醒时间，免得再提醒一次），原来完成了的照样完成 */
+  /**
+   * 删掉之后「撤销」：按原来的标题、备注、提醒时间重新记一条（还没提醒过的才带上提醒时间，免得再提醒一次），原来完成了的照样完成。
+   * 是新记的一条：排在列表最后，不回原来的位置；也不再连着原来的作业（没有「打开作业」）
+   */
   const restore = async (m: Memo, title: string, content: string, wasJustDone: boolean): Promise<void> => {
     try {
       let memo = await api.memos.create({ title, content, remindAt: m.remindAt && m.remindedFor !== m.remindAt ? m.remindAt : null })
@@ -202,31 +214,47 @@ export function useMemoChecklist() {
     fb.success('已删除备忘', { duration: UNDO_SECONDS, action: { label: '撤销', onClick: () => void restore(m, title, content, wasJustDone) } })
   }
 
-  /** 记下最下面一行写的（回车、离开这一行时）：输入框马上清空接着写下一条；没存成功把字放回去 */
+  /**
+   * 记下最下面一行写的（回车、离开这一行时）：输入框马上清空接着写下一条。
+   * 没存成功：这条和后面排着队的都不存了，按打字的先后放回去（接在之间又写的字前面）
+   */
   const commitNew = (): Promise<void> => {
     const title = newRef.current.trim()
     if (!title) return queue.current
     setNew('')
+    const job = { title }
+    pending.current.push(job)
     queue.current = queue.current.then(async () => {
+      // 前面的没存成功，这条已经跟着放回去了
+      if (pending.current[0] !== job) return
       try {
         upsert(await api.memos.create({ title, content: '', remindAt: null }))
+        pending.current.shift()
       } catch (err) {
-        setNew(newRef.current ? `${title} ${newRef.current}` : title)
+        const back = pending.current.map((j) => j.title)
+        pending.current = []
+        setNew([...back, newRef.current].filter(Boolean).join(' '))
         fb.error(err, '没能记下这条备忘')
       }
     })
     return queue.current
   }
 
-  /** 离开这一行：标题改成空的，没有备注和提醒就删掉这条，有的话恢复原来的标题；否则马上存 */
+  /** 标题空着也不删的：有备注、提醒时间，或者搬自作业备忘（删了再撤销，「打开作业」就回不来了） */
+  const keepsEmpty = (m: Memo): boolean => !!m.content || !!m.remindAt || !!m.assignmentKey
+
+  /** 离开这一行：标题改成空的，没有备注、提醒、作业就删掉这条，有的话恢复原来的标题；否则马上存 */
   const commitTitle = async (id: string): Promise<void> => {
     const value = draftsRef.current.title[id]
     if (value === undefined || value.trim()) return commit('title', id)
     stopTimer('title', id)
     setDraft('title', id, undefined)
     const m = find(id)
-    if (m && !m.content && !m.remindAt) await remove(m)
+    if (m && !keepsEmpty(m)) await remove(m)
   }
+
+  /** 失去焦点是因为切到了别的程序（窗口失去焦点时焦点还留在这一行）：不算离开这一行，回来接着写 */
+  const stillHere = (id: string): boolean => document.activeElement === inputs.current.get(id)
 
   /** 光标放到这一行的最后 */
   const focusLine = (id: string | undefined): void => {
@@ -236,14 +264,18 @@ export function useMemoChecklist() {
     el.setSelectionRange(el.value.length, el.value.length)
   }
 
+  /** 页面上的上一行 / 下一行（id = 备忘的 id 或 NEW_LINE） */
+  const around = (id: string): { prev?: string; next?: string } => {
+    const order = [...rows.map((m) => m.id), NEW_LINE, ...(showDone ? done.map((m) => m.id) : [])]
+    const i = order.indexOf(id)
+    return { prev: i > 0 ? order[i - 1] : undefined, next: i + 1 < order.length ? order[i + 1] : undefined }
+  }
+
   /** 输入框里的按键（id = 备忘的 id 或 NEW_LINE） */
   const keyDown = (id: string, e: React.KeyboardEvent<HTMLTextAreaElement>): void => {
     const key = memoKey(e)
     if (!key) return
-    const order = [...rows.map((m) => m.id), NEW_LINE, ...(showDone ? done.map((m) => m.id) : [])]
-    const i = order.indexOf(id)
-    const prev = i > 0 ? order[i - 1] : undefined
-    const next = i + 1 < order.length ? order[i + 1] : undefined
+    const { prev, next } = around(id)
     if (key === 'enter') {
       e.preventDefault()
       if (id === NEW_LINE) void commitNew()
@@ -253,8 +285,9 @@ export function useMemoChecklist() {
       if (id === NEW_LINE && !prev) return
       e.preventDefault()
       const m = id === NEW_LINE ? undefined : find(id)
-      // 先删（去掉草稿），再挪光标：这一行失去焦点时不会再按「改成空的」处理一遍
-      if (m) void remove(m)
+      // 先删（去掉草稿），再挪光标：这一行失去焦点时不会再按「改成空的」处理一遍。
+      // 有备注、提醒、作业的不删，只挪光标：和离开这一行一样恢复原来的标题（要删在 ⓘ 里删）
+      if (m && !keepsEmpty(m)) void remove(m)
       focusLine(prev ?? next)
     } else if (key === 'up' ? prev : next) {
       e.preventDefault()
@@ -288,6 +321,21 @@ export function useMemoChecklist() {
   /** 搬自作业备忘、那个作业还在看板上 */
   const assignmentOf = (m: Memo): AssignmentInfo | null => (m.assignmentKey ? (assignments.find((a) => a.key === m.assignmentKey) ?? null) : null)
 
+  /** 打开 / 关上一条的 ⓘ 弹层（null = 关上）；关上时马上存备注（直接点了另一条的 ⓘ：先收到关上这一条，再收到打开那一条，只存一次） */
+  const openDetails = (id: string | null): void => {
+    const open = detailsRef.current
+    if (open && open !== id) void commit('content', open)
+    showDetails(id)
+  }
+
+  /** ⓘ 弹层里删除：光标到上一行（和空的一行按删除一样），焦点不会跟着弹层一起丢掉 */
+  const removeFromDetails = (m: Memo): Promise<void> => {
+    const { prev, next } = around(m.id)
+    const removed = remove(m)
+    focusLine(prev ?? next)
+    return removed
+  }
+
   return {
     loaded,
     error,
@@ -316,18 +364,20 @@ export function useMemoChecklist() {
     keyDown,
     newDraft,
     editNew: (text: string) => setNew(oneLine(text)),
-    commitNew,
+    /** 最下面一行失去焦点：写了字的记下来；切到别的程序不算离开这一行 */
+    commitNew: (): Promise<void> => (stillHere(NEW_LINE) ? queue.current : commitNew()),
     titleOf: (m: Memo): string => drafts.title[m.id] ?? m.title,
     editTitle: (id: string, text: string) => edit('title', id, oneLine(text)),
-    commitTitle,
+    /** 标题失去焦点：离开这一行（见上面的 commitTitle）；切到别的程序不算离开 */
+    commitTitle: (id: string): Promise<void> => (stillHere(id) ? Promise.resolve() : commitTitle(id)),
     notesOf: (m: Memo): string => drafts.content[m.id] ?? m.content,
     editNotes: (id: string, text: string) => edit('content', id, text),
     detailsId,
-    /** 打开 / 关上一条的 ⓘ 弹层（null = 关上）；关上时马上存备注（直接点了另一条的 ⓘ：先收到关上这一条，再收到打开那一条，只存一次） */
-    openDetails(id: string | null): void {
-      const open = detailsRef.current
-      if (open && open !== id) void commit('content', open)
-      showDetails(id)
+    openDetails,
+    /** 在弹层里按 Esc 关上：光标回到这一条的标题（弹层里的输入框跟着弹层没了，焦点不能丢在页面上） */
+    closeDetails(id: string): void {
+      openDetails(null)
+      focusLine(id)
     },
     /** 打勾 / 取消：先在界面上改（不等保存，也不弹提示），没保存成功再改回来 */
     async toggleDone(m: Memo): Promise<void> {
@@ -348,7 +398,7 @@ export function useMemoChecklist() {
         fb.error(err, '没能设置提醒时间')
       }
     },
-    remove,
+    remove: removeFromDetails,
     assignmentOf,
     openAssignment(a: AssignmentInfo): void {
       navigate(`/assignment/${encodeURIComponent(a.courseId)}/${encodeURIComponent(a.dir)}`)

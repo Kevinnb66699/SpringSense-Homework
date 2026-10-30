@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { DatePicker, Input, Popover } from 'antd'
 import dayjs from 'dayjs'
 import { MEMO_CONTENT_MAX } from '@shared/memos'
@@ -19,11 +20,14 @@ interface DetailsProps {
   /** 搬自作业备忘、那个作业还在：显示「打开作业」 */
   onOpenAssignment?: () => void
   onDelete(): void
+  /** 按 Esc 关上（父组件把光标放回这一条） */
   onClose(): void
 }
 
 /** ⓘ 弹层里的内容：备注、提醒时间、打开作业、删除。没有保存按钮，改了就存 */
 export function MemoDetails({ memo, notes, now, onNotesChange, onRemindChange, onOpenAssignment, onDelete, onClose }: DetailsProps): React.JSX.Element {
+  // 日期面板开着时的 Esc 是关上日期面板（选择框自己管），不关弹层
+  const [pickerOpen, setPickerOpen] = useState(false)
   // 选了一个已经过了的时间、还没提醒：马上就会提醒（已完成的不提醒）
   const passed = !memo.done && !!memo.remindAt && memo.remindedFor !== memo.remindAt && Date.parse(memo.remindAt) <= now.getTime()
   return (
@@ -32,7 +36,7 @@ export function MemoDetails({ memo, notes, now, onNotesChange, onRemindChange, o
       role="dialog"
       aria-label="备注和提醒"
       onKeyDown={(e) => {
-        if (e.key !== 'Escape') return
+        if (e.key !== 'Escape' || pickerOpen) return
         e.stopPropagation()
         onClose()
       }}
@@ -54,6 +58,7 @@ export function MemoDetails({ memo, notes, now, onNotesChange, onRemindChange, o
         placeholder="提醒时间（可以不设）"
         value={memo.remindAt ? dayjs(memo.remindAt) : null}
         onChange={(d) => onRemindChange(d ? d.second(0).millisecond(0).toISOString() : null)}
+        onOpenChange={setPickerOpen}
         disabledDate={(d) => d.isBefore(dayjs(now), 'day')}
         style={{ width: '100%' }}
       />
@@ -75,7 +80,7 @@ export function MemoDetails({ memo, notes, now, onNotesChange, onRemindChange, o
   )
 }
 
-interface Props extends Omit<DetailsProps, 'onClose'> {
+interface Props extends DetailsProps {
   open: boolean
   onOpenChange(open: boolean): void
   /** 点了打开弹层的按钮（ⓘ） */
@@ -92,7 +97,7 @@ export default function MemoDetailsPopover({ open, onOpenChange, children, ...de
       placement="bottomRight"
       arrow={false}
       destroyOnHidden
-      content={<MemoDetails {...details} onClose={() => onOpenChange(false)} />}
+      content={<MemoDetails {...details} />}
       styles={{ container: { padding: 0 } }}
     >
       {children}

@@ -286,6 +286,7 @@ describe('备忘录：MemoChecklist / MemoRow / MemoDetails', () => {
           onTitleBlur={noop}
           onToggleDone={noop}
           onDetailsOpenChange={noop}
+          onDetailsClose={noop}
           onNotesChange={noop}
           onRemindChange={noop}
           onDelete={noop}

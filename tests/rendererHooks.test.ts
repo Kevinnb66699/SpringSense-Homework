@@ -1013,6 +1013,8 @@ describe('备忘录：store（useMemos）和备忘录页（useMemoChecklist）',
     let location: { search: string; key: string }
     let navigate: ReturnType<typeof vi.fn>
     let NEW_LINE: string
+    /** 焦点在哪（失去焦点时还在原来那一行 = 切到了别的程序） */
+    let doc: { activeElement: unknown }
 
     beforeEach(() => {
       // 和 store 一样：就地替换或者加上，按备忘录的顺序排
@@ -1033,6 +1035,8 @@ describe('备忘录：store（useMemos）和备忘录页（useMemoChecklist）',
       navigate = vi.fn()
       // 一行高 22：scrollHeight 不到 1.5 行就是只有一行
       vi.stubGlobal('getComputedStyle', () => ({ lineHeight: '22px' }))
+      doc = { activeElement: null }
+      vi.stubGlobal('document', doc)
       vi.doMock('react-router-dom', () => ({ useNavigate: () => navigate, useLocation: () => location }))
       vi.doMock(R + 'store/memos', () => ({
         useMemos: Object.assign((sel?: (s: unknown) => unknown) => (sel ? sel(state) : state), { getState: () => state })
@@ -1162,6 +1166,23 @@ describe('备忘录：store（useMemos）和备忘录页（useMemoChecklist）',
       await flush()
       expect(h.current.newDraft).toBe('存不进去的')
       expect(feedback.error).toHaveBeenCalledWith(expect.any(FakeApiError), '没能记下这条备忘')
+
+      // 连着回车的几条，第一条没存成功：后面排着的不再存，按打字的先后放回去，接在之间又写的字前面
+      h.current.editNew('')
+      let fail!: () => void
+      api.memos.create.mockReset()
+      api.memos.create.mockImplementationOnce(() => new Promise((_, reject) => (fail = () => reject(new FakeApiError('备忘没能保存到这台电脑上')))))
+      h.current.editNew('问助教')
+      h.current.keyDown(NEW_LINE, press('Enter', line))
+      h.current.editNew('交作业')
+      h.current.keyDown(NEW_LINE, press('Enter', line))
+      await flush()
+      h.current.editNew('买纸')
+      fail()
+      await flush()
+      expect(h.current.newDraft).toBe('问助教 交作业 买纸')
+      expect(api.memos.create).toHaveBeenCalledTimes(1)
+      expect(feedback.error).toHaveBeenCalledTimes(2)
     })
 
     it('就地改标题：停笔 600 毫秒存一次（最后写的字），离开这一行马上存；存好之前列表重新读了也不会盖掉正在写的', async () => {
@@ -1238,24 +1259,47 @@ describe('备忘录：store（useMemos）和备忘录页（useMemoChecklist）',
       h.rerender()
       expect(ids(h.current.rows)).toEqual(['a', 'b', 'd', 'c2'])
 
-      // 空的一行按删除：有备注也删（可以撤销），光标到上一行的最后；不是空的照常删字
-      const lines = { a: input('标题 a'), b: input(''), d: input('标题 d') }
+      // 空的一行按删除：删掉（可以撤销），光标到上一行的最后；不是空的照常删字
+      const lines = { a: input('标题 a'), b: input(''), d: input('标题 d'), c2: input('') }
       for (const [id, el] of Object.entries(lines)) h.current.bindInput(id)(el)
       const keep = press('Backspace', lines.d)
       h.current.keyDown('d', keep)
       expect(keep.preventDefault).not.toHaveBeenCalled()
+      h.current.editTitle('c2', '')
+      await flush()
+      // 输入法正在选字（删的是拼音）、按住删除键不放（删到空了还在自动重复）：不删这一行，光标也不动
+      for (const extra of [{ nativeEvent: { isComposing: true } }, { keyCode: 229 }, { repeat: true }]) {
+        const held = press('Backspace', lines.c2, extra)
+        h.current.keyDown('c2', held)
+        expect(held.preventDefault).not.toHaveBeenCalled()
+      }
+      expect(state.drop).not.toHaveBeenCalledWith('c2')
+      expect(lines.d.focus).not.toHaveBeenCalled()
+      const erase = press('Backspace', lines.c2)
+      h.current.keyDown('c2', erase)
+      expect(erase.preventDefault).toHaveBeenCalled()
+      expect(state.drop).toHaveBeenCalledWith('c2')
+      expect(lines.d.focus).toHaveBeenCalled()
+      expect(lines.d.setSelectionRange).toHaveBeenCalledWith(4, 4)
+      // 光标移走时这一行失去焦点：不再按「改成空的」处理一遍
+      await h.current.commitTitle('c2')
+      await flush()
+      expect(api.memos.delete).toHaveBeenCalledTimes(2)
+
+      // 有备注和提醒的：空着按删除也不删，只到上一行，离开时恢复原来的标题（要删在 ⓘ 里删）
       h.current.editTitle('b', '')
       await flush()
-      const erase = press('Backspace', lines.b)
-      h.current.keyDown('b', erase)
-      expect(erase.preventDefault).toHaveBeenCalled()
-      expect(state.drop).toHaveBeenCalledWith('b')
-      expect(lines.a.focus).toHaveBeenCalled()
-      expect(lines.a.setSelectionRange).toHaveBeenCalledWith(4, 4)
-      // 光标移走时这一行失去焦点：不再按「改成空的」处理一遍
+      const kept = press('Backspace', lines.b)
+      h.current.keyDown('b', kept)
+      expect(kept.preventDefault).toHaveBeenCalled()
+      expect(lines.a.focus).toHaveBeenCalledTimes(1)
       await h.current.commitTitle('b')
       await flush()
       expect(api.memos.delete).toHaveBeenCalledTimes(2)
+      expect(h.current.titleOf(byId('b'))).toBe('标题 b')
+      // ⓘ 里删除：光标同样到上一行；撤销时带上备注和还没提醒过的提醒时间
+      await h.current.remove(byId('b'))
+      expect(lines.a.focus).toHaveBeenCalledTimes(2)
       api.memos.create.mockResolvedValueOnce(memo('b2'))
       feedback.success.mock.lastCall![1].action.onClick()
       await flush()
@@ -1353,6 +1397,21 @@ describe('备忘录：store（useMemos）和备忘录页（useMemoChecklist）',
       expect(ids(again.current.rows)).toEqual(['a', 'b'])
     })
 
+    it('新建时间一样的（一起搬过来的作业备忘）：勾掉的那条也留在原地，取消了还在原地', async () => {
+      state.items = [memo('a'), memo('b'), memo('c'), memo('later', { createdAt: '2026-10-24T02:00:00.000Z' })]
+      api.memos.update.mockImplementation(async (id: string, patch: object) => ({ ...byId(id), ...patch }))
+      const h = await checklist()
+      expect(ids(h.current.rows)).toEqual(['a', 'b', 'c', 'later'])
+      await h.current.toggleDone(byId('a'))
+      h.rerender()
+      // store 里完成了的排在后面
+      expect(ids(state.items)).toEqual(['b', 'c', 'later', 'a'])
+      expect(ids(h.current.rows)).toEqual(['a', 'b', 'c', 'later'])
+      await h.current.toggleDone(byId('a'))
+      h.rerender()
+      expect(ids(h.current.rows)).toEqual(['a', 'b', 'c', 'later'])
+    })
+
     it('ⓘ 弹层：备注停笔一会儿或关上弹层时存，提醒时间选好就存', async () => {
       state.items = [memo('a'), memo('b')]
       api.memos.update.mockImplementation(async (id: string, patch: object) => ({ ...byId(id), ...patch }))
@@ -1383,11 +1442,53 @@ describe('备忘录：store（useMemos）和备忘录页（useMemoChecklist）',
       await h.current.setRemindAt(byId('a'), null)
       expect(feedback.error).toHaveBeenCalledWith(expect.any(FakeApiError), '没能设置提醒时间')
 
-      // 弹层里删除：弹层跟着关上
-      h.current.openDetails('a')
-      await h.current.remove(byId('a'))
+      // 按 Esc 关上：光标回到这一条的标题（弹层里的输入框跟着弹层没了）
+      const lines = { a: input('标题 a'), b: input('标题 b') }
+      h.current.bindInput('a')(lines.a)
+      h.current.bindInput('b')(lines.b)
+      h.current.openDetails('b')
+      h.current.closeDetails('b')
       await flush()
       expect(h.current.detailsId).toBeNull()
+      expect(lines.b.focus).toHaveBeenCalledTimes(1)
+      expect(lines.b.setSelectionRange).toHaveBeenCalledWith(4, 4)
+
+      // 弹层里删除：弹层跟着关上，光标到上一行
+      h.current.openDetails('b')
+      await h.current.remove(byId('b'))
+      await flush()
+      expect(h.current.detailsId).toBeNull()
+      expect(api.memos.delete).toHaveBeenCalledWith('b')
+      expect(lines.a.focus).toHaveBeenCalledTimes(1)
+    })
+
+    it('切到别的程序（窗口失去焦点，焦点还留在这一行）：不算离开这一行，写了一半的不记下、改成空的不删', async () => {
+      state.items = [memo('a')]
+      const h = await checklist()
+      const line = input('周五前问')
+      const a = input('')
+      h.current.bindInput(NEW_LINE)(line)
+      h.current.bindInput('a')(a)
+      h.current.editNew('周五前问')
+      h.current.editTitle('a', '')
+      await flush()
+      doc.activeElement = line
+      await h.current.commitNew()
+      doc.activeElement = a
+      await h.current.commitTitle('a')
+      await flush()
+      expect(api.memos.create).not.toHaveBeenCalled()
+      expect(api.memos.delete).not.toHaveBeenCalled()
+      expect(h.current.newDraft).toBe('周五前问')
+      expect(h.current.titleOf(byId('a'))).toBe('')
+
+      // 焦点到了页面里别的地方：照常记下、删掉
+      doc.activeElement = {}
+      api.memos.create.mockResolvedValueOnce(memo('n'))
+      await h.current.commitNew()
+      await h.current.commitTitle('a')
+      await flush()
+      expect(api.memos.create).toHaveBeenCalledWith({ title: '周五前问', content: '', remindAt: null })
       expect(api.memos.delete).toHaveBeenCalledWith('a')
     })
 
@@ -1436,6 +1537,19 @@ describe('备忘录：store（useMemos）和备忘录页（useMemoChecklist）',
       expect(h.current.assignmentOf(memo('c'))).toBeNull()
       h.current.openAssignment(a)
       expect(navigate).toHaveBeenCalledWith('/assignment/me__2026-PHY1/assignment%2004')
+
+      // 标题改成空的再按删除、离开这一行：都不删（删了再撤销就连不上这个作业了），恢复原来的标题
+      state.items = [memo('e', { assignmentKey: 'me__2026-PHY1/assignment 04' })]
+      h.rerender()
+      const line = input('')
+      h.current.bindInput('e')(line)
+      h.current.editTitle('e', '')
+      await flush()
+      h.current.keyDown('e', press('Backspace', line))
+      await h.current.commitTitle('e')
+      await flush()
+      expect(api.memos.delete).not.toHaveBeenCalled()
+      expect(h.current.titleOf(byId('e'))).toBe('标题 e')
     })
   })
 })

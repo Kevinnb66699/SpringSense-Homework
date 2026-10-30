@@ -38,6 +38,8 @@ interface Props {
   onTitleBlur(): void
   onToggleDone(): void
   onDetailsOpenChange(open: boolean): void
+  /** 在弹层里按 Esc 关上 */
+  onDetailsClose(): void
   onNotesChange(text: string): void
   onRemindChange(remindAt: string | null): void
   /** 搬自作业备忘、那个作业还在：弹层里有「打开作业」 */
@@ -90,6 +92,7 @@ export default function MemoRow(p: Props): React.JSX.Element {
         now={p.now}
         open={p.detailsOpen}
         onOpenChange={p.onDetailsOpenChange}
+        onClose={p.onDetailsClose}
         onNotesChange={p.onNotesChange}
         onRemindChange={p.onRemindChange}
         onOpenAssignment={p.onOpenAssignment}

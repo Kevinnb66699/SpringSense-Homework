@@ -37,6 +37,7 @@ export default function MemosPage(): React.JSX.Element {
         onTitleBlur={() => void list.commitTitle(m.id)}
         onToggleDone={() => void list.toggleDone(m)}
         onDetailsOpenChange={(open) => list.openDetails(open ? m.id : null)}
+        onDetailsClose={() => list.closeDetails(m.id)}
         onNotesChange={(text) => list.editNotes(m.id, text)}
         onRemindChange={(remindAt) => void list.setRemindAt(m, remindAt)}
         onOpenAssignment={a ? () => list.openAssignment(a) : undefined}

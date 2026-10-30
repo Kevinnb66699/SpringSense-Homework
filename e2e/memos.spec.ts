@@ -52,6 +52,12 @@ test('备忘录：直接打字、回车新建，就地改、自动保存，打�
     await expect(newLine).toBeFocused()
     await expect(newLine).toHaveAttribute('placeholder', '新建备忘…')
 
+    // 切到别的程序（窗口失去焦点时焦点还留在这一行，只收到 focusout）：不算离开这一行，写了一半的不记下（下面查文件里只有三条）
+    await newLine.fill('周五前问')
+    await newLine.evaluate((el) => el.dispatchEvent(new FocusEvent('focusout', { bubbles: true })))
+    await expect(newLine).toHaveValue('周五前问')
+    await expect(newLine).toBeFocused()
+
     // 输入法正在选字时的回车（确认候选词）：不新建
     await newLine.fill('wen')
     await newLine.evaluate((el) => {
@@ -87,9 +93,16 @@ test('备忘录：直接打字、回车新建，就地改、自动保存，打�
     await expect(second).toBeFocused()
     await expect.poll(() => titles(userData)[1]).toBe('交物理作业（周日）')
 
-    // 改成空的再按删除：删掉这一行，光标到上一行；提示里可以撤销
+    // 按住删除键不放：删到空了就停下，不会接着删到上面几行去
     const third = memoRow(page, '买草稿纸').getByRole('textbox', { name: '标题' })
-    await third.fill('')
+    await third.click()
+    await third.press('End')
+    for (let i = 0; i < 8; i++) await page.keyboard.down('Backspace')
+    await page.keyboard.up('Backspace')
+    await expect(third).toHaveValue('')
+    await expect(third).toBeFocused()
+    await expect(memoRow(page, '交物理作业（周日）').getByRole('textbox', { name: '标题' })).toHaveValue('交物理作业（周日）')
+    // 空了再按一下删除：删掉这一行，光标到上一行；提示里可以撤销
     await third.press('Backspace')
     await expect(memoRow(page, '买草稿纸')).toHaveCount(0)
     await expect(memoRow(page, '交物理作业（周日）').getByRole('textbox', { name: '标题' })).toBeFocused()
@@ -132,8 +145,15 @@ test('备忘录：直接打字、回车新建，就地改、自动保存，打�
     expect(note.openMemo).toBeTruthy()
     id = note.openMemo!
     await expect(ask.getByText(/已提醒$/)).toBeVisible()
+    // 日期面板开着时按 Esc 只关日期面板；再按一下关上弹层，光标回到这一条的标题
+    await picker.click()
+    await expect(page.getByText('此刻')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.getByText('此刻')).toBeHidden()
+    await expect(details).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(details).toBeHidden()
+    await expect(ask.getByRole('textbox', { name: '标题' })).toBeFocused()
     await checkReminders(app)
     expect(await notifications(app)).toHaveLength(1)
 
@@ -192,6 +212,8 @@ test('备忘录：直接打字、回车新建，就地改、自动保存，打�
     await p.getByRole('dialog', { name: '备注和提醒' }).getByRole('button', { name: '删除' }).click()
     await expect(p.getByText('已删除备忘')).toBeVisible()
     await expect(memoRow(p, '买草稿纸')).toHaveCount(0)
+    // 光标到上一行（不会跟着弹层一起丢掉）
+    await expect(memoRow(p, '交物理作业（周日）').getByRole('textbox', { name: '标题' })).toBeFocused()
     await expect.poll(() => titles(userData)).toEqual(['问助教要实验数据', '交物理作业（周日）'])
     await expect(p.getByRole('dialog').filter({ hasText: '删除这条备忘？' })).toHaveCount(0)
   } finally {
