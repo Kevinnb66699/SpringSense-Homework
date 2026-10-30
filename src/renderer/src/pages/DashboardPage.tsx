@@ -17,6 +17,7 @@ import ManualAssignmentModal from '../components/dashboard/ManualAssignmentModal
 import OnboardingChecklist from '../components/dashboard/OnboardingChecklist'
 import { useRestoreStash, useSyncCourse } from '../components/courses/useSyncCourse'
 import { useClassmateViewer } from '../hooks/useClassmateViewer'
+import { useManualFolders } from '../hooks/useManualFolders'
 import { api, ApiError } from '../lib/api'
 import { openErrorDetail, useFeedback } from '../lib/feedback'
 import { useAssignments } from '../store/assignments'
@@ -77,6 +78,8 @@ export default function DashboardPage(): React.JSX.Element {
   const [manualBusy, setManualBusy] = useState<string[]>([])
   // 每一期的卡片按当前时间算：到了截止时间自己换成下一期
   const manualAll = useMemo(() => manualItems.flatMap((m) => manualCards(m, now)), [manualItems, now])
+  // 手动作业在作业库里的文件夹：「打开」、提交状态
+  const manualFolders = useManualFolders()
   const classmates = useClassmates((s) => s.byCourse)
   const classmatesRefreshing = useClassmates((s) => s.refreshing > 0)
   // 正在看哪个作业的同学提交情况
@@ -181,10 +184,12 @@ export default function DashboardPage(): React.JSX.Element {
       case 'edit':
         setManualEditing(c.item)
         return
+      case 'open':
+        return manualFolders.open(c.item)
       case 'delete': {
         const ok = await fb.confirm({
           title: '删除这个作业？',
-          content: '所有期和完成记录都会删掉，不能恢复。',
+          content: `所有期和完成记录都会删掉，不能恢复。${c.item.folder?.created ? `作业库里的文件夹「${c.item.folder.dir}」和里面的文件留着，不会删。` : ''}`,
           okText: '删除',
           danger: true,
           subject: { title: c.item.title, meta: scheduleLabel(c.item.schedule) }
@@ -329,6 +334,9 @@ export default function DashboardPage(): React.JSX.Element {
                 courseName={courseName(e.c.item.courseId)}
                 now={now}
                 busy={manualBusy.includes(e.c.key)}
+                canOpen={manualFolders.canOpen(e.c.item)}
+                opening={manualFolders.opening(e.c.item)}
+                folder={manualFolders.folderOf(e.c.item)}
                 onAction={(action, c) => void onManualAction(action, c)}
               />
             ) : (

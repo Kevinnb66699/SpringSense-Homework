@@ -176,6 +176,8 @@ export interface AssignmentInfo {
   override: AssignmentOverride
   /** 预计用时和实际用时 */
   time: AssignmentTime
+  /** 手动添加的作业建在作业库里的文件夹（不是课程里的作业）：那个手动作业的 id。标题、说明、截止时间（这一期的）来自它，不提取、不能 AI 检查 */
+  manualId?: string
 }
 
 /** 作业用时：AI 的预计、你自己的预计、在应用里实际花的时间 */

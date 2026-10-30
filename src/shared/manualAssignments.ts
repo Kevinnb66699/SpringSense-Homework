@@ -20,8 +20,21 @@ export interface ManualAssignment {
   carried?: string
   /** 完成了的期：这一期的标识（cycleKey）→ 完成的时间 */
   done: Record<string, string>
+  /** 在这门课的作业库里的文件夹（只在属于某门课时有；见 ManualFolder） */
+  folder?: ManualFolder
   createdAt: string
   updatedAt: string
+}
+
+/**
+ * 手动作业在课程作业库里的文件夹（一个作业一个，每周的也是：每一期的文件在里面自己整理）。第一次「打开」时建好（created），
+ * 之后在作业工作区里写、和老师的作业一样提交并推送。记下是哪门课的：改了课（包括热更新退回的旧版本里改的）就不算了，建好的文件夹留在原来的作业库里
+ */
+export interface ManualFolder {
+  courseId: string
+  /** 顶层文件夹名；还没建好时是填的名字（建的时候和已有的重名会加 -2、-3） */
+  dir: string
+  created: boolean
 }
 
 export interface ManualAssignmentInput {
@@ -29,6 +42,8 @@ export interface ManualAssignmentInput {
   note: string
   courseId: string | null
   schedule: ManualSchedule
+  /** 作业库里的文件夹名（属于某门课时）：还没建好时可以改，不填 = 用作业名称；建好了的不改名 */
+  folder?: string
 }
 
 /** 看板上的一张卡片：某一期 */
@@ -53,6 +68,12 @@ export const MANUAL_TITLE_MAX = 200
 export const MANUAL_NOTE_MAX = 2000
 /** 每个作业在「历史作业」里最多显示最近这么多期 */
 export const MANUAL_HISTORY_MAX = 10
+/** 作业库里的文件夹名最多这么多个字 */
+export const MANUAL_FOLDER_MAX = 80
+/** 文件夹名里不能用的字符 */
+export const MANUAL_FOLDER_BAD_CHARS = /[/\\:*?"<>|\x00-\x1f\x7f]/g
+/** 手动作业的文件夹不能 AI 检查（工作区里和主进程拒绝时都这么说） */
+export const MANUAL_NO_AI_CHECK = '这是你自己添加的作业，没有老师写的作业要求，AI 没法对照着检查'
 
 const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/
 /** 每周的期的标识：本机的日期和时间（不带时区） */
@@ -177,6 +198,18 @@ export function scheduleLabel(s: ManualSchedule): string {
   const days = WEEKDAY_ORDER.filter((d) => s.weekdays.includes(d))
   if (days.length === 7) return `每天 ${s.time}`
   return `每${days.map((d) => WEEKDAY_NAMES[d]).join('、')} ${s.time}`
+}
+
+/** Windows 的设备名（后面跟空格、扩展名的也是）：Windows 上建不了这样的文件夹，Git for Windows 也不让提交 */
+const WIN_RESERVED = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)(?= *(\.|$))/i
+
+/**
+ * 作业名称（或填的名字）→ 作业库里的文件夹名：去掉不能用的字符（/ \ : * ? " < > | 和控制字符）、开头的点和空白、结尾的点和空白（Windows 上不能用），
+ * 最多 80 个字；Windows 的设备名（CON、aux.txt 等）后面加 -作业；什么都不剩返回 ''。处理过的再处理一遍不变（存着的文件夹名按这个校验）
+ */
+export function manualFolderName(s: string): string {
+  const cut = (t: string): string => Array.from(t).slice(0, MANUAL_FOLDER_MAX).join('').replace(/[\s.]+$/, '')
+  return cut(cut(s.replace(MANUAL_FOLDER_BAD_CHARS, '').replace(/^[\s.]+/, '')).replace(WIN_RESERVED, '$1-作业'))
 }
 
 /** 两个循环规则是不是一样（改了才重新从现在开始算期） */
