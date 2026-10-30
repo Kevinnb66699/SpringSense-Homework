@@ -560,6 +560,34 @@
   gap: 8px;
   padding-left: 30px;
 }
+/* 推送成功：「在 GitHub 上查看」在 sha 下面，文字和标题对齐 */
+.webLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 4px 0 0 -6px;
+  font-weight: 500;
+}
+.webLink:hover,
+.shaLink:hover {
+  text-decoration: underline;
+}
+.shaLink {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  cursor: pointer;
+  text-underline-offset: 2px;
+}
+.webLink:focus-visible,
+.shaLink:focus-visible {
+  outline: none;
+  border-radius: 4px;
+  box-shadow: var(--ss-focus-ring);
+}
 
 .mono {
   font-family: var(--ss-font-mono);

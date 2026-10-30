@@ -7,9 +7,11 @@ import { AccentContext, mixColor, onAccent } from './accent'
 import { customTheme } from './customTheme'
 import { glassBackground } from './glass'
 import { resolveGlassStyle } from '@shared/glass'
-import type { GlassStyle } from '@shared/wallpaper'
+import type { GlassRegion, GlassStyle } from '@shared/wallpaper'
 
 const DARK_QUERY = '(prefers-color-scheme: dark)'
+/** 液态玻璃只用于这几个区域：页面底板、编辑器面积大，叠在视频 / 场景壁纸上折射太耗 GPU，选了液态也按磨砂显示 */
+const LIQUID_REGIONS: GlassRegion[] = ['rail', 'header', 'cards']
 
 /** 跟随系统外观切换浅色/深色：antd 用 ThemeConfig，自定义组件用 <html data-theme> 下的 CSS 变量 */
 export default function ThemeRoot({ children }: { children: React.ReactNode }): React.JSX.Element {
@@ -56,6 +58,8 @@ export default function ThemeRoot({ children }: { children: React.ReactNode }): 
     style.setProperty('--glass-content-filter', contentBlur > 0 ? `blur(${contentBlur}px)` : 'none')
     setGlass('glass-cards', resolveGlassStyle(appearance.glass, 'cards'))
     setGlass('glass-editor', resolveGlassStyle(appearance.glass, 'editor'))
+    // 选了液态材质的区域（wallpaper.css 按它加折射和高光），如 "rail header cards"
+    root.dataset.liquid = LIQUID_REGIONS.filter((r) => resolveGlassStyle(appearance.glass, r).material === 'liquid').join(' ')
     style.setProperty('--cards-bg', 'var(--glass-cards-bg)')
     style.setProperty('--cards-blur', 'var(--glass-cards-blur)')
     style.setProperty('--cards-border', 'var(--glass-cards-border)')

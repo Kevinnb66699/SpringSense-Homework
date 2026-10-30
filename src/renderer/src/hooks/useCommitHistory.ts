@@ -3,6 +3,7 @@ import type { CommitInfo } from '@shared/types'
 import { api } from '../lib/api'
 import { useFeedback } from '../lib/feedback'
 import { errorText } from './fileKind'
+import { useAssignmentWeb } from './useAssignmentWeb'
 
 export const REVERT_CONFIRM_TEXT =
   '会新建一个“撤销”提交并推送，你的作业库历史会保留这两条记录，老师能看到。撤回后文件会回到提交前的样子。'
@@ -15,6 +16,7 @@ interface Options {
 /** 作业文件夹的提交历史 + 安全撤回（git revert） */
 export function useCommitHistory(courseId: string, dir: string, opts: Options = {}) {
   const feedback = useFeedback()
+  const web = useAssignmentWeb(courseId, dir)
   const optsRef = useRef(opts)
   optsRef.current = opts
   const [commits, setCommits] = useState<CommitInfo[]>([])
@@ -49,7 +51,8 @@ export function useCommitHistory(courseId: string, dir: string, opts: Options = 
         feedback.warning('已在本地撤回，但同步远端作业库时出现冲突，请先解决冲突')
         optsRef.current.onConflict?.()
       } else if (r.pushed) {
-        feedback.success('已撤回，并推送到你的作业库')
+        const url = web.folderUrl
+        feedback.success('已撤回，并推送到你的作业库', url ? { action: { label: '在 GitHub 上查看', onClick: () => web.open(url) } } : undefined)
       } else {
         feedback.warning(`已在这台电脑上撤回，但没能推送到 GitHub：${r.pushError ?? '未知错误'}。老师看到的还是撤回前的样子，可以在「提交」面板点「重试推送」`)
       }

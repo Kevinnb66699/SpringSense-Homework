@@ -21,7 +21,10 @@ export interface WallpaperItem {
   values: Record<string, AuthorValue>
 }
 export type GlassRegion = 'rail' | 'header' | 'content' | 'cards' | 'editor'
-export interface GlassStyle { color: string; opacity: number; blur: number; border: number; radius: number; fidelity?: number }
+/** frost 磨砂；liquid 液态（折射 + 高光，只用于导航栏、顶栏和卡片） */
+export type GlassMaterial = 'frost' | 'liquid'
+/** material 不写 = 磨砂：存档里只记 liquid，磨砂时和 0.2.15 及以前的存档一样（旧版本读到 liquid 会忽略它，按磨砂显示） */
+export interface GlassStyle { color: string; opacity: number; blur: number; border: number; radius: number; fidelity?: number; material?: GlassMaterial }
 export interface AppearanceSettings {
   enabled: boolean; activeId: string | null; palette: 'default' | 'latte' | 'frappe' | 'macchiato' | 'mocha'; theme: 'system' | 'light' | 'dark'; accent: string
   picture: { fit: 'cover' | 'contain' | 'stretch' | 'center'; x: number; y: number; zoom: number; flipX: boolean; flipY: boolean; blur: number; brightness: number; contrast: number; saturation: number; opacity: number; scrim: number }
@@ -63,7 +66,7 @@ export function normalizeAppearance(input: unknown): AppearanceSettings {
   // 缺的值用这个区域自己的默认值（页面底板默认就和全局不同）
   const glass = (value: unknown, z: GlassStyle = d.glass.global): GlassStyle => {
     const x = obj(value)
-    return { color: color(x.color, z.color) || z.color, opacity: number(x.opacity, z.opacity, 0, 100), blur: number(x.blur, z.blur, 0, 60), border: number(x.border, z.border, 0, 100), radius: number(x.radius, z.radius, 0, 40), fidelity: number(x.fidelity, z.fidelity ?? 100, 0, 100) }
+    return { color: color(x.color, z.color) || z.color, opacity: number(x.opacity, z.opacity, 0, 100), blur: number(x.blur, z.blur, 0, 60), border: number(x.border, z.border, 0, 100), radius: number(x.radius, z.radius, 0, 40), fidelity: number(x.fidelity, z.fidelity ?? 100, 0, 100), ...(x.material === 'liquid' ? { material: 'liquid' as const } : {}) }
   }
   return {
     enabled: bool(v.enabled, d.enabled), activeId: validWallpaperId(v.activeId) ? v.activeId : null,

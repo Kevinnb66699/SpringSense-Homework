@@ -24,6 +24,7 @@ import { ensureMemosMigrated } from './core/memos'
 import { createReminderScheduler, type ReminderScheduler } from './core/reminders'
 import { createTerminalManager, type TerminalManager } from './core/terminal'
 import { createUpdater, updateBaseFromEnv } from './core/updater'
+import { applyDockIcon } from './dockIcon'
 import { registerApi, registerFileImport } from './ipc'
 import { keepNotification } from './notifications'
 
@@ -455,6 +456,8 @@ function versionInfo(): { current: AppVersionInfo; shell: ShellInfo | null } {
 
 async function start(): Promise<void> {
   if (HIDE_WINDOW) app.dock?.hide()
+  // 带了 dock-icon.png 时换掉 Dock 里的图标（现在没带，不做什么；见 dockIcon.ts）
+  applyDockIcon(join(__dirname, '../renderer'))
   const ctx = createContext({
     userData: app.getPath('userData'),
     home: homedir(),

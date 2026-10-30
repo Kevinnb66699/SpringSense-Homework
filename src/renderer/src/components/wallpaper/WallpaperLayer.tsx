@@ -4,6 +4,7 @@ import { useWallpaper } from '../../store/wallpaper'
 import { api } from '../../lib/api'
 import { useAppEvent } from '../../lib/useAppEvent'
 import PointerEffects from './PointerEffects'
+import LiquidGlassFilter from './LiquidGlassFilter'
 import { useAccent } from '../../theme/accent'
 import './wallpaper.css'
 
@@ -153,6 +154,8 @@ export default function WallpaperLayer(): React.JSX.Element | null {
     </div>
     {mascot && <img className="wallpaper-mascot" src={wallpaperUrl(mascot)} alt="" style={{ width: effects.mascotSize, left: `${effects.mascotX}%`, top: `${effects.mascotY}%`, opacity: effects.mascotOpacity / 100 }} />}
     <PointerEffects effects={effects} accent={accent} />
+    {/* 玻璃选了「液态」时 backdrop-filter 引用它；只在显示壁纸时有玻璃，所以放在这里 */}
+    <LiquidGlassFilter />
     {(error || saveError) && <div className="wallpaper-notice" role="alert">{error || saveError}<button onClick={() => change(a => { a.enabled = false })}>关闭壁纸</button></div>}
   </>
 }

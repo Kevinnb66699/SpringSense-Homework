@@ -14,6 +14,7 @@ import SidePanel, { CollapsedSide, type SideTab } from '../components/workspace/
 import TerminalPanel from '../components/workspace/TerminalPanel'
 import WorkspaceHeader, { ConflictBanner } from '../components/workspace/WorkspaceHeader'
 import { findNode } from '../hooks/fileKind'
+import { useAssignmentWeb } from '../hooks/useAssignmentWeb'
 import { terminalSupported, useTerminal } from '../hooks/useTerminal'
 import { useWorkspace } from '../hooks/useWorkspace'
 import { ApiError } from '../lib/api'
@@ -63,6 +64,7 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
   const { tree, tabs, submit, history, fileHistory, check } = ws
   const status = useCourses((s) => s.statuses.find((x) => x.course.id === courseId))
   const login = useSettings((s) => s.view?.github.login ?? null)
+  const web = useAssignmentWeb(courseId, dir)
   const [side, setSide] = useState<SideTab>('submit')
   const [layout, setLayout] = useState<Layout>(loadLayout)
   const termKey = `${courseId}/${dir}`
@@ -154,6 +156,9 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
   const courseUnpushed = status?.myUnpushedCommits ?? 0
   const mine = history.commits.filter((c) => c.isMine && !c.isMerge)
   const latestMine = mine[0]
+  // 推送成功后「在 GitHub 上查看」这个作业文件夹；sha 打开这次提交（只重试推送时没有新提交）
+  const folderUrl = web.folderUrl
+  const commitUrl = web.commitUrl(result?.commit)
   // 「查看详情」：推送失败的原因 + git 原始输出（技术详情）+ 重试推送
   const pushErr = submit.lastPushError
   const showPushDetail = pushErr
@@ -202,6 +207,8 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
       onDiscard={(f) => void submit.discard(f, { confirmed: true })}
       onDismissResult={submit.clearResult}
       onShowDetail={showPushDetail}
+      onOpenWeb={folderUrl ? () => web.open(folderUrl) : undefined}
+      onOpenCommit={commitUrl ? () => web.open(commitUrl) : undefined}
       onAiCheck={
         noCheck
           ? undefined
