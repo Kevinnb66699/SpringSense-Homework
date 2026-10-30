@@ -223,6 +223,17 @@
   background: var(--ss-surface-muted);
 }
 
+/* 链接点一下是把光标放进去改它（Vditor 原来点一下就打开，给的是手形光标）；按着 ⌘ 时才能点开：手形光标 + 下划线 */
+.host :global(.vditor-ir .vditor-ir__node[data-type='a']) {
+  cursor: text;
+}
+.host.linkKeys :global(.vditor-ir .vditor-ir__node[data-type='a']) {
+  cursor: pointer;
+}
+.host.linkKeys :global(.vditor-ir .vditor-ir__node[data-type='a'] .vditor-ir__link) {
+  text-decoration: underline;
+}
+
 /* Vditor 自己的小提示（如「只能插入图片」） */
 .host :global(.vditor-tip__content) {
   background: var(--ss-surface);

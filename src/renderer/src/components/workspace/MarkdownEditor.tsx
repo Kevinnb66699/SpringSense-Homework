@@ -2,10 +2,14 @@ import { useEffect, useRef, useState } from 'react'
 import Vditor from 'vditor'
 import 'vditor/dist/index.css'
 import { useDarkMode } from '../../hooks/useDarkMode'
+import { useFeedback } from '../../lib/feedback'
 import { cx } from '../../ui/format'
 import { IconCheckCircle, IconChevronDown, IconTable } from '../../ui/icons'
+import { clampToLine, handleEditorKey, isMod, MULTI_LINE_TIP } from './editorKeys'
 import { IconBold, IconHeading, IconImagePlus, IconList, IconSigma } from './icons'
-import { openLink } from './openLink'
+import { resolveLink } from './markdownLinks'
+import { MATH } from './markdownMath'
+import { followLink } from './openLink'
 import { markTableCells } from './tableCells'
 import md from './markdown.module.css'
 import styles from './MarkdownEditor.module.css'
@@ -15,6 +19,10 @@ interface Props {
   value: string
   /** 相对路径（图片等）的前缀：md 所在目录的 hwfile URL，以 / 结尾 */
   linkBase: string
+  /** 这个 md 在仓库里的路径：链接里的相对路径相对它所在的文件夹 */
+  docPath: string
+  /** ⌘ + 点击了指向仓库里文件的链接（仓库内路径） */
+  onOpenFile(path: string): void
   /** 图片保存的位置，如 assignment-03/assets/（拖入图片时的提示） */
   assetsDir: string
   onChange(value: string): void
@@ -48,7 +56,8 @@ const LISTS = [
 /**
  * Typora 式 Markdown 编辑器（Vditor 即时渲染模式），资源从本地 ./vditor 加载。
  * 工具条是自己画的（标题 / 加粗 / 列表 / 公式 / 表格 / 图片），点击时转给隐藏起来的 Vditor 原生工具条执行；
- * 原生工具条保留完整，快捷键（⌘B、⌘I…）照常可用。
+ * 原生工具条保留完整，快捷键（⌘B、⌘I…）照常可用，⌘H、⌘M 留给系统（隐藏、最小化窗口），Tab 等见 editorKeys.ts。
+ * 链接和 Typora、VS Code 一样：点一下是把光标放进去改它，⌘ + 点击（Windows 上 Ctrl + 点击）才打开。
  */
 export default function MarkdownEditor(props: Props): React.JSX.Element {
   const hostRef = useRef<HTMLDivElement>(null)
@@ -56,6 +65,11 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
   const latest = useRef(props)
   latest.current = props
   const { linkBase } = props
+  const feedback = useFeedback()
+  const feedbackRef = useRef(feedback)
+  feedbackRef.current = feedback
+  // 按着 ⌘ 时链接显示成可以点的样子
+  const [linkKeys, setLinkKeys] = useState(false)
   const dark = useDarkMode()
   const darkRef = useRef(dark)
   darkRef.current = dark
@@ -92,9 +106,10 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
       value: initial,
       theme: darkRef.current ? 'dark' : 'classic',
       cache: { enable: false },
-      // 原生工具条隐藏起来，由上面自己画的工具条驱动；保留完整的按钮让快捷键继续有效
+      // 原生工具条隐藏起来，由上面自己画的工具条驱动；保留完整的按钮让快捷键继续有效。
+      // 标题 ⌘H、表格 ⌘M 不要（留给系统隐藏、最小化窗口；标题还有 ⌥⌘1–6）；缩进按钮只给 Tab 用，不要它的快捷键
       toolbar: [
-        'headings',
+        { name: 'headings', hotkey: '' },
         'bold',
         'italic',
         'strike',
@@ -103,19 +118,24 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
         'list',
         'ordered-list',
         'check',
+        { name: 'outdent', hotkey: '' },
+        { name: 'indent', hotkey: '' },
         '|',
         'quote',
         'code',
         'inline-code',
-        'table',
+        { name: 'table', hotkey: '' },
         'upload',
         '|',
         'undo',
         'redo'
       ],
+      // 代码、公式、HTML 块里按 Tab 插入 4 个空格（别处的 Tab 在 editorKeys.ts 里先处理掉了）
+      tab: '    ',
       // 代码块（echarts / mermaid 等）只显示代码、不渲染：这些渲染器会执行文件里的脚本。公式仍用 KaTeX 渲染
-      preview: { maxWidth: 580, math: { engine: 'KaTeX' }, markdown: { linkBase, codeBlockPreview: false } },
-      link: { isOpen: false, click: (bom) => openLink(bom?.textContent) },
+      preview: { maxWidth: 580, math: MATH, markdown: { linkBase, codeBlockPreview: false } },
+      // 链接由下面的点击处理（⌘ + 点击才打开）
+      link: { isOpen: false },
       upload: {
         accept: 'image/*',
         multiple: true,
@@ -158,6 +178,7 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
       timer = setTimeout(() => !disposed && latest.current.onChange(current()), 1000)
     }
     for (const type of ['input', 'keydown', 'paste', 'drop', 'cut']) el.addEventListener(type, onRaw, true)
+    el.addEventListener('keydown', (e) => isReady && !disposed && handleEditorKey(e, el, (text) => vditor.tip(text, 3000)), true)
 
     // 表格：每次变化后给单元格做标记（tableCells.ts）。宽表格在自己里面横向滚动，但 Vditor 每次输入（打字、退格、输入法上屏、粘贴）
     // 都把整个 <table> 换成新的、从最左边开始：按键、输入法、粘贴、滚动时记下每个表格滚到哪，换掉之后还原（之后浏览器再把光标滚进来）
@@ -179,14 +200,27 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
       })
     })
     tableObserver.observe(el, { childList: true, subtree: true, characterData: true })
-    // 渲染出来的 HTML 里的 <a> 也不能让窗口跳转
+    // 链接：⌘ + 点击打开（见 followLink），点一下只是把光标放进去。Vditor 自己点一下收起的链接就打开它、光标也放不进去：
+    // 先给它加上展开的标记（和光标进了链接时 Vditor 自己加的一样），Vditor 就当成普通的点击。渲染出来的 HTML 里的 <a> 不能让窗口跳转
     el.addEventListener(
       'click',
       (e) => {
-        const a = e.target instanceof Element ? e.target.closest('a[href]') : null
-        if (!a) return
+        const target = e.target instanceof Element ? e.target : null
+        const a = target?.closest('a[href]')
+        const node = target?.closest('.vditor-ir__node[data-type="a"]')
+        if (!a && !node) return
         e.preventDefault()
-        openLink(a.getAttribute('href'))
+        if (!isMod(e)) {
+          node?.classList.add('vditor-ir__node--expand')
+          return
+        }
+        e.stopPropagation()
+        const href = a ? a.getAttribute('href') : node?.querySelector(':scope > .vditor-ir__marker--link')?.textContent
+        followLink(resolveLink(href, { docPath: latest.current.docPath }), {
+          root: el,
+          onOpenFile: (path) => latest.current.onOpenFile(path),
+          feedback: feedbackRef.current
+        })
       },
       true
     )
@@ -208,6 +242,20 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
   useEffect(() => {
     if (ready) vditorRef.current?.setTheme(dark ? 'dark' : 'classic')
   }, [dark, ready])
+
+  // 按着 ⌘（Windows 上 Ctrl）时链接显示成可以点的样子；切到别的程序时松开的键收不到，失去焦点时复原
+  useEffect(() => {
+    const update = (e: KeyboardEvent): void => setLinkKeys(isMod(e))
+    const reset = (): void => setLinkKeys(false)
+    window.addEventListener('keydown', update, true)
+    window.addEventListener('keyup', update, true)
+    window.addEventListener('blur', reset)
+    return () => {
+      window.removeEventListener('keydown', update, true)
+      window.removeEventListener('keyup', update, true)
+      window.removeEventListener('blur', reset)
+    }
+  }, [])
 
   // 点菜单外面或按 Esc 关闭格式菜单
   useEffect(() => {
@@ -237,6 +285,12 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
     const btn = hostRef.current?.querySelector<HTMLElement>('.vditor-toolbar [data-type="headings"]')
     if (btn?.classList.contains('vditor-menu--current')) native('[data-type="headings"]')
     setMenu(null)
+  }
+  // 选区跨了几段时不加粗，给个提示（见 clampToLine）
+  const bold = (): void => {
+    const host = hostRef.current
+    if (host && !clampToLine(host)) return vditorRef.current?.tip(MULTI_LINE_TIP, 3000)
+    native('[data-type="bold"]')
   }
   const insertMath = (): void => vditorRef.current?.insertMD('$$\n\n$$')
   const pickImage = (): void => hostRef.current?.querySelector<HTMLInputElement>('.vditor-toolbar [data-type="upload"] input')?.click()
@@ -291,7 +345,7 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
             </div>
           )}
         </div>
-        <button type="button" className={styles.tool} disabled={!ready} onMouseDown={keep} onClick={() => native('[data-type="bold"]')}>
+        <button type="button" className={styles.tool} disabled={!ready} onMouseDown={keep} onClick={bold}>
           <IconBold size={14} />
           加粗
         </button>
@@ -336,7 +390,7 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
         <span className={styles.hint}>粘贴或拖入的图片会存到 assets/</span>
       </div>
 
-      <div ref={hostRef} className={cx(styles.host, md.typo)} />
+      <div ref={hostRef} className={cx(styles.host, md.typo, linkKeys && styles.linkKeys)} />
 
       {dragging && (
         <div className={styles.drop} aria-hidden="true">

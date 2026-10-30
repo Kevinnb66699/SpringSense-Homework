@@ -1,7 +1,10 @@
 import { useEffect, useRef } from 'react'
 import Vditor from 'vditor'
+import { useFeedback } from '../../lib/feedback'
 import { cx } from '../../ui/format'
-import { openLink } from './openLink'
+import { linkLabel, resolveLink } from './markdownLinks'
+import { MATH } from './markdownMath'
+import { followLink } from './openLink'
 import { untrustedNodes } from './untrustedHtml'
 import md from './markdown.module.css'
 import styles from './MarkdownPreview.module.css'
@@ -11,6 +14,10 @@ interface Props {
   markdown: string
   /** 相对路径（图片等）的前缀：md 所在目录的 hwfile URL，以 / 结尾 */
   linkBase: string
+  /** 这个 md 在仓库里的路径：链接里的相对路径相对它所在的文件夹 */
+  docPath: string
+  /** 点了指向仓库里文件的链接（仓库内路径）；不传时提示打不开 */
+  onOpenFile?(path: string): void
   /** compact：版本历史里的小号排版 */
   size?: 'normal' | 'compact'
   /** 渲染完成后调用（如标出截止时间那句话） */
@@ -26,8 +33,9 @@ const CDN = './vditor'
  * 只读的 Markdown 渲染（和编辑器同一个 Lute 引擎）。只渲染 KaTeX 公式；
  * 代码块不做 mermaid / echarts 等预览——这些渲染器会执行文件里的代码。
  */
-export default function MarkdownPreview({ markdown, linkBase, size = 'normal', onRendered, untrusted = false, className }: Props): React.JSX.Element {
+export default function MarkdownPreview({ markdown, linkBase, docPath, onOpenFile, size = 'normal', onRendered, untrusted = false, className }: Props): React.JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
+  const feedback = useFeedback()
   const after = useRef(onRendered)
   after.current = onRendered
 
@@ -40,14 +48,19 @@ export default function MarkdownPreview({ markdown, linkBase, size = 'normal', o
       cdn: CDN,
       lang: 'zh_CN',
       markdown: { linkBase, codeBlockPreview: false, sanitize: true },
-      math: { engine: 'KaTeX', inlineDigit: false, macros: {} }
+      math: MATH
     })
       .then((html) => {
         if (cancelled) return
         if (untrusted) el.replaceChildren(...untrustedNodes(html, styles.blocked))
         else el.innerHTML = html
         markTableCells(el)
-        Vditor.mathRender(el, { cdn: CDN, math: { engine: 'KaTeX', inlineDigit: false, macros: {} } })
+        // 鼠标停在链接上时看得到它指向哪里（同学写的链接文字可以和地址不一样）
+        for (const a of el.querySelectorAll<HTMLElement>('a[href]')) {
+          const target = resolveLink(a.getAttribute('href'), { base: linkBase, docPath })
+          if (target) a.title = linkLabel(target)
+        }
+        Vditor.mathRender(el, { cdn: CDN, math: MATH })
         after.current?.(el)
       })
       .catch((err) => {
@@ -58,14 +71,14 @@ export default function MarkdownPreview({ markdown, linkBase, size = 'normal', o
     return () => {
       cancelled = true
     }
-  }, [markdown, linkBase, untrusted])
+  }, [markdown, linkBase, docPath, untrusted])
 
-  // 链接只交给系统浏览器打开，窗口本身从不跳转
+  // 只读预览里点一下就打开链接（见 followLink）；窗口本身从不跳转
   const onClick = (e: React.MouseEvent<HTMLDivElement>): void => {
     const a = e.target instanceof Element ? e.target.closest('a[href]') : null
     if (!a) return
     e.preventDefault()
-    openLink(a.getAttribute('href'))
+    followLink(resolveLink(a.getAttribute('href'), { base: linkBase, docPath }), { root: ref.current, onOpenFile, feedback })
   }
 
   return (

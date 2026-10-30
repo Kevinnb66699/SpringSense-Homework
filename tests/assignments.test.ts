@@ -611,7 +611,7 @@ describe('app api', () => {
     expect(opened).toEqual([ctx.paths.repos])
   })
 
-  it('openExternal 只允许 https；getRefreshState', async () => {
+  it('openExternal 只允许网页和邮件链接；getRefreshState', async () => {
     root = makeTempDir()
     const opened: string[] = []
     const ctx = testContext(root)
@@ -619,10 +619,12 @@ describe('app api', () => {
       opened.push(url)
     }
     const api = appApi(ctx)
-    await expect(api.openExternal('http://example.com')).rejects.toThrow('只能打开 https 链接')
-    await expect(api.openExternal('file:///etc/passwd')).rejects.toThrow('只能打开 https 链接')
+    for (const bad of ['file:///etc/passwd', 'javascript:alert(1)', 'hwfile://repo/c/a.md', 'http:foo', '//example.com', 42])
+      await expect(api.openExternal(bad as string)).rejects.toThrow('只能打开网页或邮件链接')
     await api.openExternal('https://github.com/settings/tokens')
-    expect(opened).toEqual(['https://github.com/settings/tokens'])
+    await api.openExternal('http://example.com')
+    await api.openExternal('mailto:t@example.com')
+    expect(opened).toEqual(['https://github.com/settings/tokens', 'http://example.com/', 'mailto:t@example.com'])
     expect(await api.getRefreshState()).toEqual({ running: false, lastAt: null })
   })
 })

@@ -1,5 +1,6 @@
 import { mkdirSync } from 'node:fs'
 import type { Api } from '@shared/api'
+import { externalUrl } from '@shared/externalUrl'
 import { autoRefreshState } from '../core/autoRefresh'
 import { reposRoot, type AppContext } from '../core/context'
 import { UserError } from '../core/errors'
@@ -12,8 +13,9 @@ export function createAppApi(ctx: AppContext, updater: Updater): Api['app'] {
     getRefreshState: async () => ctx.runtime.refresh,
     getAutoRefreshState: async () => autoRefreshState(ctx),
     async openExternal(url) {
-      if (typeof url !== 'string' || !url.startsWith('https://')) throw new UserError('只能打开 https 链接')
-      await ctx.shell.openExternal(url)
+      const target = externalUrl(url)
+      if (!target) throw new UserError('只能打开网页或邮件链接')
+      await ctx.shell.openExternal(target)
     },
     async revealReposRoot() {
       // 还没添加过课程时目录可能不存在

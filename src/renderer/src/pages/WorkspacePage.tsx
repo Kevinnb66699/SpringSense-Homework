@@ -314,6 +314,7 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
                 onSave={() => void tabs.save()}
                 onOpenExternal={tree.openExternal}
                 onReveal={tree.reveal}
+                onOpenFile={ws.openLinked}
                 registerGetter={tabs.registerGetter}
                 uploadImage={tabs.uploadImage}
                 sizeOf={(p) => findNode(tree.root, p)?.size}
@@ -377,6 +378,10 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
           restoring={fileHistory.restoring}
           onRestore={fileHistory.restore}
           onClose={fileHistory.close}
+          onOpenFile={(p) => {
+            fileHistory.close()
+            ws.openLinked(p)
+          }}
         />
       )}
       <RevertConfirm

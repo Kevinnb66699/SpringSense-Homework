@@ -30,6 +30,8 @@ interface Props {
   onSave(): void
   onOpenExternal(path: string): void
   onReveal(path: string): void
+  /** 点了 Markdown 里指向仓库里文件的链接（仓库内路径） */
+  onOpenFile(path: string): void
   registerGetter(path: string, getter: ValueGetter | null): void
   uploadImage(mdPath: string, file: File): Promise<string | null>
   /** 文件大小（来自文件树），状态栏用 */
@@ -117,6 +119,8 @@ export default function EditorTabs(props: Props): React.JSX.Element {
             <ReadmeView
               markdown={t.text}
               linkBase={linkBaseOf(courseId, t.path)}
+              docPath={t.path}
+              onOpenFile={props.onOpenFile}
               publishedAt={info.publishedAt}
               deadline={info.deadline}
               deadlineText={info.deadlineText}
@@ -129,6 +133,8 @@ export default function EditorTabs(props: Props): React.JSX.Element {
             key={t.revision}
             value={t.text}
             linkBase={linkBaseOf(courseId, t.path)}
+            docPath={t.path}
+            onOpenFile={props.onOpenFile}
             assetsDir={`${dir}/assets/`}
             onChange={(v) => props.onChange(t.path, v)}
             onEdited={() => props.onEdited(t.path)}
