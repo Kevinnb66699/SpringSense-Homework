@@ -478,7 +478,8 @@ async function start(): Promise<void> {
         return r.canceled ? null : (r.filePaths[0] ?? null)
       },
       async pickFolders({ title, defaultPath }) {
-        const opts: Electron.OpenDialogOptions = { title, defaultPath, buttonLabel: '选择', properties: ['openDirectory', 'multiSelections'] }
+        // macOS 不显示对话框标题：同样的话放在文件列表上面（message 只有 macOS 用）
+        const opts: Electron.OpenDialogOptions = { title, message: title, defaultPath, buttonLabel: '选择', properties: ['openDirectory', 'multiSelections'] }
         const r = mainWindow && !mainWindow.isDestroyed() ? await dialog.showOpenDialog(mainWindow, opts) : await dialog.showOpenDialog(opts)
         return r.canceled ? [] : r.filePaths
       },

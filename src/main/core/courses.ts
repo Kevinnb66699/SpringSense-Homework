@@ -681,10 +681,12 @@ const MAX_SCAN_REPOS = 50
  * - 名字以 . 开头的不看（应用下载到一半的 .<仓库名>.cloning 等），node_modules、家目录下的 Library 也不看；
  * - 找到仓库就不再往它里面找（作业库里的子模块、别的项目不列，作业文件夹也不用读）；家目录是仓库时不列（见 reposIn）；
  * - 指向仓库的符号链接也算，但不进指向文件夹的符号链接（不会绕圈，也不会找到别的磁盘上去）；
- * - 选的文件夹本身读不了时说明原因，更深的子文件夹读不了就跳过。
+ * - 选的文件夹本身读不了时说明原因，更深的子文件夹读不了就跳过；
+ * - 超过 MAX_SCAN_REPOS 个：下面一层就有仓库时（作业直接 clone 在家目录里）只用下面一层的，和只找一层时一样；不然说明原因（tooMany）。
  */
-function nestedRepos(ctx: AppContext, dir: string): string[] | { reason: string } {
+function nestedRepos(ctx: AppContext, dir: string): string[] | { reason: string; tooMany?: true } {
   const found: string[] = []
+  let top: string[] = []
   const walk = (d: string, left: number): void => {
     let entries: Dirent[]
     try {
@@ -694,6 +696,8 @@ function nestedRepos(ctx: AppContext, dir: string): string[] | { reason: string 
       return
     }
     const inHome = sameDir(d, ctx.paths.home)
+    // 先看完这一层再往下找：太多时还知道下面一层有哪些
+    const subdirs: string[] = []
     for (const e of entries) {
       if (found.length > MAX_SCAN_REPOS) return
       if (e.name.startsWith('.') || e.name === 'node_modules' || (inHome && e.name === 'Library')) continue
@@ -701,8 +705,10 @@ function nestedRepos(ctx: AppContext, dir: string): string[] | { reason: string 
       const p = join(d, e.name)
       if (isRepo(p)) {
         if (!sameDir(p, ctx.paths.home)) found.push(p)
-      } else if (left > 1 && e.isDirectory()) walk(p, left - 1)
+      } else if (left > 1 && e.isDirectory()) subdirs.push(p)
     }
+    if (d === dir) top = [...found]
+    for (const s of subdirs) if (found.length <= MAX_SCAN_REPOS) walk(s, left - 1)
   }
   try {
     walk(dir, SCAN_DEPTH)
@@ -711,7 +717,10 @@ function nestedRepos(ctx: AppContext, dir: string): string[] | { reason: string 
     if (code === 'EACCES' || code === 'EPERM') return { reason: `没有权限读取这个文件夹：${dir}` }
     throw err
   }
-  if (found.length > MAX_SCAN_REPOS) return { reason: `这个文件夹下面的仓库太多了（超过 ${MAX_SCAN_REPOS} 个），请选放课程的那个文件夹` }
+  if (found.length > MAX_SCAN_REPOS) {
+    if (!top.length) return { reason: `这个文件夹下面的仓库太多了（超过 ${MAX_SCAN_REPOS} 个），请选放课程的那个文件夹`, tooMany: true }
+    return top.sort((a, b) => a.localeCompare(b))
+  }
   return found.sort((a, b) => a.localeCompare(b))
 }
 
@@ -719,7 +728,7 @@ function nestedRepos(ctx: AppContext, dir: string): string[] | { reason: string 
  * 选的一个文件夹里有哪些仓库：
  * - 本身就是一个仓库（origin 是认得出的仓库链接），下面两层没有别的仓库 → 就是它；下面两层还有仓库时（作业库里还放着别的项目；
  *   家目录是 dotfiles 仓库、作业直接 clone 在里面）都列出来、都不算直接选的（像不像作业库看认没认出老师的课程库）。家目录本身不列：
- *   它不会是作业库，而且检查它要对整个家目录跑 git status；
+ *   它不会是作业库，而且检查它要对整个家目录跑 git status；下面的仓库太多时（tooMany）也不检查它，说明原因；
  * - 否则看下面两层的子文件夹（见 nestedRepos：选的是放着几门课的文件夹或再上一级；这个文件夹自己被 git init 过、或在别的仓库里面也一样）；
  * - 下面两层没有仓库时：本身是仓库（认不出 origin，下一步说明原因）就是它；在某个仓库里面（如作业库里的 assignment-01）就是那个仓库。
  * direct：选的就是这个仓库本身（不是在上级文件夹里找到的，也不是它所在的仓库）
@@ -734,6 +743,7 @@ async function reposIn(ctx: AppContext, folder: string): Promise<{ repos: string
     const origin = await remoteUrl(ctx, dir, 'origin')
     if (origin && parseRepoUrl(origin)) {
       const kids = nestedRepos(ctx, dir)
+      if (!Array.isArray(kids) && kids.tooMany) return kids
       if (!Array.isArray(kids) || kids.length === 0) return { repos: [dir], direct: true }
       return { repos: sameDir(dir, ctx.paths.home) ? kids : [dir, ...kids], direct: false }
     }

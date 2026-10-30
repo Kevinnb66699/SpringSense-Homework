@@ -75,15 +75,18 @@ test('从文件夹添加：认出几门课，新课程用你的仓库添加，�
   try {
     // 看板的引导清单：从文件夹添加… → 到课程页直接弹出选文件夹的对话框（这里取消了：留在课程页）
     await app.evaluate(({ dialog }) => {
-      const g = globalThis as { __picks?: number }
-      dialog.showOpenDialog = (async () => {
+      const g = globalThis as { __picks?: number; __pickMessage?: string }
+      dialog.showOpenDialog = (async (...args: unknown[]) => {
         g.__picks = (g.__picks ?? 0) + 1
+        g.__pickMessage = (args[args.length - 1] as { message?: string }).message
         return { canceled: true, filePaths: [] }
       }) as typeof dialog.showOpenDialog
     })
     await page.getByRole('button', { name: '从文件夹添加…' }).click()
     await expect(page.getByText('还没有课程')).toBeVisible()
     await expect.poll(() => app.evaluate(() => (globalThis as { __picks?: number }).__picks)).toBe(1)
+    // macOS 不显示对话框标题：提示（会往下找两层）放在 message 里
+    expect(await app.evaluate(() => (globalThis as { __pickMessage?: string }).__pickMessage)).toContain('会往下找两层')
     // 还没有课程：两种添加方式并排，各一个按钮
     await expect(page.getByRole('button', { name: '添加课程' })).toBeVisible()
     await expect(page.getByRole('button', { name: '从文件夹添加…' })).toBeVisible()

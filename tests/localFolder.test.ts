@@ -572,7 +572,7 @@ describe('adding courses from folders you already have (scanFolders)', () => {
     // 选的就是家目录这个仓库（origin 认得出），作业直接 clone 在下面：列出下面的作业库，家目录本身不列
     expect(home).toBe(ctx.paths.home)
     await localRepo(join(home, '2026-PHY1'), 'https://github.com/student/2026-PHY1')
-    // （上面 git init 过的 Course 也在下面一层，没有 origin，跳过）
+    // （上面 git init 过的 Course 也在下面一层，没有 origin，跳过；找到仓库就不再往里找，它里面的 2026-Math1 不列）
     const items = await scan([home])
     expect(brief(items)).toEqual([
       ['2026-PHY1', 'add'],
@@ -654,14 +654,25 @@ describe('adding courses from folders you already have (scanFolders)', () => {
   it('more than 50 repos below the folder (picked ~ or a whole disk): asks for the folder that holds the courses instead of checking them all', async () => {
     const parent = join(root, 'Disk')
     // 有 .git 就算仓库；超过上限时一个都不检查
-    for (let i = 0; i < 26; i++) mkdirSync(join(parent, `repo-${i}`, '.git'), { recursive: true })
-    for (let i = 0; i < 25; i++) mkdirSync(join(parent, 'Group', `repo-${i}`, '.git'), { recursive: true })
-    expect(await scan([parent])).toEqual([
-      { folder: parent, originUrl: null, action: 'skip', direct: true, reason: '这个文件夹下面的仓库太多了（超过 50 个），请选放课程的那个文件夹' }
-    ])
+    for (let i = 0; i < 26; i++) mkdirSync(join(parent, 'A', `repo-${i}`, '.git'), { recursive: true })
+    for (let i = 0; i < 25; i++) mkdirSync(join(parent, 'B', `repo-${i}`, '.git'), { recursive: true })
+    const tooMany = { originUrl: null, action: 'skip', direct: true, reason: '这个文件夹下面的仓库太多了（超过 50 个），请选放课程的那个文件夹' }
+    expect(await scan([parent])).toEqual([{ folder: parent, ...tooMany }])
     // 正好 50 个：照常一个个检查
-    rmSync(join(parent, 'Group', 'repo-0'), { recursive: true })
+    rmSync(join(parent, 'B', 'repo-0'), { recursive: true })
     expect(await scan([parent])).toHaveLength(50)
+    // 下面一层就有仓库（作业直接 clone 在家目录里），加上更深的超过上限：只用下面一层的，和只找一层时一样
+    await localRepo(join(parent, '2026-Math1'), 'https://github.com/student/2026-Math1')
+    expect(brief(await scan([parent]))).toEqual([['2026-Math1', 'add']])
+
+    // 家目录是 dotfiles 仓库、选的就是它：一样，不把家目录当作业库检查（不对整个家目录跑 git status）
+    const home = await localRepo(ctx.paths.home, 'https://github.com/student/dotfiles')
+    renameSync(join(parent, 'A'), join(home, 'A'))
+    renameSync(join(parent, 'B'), join(home, 'B'))
+    mkdirSync(join(home, 'B', 'repo-0', '.git'), { recursive: true })
+    expect(await scan([home])).toEqual([{ folder: home, ...tooMany }])
+    renameSync(join(parent, '2026-Math1'), join(home, '2026-Math1'))
+    expect((await scan([home])).map((i) => [basename(i.folder), i.action, i.direct])).toEqual([['2026-Math1', 'add', false]])
   })
 
   it('the same homework repo in several folders: the one the course uses wins; several usable copies are not guessed; an unusable copy does not hide a good one', async () => {
