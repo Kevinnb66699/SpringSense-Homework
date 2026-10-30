@@ -1,5 +1,5 @@
 import type { Api } from '@shared/api'
-import { classmateFolder, classmatesOverview, readClassmateFile, refreshClassmates } from '../core/classmates'
+import { classmateFolder, classmatesOverview, prepareClassmateFile, readClassmateFile, refreshClassmates } from '../core/classmates'
 import type { AppContext } from '../core/context'
 import { UserError } from '../core/errors'
 
@@ -13,6 +13,7 @@ export function createClassmatesApi(ctx: AppContext): Api['classmates'] {
     overview: async () => classmatesOverview(ctx),
     refresh: (courseId) => refreshClassmates(ctx, courseId === undefined || courseId === null ? undefined : text(courseId)),
     files: (courseId, login, dir) => classmateFolder(ctx, text(courseId), text(login), text(dir)),
-    read: (courseId, login, path) => readClassmateFile(ctx, text(courseId), text(login), text(path))
+    read: (courseId, login, path) => readClassmateFile(ctx, text(courseId), text(login), text(path)),
+    prepare: (courseId, login, path) => prepareClassmateFile(ctx, text(courseId), text(login), text(path))
   }
 }

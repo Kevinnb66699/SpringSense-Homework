@@ -194,6 +194,8 @@ export interface Api {
     files(courseId: string, login: string, dir: string): Promise<ClassmateFolder>
     /** 读同学的一个文件：文本返回内容；二进制只给大小（图片 / PDF 用 toClassmateFileUrl 的地址显示） */
     read(courseId: string, login: string, path: string): Promise<FileContent>
+    /** 预览同学的图片 / PDF 之前先下载好（之后预览地址直接用下载好的内容）；返回大小，下载失败抛出中文说明 */
+    prepare(courseId: string, login: string, path: string): Promise<{ size: number }>
   }
   files: {
     tree(courseId: string, dir: string): Promise<FileNode>

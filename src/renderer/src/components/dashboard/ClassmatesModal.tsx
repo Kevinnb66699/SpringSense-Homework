@@ -1,10 +1,10 @@
 import { Button, Modal, Spin } from 'antd'
 import { baseName, formatSize, isMarkdownPath } from '../../hooks/fileKind'
-import type { ClassmateViewer } from '../../hooks/useClassmateViewer'
+import { classmateSizeLimit, type ClassmateViewer } from '../../hooks/useClassmateViewer'
 import type { AssignmentClassmates } from '../../store/classmates'
 import { courseCode } from '../../ui/courseColors'
 import { cx, formatShortTime } from '../../ui/format'
-import { IconAlertTriangle, IconExternal, IconKey, IconRefresh, IconUsers, IconX } from '../../ui/icons'
+import { IconAlertTriangle, IconExternal, IconKey, IconMaximize, IconMinimize, IconRefresh, IconUsers, IconX } from '../../ui/icons'
 import CodeEditor from '../workspace/CodeEditor'
 import FilePreview from '../workspace/FilePreview'
 import IconButton from '../workspace/IconButton'
@@ -89,8 +89,24 @@ export default function ClassmatesModal(props: Props): React.JSX.Element {
       )
     switch (v.kind) {
       case 'image':
-      case 'pdf':
+      case 'pdf': {
+        const b = v.prepared
+        if (!b || b.loading) return empty(`正在从 GitHub 读取「${name}」（${formatSize(file.size)}）…`, <Spin />, null)
+        if (b.error)
+          return empty(
+            <span className={styles.error}>{b.error}</span>,
+            <div className={styles.actions}>
+              <Button onClick={v.retryFile}>重试</Button>
+              <Button icon={<IconExternal size={14} />} onClick={web}>
+                在 GitHub 上查看
+              </Button>
+            </div>,
+            null
+          )
         return <FilePreview kind={v.kind} url={v.fileUrl(file.path)} name={name} size={file.size} externalLabel="在 GitHub 上查看" onOpenExternal={web} onReveal={web} />
+      }
+      case 'large':
+        return external(`${name} · ${formatSize(file.size)}，文件太大（超过 ${classmateSizeLimit(file.path) / 1024 / 1024} MB），不在应用里预览`)
       case 'external':
         return external(`${name} · ${formatSize(file.size)}，这种文件不能在应用里预览`)
       case 'text': {
@@ -108,8 +124,8 @@ export default function ClassmatesModal(props: Props): React.JSX.Element {
         if (!c.data || c.data.kind === 'binary') return external(`${name} · ${formatSize(file.size)}，不能在应用里预览`)
         if (isMarkdownPath(file.path))
           return (
-            <div className={styles.scroll}>
-              <MarkdownPreview markdown={c.data.content} linkBase={v.linkBase(file.path)} size="compact" untrusted />
+            <div className={cx(styles.scroll, v.maximized && styles.wide)}>
+              <MarkdownPreview markdown={c.data.content} linkBase={v.linkBase(file.path)} size={v.maximized ? 'normal' : 'compact'} untrusted />
             </div>
           )
         return (
@@ -155,6 +171,11 @@ export default function ClassmatesModal(props: Props): React.JSX.Element {
         ))}
         {mixed && <p className={styles.muted}>标着「改动」的是他新加或改过的文件，其余是课程库里原有的（比如老师给的题目）</p>}
         {folder.truncated && <p className={styles.muted}>文件太多，这里只列出了一部分，完整内容请到 GitHub 上看</p>}
+        {folder.skipped?.length ? (
+          <p className={styles.muted} title={folder.skipped.join('\n')}>
+            已略过 {[...new Set(folder.skipped.map(baseName))].slice(0, 3).join('、')} 等依赖 / 缓存文件夹（{folder.skipped.length} 个）
+          </p>
+        ) : null}
       </>
     )
   }
@@ -231,7 +252,7 @@ export default function ClassmatesModal(props: Props): React.JSX.Element {
   return (
     <Modal
       open
-      width={1080}
+      width={v.maximized ? 'calc(100vw - 32px)' : 1080}
       centered
       closable={false}
       footer={null}
@@ -239,7 +260,7 @@ export default function ClassmatesModal(props: Props): React.JSX.Element {
       classNames={{ container: styles.container, body: styles.modalBody }}
       aria-labelledby="ss-cm-title"
     >
-      <div className={styles.dialog}>
+      <div className={cx(styles.dialog, v.maximized && styles.max)}>
         <div className={styles.head}>
           <span className={styles.headIcon} aria-hidden="true">
             <IconUsers size={18} />
@@ -250,6 +271,9 @@ export default function ClassmatesModal(props: Props): React.JSX.Element {
             </h2>
             <span className={styles.sub}>{sub}</span>
           </div>
+          <IconButton label={v.maximized ? '还原' : '放大查看'} size={32} onClick={v.toggleMaximized}>
+            {v.maximized ? <IconMinimize size={16} /> : <IconMaximize size={16} />}
+          </IconButton>
           {!info.unavailable && (
             <IconButton label="重新查询同学的提交情况" size={32} disabled={busy} onClick={onRefresh}>
               <IconRefresh size={16} className={busy ? styles.spinning : undefined} />
