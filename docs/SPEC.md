@@ -210,7 +210,7 @@ tests/               vitest（node 环境），tests/helpers/fixtures.ts 提供�
 ### 2.6 预计用时、实际用时、AI 检查（Issue #13、#6）
 
 - `AssignmentInfo.time`：`aiMinutes / aiBasis`（AI 的预计）、`ai`（`pending | done | failed | skipped`）、`manualMinutes`（自己的预计，优先）、`spentMs`（实际用时）。
-- AI 预计（`estimate.ts`）：单独的小请求（不改提取的提示词，已有的提取缓存不失效），缓存 `cache/estimates.json`，key = sha256(`ESTIMATE_PROMPT_VERSION` + dir + readme + files)。只为有 Key、没隐藏、进行中、并且**已经提取完**的作业估计：`listAssignments` 看到这样的 `pending` 就 `scheduleEstimates`（后台、并发 2、节流 emit，不挡看板；后台提取还在跑时先等它结束，不和提取抢请求额度）；失败记在内存（按供应商指纹作废），refresh 时清空重试；`reextract` 同时强制重新估计。
+- AI 预计（`estimate.ts`）：单独的小请求（不改提取的提示词，已有的提取缓存不失效）；模型按提示词里的参考用时分项列出 `items: [{ task, count, minutes }]`（`minutes` 是做一个要的分钟数），总数由 `normalizeEstimate` 加起来（没有 `items` 时用 `minutes`），同一份作业几次估计的差距比只要一个总数小得多（Issue #24；改成分项时没有递增 `ESTIMATE_PROMPT_VERSION`，已经缓存的预计不变）。缓存 `cache/estimates.json`，key = sha256(`ESTIMATE_PROMPT_VERSION` + dir + readme + files)。只为有 Key、没隐藏、进行中、并且**已经提取完**的作业估计：`listAssignments` 看到这样的 `pending` 就 `scheduleEstimates`（后台、并发 2、节流 emit，不挡看板；后台提取还在跑时先等它结束，不和提取抢请求额度）；失败记在内存（按供应商指纹作废），refresh 时清空重试；`reextract` 同时强制重新估计。
 - 自己的预计和实际用时（`assignmentTime.ts`）：存在 `userData/assignment-time.json`（`{ version: 1, items: { key: { estimateMinutes?, spentMs? } } }`），不进 config.json。`setEstimate(key, minutes | null)`（1 分钟–500 小时）；`addTime(key, ms)`（每次最多 10 分钟，返回累计）。
 - 实际用时的算法（渲染进程 `lib/activeTime.ts` + `hooks/useActiveTime.ts`）：打开着这份作业的工作区、窗口在前台时，两次操作（按键、点击、滚动、移动鼠标、窗口回到前台）隔得不超过 5 分钟就把间隔算进去，更久的那段不算；每分钟、窗口到后台、离开作业时报给主进程。
   - 焦点在 PDF 预览（iframe）里：点进去时窗口收到 `blur` 但 `document.hasFocus()` 仍为 true，不算离开；里面的滚动、按键收不到，每分钟用 `app.idleMs()`（`powerMonitor.getSystemIdleTime()`，整台电脑多久没有键盘鼠标操作）推算最后一次操作的时间（`ActiveTime.pastActivity`，不往回算）。这时切到别的程序收不到 `blur`：下一分钟发现不在前台，上一次操作之后的那段不算（`ActiveTime.stop`）。

@@ -112,6 +112,35 @@ describe('estimateAssignment', () => {
     expect(normalizeEstimate({ minutes: '两小时' })).toEqual({ minutes: null, basis: null })
     expect(normalizeEstimate({ minutes: 30, basis: 'a'.repeat(100) }).basis).toHaveLength(60)
   })
+
+  it('分项估计：每项 数量 × 每个的分钟数由程序加总；空数组 = 看不出工作量；没有 items 时退回 minutes', () => {
+    const items = [
+      { task: '简单计算题', count: 6, minutes: 8 },
+      { task: '中等计算题', count: '10', minutes: '15' },
+      { task: '建模大题', minutes: 90 }
+    ]
+    expect(normalizeEstimate({ items, basis: '16 道计算题和 1 道建模题' })).toEqual({ minutes: 288, basis: '16 道计算题和 1 道建模题' })
+    // 数量取整；数量、分钟数不是正数的项和不是对象的项跳过
+    expect(normalizeEstimate({ items: [{ count: 2.4, minutes: 10.5 }, { count: 0, minutes: 30 }, { count: 3, minutes: -5 }, { count: 'x', minutes: 10 }, null, 'oops'], basis: 'b' })).toEqual({ minutes: 21, basis: 'b' })
+    // 有 items 时不看 minutes
+    expect(normalizeEstimate({ items: [], minutes: 120, basis: 'x' })).toEqual({ minutes: null, basis: null })
+    expect(normalizeEstimate({ items: [{ count: 0, minutes: 0 }], basis: 'x' })).toEqual({ minutes: null, basis: null })
+    expect(normalizeEstimate({ items: [{ count: 101, minutes: 60 }] })).toEqual({ minutes: null, basis: null })
+    // items 不是数组：当作没给，用 minutes
+    expect(normalizeEstimate({ items: 'none', minutes: 45, basis: '一道题' })).toEqual({ minutes: 45, basis: '一道题' })
+  })
+
+  it('提示词要求分项列出、按参考用时取值；模型给的分项加总后缓存', async () => {
+    root = makeTempDir()
+    const ai = fakeAi({ estimate: () => ({ items: [{ task: '推导', count: 2, minutes: 25 }, { task: '计算题', count: 1, minutes: 15 }], basis: '2 道推导和 1 道计算题' }) })
+    const ctx = testContext(root, { fetch: ai.fetch })
+    setKey(ctx)
+    expect(await estimateAssignment(ctx, INPUT)).toEqual({ minutes: 65, basis: '2 道推导和 1 道计算题' })
+    const system = ai.state.bodies[0].messages[0].content
+    expect(system).toContain('"items"')
+    expect(system).toContain('计算题、练习题：简单 8，中等 15，较难或综合 25')
+    expect(cachedEstimate(ctx, INPUT)).toEqual({ minutes: 65, basis: '2 道推导和 1 道计算题' })
+  })
 })
 
 describe('看板上的预计用时', () => {
