@@ -1,7 +1,7 @@
 // 作业用时：AI 预计用时（estimate.ts，后台进行、按内容缓存）、你自己的预计和实际用时（assignmentTime.ts，单独的小文件）
 import { existsSync, mkdirSync, readFileSync, rmdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AssignmentInfo } from '@shared/types'
 import { createAssignmentsApi } from '../src/main/api/assignments'
 import { addSpentTime, MAX_TIME_CHUNK_MS, setEstimateMinutes, timeRecord } from '../src/main/core/assignmentTime'
@@ -14,7 +14,7 @@ import {
   setAssignmentEstimate
 } from '../src/main/core/assignments'
 import type { AppContext } from '../src/main/core/context'
-import { cachedEstimate, estimateAssignment, normalizeEstimate } from '../src/main/core/estimate'
+import { cachedEstimate, estimateAssignment, estimateCacheKey, normalizeEstimate } from '../src/main/core/estimate'
 import type { ExtractInput } from '../src/main/core/extractor'
 import { refreshAll } from '../src/main/core/refresh'
 import { cloneFixtureCourse, createCourseFixture, DEFAULT_COURSE_FILES, git, makeTempDir, removeDir, testContext, writeLocal } from './helpers/fixtures'
@@ -113,7 +113,7 @@ describe('estimateAssignment', () => {
     expect(normalizeEstimate({ minutes: 30, basis: 'a'.repeat(100) }).basis).toHaveLength(60)
   })
 
-  it('分项估计：每项 数量 × 每个的分钟数由程序加总；空数组 = 看不出工作量；没有 items 时退回 minutes', () => {
+  it('分项估计：每项 数量 × 每个的分钟数由程序加总；空数组 = 看不出工作量；没有 items、或者没有一项能用时退回 minutes', () => {
     const items = [
       { task: '简单计算题', count: 6, minutes: 8 },
       { task: '中等计算题', count: '10', minutes: '15' },
@@ -122,8 +122,11 @@ describe('estimateAssignment', () => {
     expect(normalizeEstimate({ items, basis: '16 道计算题和 1 道建模题' })).toEqual({ minutes: 288, basis: '16 道计算题和 1 道建模题' })
     // 数量取整；数量、分钟数不是正数的项和不是对象的项跳过
     expect(normalizeEstimate({ items: [{ count: 2.4, minutes: 10.5 }, { count: 0, minutes: 30 }, { count: 3, minutes: -5 }, { count: 'x', minutes: 10 }, null, 'oops'], basis: 'b' })).toEqual({ minutes: 21, basis: 'b' })
-    // 有 items 时不看 minutes
+    // 数量是 null（模型常用 null 表示「不适用」）的按 1
+    expect(normalizeEstimate({ items: [{ task: '实验报告', count: null, minutes: 60 }, { count: 2, minutes: 15 }], basis: 'c' })).toEqual({ minutes: 90, basis: 'c' })
+    // 空数组时不看 minutes；items 里没有一项能用时退回 minutes，也没有 minutes 的估不出来
     expect(normalizeEstimate({ items: [], minutes: 120, basis: 'x' })).toEqual({ minutes: null, basis: null })
+    expect(normalizeEstimate({ items: ['3 道计算题', '1 份报告'], minutes: 120, basis: 'd' })).toEqual({ minutes: 120, basis: 'd' })
     expect(normalizeEstimate({ items: [{ count: 0, minutes: 0 }], basis: 'x' })).toEqual({ minutes: null, basis: null })
     expect(normalizeEstimate({ items: [{ count: 101, minutes: 60 }] })).toEqual({ minutes: null, basis: null })
     // items 不是数组：当作没给，用 minutes
@@ -139,7 +142,32 @@ describe('estimateAssignment', () => {
     const system = ai.state.bodies[0].messages[0].content
     expect(system).toContain('"items"')
     expect(system).toContain('计算题、练习题：简单 8，中等 15，较难或综合 25')
+    // 每一行都按一个能数的单位给分钟数（程序算 count × minutes），没有「每 10 页」这样的
+    expect(system).toContain('阅读讲义、论文、材料：每页 3')
+    expect(system).not.toMatch(/每 \d+ 页/)
     expect(cachedEstimate(ctx, INPUT)).toEqual({ minutes: 65, basis: '2 道推导和 1 道计算题' })
+  })
+
+  it('之前的提示词估成 null 的缓存重新估一次（这回还是 null 的不再估）；有数字的照旧直接用', async () => {
+    root = makeTempDir()
+    const ai = fakeAi({ estimate: () => ({ items: [], basis: null }) })
+    const ctx = testContext(root, { fetch: ai.fetch })
+    setKey(ctx)
+    const other = { ...INPUT, dir: 'assignment-03' }
+    mkdirSync(ctx.paths.cache, { recursive: true })
+    writeFileSync(join(ctx.paths.cache, 'estimates.json'), JSON.stringify({ [estimateCacheKey(INPUT)]: { minutes: null, basis: null }, [estimateCacheKey(other)]: { minutes: 90, basis: '旧的' } }))
+    expect(cachedEstimate(ctx, INPUT)).toBeNull()
+    expect(cachedEstimate(ctx, other)).toEqual({ minutes: 90, basis: '旧的' })
+    expect(await estimateAssignment(ctx, other)).toEqual({ minutes: 90, basis: '旧的' })
+    expect(ai.state.estimates).toHaveLength(0)
+
+    expect(await estimateAssignment(ctx, INPUT)).toEqual({ minutes: null, basis: null })
+    expect(ai.state.estimates).toHaveLength(1)
+    expect(cachedEstimate(ctx, INPUT)).toMatchObject({ minutes: null, basis: null })
+    await estimateAssignment(ctx, INPUT)
+    expect(ai.state.estimates).toHaveLength(1)
+    // 记在磁盘上（多一个 itemised 字段，回退到旧版本时它只读 minutes、basis）
+    expect(cachedEstimate(testContext(root), INPUT)).toMatchObject({ minutes: null, basis: null })
   })
 })
 
@@ -215,22 +243,39 @@ describe('看板上的预计用时', () => {
     expect(ai.state.estimates).toHaveLength(3)
   })
 
-  it('重新 AI 提取时同时重新估计用时；估计失败不影响提取', async () => {
+  it('重新 AI 提取时同时在后台重新估计用时：不等估计返回，估完通知看板；估计失败不影响提取', async () => {
     root = makeTempDir()
     const fx = await createCourseFixture(root)
     let minutes: unknown = 60
-    const ai = fakeAi({ estimate: () => (minutes === 'fail' ? new Response('down', { status: 500 }) : { minutes, basis: '一道题' }) })
+    let gate: Promise<void> | null = null
+    const ai = fakeAi({
+      estimate: async () => {
+        await gate
+        return minutes === 'fail' ? new Response('down', { status: 500 }) : { minutes, basis: '一道题' }
+      }
+    })
     const ctx = testContext(root, { fetch: ai.fetch })
     await cloneFixtureCourse(ctx, fx, ID)
     setKey(ctx)
     await scheduleExtraction(ctx)
     await scheduleEstimates(ctx)
+    const key = `${ID}/assignment-01`
+
+    // 估计还没回来：提取先返回，显示原来的预计
     minutes = 200
-    expect((await reextractAssignment(ctx, `${ID}/assignment-01`)).time).toMatchObject({ ai: 'done', aiMinutes: 200 })
+    let release = (): void => {}
+    gate = new Promise((r) => (release = r))
+    expect(await reextractAssignment(ctx, key)).toMatchObject({ extraction: 'done', time: { ai: 'done', aiMinutes: 60 } })
+    const events = ctx.events.length
+    release()
+    await vi.waitFor(() => expect(ctx.events.length).toBeGreaterThan(events))
+    expect(byDir(await listAssignments(ctx))['assignment-01'].time).toMatchObject({ ai: 'done', aiMinutes: 200 })
+
+    gate = null
     minutes = 'fail'
-    const info = await reextractAssignment(ctx, `${ID}/assignment-01`)
+    const info = await reextractAssignment(ctx, key)
     expect(info).toMatchObject({ extraction: 'done', title: 'AI-assignment-01' })
-    expect(estimateFailures(ctx).get(`${ID}/assignment-01`)).toBe('DeepSeek 请求失败（500）')
+    await vi.waitFor(() => expect(estimateFailures(ctx).get(key)).toBe('DeepSeek 请求失败（500）'))
   })
 })
 

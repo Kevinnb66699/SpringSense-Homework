@@ -533,20 +533,24 @@ export async function setAssignmentOverride(ctx: AppContext, key: string, overri
   return info
 }
 
-/** 跳过缓存重新调用 AI 提取；没隐藏的作业同时重新估计用时（估计失败不影响提取，记入 estimateFailures） */
+/**
+ * 跳过缓存重新调用 AI 提取；没隐藏的作业同时在后台重新估计用时（估计失败不影响提取，记入 estimateFailures）。
+ * 分项估计比提取慢得多（实测 3–32 秒，提取一般几秒），不让按钮等它：先显示原来的预计，估完再通知看板
+ */
 export async function reextractAssignment(ctx: AppContext, key: string): Promise<AssignmentInfo> {
   const found = await findScanned(ctx, key)
   if (!found) throw new UserError('找不到该作业')
   if (relayBlocked(ctx, found)) throw new UserError('这门课没有课程库，作业说明读的是你自己的仓库，不会发给免费 AI；在设置里填自己的 DeepSeek Key 后可以重新提取')
-  const estimating = found.info.hidden
-    ? null
-    : estimateAssignment(ctx, found.input, { force: true }).then(
+  if (!found.info.hidden) {
+    estimateAssignment(ctx, found.input, { force: true })
+      .then(
         () => estimateFailures(ctx).delete(key),
         (err: unknown) => estimateFailures(ctx).set(key, err instanceof Error ? err.message : String(err))
       )
+      .then(() => ctx.emit({ type: 'assignments-changed' }))
+  }
   await extractAssignment(ctx, found.input, { force: true })
   extractionFailures(ctx).delete(key)
-  await estimating
   ctx.emit({ type: 'assignments-changed' })
   return (await getAssignment(ctx, key)) ?? found.info
 }
