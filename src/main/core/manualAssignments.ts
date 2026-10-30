@@ -337,11 +337,19 @@ function folderReadme(m: ManualAssignment): string {
   return `# ${m.title}\n${m.note ? `\n${m.note}\n` : ''}`
 }
 
-/** 新建文件夹不能用的名字（不区分大小写）：课程库（老师的作业）和作业库里已有的顶层文件夹、文件，本地仓库里的，别的手动作业的文件夹 */
+/**
+ * 新建文件夹不能用的名字（不区分大小写）：课程库（老师的作业）和作业库（包括在别的电脑上推上去、这里还没合并的）里已有的顶层文件夹、文件，
+ * 本地仓库里的，别的手动作业的文件夹
+ */
 async function takenNames(ctx: AppContext, course: Course, items: ManualAssignment[], id: string): Promise<Set<string>> {
   const cwd = course.localPath
   const upstream = `upstream/${course.upstreamBranch}`
-  const refs = ['HEAD', ...(course.upstreamUrl && (await revParse(ctx, cwd, upstream)) ? [upstream] : [])]
+  const origin = `origin/${course.branch}`
+  const refs = [
+    'HEAD',
+    ...((await revParse(ctx, cwd, origin)) ? [origin] : []),
+    ...(course.upstreamUrl && (await revParse(ctx, cwd, upstream)) ? [upstream] : [])
+  ]
   const names: string[] = readdirSync(cwd)
   for (const ref of refs) {
     const r = await ctx.git.run(['ls-tree', '--name-only', '-z', ref], { cwd })
@@ -351,9 +359,16 @@ async function takenNames(ctx: AppContext, course: Course, items: ManualAssignme
   return new Set(names.filter(Boolean).map((n) => n.toLowerCase()))
 }
 
+/** names 里被作业库的 .gitignore 忽略的文件夹（里面的 README.md 和你写的文件都提交不了）。check-ignore 不认 --literal-pathspecs（名字里没有 : 开头的写法，关掉也一样） */
+async function ignoredNames(ctx: AppContext, cwd: string, names: string[]): Promise<Set<string>> {
+  const r = await ctx.git.run(['--no-literal-pathspecs', 'check-ignore', '--stdin', '-z'], { cwd, stdin: names.map((n) => `${n}/README.md\0`).join('') })
+  // 退出码 1 = 一个都没有被忽略
+  return new Set(r.exitCode === 0 ? r.stdout.split('\0').filter(Boolean).map((p) => p.slice(0, -'/README.md'.length)) : [])
+}
+
 /**
  * 「打开」：这个手动作业在它那门课的作业库里的文件夹，第一次打开时建好，放一个写着作业名称和说明的 README.md。
- * 名字用填的（没填用作业名称）；和课程库、作业库里已有的重名（老师的作业、你自己的文件夹）就加 -2、-3。
+ * 名字用填的（没填用作业名称）；和课程库、作业库里已有的重名（老师的作业、你自己的文件夹）或者被 .gitignore 忽略了就加 -2、-3。
  * 建好了的再打开还是它（被删掉了就重新建）。返回课程和文件夹名，界面打开作业工作区
  */
 export async function openManualFolder(ctx: AppContext, id: string): Promise<{ courseId: string; dir: string }> {
@@ -361,29 +376,45 @@ export async function openManualFolder(ctx: AppContext, id: string): Promise<{ c
   if (!courseId) throw new UserError('这个作业不属于任何课，没有作业库可以放文件。先在「编辑」里选一门课')
   let wrote = false
   const dir = await withWorktreeLock(ctx, courseId, async () => {
-    // 等锁的时候可能又改过：按最新的
-    const data = load(ctx)
-    const cur = requireItem(data, id)
-    if (cur.courseId !== courseId) throw new UserError('这个作业刚改了属于哪门课，请再点一次「打开」')
+    // 按最新的：等锁、等 git 的时候可能又改过（点了完成、新建了作业、改了内容或属于哪门课）
+    const latest = (): { data: ManualData; cur: ManualAssignment } => {
+      const data = load(ctx)
+      const cur = requireItem(data, id)
+      if (cur.courseId !== courseId) throw new UserError('这个作业刚改了属于哪门课，请再点一次「打开」')
+      return { data, cur }
+    }
+    const first = latest()
     const course = requireRepoCourse(ctx, courseId)
-    const create = (name: string): void => {
-      mkdirSync(join(course.localPath, name), { recursive: true })
-      writeFileSync(join(course.localPath, name, 'README.md'), folderReadme(cur), { flag: 'wx' })
+    const create = (m: ManualAssignment, name: string): void => {
+      try {
+        mkdirSync(join(course.localPath, name), { recursive: true })
+        writeFileSync(join(course.localPath, name, 'README.md'), folderReadme(m), { flag: 'wx' })
+      } catch (err) {
+        throw new UserError('没能在作业库里建这个文件夹', errText(err))
+      }
       wrote = true
     }
-    if (cur.folder?.created) {
-      if (!existsSync(join(course.localPath, cur.folder.dir))) create(cur.folder.dir)
-      return cur.folder.dir
+    const folder = first.cur.folder
+    if (folder?.created) {
+      if (!existsSync(join(course.localPath, folder.dir))) create(first.cur, folder.dir)
+      return folder.dir
     }
-    const base = cur.folder?.dir || manualFolderName(cur.title) || '我的作业'
-    const taken = await takenNames(ctx, course, data.items, cur.id)
+    const base = folder?.dir || manualFolderName(first.cur.title) || '我的作业'
+    // 同一门课的手动作业都在这把锁里建文件夹：别的手动作业的文件夹按刚才读到的就行
+    const taken = await takenNames(ctx, course, first.data.items, id)
     // 加了 -2 也不超过 80 个字（超过的话下次读出来就不认了）
-    const suffixed = (n: number): string => `${Array.from(base).slice(0, MANUAL_FOLDER_MAX - `-${n}`.length).join('')}-${n}`
-    let name = base
-    for (let n = 2; taken.has(name.toLowerCase()); n++) name = suffixed(n)
+    const suffixed = (n: number): string => (n < 2 ? base : `${Array.from(base).slice(0, MANUAL_FOLDER_MAX - `-${n}`.length).join('')}-${n}`)
+    // 没重名的前 10 个名字，一起问 git 哪些被忽略了
+    const names: string[] = []
+    for (let n = 1; names.length < 10; n++) if (!taken.has(suffixed(n).toLowerCase())) names.push(suffixed(n))
+    const ignored = await ignoredNames(ctx, course.localPath, names)
+    const name = names.find((n) => !ignored.has(n))
+    if (!name) throw new UserError(`作业库的 .gitignore 忽略了「${base}」这样的文件夹（放在里面的文件提交不了），请在「编辑」里换个文件夹名`)
+    // 从这里到保存不能再等（不然会盖掉等的时候别的修改）
+    const { data, cur } = latest()
     // 先记下来再建：建到一半出错的话，下次打开时照样是这个文件夹（重新建），不会又换个名字另建一个
     save(ctx, { ...data, items: data.items.map((m) => (m.id === cur.id ? { ...cur, folder: { courseId, dir: name, created: true } } : m)) })
-    create(name)
+    create(cur, name)
     return name
   })
   if (wrote) await notifyRepoChanged(ctx, courseId)

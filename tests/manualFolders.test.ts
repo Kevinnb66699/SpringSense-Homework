@@ -1,17 +1,19 @@
 // 手动添加的作业在课程作业库里的文件夹（#18）：文件夹名、第一次「打开」时建好（README、重名加 -2）、作业工作区里的作业信息和提交状态、
 // 不算课程里的作业（看板上不多出一张卡片）、不能 AI 检查、改了课就不算了、删掉作业不删文件、热更新退回旧版本改过课
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { MANUAL_NO_AI_CHECK, manualFolderName, type ManualAssignmentInput } from '@shared/manualAssignments'
+import { MANUAL_NO_AI_CHECK, manualCards, manualFolderName, type ManualAssignment, type ManualAssignmentInput } from '@shared/manualAssignments'
 import type { Course } from '@shared/types'
 import { aiCheckPreview, runAiCheck } from '../src/main/core/aiCheck'
 import { getAssignment, listAssignments, listManualFolders, reextractAssignment, setAssignmentOverride } from '../src/main/core/assignments'
+import { UserError } from '../src/main/core/errors'
 import {
   createManualAssignment,
   deleteManualAssignment,
   listManualAssignments,
   openManualFolder,
+  setManualDone,
   updateManualAssignment
 } from '../src/main/core/manualAssignments'
 import { submit } from '../src/main/core/submit'
@@ -52,6 +54,25 @@ describe('文件夹名', () => {
     // 按字符截断，不把 emoji 截成半个
     expect(Array.from(manualFolderName('😀'.repeat(90)))).toHaveLength(80)
     expect(manualFolderName(`${'x'.repeat(79)} y`)).toBe('x'.repeat(79))
+  })
+
+  it('Windows 上不能用的名字（Git for Windows 也不让提交）：去掉结尾的点和空白，设备名后面加 -作业；处理过的再处理一遍不变', () => {
+    expect(manualFolderName('Lab 3.')).toBe('Lab 3')
+    expect(manualFolderName('期中复习... ')).toBe('期中复习')
+    expect(manualFolderName(`${'x'.repeat(79)}.y`)).toBe('x'.repeat(79))
+    expect(manualFolderName('CON')).toBe('CON-作业')
+    expect(manualFolderName('nul')).toBe('nul-作业')
+    expect(manualFolderName('aux.txt')).toBe('aux-作业.txt')
+    expect(manualFolderName('Com1 .md')).toBe('Com1-作业 .md')
+    expect(manualFolderName('lpt9.')).toBe('lpt9-作业')
+    expect(manualFolderName('conin$')).toBe('conin$-作业')
+    // 只是开头一样的不算
+    for (const s of ['Console', 'CON 1', 'com10', 'auxiliary', 'nul-作业']) expect(manualFolderName(s)).toBe(s)
+    for (const s of ['Lab 3.', 'CON', 'aux.txt', `${'x'.repeat(79)}.y`, `prn.${'长'.repeat(90)}`]) {
+      const once = manualFolderName(s)
+      expect(Array.from(once).length).toBeLessThanOrEqual(80)
+      expect(manualFolderName(once)).toBe(once)
+    }
   })
 
   it('新建、修改时记下填的名字（只在属于某门课时）；没填 = 打开时用作业名称', async () => {
@@ -97,7 +118,7 @@ describe('打开：建好文件夹', () => {
     expect(readFileSync(readme, 'utf8')).toBe('# 每周物理练习\n\n做完第 3 章习题\n')
   })
 
-  it('重名加 -2、-3（不区分大小写）：老师的作业（包括还没合并进来的）、作业库和本地已有的、别的手动作业的文件夹', async () => {
+  it('重名加 -2、-3（不区分大小写）：老师的作业（包括还没合并进来的）、作业库（包括别的电脑推上去还没合并的）和本地已有的、别的手动作业的文件夹', async () => {
     const { ctx, course, fx } = await setup()
     const open = async (patch: Partial<ManualAssignmentInput>): Promise<string> => (await openManualFolder(ctx, createManualAssignment(ctx, weekly(course.id, patch)).id)).dir
     expect(await open({ title: 'assignment-01' })).toBe('assignment-01-2')
@@ -111,6 +132,11 @@ describe('打开：建好文件夹', () => {
     await git(course.localPath, ['fetch', 'upstream'])
     expect(existsSync(join(course.localPath, 'assignment-03'))).toBe(false)
     expect(await open({ title: 'assignment-03' })).toBe('assignment-03-2')
+    // 在别的电脑上推到作业库、这台电脑获取了还没合并的（不然下次同步两边的 README.md 冲突）
+    await fx.remoteStudentCommit({ '实验报告/README.md': '# 实验报告\n' }, '别的电脑上建的')
+    await git(course.localPath, ['fetch', 'origin'])
+    expect(existsSync(join(course.localPath, '实验报告'))).toBe(false)
+    expect(await open({ title: '实验报告' })).toBe('实验报告-2')
     // 别的手动作业的文件夹（被删掉了也不抢）
     const first = await open({ title: '周练' })
     removeDir(join(course.localPath, first))
@@ -125,6 +151,89 @@ describe('打开：建好文件夹', () => {
       dir: `${'长'.repeat(78)}-2`,
       created: true
     })
+  })
+
+  it('被作业库的 .gitignore 忽略的名字（放在里面的文件提交不了）也加 -2；怎么加都被忽略就说清楚', async () => {
+    const { ctx, course } = await setup()
+    writeFileSync(join(course.localPath, '.git', 'info', 'exclude'), 'data/\noutput*\n')
+    const m = createManualAssignment(ctx, weekly(course.id, { title: 'data' }))
+    expect((await openManualFolder(ctx, m.id)).dir).toBe('data-2')
+    const out = createManualAssignment(ctx, weekly(course.id, { title: 'output' }))
+    await expect(openManualFolder(ctx, out.id)).rejects.toThrow('作业库的 .gitignore 忽略了「output」这样的文件夹')
+    expect(listManualAssignments(ctx).find((x) => x.id === out.id)?.folder).toBeUndefined()
+    expect(existsSync(join(course.localPath, 'output'))).toBe(false)
+  })
+
+  it('建文件夹时（等 git 的这一会儿）别的修改都不丢：点完成、新建作业、改说明、别的课的作业也在建；改了课就不建', async () => {
+    const { ctx, course } = await setup()
+    const other = await cloneFixtureCourse(ctx, await createCourseFixture(join(root, 'b')), 'student__2026-OTHER')
+    const a = createManualAssignment(ctx, weekly(course.id, { title: 'A' }))
+    const b = createManualAssignment(ctx, weekly(course.id, { title: 'B' }))
+    const c = createManualAssignment(ctx, weekly(other.id, { title: 'C' }))
+    // git 慢（Windows 上常有一两百毫秒）：卡在 ls-tree，等测试放行
+    const run = ctx.git.run.bind(ctx.git)
+    const waiting: (() => void)[] = []
+    let gated = true
+    ctx.git.run = async (args, opts) => {
+      if (gated && args[0] === 'ls-tree') await new Promise<void>((r) => waiting.push(r))
+      return run(args, opts)
+    }
+    const until = async (n: number): Promise<void> => {
+      while (waiting.length < n) await new Promise((r) => setTimeout(r, 5))
+    }
+    const release = (): void => {
+      gated = false
+      waiting.splice(0).forEach((r) => r())
+    }
+    const opening = [openManualFolder(ctx, a.id)]
+    await until(1)
+    opening.push(openManualFolder(ctx, c.id))
+    await until(2)
+    const cycle = manualCards(b, NOW)[0].cycle
+    setManualDone(ctx, b.id, cycle, true)
+    const d = createManualAssignment(ctx, weekly(course.id, { title: 'D' }))
+    updateManualAssignment(ctx, a.id, weekly(course.id, { title: 'A', note: '改过的说明' }))
+    release()
+    expect((await Promise.all(opening)).map((r) => r.dir)).toEqual(['A', 'C'])
+    for (const x of [ctx, testContext(root, { now: () => NOW })]) {
+      const items = listManualAssignments(x)
+      const byId = (id: string): ManualAssignment | undefined => items.find((i) => i.id === id)
+      expect(byId(a.id)).toMatchObject({ note: '改过的说明', folder: { courseId: course.id, dir: 'A', created: true } })
+      expect(byId(b.id)?.done[cycle]).toBeTruthy()
+      expect(byId(c.id)?.folder).toEqual({ courseId: other.id, dir: 'C', created: true })
+      expect(byId(d.id)).toBeDefined()
+    }
+    // README 按最新的写
+    expect(readFileSync(join(course.localPath, 'A', 'README.md'), 'utf8')).toBe('# A\n\n改过的说明\n')
+
+    // 等 git 的时候改成不属于任何课：不建，也不把课改回去
+    gated = true
+    const e = createManualAssignment(ctx, weekly(course.id, { title: 'E' }))
+    const openingE = openManualFolder(ctx, e.id)
+    await until(1)
+    updateManualAssignment(ctx, e.id, weekly(null, { title: 'E' }))
+    release()
+    await expect(openingE).rejects.toThrow('这个作业刚改了属于哪门课')
+    expect(listManualAssignments(ctx).find((i) => i.id === e.id)).toMatchObject({ courseId: null })
+    expect(listManualAssignments(ctx).find((i) => i.id === e.id)?.folder).toBeUndefined()
+    expect(existsSync(join(course.localPath, 'E'))).toBe(false)
+  })
+
+  it('建不了文件夹（作业库所在的地方不让写）：说清楚，技术细节放在详情里', async () => {
+    const { ctx, course } = await setup()
+    const m = createManualAssignment(ctx, weekly(course.id))
+    chmodSync(course.localPath, 0o555)
+    try {
+      const err = await openManualFolder(ctx, m.id).catch((e: unknown) => e)
+      expect(err).toBeInstanceOf(UserError)
+      expect((err as UserError).message).toBe('没能在作业库里建这个文件夹')
+      expect((err as UserError).detail).toMatch(/EACCES|EPERM/)
+    } finally {
+      chmodSync(course.localPath, 0o755)
+    }
+    // 记下来了：下次打开照样是这个名字
+    expect((await openManualFolder(ctx, m.id)).dir).toBe('每周物理练习')
+    expect(existsSync(join(course.localPath, '每周物理练习', 'README.md'))).toBe(true)
   })
 
   it('不属于任何课、课已经移除、仓库还没下载到本地：说清楚', async () => {

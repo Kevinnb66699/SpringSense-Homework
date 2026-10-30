@@ -200,10 +200,16 @@ export function scheduleLabel(s: ManualSchedule): string {
   return `每${days.map((d) => WEEKDAY_NAMES[d]).join('、')} ${s.time}`
 }
 
-/** 作业名称（或填的名字）→ 作业库里的文件夹名：去掉不能用的字符（/ \ : * ? " < > | 和控制字符）、开头的点和首尾空白，最多 80 个字；什么都不剩返回 '' */
+/** Windows 的设备名（后面跟空格、扩展名的也是）：Windows 上建不了这样的文件夹，Git for Windows 也不让提交 */
+const WIN_RESERVED = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)(?= *(\.|$))/i
+
+/**
+ * 作业名称（或填的名字）→ 作业库里的文件夹名：去掉不能用的字符（/ \ : * ? " < > | 和控制字符）、开头的点和空白、结尾的点和空白（Windows 上不能用），
+ * 最多 80 个字；Windows 的设备名（CON、aux.txt 等）后面加 -作业；什么都不剩返回 ''。处理过的再处理一遍不变（存着的文件夹名按这个校验）
+ */
 export function manualFolderName(s: string): string {
-  const name = s.replace(MANUAL_FOLDER_BAD_CHARS, '').replace(/^[\s.]+/, '').trim()
-  return Array.from(name).slice(0, MANUAL_FOLDER_MAX).join('').trim()
+  const cut = (t: string): string => Array.from(t).slice(0, MANUAL_FOLDER_MAX).join('').replace(/[\s.]+$/, '')
+  return cut(cut(s.replace(MANUAL_FOLDER_BAD_CHARS, '').replace(/^[\s.]+/, '')).replace(WIN_RESERVED, '$1-作业'))
 }
 
 /** 两个循环规则是不是一样（改了才重新从现在开始算期） */
