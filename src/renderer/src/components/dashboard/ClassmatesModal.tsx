@@ -76,7 +76,8 @@ export default function ClassmatesModal(props: Props): React.JSX.Element {
 
   const preview = (): React.ReactNode => {
     const file = v.file
-    if (!file) return null
+    // 文件夹里只有太大、不能预览的文件时不自动打开
+    if (!file) return folder?.files.length ? empty('在左边选一个文件查看', undefined, null) : null
     const name = baseName(file.path)
     const web = (): void => openWeb(v.webUrl(file.path))
     const external = (why: string): React.JSX.Element =>
@@ -116,9 +117,14 @@ export default function ClassmatesModal(props: Props): React.JSX.Element {
           return (
             <div className={styles.muted}>
               <p className={cx(styles.para, styles.error)}>{c.error}</p>
-              <Button size="small" onClick={v.retryFile}>
-                重试
-              </Button>
+              <div className={styles.actions}>
+                <Button size="small" onClick={v.retryFile}>
+                  重试
+                </Button>
+                <Button size="small" icon={<IconExternal size={12} />} onClick={web}>
+                  在 GitHub 上查看
+                </Button>
+              </div>
             </div>
           )
         if (!c.data || c.data.kind === 'binary') return external(`${name} · ${formatSize(file.size)}，不能在应用里预览`)
@@ -151,7 +157,8 @@ export default function ClassmatesModal(props: Props): React.JSX.Element {
         </div>
       )
     if (!folder?.exists) return <p className={styles.muted}>{v.login} 的作业库里没有这个文件夹</p>
-    if (!folder.files.length) return <p className={styles.muted}>这个文件夹是空的</p>
+    // 只有略过的依赖 / 缓存文件夹、或者子文件夹太多没列到文件时不是空的：下面说明
+    if (!folder.files.length && !folder.truncated && !folder.skipped?.length) return <p className={styles.muted}>这个文件夹是空的</p>
     const mixed = folder.files.some((f) => f.changed) && folder.files.some((f) => !f.changed)
     return (
       <>

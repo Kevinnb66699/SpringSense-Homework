@@ -93,6 +93,16 @@ describe('同学文件的查看', () => {
     expect(firstFileOf(folder(['*a2/AB_NYC_2019.csv', '*a2/demo.mp4'], big))).toBeNull()
   })
 
+  it('Office 文档、压缩包、模型文件等（按扩展名看不出是二进制）不当成代码，也不自动打开', () => {
+    expect(firstFileOf(folder(['*a2/model.pkl', '*a2/results.csv', '*a2/train.py']))).toBe('a2/train.py')
+    expect(firstFileOf(folder(['*a2/data.csv', '*a2/fig.png', '*a2/report.docx']))).toBe('a2/data.csv')
+    expect(firstFileOf(folder(['*a2/archive.zip', '*a2/weights.npz', '*a2/fig.png']))).toBe('a2/fig.png')
+    expect(firstFileOf(folder(['*a2/slides.pptx', 'a2/README.md']))).toBe('a2/README.md')
+    expect(firstFileOf(folder(['*a2/archive.zip']))).toBeNull()
+    // 不认识的扩展名照样当成代码（课上的 Lean、MATLAB 等）
+    expect(firstFileOf(folder(['*a2/fig.png', '*a2/S01_Calculating.lean']))).toBe('a2/S01_Calculating.lean')
+  })
+
   it('查不到他改了什么：先看 README，再其次第一个文件（不挑老师放的 Markdown）', () => {
     expect(firstFileOf(folder(['a1/Q1_word_tokenizer.md', 'a1/README.md', 'a1/x.png']))).toBe('a1/README.md')
     expect(firstFileOf(folder(['a1/data.csv', 'a1/Q1.md']))).toBe('a1/data.csv')

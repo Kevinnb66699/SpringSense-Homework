@@ -12,14 +12,19 @@ export interface Loaded<T> {
 
 /** 数据文件：同学常把几 MB 的数据集也提交了，打开文件夹时不先看它们 */
 const DATA_EXTS = new Set(['csv', 'tsv', 'json', 'jsonl', 'txt', 'log'])
+/**
+ * 常见的二进制文件（Office 文档、压缩包、模型 / 数组、编译产物）：按扩展名看不出来（当成文本，读了才知道不能预览），
+ * 打开文件夹时不自动打开。不认识的扩展名还是当成代码（课上有 Lean、MATLAB 等）
+ */
+const BINARY_EXTS = new Set(['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'zip', 'rar', '7z', 'gz', 'tar', 'pkl', 'npy', 'npz', 'h5', 'pt', 'pth', 'safetensors', 'pyc', 'o', 'a', 'so', 'dll', 'exe', 'bin', 'class', 'jar'])
 
 /**
  * 打开同学的文件夹时先看哪个文件：他改过的 Markdown，其次他改过的代码，再其次他改过的数据文件（csv、json 等），再其次他改过的图片 / PDF；
  * 都没有（或查不到他改了什么）时看 README，最后第一个能预览的。老师放在作业文件夹里的题目、代码不当成他的作业；
- * 不能在应用里预览的（太大的文件、视频等）不自动打开
+ * 不能在应用里预览的（太大的文件、视频、压缩包、Office 文档等）不自动打开
  */
 export function firstFileOf(folder: ClassmateFolder): string | null {
-  const ok = folder.files.filter((f) => ['text', 'image', 'pdf'].includes(classmatePreviewKind(f.path, f.size)))
+  const ok = folder.files.filter((f) => !BINARY_EXTS.has(extOf(f.path)) && ['text', 'image', 'pdf'].includes(classmatePreviewKind(f.path, f.size)))
   const mine = ok.filter((f) => f.changed)
   const text = mine.filter((f) => classmatePreviewKind(f.path, f.size) === 'text')
   const pick =

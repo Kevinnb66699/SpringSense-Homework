@@ -22,6 +22,11 @@ const RETRY_MS = 2 * 60_000
 const NET_FAILS_MAX = 3
 /** 同时进行的 GitHub 请求数（所有课程共用） */
 const CONCURRENCY = 4
+/**
+ * 同时下载的图片 / PDF 数（另外排队，不占上面的名额）：网络慢时几 MB 的文件要下载好几分钟，
+ * 不能让同学的文件列表、文本文件和后台的比较一直等着
+ */
+const PREVIEW_CONCURRENCY = 2
 const FORK_PAGES_MAX = 10
 const FOLDER_FILES_MAX = 500
 /** 列一个作业文件夹时最多请求几次 trees 接口（每个子文件夹一次） */
@@ -34,6 +39,8 @@ const HEADER_MS = 30_000
 const IDLE_MS = 30_000
 /** 一次下载最多这么久 */
 const DOWNLOAD_MAX_MS = 10 * 60_000
+/** 出错时（状态码不是 2xx）GitHub 的说明最多读这么多 */
+const ERROR_BODY_MAX = 64 * 1024
 /** 同学作业库里不列出的依赖 / 缓存文件夹（任何一层都算；有的同学把 8000 多个文件的 .venv 也提交了） */
 const SKIP_DIRS = new Set(['.git', '.venv', 'venv', 'node_modules', '__pycache__', 'site-packages', '.ipynb_checkpoints', '.pytest_cache', '.mypy_cache', '.idea'])
 const SKIP_FILES = new Set(['.DS_Store'])
@@ -99,6 +106,8 @@ interface Runtime {
   checking: Map<string, Promise<void>>
   active: number
   queue: (() => void)[]
+  /** 图片 / PDF 的下载另外排队（PREVIEW_CONCURRENCY） */
+  previews: { active: number; queue: (() => void)[] }
   /** 预览过的图片 / PDF（PDF 阅读器会多次请求同一个地址） */
   blobs: Map<string, { at: number; data: Buffer }>
   /** 正在下载的图片 / PDF：同一个文件同时只下载一次 */
@@ -155,7 +164,7 @@ function loadFile(ctx: AppContext): CacheFile {
 
 function state(ctx: AppContext): Runtime {
   let s = runtimes.get(ctx)
-  if (!s) runtimes.set(ctx, (s = { file: loadFile(ctx), checking: new Map(), active: 0, queue: [], blobs: new Map(), downloads: new Map(), invalidToken: null }))
+  if (!s) runtimes.set(ctx, (s = { file: loadFile(ctx), checking: new Map(), active: 0, queue: [], previews: { active: 0, queue: [] }, blobs: new Map(), downloads: new Map(), invalidToken: null }))
   return s
 }
 
@@ -171,23 +180,26 @@ function saveFile(ctx: AppContext): void {
 
 /**
  * 所有课程共用的并发限制：最多 CONCURRENCY 个请求同时进行。
- * urgent：学生正在看的（同学的文件列表、文件内容）排到队伍最前面，不用等后台几百个比较请求
+ * urgent：学生正在看的（同学的文件列表、文件内容）排到队伍最前面，不用等后台几百个比较请求；
+ * preview：图片 / PDF 的下载，另外排队（最多 PREVIEW_CONCURRENCY 个）
  */
-function limited<T>(ctx: AppContext, fn: () => Promise<T>, urgent = false): Promise<T> {
+function limited<T>(ctx: AppContext, fn: () => Promise<T>, urgent = false, preview = false): Promise<T> {
   const s = state(ctx)
+  const slots = preview ? s.previews : s
+  const max = preview ? PREVIEW_CONCURRENCY : CONCURRENCY
   return new Promise<T>((resolve, reject) => {
     const run = (): void => {
-      s.active++
+      slots.active++
       fn()
         .then(resolve, reject)
         .finally(() => {
-          s.active--
-          s.queue.shift()?.()
+          slots.active--
+          slots.queue.shift()?.()
         })
     }
-    if (s.active < CONCURRENCY) run()
-    else if (urgent) s.queue.unshift(run)
-    else s.queue.push(run)
+    if (slots.active < max) run()
+    else if (urgent) slots.queue.unshift(run)
+    else slots.queue.push(run)
   })
 }
 
@@ -265,7 +277,8 @@ async function checkResponse(ctx: AppContext, res: Response): Promise<boolean> {
 const sizeText = (n: number): string => (n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`)
 
 /**
- * GET 一个接口并读完响应体，最多 limit 字节（超过返回 data = null，不再继续下载）；状态码不是 2xx 时不读（data = null，调用方看 res）。
+ * GET 一个接口并读完响应体，最多 limit 字节（超过返回 data = null，不再继续下载）；状态码不是 2xx 时 data = null，调用方看 res
+ * （GitHub 的说明也已经读好了：同样有超时，调用方再读它不会卡住）。
  * 等响应头最多 HEADER_MS；之后只要一直有数据就接着读，IDLE_MS 没收到新数据才算失败，最多 DOWNLOAD_MAX_MS。
  * 太慢、读到一半连接断了抛中文说明：what 是在读什么（如「fig.png」），tail 接在说明后面
  */
@@ -296,15 +309,15 @@ async function fetchBody(
       if (slow) throw new UserError(`从 GitHub 读取${what}超时（${HEADER_MS / 1000} 秒没有回应）${tail}`)
       throw err
     }
-    if (!res.ok) return { res, data: null }
+    const max = res.ok ? limit : ERROR_BODY_MAX
     const length = Number(res.headers.get('content-length')) || 0
-    if (length > limit) {
+    if (length > max) {
       await discard(res)
       return { res, data: null }
     }
     // 压缩传输时 content-length 是压缩后的大小，和读到的字节数对不上：不显示总大小
     const size = res.headers.has('content-encoding') ? 0 : length
-    if (!res.body) return { res, data: Buffer.alloc(0) }
+    if (!res.body) return { res, data: res.ok ? Buffer.alloc(0) : null }
     const reader = res.body.getReader()
     cancel = () => void reader.cancel().catch(() => {})
     const chunks: Buffer[] = []
@@ -317,7 +330,7 @@ async function fetchBody(
         const { done, value } = await reader.read()
         if (done || slow) break
         got += value.length
-        if (got > limit) {
+        if (got > max) {
           cancel()
           return { res, data: null }
         }
@@ -327,7 +340,9 @@ async function fetchBody(
       if (!slow) throw new UserError(`从 GitHub 下载${what}时连接断了（${progress()}）${tail}`, err instanceof Error ? err.message : String(err))
     }
     if (slow) throw new UserError(`从 GitHub 下载${what}太慢，没下载完（${progress()}）${tail}`)
-    return { res, data: Buffer.concat(chunks) }
+    const data = Buffer.concat(chunks)
+    if (!res.ok) return { res: new Response(data.length ? new Uint8Array(data) : null, { status: res.status, statusText: res.statusText, headers: res.headers }), data: null }
+    return { res, data }
   } finally {
     clearTimeout(idle)
     clearTimeout(total)
@@ -382,7 +397,8 @@ async function listForks(ctx: AppContext, token: string, t: Target): Promise<For
   const forks: ForkRecord[] = []
   for (let page = 1; page <= FORK_PAGES_MAX; page++) {
     const list = await limited(ctx, async () => {
-      const res = await ghGet(ctx, `${repoPath(t.owner, t.repo)}/forks?per_page=100&page=${page}`, token)
+      // 一页 100 个 fork 有几百 KB：网络慢时也是只要一直有数据就接着读
+      const { res, json } = await getJson(ctx, `${repoPath(t.owner, t.repo)}/forks?per_page=100&page=${page}`, token, '课程库的 fork 列表', '')
       if (!(await checkResponse(ctx, res)))
         throw new UserError(
           res.status === 404
@@ -391,7 +407,6 @@ async function listForks(ctx: AppContext, token: string, t: Target): Promise<For
               ? '你的 GitHub Token 没有权限查看课程库的 fork 列表'
               : `查询同学的作业库失败（GitHub 返回 ${res.status}）`
         )
-      const json = (await res.json()) as unknown
       return Array.isArray(json) ? (json as ForkJson[]) : []
     })
     for (const f of list) {
@@ -423,7 +438,7 @@ interface Compared {
 async function compareFiles(ctx: AppContext, token: string, t: Target, f: ForkRecord): Promise<Compared | null> {
   const head = [f.login, f.repo, f.branch].map(enc).join(':')
   // per_page=1：提交列表只要一条，改动的文件列表照样有（最多 300 个，带着改动内容，几百个文件时有 1 MB 左右：网络慢时要下载一两分钟）
-  const { res, json } = await getJson(ctx, `${repoPath(t.owner, t.repo)}/compare/${enc(t.branch)}...${head}?per_page=1`, token, ` ${f.login} 的改动`, '')
+  const { res, json } = await getJson(ctx, `${repoPath(t.owner, t.repo)}/compare/${enc(t.branch)}...${head}?per_page=1`, token, '同学的改动', '')
   if (!(await checkResponse(ctx, res))) {
     if (res.status >= 500) throw new UserError(`GitHub 暂时出错（返回 ${res.status}）`)
     return null
@@ -439,7 +454,7 @@ async function compareFiles(ctx: AppContext, token: string, t: Target, f: ForkRe
  */
 async function touchedByTrees(ctx: AppContext, token: string, t: Target, f: ForkRecord, c: Compared & { base: string }): Promise<string[]> {
   const top = async (owner: string, repo: string, ref: string): Promise<Map<string, string> | null> => {
-    const { res, json } = await getJson(ctx, `${repoPath(owner, repo)}/git/trees/${enc(ref)}`, token, ` ${f.login} 的改动`, '')
+    const { res, json } = await getJson(ctx, `${repoPath(owner, repo)}/git/trees/${enc(ref)}`, token, '同学的改动', '')
     if (!(await checkResponse(ctx, res))) {
       if (res.status >= 500) throw new UserError(`GitHub 暂时出错（返回 ${res.status}）`)
       return null
@@ -683,6 +698,8 @@ const nameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
 async function walkFolder(ctx: AppContext, token: string, owner: string, repo: string, ref: string, dir: string): Promise<Walked | null> {
   const base = repoPath(owner, repo)
   const what = '同学的文件列表'
+  // 列不出文件夹时界面上没有 GitHub 的链接
+  const tail = '，可以重试'
   const out: Walked = { files: [], skipped: [], truncated: false }
   let level: { path: string; sha: string }[] = []
   const add = (path: string, type: string | undefined, sha: string | undefined, size: number | undefined, into: typeof level): void => {
@@ -695,7 +712,7 @@ async function walkFolder(ctx: AppContext, token: string, owner: string, repo: s
     }
   }
   const entries = await limited(ctx, async () => {
-    const { res, json } = await getJson(ctx, `${base}/contents/${encPath(dir)}?ref=${enc(ref)}`, token, what)
+    const { res, json } = await getJson(ctx, `${base}/contents/${encPath(dir)}?ref=${enc(ref)}`, token, what, tail)
     if (res.status === 404) {
       await discard(res)
       return null
@@ -713,7 +730,7 @@ async function walkFolder(ctx: AppContext, token: string, owner: string, repo: s
     await Promise.all(
       now.map((d) =>
         limited(ctx, async () => {
-          const { res, json } = await getJson(ctx, `${base}/git/trees/${enc(d.sha)}`, token, what)
+          const { res, json } = await getJson(ctx, `${base}/git/trees/${enc(d.sha)}`, token, what, tail)
           if (!res.ok) throw await readFailure(ctx, res, '读取同学的文件列表')
           const tree = json as { tree?: { path?: string; type?: string; sha?: string; size?: number }[]; truncated?: boolean } | null
           if (tree?.truncated) out.truncated = true
@@ -778,9 +795,10 @@ export async function classmateFolder(ctx: AppContext, courseId: string, login: 
   return result
 }
 
-function fetchRaw(ctx: AppContext, token: string, fork: ForkRecord, path: string, limit: number): Promise<{ res: Response; data: Buffer | null }> {
+/** preview：图片 / PDF（另外排队） */
+function fetchRaw(ctx: AppContext, token: string, fork: ForkRecord, path: string, limit: number, preview = false): Promise<{ res: Response; data: Buffer | null }> {
   const url = `${repoPath(fork.login, fork.repo)}/contents/${encPath(path)}?ref=${enc(fork.branch)}`
-  return limited(ctx, () => fetchBody(ctx, url, token, `「${nameOf(path)}」`, { limit, accept: RAW }), true)
+  return limited(ctx, () => fetchBody(ctx, url, token, `「${nameOf(path)}」`, { limit, accept: RAW }), true, preview)
 }
 
 /** 读同学的一个文件：文本返回内容；二进制（或超过 5MB）只返回大小，图片 / PDF 由界面用 hwfile://classmate/… 地址显示 */
@@ -826,10 +844,10 @@ function classmateBlob(ctx: AppContext, courseId: string, found: { token: string
   let running = s.downloads.get(key)
   if (!running) {
     running = (async () => {
-      const { res, data } = await fetchRaw(ctx, token, fork, path, CLASSMATE_PREVIEW_MAX)
+      const { res, data } = await fetchRaw(ctx, token, fork, path, CLASSMATE_PREVIEW_MAX, true)
       // 被限流也要记下来（readFailure 抛 RateLimitError），之后的请求先不发
       if (!res.ok) throw new PreviewError((await readFailure(ctx, res, '读取同学的文件')).message, res.status === 404 ? 404 : 502)
-      if (!data) throw new PreviewError(`「${nameOf(path)}」超过 ${CLASSMATE_PREVIEW_MAX / 1024 / 1024} MB，不在应用里预览，请在 GitHub 上查看`, 413)
+      if (!data) throw new PreviewError(`「${nameOf(path)}」文件太大（超过 ${CLASSMATE_PREVIEW_MAX / 1024 / 1024} MB），不在应用里预览`, 413)
       // 下载可能花了好几分钟：从下载完开始算缓存时间
       remember(s, key, data, ctx.now().getTime())
       return data

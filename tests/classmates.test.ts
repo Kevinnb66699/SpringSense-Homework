@@ -165,6 +165,32 @@ function fakeGithub() {
 const forkPaths = (calls: Call[]): string[] => calls.filter((c) => c.path.includes('/forks')).map((c) => c.path)
 const comparePaths = (calls: Call[]): string[] => calls.filter((c) => c.path.includes('/compare/')).map((c) => c.path)
 
+/**
+ * 一点一点给数据的响应体（模拟很慢的网络）：push 字节数（全是 0）或一段文字。
+ * respond(signal) 和真的 fetch 一样，中断后响应体也读不下去了；不传 signal 就是不跟着中断的响应体
+ */
+function trickle(length: number, status = 200): { respond(signal?: AbortSignal): Response; push(data: number | string): void; end(): void } {
+  let ctl!: ReadableStreamDefaultController<Uint8Array>
+  const body = new ReadableStream<Uint8Array>({ start: (c) => void (ctl = c) })
+  return {
+    respond: (signal) => {
+      signal?.addEventListener('abort', () => ctl.error(signal.reason))
+      return new Response(body, { status, headers: length ? { 'content-length': String(length) } : {} })
+    },
+    push: (data) => ctl.enqueue(typeof data === 'number' ? new Uint8Array(data) : new TextEncoder().encode(data)),
+    end: () => ctl.close()
+  }
+}
+
+/** AbortSignal.timeout 不受 vi.useFakeTimers 控制：换成用（假的）setTimeout 的，固定总时间的超时在测试里也会到点 */
+function fakeAbortTimeout(): void {
+  vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => {
+    const ac = new AbortController()
+    setTimeout(() => ac.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError')), ms)
+    return ac.signal
+  })
+}
+
 describe('同学的提交情况', () => {
   let root = ''
   let now = new Date('2026-10-20T10:00:00+08:00')
@@ -670,6 +696,55 @@ describe('同学的提交情况', () => {
     expect(comparePaths(gh.calls).filter((p) => p.includes('...carol:'))).toHaveLength(1)
   })
 
+  it('有几位同学的比较超时：看板上的说明不点名其中某一位', async () => {
+    const { ctx, gh } = setup()
+    gh.forks = [
+      { login: 'alice', files: [{ filename: 'assignment-01/a.md' }] },
+      { login: 'bob', files: [] },
+      { login: 'carol', files: [] }
+    ]
+    const hang = (signal?: AbortSignal): Promise<Response> =>
+      new Promise((_, reject) => signal?.addEventListener('abort', () => reject(new DOMException('This operation was aborted', 'AbortError'))))
+    gh.override = (path, signal) => (/\.\.\.(bob|carol):/.test(path) ? hang(signal) : null)
+    vi.useFakeTimers()
+    try {
+      const checked = refreshClassmates(ctx)
+      // 每位重试一次：两个 30 秒
+      await vi.advanceTimersByTimeAsync(61_000)
+      const [v] = await checked
+      expect(v).toMatchObject({ total: 3, unchecked: 2, submitted: { 'assignment-01': ['alice'] } })
+      expect(v.error).toBe('2 位同学这次没查成（从 GitHub 读取同学的改动超时（30 秒没有回应）），过几分钟会自动再查')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('fork 列表下载得慢（超过以前的 15 秒）但一直有数据：照样查完', async () => {
+    const { ctx, gh } = setup()
+    gh.forks = [{ login: 'alice', files: [{ filename: 'assignment-01/a.md' }] }]
+    const page = JSON.stringify([{ name: '2026-PHY1', owner: { login: 'alice' }, default_branch: 'main', pushed_at: '2026-10-01T00:00:00Z' }])
+    const slow = trickle(0)
+    gh.override = (path, signal) => (path.includes('/forks') ? slow.respond(signal) : null)
+    vi.useFakeTimers()
+    // 以前的固定总时间（AbortSignal.timeout）在假的时间里也会到点
+    fakeAbortTimeout()
+    try {
+      const checked = refreshClassmates(ctx)
+      // 40 秒，每 10 秒来一点
+      for (let i = 0; i < 4; i++) {
+        await vi.advanceTimersByTimeAsync(10_000)
+        slow.push(page.slice((i * page.length) / 4, ((i + 1) * page.length) / 4))
+      }
+      slow.end()
+      await vi.advanceTimersByTimeAsync(100)
+      const [v] = await checked
+      expect(v).toMatchObject({ total: 1, error: null, submitted: { 'assignment-01': ['alice'] } })
+    } finally {
+      vi.useRealTimers()
+      vi.restoreAllMocks()
+    }
+  })
+
   it('Token 失效：说明原因并给「去设置」；没换 Token 不马上重试，换了马上重新查', async () => {
     const { ctx, gh } = setup()
     gh.forks = [{ login: 'alice', files: [{ filename: 'assignment-01/a.md' }] }]
@@ -903,19 +978,14 @@ describe('同学的提交情况', () => {
       expect(folder.skipped).toBeUndefined()
     })
 
-    /** 一点一点给数据的响应体（模拟很慢的网络） */
-    function trickle(length: number): { res: Response; push(bytes: number): void; end(): void } {
-      let ctl!: ReadableStreamDefaultController<Uint8Array>
-      const body = new ReadableStream<Uint8Array>({ start: (c) => void (ctl = c) })
-      return { res: new Response(body, { status: 200, headers: { 'content-length': String(length) } }), push: (n) => ctl.enqueue(new Uint8Array(n)), end: () => ctl.close() }
-    }
-
     it('下载很慢但一直有数据：不中断（超过以前的 2 分钟也照样下载完）；30 秒没有新数据才算失败，说明下载了多少', async () => {
       const { ctx, gh } = await withAlice()
       const slow = trickle(12 * 256 * 1024)
       const stuck = trickle(1024 * 1024)
-      gh.override = (path) => (path.includes('photo.jpg') ? slow.res : path.includes('stuck.png') ? stuck.res : null)
+      gh.override = (path, signal) => (path.includes('photo.jpg') ? slow.respond(signal) : path.includes('stuck.png') ? stuck.respond(signal) : null)
       vi.useFakeTimers()
+      // 以前的固定总时间（AbortSignal.timeout，2 分钟）在这里也会到点：回到那样就通不过
+      fakeAbortTimeout()
       try {
         const served = serveClassmateFile(ctx, toClassmateFileUrl(COURSE.id, 'alice', 'assignment-01/photo.jpg'))
         // 4 分钟，每 20 秒来一点
@@ -945,6 +1015,46 @@ describe('同学的提交情况', () => {
         expect((err as Error).message).toBe('从 GitHub 下载「stuck.png」太慢，没下载完（已下载 100 KB / 1.0 MB），可以重试或在 GitHub 上查看')
       } finally {
         vi.useRealTimers()
+        vi.restoreAllMocks()
+      }
+    })
+
+    it('好几个图片 / PDF 在慢慢下载：最多同时下载 2 个，打开文本文件、列文件夹不用等它们', async () => {
+      const { ctx, gh } = await withAlice()
+      const big = Array.from({ length: 4 }, () => trickle(10))
+      gh.override = (path, signal) => {
+        const m = /\/big(\d)\.png/.exec(path)
+        return m ? big[Number(m[1])].respond(signal) : null
+      }
+      const prepared = big.map((_, i) => prepareClassmateFile(ctx, COURSE.id, 'alice', `assignment-01/big${i}.png`))
+      await new Promise((r) => setTimeout(r, 20))
+      expect(gh.calls.filter((c) => c.path.includes('/big'))).toHaveLength(2)
+      expect(await readClassmateFile(ctx, COURSE.id, 'alice', 'assignment-01/answer.md')).toMatchObject({ kind: 'text' })
+      expect((await classmateFolder(ctx, COURSE.id, 'alice', 'assignment-01')).files.length).toBeGreaterThan(0)
+      for (const b of big) {
+        b.push(10)
+        b.end()
+      }
+      expect(await Promise.all(prepared)).toEqual(big.map(() => ({ size: 10 })))
+      expect(gh.calls.filter((c) => c.path.includes('/big'))).toHaveLength(4)
+    })
+
+    it('出错的响应（如 403）说明读到一半卡住：也是 30 秒没有新数据就算失败，不会一直等下去', async () => {
+      const { ctx, gh } = await withAlice()
+      const stuck = trickle(0, 403)
+      // 不跟着 signal 中断的响应体
+      gh.override = (path) => (path.includes('/git/trees/') ? stuck.respond() : null)
+      vi.useFakeTimers()
+      try {
+        let got: Error | null | undefined
+        void classmateFolder(ctx, COURSE.id, 'alice', 'assignment-01').then(
+          () => (got = null),
+          (err: Error) => (got = err)
+        )
+        await vi.advanceTimersByTimeAsync(31_000)
+        expect(got?.message).toBe('从 GitHub 下载同学的文件列表太慢，没下载完（已下载 0 KB），可以重试')
+      } finally {
+        vi.useRealTimers()
       }
     })
 
@@ -969,7 +1079,8 @@ describe('同学的提交情况', () => {
         expect(res.status).toBe(502)
         expect(await res.text()).toBe('从 GitHub 读取「slow.pdf」超时（30 秒没有回应），可以重试或在 GitHub 上查看')
         expect((await md)?.message).toBe('从 GitHub 读取「slow.md」超时（30 秒没有回应），可以重试或在 GitHub 上查看')
-        expect((await list)?.message).toBe('从 GitHub 读取同学的文件列表超时（30 秒没有回应），可以重试或在 GitHub 上查看')
+        // 列不出文件夹时界面上没有 GitHub 的链接
+        expect((await list)?.message).toBe('从 GitHub 读取同学的文件列表超时（30 秒没有回应），可以重试')
       } finally {
         vi.useRealTimers()
       }
@@ -993,7 +1104,7 @@ describe('同学的提交情况', () => {
       await expect(prepareClassmateFile(ctx, COURSE.id, 'alice', 'assignment-01/missing.png')).rejects.toThrow('读取同学的文件：找不到，可能同学刚刚改动过，刷新后再试')
       await expect(prepareClassmateFile(ctx, COURSE.id, 'alice', 'assignment-01/page.html')).rejects.toThrow('这种文件不能在应用里预览')
       gh.override = (path) => (path.includes('big.pdf') ? new Response('x', { status: 200, headers: { 'content-length': String(26 * 1024 * 1024) } }) : null)
-      await expect(prepareClassmateFile(ctx, COURSE.id, 'alice', 'assignment-01/big.pdf')).rejects.toThrow('「big.pdf」超过 25 MB，不在应用里预览，请在 GitHub 上查看')
+      await expect(prepareClassmateFile(ctx, COURSE.id, 'alice', 'assignment-01/big.pdf')).rejects.toThrow('「big.pdf」文件太大（超过 25 MB），不在应用里预览')
       gh.override = (path) => (path.includes('fig.png') ? json(429, { message: 'Too many requests' }, { 'retry-after': '60' }) : null)
       await expect(prepareClassmateFile(ctx, COURSE.id, 'alice', 'assignment-01/assets/fig.png')).rejects.toThrow(/请求次数已达上限/)
     })
