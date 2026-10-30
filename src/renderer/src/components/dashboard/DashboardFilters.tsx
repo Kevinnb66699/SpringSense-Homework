@@ -2,6 +2,7 @@ import { Segmented, Switch } from 'antd'
 import { courseCode, courseColorVars } from '../../ui/courseColors'
 import { cx } from '../../ui/format'
 import { IconPlus } from '../../ui/icons'
+import Btn from '../courses/Btn'
 import styles from './DashboardFilters.module.css'
 
 export type DashboardTab = 'ongoing' | 'history'
@@ -51,10 +52,9 @@ export default function DashboardFilters(p: Props): React.JSX.Element {
       />
       <div className={styles.right}>
         {p.onAdd && (
-          <button type="button" className={styles.add} onClick={p.onAdd}>
-            <IconPlus size={14} />
+          <Btn size="sm" icon={<IconPlus size={14} />} onClick={p.onAdd}>
             添加作业
-          </button>
+          </Btn>
         )}
         {p.courses.length > 0 && (
           <div role="group" aria-label="按课程筛选" className={styles.chips}>
