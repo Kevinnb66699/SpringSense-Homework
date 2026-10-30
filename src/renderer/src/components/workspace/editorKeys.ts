@@ -14,7 +14,7 @@ export const MULTI_LINE_TIP = '加粗、斜体等只能用在同一段文字里'
 const FORMAT_KEYS = new Set(['b', 'i', 'd', 'g', 'k'])
 /** 「一段」：段落、列表项、标题、表格的一格；别的（代码块、公式块…）按 Vditor 的块算 */
 const LINE = 'p, li, h1, h2, h3, h4, h5, h6, td, th'
-/** 这些地方的 Tab 交给 Vditor：代码、公式、HTML 块里插入 4 个空格（选项 tab），表格里跳到下一格 */
+/** 这些地方的 Tab 交给 Vditor：代码、公式、HTML 块里插入 4 个空格（选项 tab，没选中文字时），表格里跳到下一格 */
 const VDITOR_TAB = '[data-type="code-block"], [data-type="math-block"], [data-type="html-block"], td, th'
 
 const elementOf = (n: Node): Element | null => (n instanceof Element ? n : n.parentElement)
@@ -25,7 +25,8 @@ const lineOf = (n: Node): Element | null => {
 
 /**
  * 加粗、斜体等之前检查编辑器 root 里的选区：Vditor 把选中的文字拼起来再包上 **，选区跨了几段时这几段会被并成一段。
- * 三击选中一行（选区结尾落在下一段的最开头）收回到这一行，返回 true；真的跨了几段返回 false（不要加格式）。没选中文字时不管
+ * 三击选中一行（选区结尾落在下一段的最开头）收回到这一行，返回 true；真的跨了几段返回 false（不要加格式）。没选中文字时不管。
+ * 标题的「## 」、任务的勾选框不算这一行的文字：选区从它们前面开始时挪到后面（不然它们被包进 ** 里，标题、任务就没了）
  */
 export function clampToLine(root: Element): boolean {
   const sel = getSelection()
@@ -34,18 +35,33 @@ export function clampToLine(root: Element): boolean {
   if (r.collapsed || !root.contains(r.commonAncestorContainer)) return true
   const a = lineOf(r.startContainer)
   const b = lineOf(r.endContainer)
-  if (a && a === b) return true
   if (!a || !b) return false
-  const tail = document.createRange()
-  tail.setStart(b, 0)
-  tail.setEnd(r.endContainer, r.endOffset)
-  if (tail.toString().replace(/[​\s]/g, '')) return false
-  // 列表项里套着的子列表不算这一行
-  const nested = Array.from(a.children).find((c) => c.tagName === 'UL' || c.tagName === 'OL')
-  if (nested) r.setEndBefore(nested)
-  else r.setEnd(a, a.childNodes.length)
-  sel.removeAllRanges()
-  sel.addRange(r)
+  let changed = false
+  if (a !== b) {
+    // 列表项里套着的子列表不算这一行
+    const nested = Array.from(a.children).find((c) => c.tagName === 'UL' || c.tagName === 'OL')
+    // 这一行结尾到选区结尾之间没有字才是三击（一直选到第三段开头的，中间整段都选上了）
+    const gap = document.createRange()
+    if (nested) gap.setStartBefore(nested)
+    else gap.setStartAfter(a)
+    gap.setEnd(r.endContainer, r.endOffset)
+    if (gap.toString().replace(/[​\s]/g, '')) return false
+    if (nested) r.setEndBefore(nested)
+    else r.setEnd(a, a.childNodes.length)
+    changed = true
+  }
+  const lead = a.querySelector(':scope > .vditor-ir__marker--heading, :scope > input[type="checkbox"]')
+  if (lead && r.intersectsNode(lead)) {
+    // 勾选框后面的空格也跳过（** 后面紧跟空格就不是加粗了）
+    const next = lead.nextSibling
+    if (next instanceof Text) r.setStart(next, next.data.length - next.data.trimStart().length)
+    else r.setStartAfter(lead)
+    changed = true
+  }
+  if (changed) {
+    sel.removeAllRanges()
+    sel.addRange(r)
+  }
   return true
 }
 
@@ -83,8 +99,11 @@ export function handleEditorKey(e: KeyboardEvent, host: Element, tip: (text: str
     }
     return
   }
-  if (e.key !== 'Tab' || e.metaKey || e.ctrlKey || e.altKey || at.closest(VDITOR_TAB)) return
-  // 列表项里光标在哪都能缩进 / 减少缩进；段落、标题、引用里 Tab 什么都不做（Markdown 没有段首缩进，开头的空格会让整段变成代码块），光标留在编辑器里
+  if (e.key !== 'Tab' || e.metaKey || e.ctrlKey || e.altKey) return
+  const block = at.closest(VDITOR_TAB)
+  if (block && (sel?.isCollapsed || block.matches('td, th'))) return
+  // 列表项里光标在哪都能缩进 / 减少缩进；段落、标题、引用里 Tab 什么都不做（Markdown 没有段首缩进，开头的空格会让整段变成代码块），光标留在编辑器里。
+  // 代码、公式、HTML 块里选中了文字时也什么都不做：Vditor 会把选中的（可能一直到后面几段）整个换成 4 个空格
   stop()
-  if (at.closest('li')) clickTool(host, e.shiftKey ? 'outdent' : 'indent', true)
+  if (!block && at.closest('li')) clickTool(host, e.shiftKey ? 'outdent' : 'indent', true)
 }

@@ -1,6 +1,6 @@
 // 公式解析（#25）：用应用里同一个 Lute（Vditor 自带）和编辑器、预览共用的公式设置，$ 后面紧跟数字也是行内公式（和 Obsidian 一样）
 import { beforeAll, describe, expect, it } from 'vitest'
-import { MATH } from '../../src/renderer/src/components/workspace/markdownMath'
+import { mathOptions } from '../../src/renderer/src/components/workspace/markdownMath'
 
 interface LuteEngine {
   SetInlineMathAllowDigitAfterOpenMarker(allow: boolean): void
@@ -19,21 +19,32 @@ const FORMULAS = ['k = 1385\\,\\text{km/h}^2', '\\text{km/h}^2', '0.107\\text{ m
 
 // lute.min.js 不是模块：执行后挂到 globalThis.Lute 上（路径写成变量，不让类型检查去找它的声明）
 const LUTE_PATH = '../../node_modules/vditor/dist/js/lute/lute.min.js'
+// 应用里同一个 KaTeX（Vditor 自带）
+const KATEX_PATH = '../../node_modules/vditor/dist/js/katex/katex.min.js'
 let lute: LuteEngine
+let katex: { renderToString(tex: string, opts: { output: string; macros: object }): string }
 
 beforeAll(async () => {
   await import(/* @vite-ignore */ LUTE_PATH)
   lute = (globalThis as unknown as { Lute: { New(): LuteEngine } }).Lute.New()
-  lute.SetInlineMathAllowDigitAfterOpenMarker(MATH.inlineDigit)
+  lute.SetInlineMathAllowDigitAfterOpenMarker(mathOptions().inlineDigit)
   lute.SetVditorCodeBlockPreview(false)
   lute.SetSanitize(true)
+  katex = ((await import(/* @vite-ignore */ KATEX_PATH)) as { default: typeof katex }).default
 })
 
 const unescape = (s: string): string => s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
 
 describe('行内公式：$ 后面紧跟数字', () => {
   it('编辑器和预览共用的设置打开了 inlineDigit', () => {
-    expect(MATH).toEqual({ engine: 'KaTeX', inlineDigit: true, macros: {} })
+    expect(mathOptions()).toEqual({ engine: 'KaTeX', inlineDigit: true, macros: {} })
+  })
+
+  it('每次给一份新的 macros：一个文档（如同学的）里的 \\gdef 不会改掉别的文档里的公式', () => {
+    const render = (tex: string): string => katex.renderToString(tex, { output: 'html', macros: mathOptions().macros })
+    render('\\gdef\\text#1{HACKED}')
+    expect(render('v = 480\\text{ km/h}')).not.toContain('HACKED')
+    expect(render('v = 480\\text{ km/h}')).toContain('km/h')
   })
 
   it('预览（Md2HTML）：issue 里的 7 个公式都认出来，公式外面没有落单的 $', () => {

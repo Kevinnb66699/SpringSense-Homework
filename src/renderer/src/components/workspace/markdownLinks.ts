@@ -6,7 +6,7 @@ export type LinkTarget =
   | { kind: 'external'; url: string }
   /** 同一个文档里的标题、脚注（已解码） */
   | { kind: 'anchor'; id: string }
-  /** 仓库里的文件或文件夹（仓库内相对路径，已解码）；anchor 是 # 后面的部分 */
+  /** 仓库里的文件或文件夹（仓库内相对路径，已解码；链接写成 / 结尾的保留结尾的 /，是文件夹）；anchor 是 # 后面的部分 */
   | { kind: 'file'; path: string; anchor: string | null }
   /** 在应用里打不开的：别的协议、//别的网站、反斜杠、跑出仓库、.git 里的、空链接 */
   | { kind: 'blocked'; href: string }
@@ -55,7 +55,18 @@ export function resolveLink(raw: string | null | undefined, opts: { base?: strin
   const path = segs.join('/')
   if (!path) return blocked
   if (path === docPath && anchor) return { kind: 'anchor', id: anchor }
-  return { kind: 'file', path, anchor }
+  return { kind: 'file', path: rel.endsWith('/') ? `${path}/` : path, anchor }
+}
+
+/**
+ * 引用式链接 [文字][标签] 的地址：在文档里的「[标签]: 地址」（defs，一行一个）里找；标签不分大小写、连续的空白算一个（和 CommonMark 一样），
+ * 同名的用第一个。label 是编辑器里的「[标签]」（带方括号）。找不到返回 null
+ */
+export function linkRefDest(label: string, defs: string): string | null {
+  const key = (s: string): string => s.trim().replace(/\s+/g, ' ').toLowerCase()
+  const want = key(label.trim().replace(/^\[/, '').replace(/\]$/, ''))
+  for (const m of defs.matchAll(/^ {0,3}\[([^\]]+)\]:[ \t]*(<[^>\n]*>|\S+)/gm)) if (key(m[1]) === want) return m[2].replace(/^<(.*)>$/, '$1')
+  return null
 }
 
 /** 链接上显示的提示（鼠标停在链接上时看得到它指向哪里） */

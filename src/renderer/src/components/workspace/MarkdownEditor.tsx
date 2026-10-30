@@ -7,8 +7,8 @@ import { cx } from '../../ui/format'
 import { IconCheckCircle, IconChevronDown, IconTable } from '../../ui/icons'
 import { clampToLine, handleEditorKey, isMod, MULTI_LINE_TIP } from './editorKeys'
 import { IconBold, IconHeading, IconImagePlus, IconList, IconSigma } from './icons'
-import { resolveLink } from './markdownLinks'
-import { MATH } from './markdownMath'
+import { linkRefDest, resolveLink } from './markdownLinks'
+import { mathOptions } from './markdownMath'
 import { followLink } from './openLink'
 import { markTableCells } from './tableCells'
 import md from './markdown.module.css'
@@ -133,7 +133,7 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
       // 代码、公式、HTML 块里按 Tab 插入 4 个空格（别处的 Tab 在 editorKeys.ts 里先处理掉了）
       tab: '    ',
       // 代码块（echarts / mermaid 等）只显示代码、不渲染：这些渲染器会执行文件里的脚本。公式仍用 KaTeX 渲染
-      preview: { maxWidth: 580, math: MATH, markdown: { linkBase, codeBlockPreview: false } },
+      preview: { maxWidth: 580, math: mathOptions(), markdown: { linkBase, codeBlockPreview: false } },
       // 链接由下面的点击处理（⌘ + 点击才打开）
       link: { isOpen: false },
       upload: {
@@ -208,15 +208,23 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
         const target = e.target instanceof Element ? e.target : null
         const a = target?.closest('a[href]')
         const node = target?.closest('.vditor-ir__node[data-type="a"]')
-        if (!a && !node) return
+        // 引用式链接 [文字][标签]：地址写在文档里的「[标签]: 地址」
+        const ref = target?.closest('.vditor-ir__node[data-type="link-ref"]')
+        if (!a && !node && !ref) return
         e.preventDefault()
         if (!isMod(e)) {
           node?.classList.add('vditor-ir__node--expand')
           return
         }
         e.stopPropagation()
-        const href = a ? a.getAttribute('href') : node?.querySelector(':scope > .vditor-ir__marker--link')?.textContent
-        followLink(resolveLink(href, { docPath: latest.current.docPath }), {
+        const defs = (): string => Array.from(el.querySelectorAll('[data-type="link-ref-defs-block"]'), (d) => d.textContent).join('\n')
+        const href = a
+          ? a.getAttribute('href')
+          : node
+            ? node.querySelector(':scope > .vditor-ir__marker--link')?.textContent
+            : linkRefDest(ref?.querySelector(':scope > .vditor-ir__marker--link')?.textContent ?? ref?.textContent ?? '', defs())
+        // 找不到地址的也给提示（空链接算打不开的）
+        followLink(resolveLink(href ?? '', { docPath: latest.current.docPath }), {
           root: el,
           onOpenFile: (path) => latest.current.onOpenFile(path),
           feedback: feedbackRef.current

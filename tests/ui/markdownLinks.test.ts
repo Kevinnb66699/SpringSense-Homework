@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { externalUrl } from '@shared/externalUrl'
 import { toFileUrl } from '@shared/fileUrl'
-import { headingSlug, linkLabel, resolveLink, slugger } from '../../src/renderer/src/components/workspace/markdownLinks'
+import { headingSlug, linkLabel, linkRefDest, resolveLink, slugger } from '../../src/renderer/src/components/workspace/markdownLinks'
 
 const docPath = 'assignment-06/README.md'
 // 只读预览里 Lute 给相对链接加的前缀（课程 id 里有空格时也要能去掉）
@@ -33,11 +33,12 @@ describe('resolveLink', () => {
     expect(r('./20261029_测试1.md')).toEqual(file)
   })
 
-  it('中文名、空格写成 %20、子文件夹、文件夹', () => {
+  it('中文名、空格写成 %20、子文件夹、文件夹（写成 / 结尾的保留结尾的 /）', () => {
     expect(r('数学提示.md')).toEqual({ kind: 'file', path: 'assignment-06/数学提示.md', anchor: null })
     expect(r('my%20file.md')).toEqual({ kind: 'file', path: 'assignment-06/my file.md', anchor: null })
     expect(r(`${base}assets/a%20b.py`, base)).toEqual({ kind: 'file', path: 'assignment-06/assets/a b.py', anchor: null })
-    expect(r('./assets/')).toEqual({ kind: 'file', path: 'assignment-06/assets', anchor: null })
+    expect(r('./assets/')).toEqual({ kind: 'file', path: 'assignment-06/assets/', anchor: null })
+    expect(r('assets')).toEqual({ kind: 'file', path: 'assignment-06/assets', anchor: null })
     expect(r('results//x.csv')).toEqual({ kind: 'file', path: 'assignment-06/results/x.csv', anchor: null })
   })
 
@@ -58,6 +59,8 @@ describe('resolveLink', () => {
     expect(r('../assignment-03/assignment-03.md')).toEqual({ kind: 'file', path: 'assignment-03/assignment-03.md', anchor: null })
     expect(r(`${base}../assignment-03/assignment-03.md`, base)).toEqual({ kind: 'file', path: 'assignment-03/assignment-03.md', anchor: null })
     expect(r('/assignment-02/a.md')).toEqual({ kind: 'file', path: 'assignment-02/a.md', anchor: null })
+    expect(r('../assignment-05/')).toEqual({ kind: 'file', path: 'assignment-05/', anchor: null })
+    expect(r(`${base}../assignment-05/?x=1#y`, base)).toEqual({ kind: 'file', path: 'assignment-05/', anchor: 'y' })
     expect(resolveLink('a.md', { docPath: 'README.md' })).toEqual({ kind: 'file', path: 'a.md', anchor: null })
   })
 
@@ -98,6 +101,23 @@ describe('resolveLink', () => {
     expect(linkLabel({ kind: 'file', path: 'assignment-06/a.md', anchor: null })).toBe('assignment-06/a.md')
     expect(linkLabel({ kind: 'anchor', id: '第二节' })).toBe('#第二节')
     expect(linkLabel({ kind: 'blocked', href: 'javascript:alert(1)' })).toBe('javascript:alert(1)')
+  })
+})
+
+describe('引用式链接 [文字][标签]', () => {
+  const defs = '[ref]: notes.md\n[My  Label]: <my file.md>\n[ref]: other.md\n  [x]: https://example.com/x "标题"'
+  it('在「[标签]: 地址」里找，标签不分大小写、连续的空白算一个，同名的用第一个', () => {
+    expect(linkRefDest('[ref]', defs)).toBe('notes.md')
+    expect(linkRefDest('[REF]', defs)).toBe('notes.md')
+    expect(linkRefDest('[my label]', defs)).toBe('my file.md')
+    expect(linkRefDest('[x]', defs)).toBe('https://example.com/x')
+    expect(linkRefDest('ref', defs)).toBe('notes.md')
+  })
+
+  it('找不到返回 null', () => {
+    expect(linkRefDest('[nope]', defs)).toBeNull()
+    expect(linkRefDest('[ref]', '')).toBeNull()
+    expect(linkRefDest('[]', defs)).toBeNull()
   })
 })
 

@@ -227,7 +227,12 @@
 .host :global(.vditor-ir .vditor-ir__node[data-type='a']) {
   cursor: text;
 }
-.host.linkKeys :global(.vditor-ir .vditor-ir__node[data-type='a']) {
+/* Vditor 自己给链接文字一直加着下划线 */
+.host :global(.vditor-ir .vditor-ir__node[data-type='a'] .vditor-ir__link) {
+  text-decoration: none;
+}
+.host.linkKeys :global(.vditor-ir .vditor-ir__node[data-type='a']),
+.host.linkKeys :global(.vditor-ir .vditor-ir__node[data-type='link-ref']) {
   cursor: pointer;
 }
 .host.linkKeys :global(.vditor-ir .vditor-ir__node[data-type='a'] .vditor-ir__link) {

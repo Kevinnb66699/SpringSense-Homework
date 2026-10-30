@@ -1,5 +1,5 @@
-// 编辑器的按键（离线，#16）：Tab 在列表项里哪都能缩进、⇧Tab 减少缩进；段落里的 Tab 不把光标带出编辑器、不改内容；代码块里的 Tab 是 4 个空格；
-// 三击选中一段再 ⌘B 只加粗这一段（下一段不被并进来）；全选再 ⌘B 不改内容、给提示；⇧⌘Z 重做；⌥⌘7 不切出即时渲染模式。每一项都看保存后的文件
+// 编辑器的按键（离线，#16）：Tab 在列表项里哪都能缩进、⇧Tab 减少缩进；段落里的 Tab 不把光标带出编辑器、不改内容；代码块里的 Tab 是 4 个空格，选中了代码时不删代码；
+// 三击选中一段（标题、任务也是）再 ⌘B 只加粗这一段的文字（下一段不被并进来）；全选、选了两整段再 ⌘B 不改内容、给提示；⇧⌘Z 重做；⌥⌘7 不切出即时渲染模式。每一项都看保存后的文件
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
@@ -13,7 +13,11 @@ const FILES = {
   'list.md': '- item one\n- item two\n- item three\n',
   'para.md': 'first line here\n\nsecond para\n',
   'code.md': '```js\nlet a = 1\n```\n',
+  'codesel.md': '```py\nline1\nline2\nline3\n```\n\nafter para\n',
   'bold.md': 'first line here\n\nsecond para\n',
+  'heading.md': '## Title here\n\nnext para\n',
+  'task.md': '- [ ] task one\n- [ ] task two\n',
+  'three.md': 'para one\n\npara two\n\npara three\n',
   'all.md': 'first line here\n\nsecond para\n\n- an item\n',
   'redo.md': 'hello world\n',
   'mode.md': 'some text\n'
@@ -111,6 +115,32 @@ test('代码块里按 Tab 插入 4 个空格', async () => {
   await saved('code.md', '```js\n    let a = 1\n```\n')
 })
 
+test('代码块里选中几行再按 Tab：什么都不做，选中的代码不会被换成空格（一直选到后面一段的也一样）', async () => {
+  await open('codesel.md')
+  const code = editor().locator('[data-type="code-block"] pre.vditor-ir__marker--pre')
+  await caret(code, 'line1', 0, 'line1\nline2\nline3'.length)
+  await page.keyboard.press('Tab')
+  await expect(code).toContainText('line1\nline2\nline3')
+  // 从代码块的 line2 选到后面一段的 after
+  await editor().evaluate((el) => {
+    const text = (sel: string, has: string): Node => {
+      const walker = document.createTreeWalker(el.querySelector(sel)!, NodeFilter.SHOW_TEXT)
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) if (n.textContent?.includes(has)) return n
+      throw new Error(`找不到 ${has}`)
+    }
+    const range = document.createRange()
+    range.setStart(text('pre.vditor-ir__marker--pre', 'line2'), 'line1\n'.length)
+    range.setEnd(text('p', 'after'), 'after'.length)
+    getSelection()?.removeAllRanges()
+    getSelection()?.addRange(range)
+  })
+  await page.keyboard.press('Tab')
+  await expect(editor().locator('p')).toHaveText('after para')
+  await caret(editor().locator('p'), 'after para', 'after para'.length)
+  await page.keyboard.type('X')
+  await saved('codesel.md', '```py\nline1\nline2\nline3\n```\n\nafter paraX\n')
+})
+
 test('三击选中一段再 ⌘B：只加粗这一段，下一段不被并进来', async () => {
   await open('bold.md')
   await editor().getByText('first line here').click({ clickCount: 3 })
@@ -119,6 +149,36 @@ test('三击选中一段再 ⌘B：只加粗这一段，下一段不被并进来
   await page.keyboard.press('Meta+B')
   await expect(editor().locator('p')).toHaveCount(2)
   await saved('bold.md', '**first line here**\n\nsecond para\n')
+})
+
+test('三击选中标题、任务再 ⌘B：只加粗文字，## 和勾选框还在', async () => {
+  await open('heading.md')
+  await editor().getByText('Title here').click({ clickCount: 3 })
+  await page.keyboard.press('Meta+B')
+  await saved('heading.md', '## **Title here**\n\nnext para\n')
+
+  await open('task.md')
+  await editor().locator('li').filter({ hasText: 'task one' }).click({ clickCount: 3 })
+  await page.keyboard.press('Meta+B')
+  // Vditor 存任务列表时勾选框后面总是两个空格（不改别的、只打一个字也这样）
+  await saved('task.md', /^- \[ \] +\*\*task one\*\*\n- \[ \] +task two\n$/)
+})
+
+test('选了两整段（结尾在第三段开头）再 ⌘B：不改内容，给提示', async () => {
+  await open('three.md')
+  const tip = page.locator('.vditor-tip').filter({ visible: true })
+  await editor().evaluate((el) => {
+    const [p1, , p3] = Array.from(el.querySelectorAll('p'))
+    const range = document.createRange()
+    range.setStart(p1.firstChild!, 0)
+    range.setEnd(p3, 0)
+    getSelection()?.removeAllRanges()
+    getSelection()?.addRange(range)
+  })
+  await page.keyboard.press('Meta+B')
+  await expect(tip).toContainText('加粗、斜体等只能用在同一段文字里')
+  expect(await editor().locator('[data-type="strong"]').count()).toBe(0)
+  await expect(editor().locator('p')).toHaveText(['para one', 'para two', 'para three'])
 })
 
 test('全选再 ⌘B：不改内容，提示只能用在同一段里', async () => {

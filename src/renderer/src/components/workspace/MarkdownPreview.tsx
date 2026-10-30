@@ -3,7 +3,7 @@ import Vditor from 'vditor'
 import { useFeedback } from '../../lib/feedback'
 import { cx } from '../../ui/format'
 import { linkLabel, resolveLink } from './markdownLinks'
-import { MATH } from './markdownMath'
+import { mathOptions } from './markdownMath'
 import { followLink } from './openLink'
 import { untrustedNodes } from './untrustedHtml'
 import md from './markdown.module.css'
@@ -48,7 +48,7 @@ export default function MarkdownPreview({ markdown, linkBase, docPath, onOpenFil
       cdn: CDN,
       lang: 'zh_CN',
       markdown: { linkBase, codeBlockPreview: false, sanitize: true },
-      math: MATH
+      math: mathOptions()
     })
       .then((html) => {
         if (cancelled) return
@@ -60,7 +60,7 @@ export default function MarkdownPreview({ markdown, linkBase, docPath, onOpenFil
           const target = resolveLink(a.getAttribute('href'), { base: linkBase, docPath })
           if (target) a.title = linkLabel(target)
         }
-        Vditor.mathRender(el, { cdn: CDN, math: MATH })
+        Vditor.mathRender(el, { cdn: CDN, math: mathOptions() })
         after.current?.(el)
       })
       .catch((err) => {
