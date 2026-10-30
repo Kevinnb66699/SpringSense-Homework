@@ -1,10 +1,5 @@
-import { parseRepoUrl } from '@shared/githubUrl'
-
-/** 仓库链接 → GitHub 网页地址（SSH 链接也换成 https 页面） */
-export function repoWebUrl(url: string | null): string | null {
-  const p = url ? parseRepoUrl(url) : null
-  return p ? `https://${p.host}/${p.owner}/${p.repo}` : null
-}
+/** 仓库链接 → GitHub 网页地址（SSH 链接、主机别名也换成 github.com 的页面） */
+export { repoWebUrl } from '@shared/githubUrl'
 
 /** /Users/kevin/Library/… → ~/Library/…（只用于显示） */
 export function tildePath(path: string): string {

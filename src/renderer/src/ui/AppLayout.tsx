@@ -1,5 +1,7 @@
+import { useState } from 'react'
+import AppLogo from './AppLogo'
 import { cx } from './format'
-import { IconBoard, IconGithub, IconLibrary, IconNote, IconSettings, IconSprout, IconPicture } from './icons'
+import { IconBoard, IconGithub, IconLibrary, IconNote, IconSettings, IconPicture } from './icons'
 import styles from './AppLayout.module.css'
 
 /** 和程序的路由一致：/ 作业看板、/memos 备忘录、/courses 课程管理、/settings 设置 */
@@ -19,7 +21,7 @@ export interface AppLayoutProps {
   /** 顶栏标题 */
   title: React.ReactNode
   /** 已连接的 GitHub 账号；null = 未连接（头像位置显示虚线圈，点了去设置） */
-  /** via：通过 Token 还是 SSH 密钥连接（只影响悬停说明） */
+  /** avatarUrl：头像，加载不出来（离线、找不到这个账号）时显示用户名首字母；via：通过 Token 还是 SSH 密钥连接（只影响悬停说明） */
   github: { login: string; avatarUrl?: string | null; via?: 'token' | 'ssh' } | null
   /** 顶栏右侧，一般放 <RefreshButton /> */
   headerExtra?: React.ReactNode
@@ -50,12 +52,13 @@ export default function AppLayout({
   onNavigate,
   children
 }: AppLayoutProps): React.JSX.Element {
+  // 加载失败的头像地址：换了账号（地址变了）自动重新加载
+  const [brokenAvatar, setBrokenAvatar] = useState<string | null>(null)
+  const avatarUrl = github?.avatarUrl && github.avatarUrl !== brokenAvatar ? github.avatarUrl : null
   return (
     <div className={styles.app} data-wallpaper-shell>
       <nav className={styles.rail} data-glass="rail" aria-label="主导航">
-        <div className={styles.logo} role="img" aria-label="SpringSense Homework">
-          <IconSprout size={20} />
-        </div>
+        <AppLogo className={styles.logo} />
         {NAV.map((item) => {
           const on = item.key === navKey
           return (
@@ -80,8 +83,8 @@ export default function AppLayout({
           onClick={() => onNavigate('/settings')}
         >
           {github ? (
-            github.avatarUrl ? (
-              <img className={styles.avatar} src={github.avatarUrl} alt="" />
+            avatarUrl ? (
+              <img className={styles.avatar} src={avatarUrl} alt="" draggable={false} onError={() => setBrokenAvatar(avatarUrl)} />
             ) : (
               <span className={styles.avatar} aria-hidden="true">
                 {github.login.slice(0, 1).toUpperCase()}

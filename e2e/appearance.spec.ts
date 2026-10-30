@@ -120,6 +120,47 @@ test('继承中的顶栏可直接调整，关闭独立样式后恢复全局', as
   await expect.poll(() => saved().appearance.glass.regions.header).toEqual({ ...defaultAppearance().glass.global, custom: true })
 })
 
+test('材质选「液态」：导航栏、顶栏、卡片加折射和高光，页面底板不变；换回磨砂和原来一样', async () => {
+  const { page } = launched
+  await page.getByRole('tab', { name: '玻璃效果', exact: true }).click()
+  const header = page.locator('[data-glass=header]'), rail = page.locator('[data-glass=rail]'), card = page.locator('.appearance-group').first()
+  const content = page.locator('[data-glass=content]')
+  const frost = { header: 'blur(6px)', shadow: await header.evaluate(n => getComputedStyle(n).boxShadow), content: await content.evaluate(n => getComputedStyle(n).backdropFilter) }
+  await expect(header).toHaveCSS('backdrop-filter', frost.header)
+  await expect(page.locator('.appearance-field').filter({ has: page.getByRole('combobox', { name: '材质', exact: true }) })).toContainText('磨砂')
+
+  await choice(page, '材质', '液态')
+  await expect(page.locator('html')).toHaveAttribute('data-liquid', 'rail header cards')
+  for (const el of [header, rail, card]) {
+    await expect(el).toHaveCSS('backdrop-filter', /^blur\(6px\) url\("#ss-liquid-glass"\) saturate\(/)
+    await expect(el).toHaveCSS('box-shadow', /inset/)
+  }
+  // 折射用的 SVG 滤镜在页面里
+  await expect(page.locator('filter#ss-liquid-glass feDisplacementMap')).toHaveCount(1)
+  // 页面底板（面积大）不用液态
+  await expect(content).toHaveCSS('backdrop-filter', frost.content)
+  await expect.poll(() => saved().appearance.glass.global.material).toBe('liquid')
+  expect(Object.values(saved().appearance.glass.regions).every(r => r.material === 'liquid')).toBe(true)
+  await page.screenshot({ path: test.info().outputPath('liquid-glass.png') })
+  // 页面底板、编辑器不提供材质选项
+  await choice(page, '调整区域', '页面底板')
+  await expect(page.getByRole('combobox', { name: '材质', exact: true })).toHaveCount(0)
+  await choice(page, '调整区域', '全局默认')
+
+  // 换玻璃预设：材质保持液态
+  await choice(page, '选择玻璃预设', '重磨砂')
+  await expect(header).toHaveCSS('backdrop-filter', /^blur\(12px\) url\("#ss-liquid-glass"\)/)
+  await expect.poll(() => saved().appearance.glass.global.material).toBe('liquid')
+
+  // 换回磨砂：和原来完全一样，存档里也不留 material
+  await choice(page, '材质', '磨砂')
+  await expect(page.locator('html')).toHaveAttribute('data-liquid', '')
+  await expect(header).toHaveCSS('backdrop-filter', 'blur(12px)')
+  await expect(header).toHaveCSS('box-shadow', frost.shadow)
+  await expect.poll(() => saved().appearance.glass.global.material).toBeUndefined()
+  expect(Object.values(saved().appearance.glass.regions).some(r => 'material' in r)).toBe(false)
+})
+
 test('点击及轨迹画在玻璃前方，动画结束后清空且按钮仍可点击', async () => {
   const { page } = launched
   await page.getByRole('tab', { name: '玻璃效果', exact: true }).click()

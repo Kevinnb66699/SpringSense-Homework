@@ -200,6 +200,15 @@ describe('AppLayout', () => {
   it('未连接 GitHub', () => {
     expect(html(<AppLayout navKey={null} title="解决冲突" github={null} onNavigate={noop}>x</AppLayout>)).toContain('未连接')
   })
+  it('头像：有地址时显示图片（不能拖走），没有时显示首字母', () => {
+    const withAvatar = html(<AppLayout navKey="/" title="x" github={{ login: 'octo', avatarUrl: 'https://github.com/octo.png?size=64' }} onNavigate={noop}>x</AppLayout>)
+    expect(withAvatar).toMatch(/<img[^>]*src="https:\/\/github\.com\/octo\.png\?size=64"[^>]*draggable="false"/)
+    const initial = html(<AppLayout navKey="/" title="x" github={{ login: 'octo' }} onNavigate={noop}>x</AppLayout>)
+    expect(initial).not.toContain('<img')
+    expect(initial).toMatch(/aria-hidden="true">O<\/span>/)
+    // 左上角的 logo 仍然在
+    expect(initial).toContain('aria-label="SpringSense Homework"')
+  })
 })
 
 describe('RefreshButton', () => {
@@ -389,13 +398,28 @@ describe('SubmitPanel', () => {
   it('空 / 提交中 / 成功 / 推送失败 / 有冲突', () => {
     expect(html(<SubmitPanel {...base} files={[]} selected={[]} />)).toContain('没有需要提交的改动')
     expect(html(<SubmitPanel {...base} phase="running" step={1} />)).toContain('正在提交（commit）…')
-    expect(html(<SubmitPanel {...base} phase="success" resultSha="a1b2c3d" />)).toContain('a1b2c3d')
+    const ok = html(<SubmitPanel {...base} phase="success" resultSha="a1b2c3d" />)
+    expect(ok).toContain('a1b2c3d')
+    // 不传 onOpenWeb / onOpenCommit：没有「在 GitHub 上查看」，sha 只是文字
+    expect(ok).not.toContain('在 GitHub 上查看')
+    expect(ok).not.toMatch(/<button[^>]*>a1b2c3d/)
     const failed = html(<SubmitPanel {...base} phase="failed" pushError="网络超时" onShowDetail={noop} />)
     expect(failed).toContain('已经提交在这台电脑上，但没能推送到 GitHub：网络超时')
     expect(failed).toContain('改动不会丢，但老师还看不到。网络恢复后点「重试推送」就行。')
     const conflict = html(<SubmitPanel {...base} inConflict onGoConflict={noop} />)
     expect(conflict).toContain('这门课有未解决的冲突')
     expect(conflict).toMatch(/<button[^>]*disabled=""[^>]*><span[^>]*class="ant-btn-icon"/)
+  })
+  it('推送成功：「在 GitHub 上查看」打开作业文件夹，sha 打开这次提交', () => {
+    const out = html(<SubmitPanel {...base} phase="success" resultSha="a1b2c3d" onOpenWeb={noop} onOpenCommit={noop} />)
+    expect(out).toContain('已提交到你的作业库')
+    expect(out).toContain('在 GitHub 上查看')
+    expect(out).toMatch(/<button[^>]*title="在 GitHub 上查看这次提交"[^>]*>a1b2c3d<\/button>/)
+    // 只重试推送（没有新提交）：没有 sha，仍然可以去 GitHub 看
+    const pushOnly = plain(html(<SubmitPanel {...base} phase="success" resultSha={null} onOpenWeb={noop} />))
+    expect(pushOnly).toContain('刚刚')
+    expect(pushOnly).toContain('在 GitHub 上查看')
+    expect(pushOnly).not.toContain('这次提交')
   })
   it('有没推送的提交：说清楚只在这台电脑上、老师看不到、点哪里', () => {
     const one = plain(html(<SubmitPanel {...base} unpushedCount={1} lastPushError="网络超时" onShowDetail={noop} />))

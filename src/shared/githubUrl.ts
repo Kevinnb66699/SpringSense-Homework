@@ -37,16 +37,18 @@ export function courseIdOf(p: Pick<ParsedRepoUrl, 'owner' | 'repo'>): string {
   return `${p.owner}__${p.repo}`
 }
 
+/** ssh.github.com（走 443 端口）或 SSH 写法里的主机别名（~/.ssh/config 里的 github-school、github.com-work、work.github.com 之类），其实都是 github.com */
+function githubAlias(p: ParsedRepoUrl): boolean {
+  return p.host === 'ssh.github.com' || (p.protocol === 'ssh' && (!p.host.includes('.') || /^github\.com[-_]/.test(p.host) || p.host.endsWith('.github.com')))
+}
+
 /**
- * 主机算同一个：一样；或者一边是 github.com，另一边是 ssh.github.com（走 443 端口）或 SSH 写法里的主机别名
- * （~/.ssh/config 里的 github-school、github.com-work、work.github.com 之类）。https 的 gitee.com、gitlab.com，
+ * 主机算同一个：一样；或者一边是 github.com，另一边是它的别名（见 githubAlias）。https 的 gitee.com、gitlab.com，
  * 以及 github.学校.edu 这样的 GitHub Enterprise 是别的网站。
  */
 function sameHost(x: ParsedRepoUrl, y: ParsedRepoUrl): boolean {
   if (x.host === y.host) return true
-  const alias = (p: ParsedRepoUrl): boolean =>
-    p.host === 'ssh.github.com' || (p.protocol === 'ssh' && (!p.host.includes('.') || /^github\.com[-_]/.test(p.host) || p.host.endsWith('.github.com')))
-  return (x.host === 'github.com' && alias(y)) || (y.host === 'github.com' && alias(x))
+  return (x.host === 'github.com' && githubAlias(y)) || (y.host === 'github.com' && githubAlias(x))
 }
 
 /** 两个仓库链接是否指向同一个仓库（不管 https / ssh、大小写、.git；GitHub 的 SSH 主机别名也认，见 sameHost） */
@@ -55,4 +57,32 @@ export function sameRepoUrl(a: string | null | undefined, b: string | null | und
   const y = b ? parseRepoUrl(b) : null
   const eq = (s: string, t: string): boolean => s.toLowerCase() === t.toLowerCase()
   return !!x && !!y && sameHost(x, y) && eq(x.owner, y.owner) && eq(x.repo, y.repo)
+}
+
+/** 仓库链接 → 网页地址 https://github.com/owner/repo（SSH 链接、GitHub 的主机别名都换成 github.com 的页面）；认不出来返回 null */
+export function repoWebUrl(url: string | null | undefined): string | null {
+  const p = url ? parseRepoUrl(url) : null
+  return p ? `https://${githubAlias(p) ? 'github.com' : p.host}/${p.owner}/${p.repo}` : null
+}
+
+/** 路径的每一段分别编码（空格、中文、#、? 都转义），保留中间的 / */
+const encodePath = (path: string): string => path.split('/').filter(Boolean).map(encodeURIComponent).join('/')
+
+/** 作业库某个分支里的文件夹：https://github.com/owner/repo/tree/分支/文件夹（dir 为空时是这个分支的首页） */
+export function treeWebUrl(url: string | null | undefined, branch: string, dir: string): string | null {
+  const repo = repoWebUrl(url)
+  if (!repo || !branch) return null
+  const path = encodePath(dir)
+  return `${repo}/tree/${encodePath(branch)}${path ? `/${path}` : ''}`
+}
+
+/** 一次提交的页面：https://github.com/owner/repo/commit/sha */
+export function commitWebUrl(url: string | null | undefined, sha: string): string | null {
+  const repo = repoWebUrl(url)
+  return repo && /^[0-9a-f]{4,64}$/i.test(sha) ? `${repo}/commit/${sha}` : null
+}
+
+/** GitHub 头像（不需要 Token，SSH 连接也能用；会跳转到 avatars.githubusercontent.com）。导航栏的头像是 32px，按 2 倍屏取 64 */
+export function githubAvatarUrl(login: string): string {
+  return `https://github.com/${encodeURIComponent(login)}.png?size=64`
 }

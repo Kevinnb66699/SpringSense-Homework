@@ -1,3 +1,4 @@
+import { githubAvatarUrl } from '@shared/githubUrl'
 import { githubConnection } from '../lib/connection'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -92,7 +93,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }): 
         <UiAppLayout
           navKey={page.navKey}
           title={page.title}
-          github={conn.login ? { login: conn.login, via: conn.via ?? undefined } : null}
+          github={conn.login ? { login: conn.login, avatarUrl: githubAvatarUrl(conn.login), via: conn.via ?? undefined } : null}
           progress={progress}
           fullBleed={page.fullBleed}
           customHeader={claims > 0}

@@ -3,7 +3,7 @@ import { Button, Checkbox, Input, Switch } from 'antd'
 import type { ChangedFile, FileGitStatus } from './types'
 import { cx, formatShortTime, splitPath } from './format'
 import { GIT_MARKS } from './gitStatus'
-import { IconAlertTriangle, IconCheck, IconCheckCircle, IconCloudCheck, IconCloudOff, IconFolder, IconSparkles, IconSpinner, IconUndo, IconUpload } from './icons'
+import { IconAlertTriangle, IconCheck, IconCheckCircle, IconCloudCheck, IconCloudOff, IconExternal, IconFolder, IconSparkles, IconSpinner, IconUndo, IconUpload } from './icons'
 import styles from './SubmitPanel.module.css'
 
 /** idle 填写中；running 提交中（看 step）；success 已推送；failed 已在本地提交但推送失败 */
@@ -60,6 +60,10 @@ export interface SubmitPanelProps {
   onDismissResult(): void
   onShowDetail?(): void
   onGoConflict?(): void
+  /** 推送成功后「在 GitHub 上查看」：打开作业库里的这个作业文件夹（不传则不显示） */
+  onOpenWeb?(): void
+  /** 推送成功后点短 sha：打开这次提交的页面（不传则 sha 只是文字；只重试推送时没有 sha） */
+  onOpenCommit?(): void
   /** 「AI 检查」：提交前让 AI 对照作业要求检查一遍（不传则不显示） */
   onAiCheck?(): void
 }
@@ -352,9 +356,22 @@ export default function SubmitPanel(p: SubmitPanelProps): React.JSX.Element {
             <div className={styles.resultBody}>
               <div className={styles.resultTitle}>已提交到你的作业库</div>
               <div className={styles.resultText}>
-                {p.resultSha && <span className={styles.mono}>{p.resultSha}</span>}
+                {p.resultSha &&
+                  (p.onOpenCommit ? (
+                    <button type="button" className={cx(styles.mono, styles.shaLink)} title="在 GitHub 上查看这次提交" onClick={p.onOpenCommit}>
+                      {p.resultSha}
+                    </button>
+                  ) : (
+                    <span className={styles.mono}>{p.resultSha}</span>
+                  ))}
                 {p.resultSha && ' · '}刚刚
               </div>
+              {p.onOpenWeb && (
+                <button type="button" className={cx(styles.textBtnOk, styles.webLink)} onClick={p.onOpenWeb}>
+                  <IconExternal size={13} />
+                  在 GitHub 上查看
+                </button>
+              )}
             </div>
             <button type="button" className={styles.textBtnOk} onClick={p.onDismissResult}>
               知道了

@@ -109,6 +109,23 @@ test('学生改了老师的 README 并提交', async () => {
   await expect(page.getByText(/已提交到你的作业库/)).toBeVisible({ timeout: 30_000 })
 })
 
+test('推送成功后「在 GitHub 上查看」打开作业文件夹，点 sha 打开这次提交（系统浏览器由桩代替）', async () => {
+  await launched.app.evaluate(({ shell }) => {
+    const g = globalThis as { __ssOpened?: string[] }
+    g.__ssOpened = []
+    shell.openExternal = (async (url: string) => void g.__ssOpened!.push(url)) as typeof shell.openExternal
+  })
+  const opened = (): Promise<string[]> => launched.app.evaluate(() => (globalThis as { __ssOpened?: string[] }).__ssOpened ?? [])
+  await page.getByRole('button', { name: '在 GitHub 上查看', exact: true }).click()
+  await expect.poll(opened).toEqual(['https://github.com/e2e-student/2026-TEST/tree/main/assignment-02'])
+  const sha = git(repo, 'rev-parse', 'HEAD').trim()
+  await page.getByRole('button', { name: sha.slice(0, 7), exact: true }).click()
+  await expect.poll(opened).toEqual(['https://github.com/e2e-student/2026-TEST/tree/main/assignment-02', `https://github.com/e2e-student/2026-TEST/commit/${sha}`])
+  // 卡片还在，「知道了」照常收起
+  await page.getByRole('button', { name: '知道了', exact: true }).click()
+  await expect(page.getByText(/已提交到你的作业库/)).toHaveCount(0)
+})
+
 test('老师更新同一行 → 刷新 → merge 冲突 → 保留我的 → 完成合并', async () => {
   teacherWrites(README, '# 作业 2\n\n截止时间：2099 年 1 月 1 日 21:00\n\n第一题：老师修订后的题目\n', 'Update assignment 02')
   teacherWrites('assignment-03/README.md', '# 作业 3\n\n截止时间：2099 年 2 月 1 日\n', 'Publish assignment 03')

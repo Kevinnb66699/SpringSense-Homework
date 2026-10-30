@@ -451,6 +451,11 @@ export const glassPresets: GlassPreset[] = [
 ]
 
 export function applyGlassPreset(settings: AppearanceSettings, preset: GlassPreset): void {
+  const before = settings.glass
   settings.glass = structuredClone({ global: preset.global, regions: preset.regions })
+  // 预设只管颜色、模糊这些参数：材质（磨砂 / 液态）保持原来选的
+  const keep = (style: GlassStyle, old: GlassStyle): void => { if (old.material) style.material = old.material }
+  keep(settings.glass.global, before.global)
+  for (const key of Object.keys(settings.glass.regions) as GlassRegion[]) keep(settings.glass.regions[key], before.regions[key])
   settings.picture.scrim = preset.scrim
 }

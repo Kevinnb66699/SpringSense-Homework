@@ -12,6 +12,7 @@
       frame-src hwfile:：PDF 预览用 iframe 加载 hwfile:// 地址。
       img-src https:：老师的 README 常引用远程图片（GitHub 上传的图片 github.com/user-attachments/…、Classroom 截止时间徽章等），
         Vditor 只把相对路径改写成 hwfile://，绝对地址原样加载。图片不能执行脚本；只放开图片，媒体/iframe/脚本/网络请求仍不允许远程地址。
+        导航栏的 GitHub 头像（github.com/用户名.png → avatars.githubusercontent.com）也靠它。
     -->
     <meta
       http-equiv="Content-Security-Policy"

@@ -111,7 +111,7 @@ class FakeApiError extends Error {
 let rt: ReturnType<typeof createHookRuntime>
 let saveHandlers: Set<() => Promise<boolean>>
 let api: {
-  app: Record<'getRefreshState' | 'getAutoRefreshState' | 'refreshAll', ReturnType<typeof vi.fn>>
+  app: Record<'getRefreshState' | 'getAutoRefreshState' | 'refreshAll' | 'openExternal', ReturnType<typeof vi.fn>>
   conflicts: Record<'get' | 'versions' | 'abort' | 'complete', ReturnType<typeof vi.fn>>
   courses: Record<'list', ReturnType<typeof vi.fn>>
   files: Record<'read' | 'write' | 'tree' | 'importData', ReturnType<typeof vi.fn>>
@@ -143,7 +143,7 @@ beforeEach(() => {
   rt = createHookRuntime()
   saveHandlers = new Set()
   api = {
-    app: { getRefreshState: vi.fn(), getAutoRefreshState: vi.fn(), refreshAll: vi.fn() },
+    app: { getRefreshState: vi.fn(), getAutoRefreshState: vi.fn(), refreshAll: vi.fn(), openExternal: vi.fn(async () => {}) },
     conflicts: { get: vi.fn(), versions: vi.fn(), abort: vi.fn(), complete: vi.fn() },
     courses: { list: vi.fn(async () => []) },
     files: { read: vi.fn(), write: vi.fn(async () => {}), tree: vi.fn(async () => ({ name: 'a1', path: 'a1', type: 'dir', children: [] })), importData: vi.fn() },
@@ -347,6 +347,33 @@ describe('notice 补充说明（文件被改名另存等）', () => {
     await h.current.revert({ sha: 'abc' })
     expect(feedback.success).toHaveBeenCalled()
     expect(feedback.warning).toHaveBeenCalledWith('c.md 已改名为 c（我的）.md', { duration: 10 })
+  })
+
+  it('撤回并推送成功：提示里的「在 GitHub 上查看」打开作业库里的这个作业文件夹', async () => {
+    statuses = [{ course: { id: 'c1', originUrl: 'git@github-school:me/2026-PHY1.git', branch: 'main' } }]
+    const { useCommitHistory } = await load('hooks/useCommitHistory')
+    const h = rt.mount(() => useCommitHistory('c1', 'hw 1'))
+    await flush()
+    api.git.revertCommit.mockResolvedValueOnce({ committed: true, pushed: true, commit: 'abc1234' })
+    await h.current.revert({ sha: 'abc' }, { confirmed: true })
+    expect(feedback.success).toHaveBeenCalledWith('已撤回，并推送到你的作业库', { action: { label: '在 GitHub 上查看', onClick: expect.any(Function) } })
+    feedback.success.mock.calls[0][1].action.onClick()
+    expect(api.app.openExternal).toHaveBeenCalledWith('https://github.com/me/2026-PHY1/tree/main/hw%201')
+    // 打不开（如不是 https）：提示错误
+    api.app.openExternal.mockRejectedValueOnce(new Error('只能打开 https 链接'))
+    feedback.success.mock.calls[0][1].action.onClick()
+    await flush()
+    expect(feedback.error).toHaveBeenCalledWith(expect.objectContaining({ message: '只能打开 https 链接' }), '打开链接失败')
+  })
+
+  it('撤回后认不出作业库链接：提示里没有「在 GitHub 上查看」', async () => {
+    statuses = [{ course: { id: 'c1', originUrl: '/local/repo', branch: 'main' } }]
+    const { useCommitHistory } = await load('hooks/useCommitHistory')
+    const h = rt.mount(() => useCommitHistory('c1', 'hw1'))
+    await flush()
+    api.git.revertCommit.mockResolvedValueOnce({ committed: true, pushed: true })
+    await h.current.revert({ sha: 'abc' }, { confirmed: true })
+    expect(feedback.success).toHaveBeenCalledWith('已撤回，并推送到你的作业库', undefined)
   })
 
   it('课程同步出现冲突时也显示 notice', async () => {

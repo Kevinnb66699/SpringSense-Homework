@@ -109,3 +109,41 @@ describe('全局与分区玻璃设置', () => {
     }
   })
 })
+
+describe('玻璃材质（磨砂 / 液态）', () => {
+  const regions: GlassRegion[] = ['rail', 'header', 'content', 'cards', 'editor']
+
+  it('不写或认不出来的材质都是磨砂，存档里不写 material（和 0.2.15 的存档一样）', () => {
+    const fresh = normalizeAppearance(undefined)
+    expect(fresh.glass.global).not.toHaveProperty('material')
+    for (const region of regions) expect(fresh.glass.regions[region]).not.toHaveProperty('material')
+    for (const material of ['frost', 'glass', 1, null]) {
+      const v = normalizeAppearance({ glass: { global: { material }, regions: { rail: { material } } } })
+      expect(v.glass.global).not.toHaveProperty('material')
+      expect(v.glass.regions.rail).not.toHaveProperty('material')
+    }
+  })
+
+  it('液态保存下来，按区域分别记', () => {
+    const settings = defaultAppearance()
+    updateGlassStyle(settings.glass, 'global', 'material', 'liquid')
+    updateGlassStyle(settings.glass, 'header', 'material', undefined)
+    const v = normalizeAppearance(JSON.parse(JSON.stringify(settings)))
+    expect(v.glass.global.material).toBe('liquid')
+    expect(resolveGlassStyle(v.glass, 'rail').material).toBe('liquid')
+    expect(resolveGlassStyle(v.glass, 'header').material).toBeUndefined()
+    expect(v.glass.regions.header.custom).toBe(true)
+  })
+
+  it('换玻璃预设时保留各区域选的材质；磨砂时和预设完全一样', () => {
+    const preset = glassPresets[0]
+    const settings = defaultAppearance()
+    updateGlassStyle(settings.glass, 'global', 'material', 'liquid')
+    applyGlassPreset(settings, preset)
+    expect(settings.glass.global).toEqual({ ...preset.global, material: 'liquid' })
+    for (const region of regions) expect(settings.glass.regions[region]).toEqual({ ...preset.regions[region], material: 'liquid' })
+    const frost = defaultAppearance()
+    applyGlassPreset(frost, preset)
+    expect(frost.glass).toEqual({ global: preset.global, regions: preset.regions })
+  })
+})
