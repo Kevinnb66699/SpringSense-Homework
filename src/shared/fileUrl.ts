@@ -28,6 +28,8 @@ export function fromFileUrl(url: string): { courseId: string; path: string } | n
 
 /** 同学文件（图片 / PDF）在应用里预览的大小上限；更大的请到 GitHub 网页上看 */
 export const CLASSMATE_PREVIEW_MAX = 25 * 1024 * 1024
+/** 同学的文本文件（Markdown、代码、数据）按文本读取的上限（和本地文件一样）；更大的不在应用里预览 */
+export const CLASSMATE_TEXT_MAX = 5 * 1024 * 1024
 
 /** 同学作业库里的文件（只读预览图片 / PDF）：hwfile://classmate/<courseId>/<同学的 GitHub 用户名>/<path>，由主进程从 GitHub 读取 */
 export function toClassmateFileUrl(courseId: string, login: string, path: string): string {

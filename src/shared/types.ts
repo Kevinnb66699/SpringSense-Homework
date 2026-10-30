@@ -516,6 +516,8 @@ export interface ClassmateFolder {
   files: { path: string; size: number; changed: boolean }[]
   /** 文件太多，只列出了一部分 */
   truncated: boolean
+  /** 没有列出的依赖 / 缓存文件夹（如 assignment-03/.venv、node_modules、__pycache__；仓库内路径） */
+  skipped?: string[]
 }
 
 export type AppEvent =

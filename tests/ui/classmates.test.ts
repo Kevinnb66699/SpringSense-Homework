@@ -1,7 +1,7 @@
 // 看板上同学提交情况的小工具：按作业取数据、卡片显示什么、先打开哪个文件、怎么预览
 import { describe, expect, it } from 'vitest'
 import type { ClassmateFolder, CourseClassmates } from '@shared/types'
-import { CLASSMATE_PREVIEW_MAX, fromClassmateFileUrl, toClassmateFileUrl } from '@shared/fileUrl'
+import { CLASSMATE_PREVIEW_MAX, CLASSMATE_TEXT_MAX, fromClassmateFileUrl, toClassmateFileUrl } from '@shared/fileUrl'
 import { isLocalSource, styleLoads } from '../../src/renderer/src/components/workspace/untrustedHtml'
 import { classmatePreviewKind, firstFileOf } from '../../src/renderer/src/hooks/useClassmateViewer'
 import { cardClassmates, classmatesFor } from '../../src/renderer/src/store/classmates'
@@ -62,15 +62,15 @@ describe('classmatesFor / cardClassmates', () => {
 })
 
 describe('同学文件的查看', () => {
-  /** 路径前加 * 表示同学改过的文件 */
-  const folder = (paths: string[]): ClassmateFolder => ({
+  /** 路径前加 * 表示同学改过的文件；sizes：文件大小（默认 1 字节） */
+  const folder = (paths: string[], sizes: Record<string, number> = {}): ClassmateFolder => ({
     login: 'alice',
     dir: 'a1',
     repo: 'alice/2026-PHY1',
     branch: 'main',
     webUrl: '',
     exists: true,
-    files: paths.map((p) => ({ path: p.replace(/^\*/, ''), size: 1, changed: p.startsWith('*') })),
+    files: paths.map((p) => ({ path: p.replace(/^\*/, ''), size: sizes[p.replace(/^\*/, '')] ?? 1, changed: p.startsWith('*') })),
     truncated: false
   })
 
@@ -81,6 +81,26 @@ describe('同学文件的查看', () => {
     expect(firstFileOf(folder(['*a1/fig.png', 'a1/Q1_word_tokenizer.md', 'a1/README.md']))).toBe('a1/fig.png')
     // 他直接把答案写在 README 里
     expect(firstFileOf(folder(['*a1/README.md', 'a1/Q1_word_tokenizer.md']))).toBe('a1/README.md')
+  })
+
+  it('他改过的数据文件（csv、json 等）排在代码后面；太大（超过 5 MB）、不能预览的不自动打开', () => {
+    const big = { 'a2/AB_NYC_2019.csv': 6.9 * 1024 * 1024 }
+    expect(firstFileOf(folder(['*a2/AB_NYC_2019.csv', '*a2/analysis_raw.py'], big))).toBe('a2/analysis_raw.py')
+    expect(firstFileOf(folder(['*a2/data.csv', '*a2/results.json', '*a2/main.py', '*a2/fig.png']))).toBe('a2/main.py')
+    expect(firstFileOf(folder(['*a2/data.csv', '*a2/fig.png']))).toBe('a2/data.csv')
+    expect(firstFileOf(folder(['*a2/AB_NYC_2019.csv', '*a2/demo.mp4', '*a2/fig.png', 'a2/README.md'], big))).toBe('a2/fig.png')
+    expect(firstFileOf(folder(['*a2/AB_NYC_2019.csv', 'a2/README.md'], big))).toBe('a2/README.md')
+    expect(firstFileOf(folder(['*a2/AB_NYC_2019.csv', '*a2/demo.mp4'], big))).toBeNull()
+  })
+
+  it('Office 文档、压缩包、模型文件等（按扩展名看不出是二进制）不当成代码，也不自动打开', () => {
+    expect(firstFileOf(folder(['*a2/model.pkl', '*a2/results.csv', '*a2/train.py']))).toBe('a2/train.py')
+    expect(firstFileOf(folder(['*a2/data.csv', '*a2/fig.png', '*a2/report.docx']))).toBe('a2/data.csv')
+    expect(firstFileOf(folder(['*a2/archive.zip', '*a2/weights.npz', '*a2/fig.png']))).toBe('a2/fig.png')
+    expect(firstFileOf(folder(['*a2/slides.pptx', 'a2/README.md']))).toBe('a2/README.md')
+    expect(firstFileOf(folder(['*a2/archive.zip']))).toBeNull()
+    // 不认识的扩展名照样当成代码（课上的 Lean、MATLAB 等）
+    expect(firstFileOf(folder(['*a2/fig.png', '*a2/S01_Calculating.lean']))).toBe('a2/S01_Calculating.lean')
   })
 
   it('查不到他改了什么：先看 README，再其次第一个文件（不挑老师放的 Markdown）', () => {
@@ -103,13 +123,17 @@ describe('同学文件的查看', () => {
     expect(styleLoads('color: red; text-align: center')).toBe(false)
   })
 
-  it('文本读内容；图片、PDF 用地址显示（太大就去 GitHub 看）；视频等去 GitHub 看', () => {
+  it('文本读内容；图片、PDF 用地址显示；太大（文本 5 MB、图片 / PDF 25 MB）、视频等去 GitHub 看', () => {
     expect(classmatePreviewKind('a1/answer.md', 10)).toBe('text')
     expect(classmatePreviewKind('a1/main.py', 10)).toBe('text')
     expect(classmatePreviewKind('a1/fig.PNG', 10)).toBe('image')
     expect(classmatePreviewKind('a1/report.pdf', 10)).toBe('pdf')
-    expect(classmatePreviewKind('a1/report.pdf', CLASSMATE_PREVIEW_MAX + 1)).toBe('external')
+    expect(classmatePreviewKind('a1/report.pdf', CLASSMATE_PREVIEW_MAX)).toBe('pdf')
+    expect(classmatePreviewKind('a1/report.pdf', CLASSMATE_PREVIEW_MAX + 1)).toBe('large')
     expect(classmatePreviewKind('a1/demo.mp4', 10)).toBe('external')
+    // 文本超过 5 MB（常见的是数据集）：不读，说明太大
+    expect(classmatePreviewKind('a2/AB_NYC_2019.csv', CLASSMATE_TEXT_MAX)).toBe('text')
+    expect(classmatePreviewKind('a2/AB_NYC_2019.csv', 6.9 * 1024 * 1024)).toBe('large')
   })
 
   it('hwfile://classmate/ 地址可以解析回来（中文、空格、# 都编码）', () => {

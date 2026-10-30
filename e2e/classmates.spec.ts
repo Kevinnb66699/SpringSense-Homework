@@ -1,5 +1,6 @@
 // 同学的提交情况（离线）：看板卡片「同学已提交 x/N」→ 同学列表 → 只读查看某位同学的作业文件（Markdown + 图片、PDF；他改过的标出来，
-// 外部图片不加载）→ 重新查询 → 换同学、读文件失败重试 → 有同学连不上时卡片变灰 → Token 失效给「去设置」；断开 Token 后说明需要 Token。
+// 外部图片不加载，.venv 不列出，PDF 先下载好、读不到可以重试）→ 放大查看 → 重新查询 → 换同学、读文件失败重试 → 只有 .venv、视频的文件夹
+// → 有同学连不上时卡片变灰 → Token 失效给「去设置」；断开 Token 后说明需要 Token。
 // 课程库 / 作业库是本地裸库（url.insteadOf），GitHub API 由本地桩扮演（SPRINGSENSE_GITHUB_API_BASE）。
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
@@ -55,8 +56,8 @@ let githubStub: Server
 const calls: { method: string; url: string; auth: string | undefined }[] = []
 /** 渲染进程发出的请求 */
 const pageRequests: string[] = []
-/** 桩的开关：Token 失效（fork 列表回 401）、bob 的文件下一次读取失败 */
-const stub = { badToken: false, bobReadFails: 0 }
+/** 桩的开关：Token 失效（fork 列表回 401）、bob 的文件下一次读取失败、alice 的 PDF 下一次读取失败（等一会儿才回）、bob 的 assignment-02 里有视频 */
+const stub = { badToken: false, bobReadFails: 0, pdfFails: 0, bobVideo: false }
 /** 每位同学的 fork：pushed_at 和改动的文件（null = 查不到，drop = 连接断开） */
 const forks: Record<string, { pushedAt: string; files: string[] | null | 'drop' }> = {
   'e2e-student': { pushedAt: '2026-10-01T00:00:00Z', files: ['assignment-01/mine.md'] },
@@ -101,6 +102,13 @@ async function startGithubStub(): Promise<string> {
     }
     if (p === '/repos/bob/2026-CLASS/contents/assignment-01')
       return send(200, [{ type: 'file', name: 'bob.md', path: 'assignment-01/bob.md', size: 20, sha: 'bob' }])
+    if (p === '/repos/bob/2026-CLASS/contents/assignment-02')
+      return send(200, [
+        // 他只提交了 Python 虚拟环境（和 .DS_Store）
+        { type: 'dir', name: '.venv', path: 'assignment-02/.venv', size: 0, sha: 'bob-venv' },
+        { type: 'file', name: '.DS_Store', path: 'assignment-02/.DS_Store', size: 6148, sha: 'ds' },
+        ...(stub.bobVideo ? [{ type: 'file', name: 'demo.mp4', path: 'assignment-02/demo.mp4', size: 40 * 1024 * 1024, sha: 'mp4' }] : [])
+      ])
     if (p === '/repos/bob/2026-CLASS/contents/assignment-01/bob.md') {
       if (stub.bobReadFails > 0 && stub.bobReadFails--) return send(502, { message: 'Server Error' })
       res.statusCode = 200
@@ -115,11 +123,14 @@ async function startGithubStub(): Promise<string> {
           size: Buffer.byteLength(ALICE_FILES[`assignment-01/${name}`]),
           sha: name
         })),
-        { type: 'dir', name: 'assets', path: 'assignment-01/assets', size: 0, sha: 'assets-tree' }
+        { type: 'dir', name: 'assets', path: 'assignment-01/assets', size: 0, sha: 'assets-tree' },
+        // 她把 Python 虚拟环境也提交了：不列出来
+        { type: 'dir', name: '.venv', path: 'assignment-01/.venv', size: 0, sha: 'venv-tree' }
       ])
     if (p === '/repos/alice/2026-CLASS/git/trees/assets-tree')
       return send(200, { tree: [{ path: 'fig.png', type: 'blob', size: PNG.length }], truncated: false })
     if ((m = /^\/repos\/alice\/2026-CLASS\/contents\/(.+)$/.exec(p))) {
+      if (m[1] === 'assignment-01/report.pdf' && stub.pdfFails > 0 && stub.pdfFails--) return void setTimeout(() => send(502, { message: 'Server Error' }), 800)
       const file = ALICE_FILES[decodeURIComponent(m[1])]
       if (file === undefined || req.headers.accept !== 'application/vnd.github.raw+json') return send(404, { message: 'Not Found' })
       res.statusCode = 200
@@ -199,6 +210,8 @@ test('同学列表 → 只读查看 alice 的文件：Markdown（含相对路径
   // 她改过的标着「改动」排在前面，老师放的题目、README 在后面
   await expect(files.getByRole('button')).toHaveText([/^answer\.md改动/, /^assets\/fig\.png改动/, /^report\.pdf改动/, /^A0_task\.md\d/, /^README\.md\d/])
   await expect(files.getByText(/标着「改动」的是他新加或改过的文件/)).toBeVisible()
+  await expect(files.getByText('已略过 .venv 等依赖 / 缓存文件夹（1 个）')).toBeVisible()
+  expect(calls.some((c) => c.url.includes('venv-tree'))).toBe(false)
   // 先打开她改过的 Markdown（不是老师的 A0_task.md）；里面的相对路径图片也从她的作业库读
   await expect(dialog.getByRole('heading', { name: 'Alice 的答案' })).toBeVisible()
   await expect(files.getByRole('button', { name: /^answer\.md/ })).toHaveAttribute('aria-pressed', 'true')
@@ -217,7 +230,14 @@ test('同学列表 → 只读查看 alice 的文件：Markdown（含相对路径
   await page.waitForFunction(() => !document.querySelector('[class*="ant-zoom"]'))
   await page.screenshot({ path: 'test-results/classmates-viewer.png', animations: 'disabled' })
 
+  // PDF 先下载好再显示：这期间说明在读什么；读不到时说明原因，可以重试
+  stub.pdfFails = 1
   await files.getByRole('button', { name: /^report\.pdf/ }).click()
+  const pane = dialog.getByRole('region', { name: '文件内容' })
+  await expect(pane.getByText(/^正在从 GitHub 读取「report\.pdf」（\d+ B）…$/)).toBeVisible()
+  await expect(pane.getByText('读取同学的文件失败（GitHub 返回 502）')).toBeVisible()
+  await expect(pane.getByRole('button', { name: '在 GitHub 上查看' })).toBeVisible()
+  await pane.getByRole('button', { name: '重试' }).click()
   await expect(dialog.locator('iframe[title="report.pdf"]')).toBeVisible()
   await expect.poll(() => calls.some((c) => c.url === '/repos/alice/2026-CLASS/contents/assignment-01/report.pdf?ref=main')).toBe(true)
   await page.waitForTimeout(1500)
@@ -227,6 +247,42 @@ test('同学列表 → 只读查看 alice 的文件：Markdown（含相对路径
   const pic = dialog.locator('img[alt="fig.png"]')
   await expect(pic).toBeVisible()
   await expect.poll(() => pic.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0)).toBe(true)
+})
+
+test('放大查看：弹窗差不多占满窗口，Markdown 用正常字号、正文更宽；还原后回到原来的大小；关掉再打开还记得', async () => {
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('region', { name: 'alice 的文件' }).getByRole('button', { name: /^answer\.md/ }).click()
+  await expect(dialog.getByRole('heading', { name: 'Alice 的答案' })).toBeVisible()
+  const md = dialog.locator('.vditor-reset')
+  const size = async (): Promise<{ w: number; h: number }> => {
+    const b = await dialog.boundingBox()
+    return { w: Math.round(b?.width ?? 0), h: Math.round(b?.height ?? 0) }
+  }
+  const viewport = await page.evaluate(() => ({ w: window.innerWidth, h: window.innerHeight }))
+  expect((await size()).w).toBe(1080)
+  expect(await md.evaluate((el) => getComputedStyle(el).fontSize)).toBe('14px')
+  expect(await md.evaluate((el) => el.clientWidth)).toBeLessThanOrEqual(700)
+
+  await dialog.getByRole('button', { name: '放大查看' }).click()
+  await expect.poll(size).toEqual({ w: viewport.w - 32, h: viewport.h - 32 })
+  expect(await page.evaluate(() => localStorage.getItem('ss.classmates.maximized'))).toBe('1')
+  expect(await md.evaluate((el) => getComputedStyle(el).fontSize)).toBe('15px')
+  // 正文不再限制在 640px 以内（压缩排版是 620px）
+  expect(await md.evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThan(760)
+  await page.screenshot({ path: 'test-results/classmates-maximized.png', animations: 'disabled' })
+
+  await dialog.getByRole('button', { name: '关闭' }).last().click()
+  await expect(dialog).toBeHidden()
+  // 换个页面再回来：看板重新挂载，从 localStorage 读
+  await nav(page, '备忘录').click()
+  await nav(page, '作业看板').click()
+  await card('assignment-01').getByRole('button', { name: '同学已提交 1/3' }).click()
+  await expect(dialog.getByRole('button', { name: '还原' })).toBeVisible()
+  await expect.poll(size).toEqual({ w: viewport.w - 32, h: viewport.h - 32 })
+  await dialog.getByRole('button', { name: '还原' }).click()
+  await expect.poll(async () => (await size()).w).toBe(1080)
+  await expect(dialog.getByRole('button', { name: '放大查看' })).toBeVisible()
+  expect(await page.evaluate(() => localStorage.getItem('ss.classmates.maximized'))).toBe('0')
 })
 
 test('重新查询：bob 在 assignment-01 里也提交了 → 已提交 2/3', async () => {
@@ -253,6 +309,7 @@ test('换同学：不会拿上一位同学打开的文件路径去读新同学�
   const before = calls.length
   await dialog.getByRole('button', { name: 'bob', exact: true }).click()
   await expect(dialog.getByText('读取同学的文件失败（GitHub 返回 502）')).toBeVisible()
+  await expect(dialog.getByRole('region', { name: '文件内容' }).getByRole('button', { name: '在 GitHub 上查看' })).toBeVisible()
   await dialog.getByRole('button', { name: '重试' }).click()
   await expect(dialog.getByRole('heading', { name: 'Bob 的答案' })).toBeVisible()
   const bobCalls = calls.slice(before).map((c) => c.url).filter((u) => u.startsWith('/repos/bob/'))
@@ -264,6 +321,28 @@ test('换同学：不会拿上一位同学打开的文件路径去读新同学�
   expect(pageRequests.some((u) => u.includes('/bob/assignment-01/assets/'))).toBe(false)
   await dialog.getByRole('button', { name: '关闭' }).last().click()
   await expect(card('assignment-01').getByRole('button', { name: '同学已提交 2/3' })).toBeVisible()
+})
+
+test('同学的文件夹里只有略过的 .venv：不说是空的；只有不能预览的文件时不自动打开，提示选一个文件', async () => {
+  const dialog = page.getByRole('dialog')
+  const files = dialog.getByRole('region', { name: 'bob 的文件' })
+  await card('assignment-02').getByRole('button', { name: '同学已提交 1/3' }).click()
+  await dialog.getByRole('button', { name: 'bob', exact: true }).click()
+  await expect(files.getByText('已略过 .venv 等依赖 / 缓存文件夹（1 个）')).toBeVisible()
+  await expect(files.getByText('这个文件夹是空的')).toBeHidden()
+  await dialog.getByRole('button', { name: '关闭' }).last().click()
+  await expect(dialog).toBeHidden()
+
+  stub.bobVideo = true
+  await card('assignment-02').getByRole('button', { name: '同学已提交 1/3' }).click()
+  await dialog.getByRole('button', { name: 'bob', exact: true }).click()
+  await expect(files.getByRole('button', { name: /^demo\.mp4/ })).toBeVisible()
+  const pane = dialog.getByRole('region', { name: '文件内容' })
+  await expect(pane.getByText('在左边选一个文件查看')).toBeVisible()
+  await files.getByRole('button', { name: /^demo\.mp4/ }).click()
+  await expect(pane.getByText('demo.mp4 · 40.0 MB，这种文件不能在应用里预览')).toBeVisible()
+  await dialog.getByRole('button', { name: '关闭' }).last().click()
+  await expect(dialog).toBeHidden()
 })
 
 test('有同学这次没查到（连接断了）：其他同学照查，卡片变灰并说明数字可能偏少', async () => {

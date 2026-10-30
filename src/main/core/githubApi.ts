@@ -44,7 +44,7 @@ async function request(
   path: string,
   token: string | null,
   body?: unknown,
-  opts: { accept?: string; timeoutMs?: number } = {}
+  opts: { accept?: string; timeoutMs?: number; signal?: AbortSignal } = {}
 ): Promise<Response> {
   const headers: Record<string, string> = {
     Accept: opts.accept ?? 'application/vnd.github+json',
@@ -58,7 +58,7 @@ async function request(
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(opts.timeoutMs ?? 15000)
+      signal: opts.signal ?? AbortSignal.timeout(opts.timeoutMs ?? 15000)
     })
   } catch (err) {
     throw new UserError(NETWORK_UNREACHABLE, err instanceof Error ? err.message : String(err))
@@ -87,9 +87,15 @@ export async function getAuthenticatedUser(ctx: AppContext, token: string): Prom
 
 /**
  * 只读的 GET（用传入的 token），状态码由调用方判断；连不上抛 UserError(NETWORK_UNREACHABLE)。
- * accept：如 application/vnd.github.raw+json（直接取文件内容）；timeoutMs 含读取响应体的时间，默认 15 秒
+ * accept：如 application/vnd.github.raw+json（直接取文件内容）；timeoutMs 含读取响应体的时间，默认 15 秒；
+ * 传了 signal 就由调用方自己控制超时（不再用 timeoutMs）
  */
-export function githubGet(ctx: AppContext, path: string, token: string | null, opts: { accept?: string; timeoutMs?: number } = {}): Promise<Response> {
+export function githubGet(
+  ctx: AppContext,
+  path: string,
+  token: string | null,
+  opts: { accept?: string; timeoutMs?: number; signal?: AbortSignal } = {}
+): Promise<Response> {
   return request(ctx, 'GET', path, token, undefined, opts)
 }
 
