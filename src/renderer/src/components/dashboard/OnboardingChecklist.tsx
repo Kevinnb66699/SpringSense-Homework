@@ -11,6 +11,8 @@ interface Props {
   deepseekConfigured: boolean
   onConnectGithub(): void
   onAddCourse(): void
+  /** 用电脑上已有的作业库：到课程页直接选文件夹 */
+  onAddFromFolder(): void
   onConfigureDeepseek(): void
 }
 
@@ -39,6 +41,7 @@ export default function OnboardingChecklist({
   deepseekConfigured,
   onConnectGithub,
   onAddCourse,
+  onAddFromFolder,
   onConfigureDeepseek
 }: Props): React.JSX.Element {
   const steps = [
@@ -53,11 +56,13 @@ export default function OnboardingChecklist({
     },
     {
       title: '添加课程',
-      desc: '粘贴你 fork 后的作业库链接，一次可以添加多门课。',
+      desc: '粘贴你 fork 后的作业库链接，或者选电脑上已经有的作业库文件夹，一次可以添加多门课。',
       done: hasCourses,
       action: '添加课程',
       icon: <IconPlus size={16} strokeWidth={2} />,
-      onClick: onAddCourse
+      onClick: onAddCourse,
+      // 没完成时在主按钮左边：另一种做法
+      secondary: { action: '从文件夹添加…', onClick: onAddFromFolder }
     },
     {
       title: '配置 DeepSeek',
@@ -96,9 +101,12 @@ export default function OnboardingChecklist({
                     {s.action}
                   </Button>
                 ) : (
-                  <Button type={isCurrent ? 'primary' : 'default'} icon={isCurrent ? s.icon : undefined} onClick={s.onClick}>
-                    {s.action}
-                  </Button>
+                  <div className={styles.actions}>
+                    {s.secondary && <Button onClick={s.secondary.onClick}>{s.secondary.action}</Button>}
+                    <Button type={isCurrent ? 'primary' : 'default'} icon={isCurrent ? s.icon : undefined} onClick={s.onClick}>
+                      {s.action}
+                    </Button>
+                  </div>
                 )}
               </li>
             )

@@ -52,7 +52,10 @@ test('从文件夹添加：认出几门课，新课程用你的仓库添加，�
   git(parent, 'clone', '-q', student('2026-AAA')[1], '2026-AAA')
   git(join(parent, '2026-AAA'), 'remote', 'add', 'upstream', teacher('e2e-teacher', '2026-AAA')[1])
   writeFileSync(join(parent, '2026-AAA', 'draft.md'), '还没写完\n')
-  git(parent, 'clone', '-q', student('2026-BBB')[0], '2026-BBB')
+  // BBB 在下面第二层（放着几门课的文件夹里再分一层）
+  const bbbDir = join(parent, 'Semester 2', '2026-BBB')
+  mkdirSync(join(parent, 'Semester 2'))
+  git(parent, 'clone', '-q', student('2026-BBB')[0], bbbDir)
   git(parent, 'clone', '-q', student('2026-CCC')[0], '2026-CCC')
   // 不是作业库的仓库、没有 origin 的仓库、普通文件夹
   mkdirSync(join(parent, 'dotfiles'))
@@ -70,6 +73,21 @@ test('从文件夹添加：认出几门课，新课程用你的仓库添加，�
       dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: paths })) as typeof dialog.showOpenDialog
     }, folders)
   try {
+    // 看板的引导清单：从文件夹添加… → 到课程页直接弹出选文件夹的对话框（这里取消了：留在课程页）
+    await app.evaluate(({ dialog }) => {
+      const g = globalThis as { __picks?: number }
+      dialog.showOpenDialog = (async () => {
+        g.__picks = (g.__picks ?? 0) + 1
+        return { canceled: true, filePaths: [] }
+      }) as typeof dialog.showOpenDialog
+    })
+    await page.getByRole('button', { name: '从文件夹添加…' }).click()
+    await expect(page.getByText('还没有课程')).toBeVisible()
+    await expect.poll(() => app.evaluate(() => (globalThis as { __picks?: number }).__picks)).toBe(1)
+    // 还没有课程：两种添加方式并排，各一个按钮
+    await expect(page.getByRole('button', { name: '添加课程' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '从文件夹添加…' })).toBeVisible()
+
     // CCC 之前用粘贴链接添加过（放在应用自带的位置）
     await addCourseViaUi(page, student('2026-CCC')[0], teacher('e2e-teacher', '2026-CCC')[0], /无法连接 GitHub|手动填写课程库/)
     type Saved = { id: string; localPath: string; upstreamUrl: string | null; reused?: boolean }
@@ -112,10 +130,11 @@ test('从文件夹添加：认出几门课，新课程用你的仓库添加，�
     const all = [...(config().courses ?? []), ...(config().reusedCourses ?? [])]
     const byId = Object.fromEntries(all.map((c) => [c.id, c]))
     expect(Object.keys(byId).sort()).toEqual(['e2e-student__2026-AAA', 'e2e-student__2026-BBB', 'e2e-student__2026-CCC'])
-    for (const repo of ['AAA', 'BBB', 'CCC']) expect(byId[`e2e-student__2026-${repo}`]).toMatchObject({ localPath: join(parent, `2026-${repo}`), reused: true })
+    for (const repo of ['AAA', 'BBB', 'CCC'])
+      expect(byId[`e2e-student__2026-${repo}`]).toMatchObject({ localPath: repo === 'BBB' ? bbbDir : join(parent, `2026-${repo}`), reused: true })
     expect(byId['e2e-student__2026-AAA'].upstreamUrl).toBe(teacher('e2e-teacher', '2026-AAA')[1])
     expect(byId['e2e-student__2026-BBB'].upstreamUrl).toBe(teacher(ORG, '2026-BBB')[0])
-    expect(git(join(parent, '2026-BBB'), 'config', '--get', 'remote.upstream.url')).toBe(teacher(ORG, '2026-BBB')[0])
+    expect(git(bbbDir, 'config', '--get', 'remote.upstream.url')).toBe(teacher(ORG, '2026-BBB')[0])
     expect(git(join(parent, '2026-AAA'), 'config', '--get', 'remote.origin.url')).toBe(student('2026-AAA')[1])
     expect(existsSync(join(parent, '2026-AAA', 'draft.md'))).toBe(true)
     // CCC 原来的文件夹还在

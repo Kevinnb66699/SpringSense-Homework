@@ -559,14 +559,14 @@ describe('adding courses from folders you already have (scanFolders)', () => {
     expect(await scan([join(dir, 'assignment-01')])).toMatchObject([{ folder: dir, action: 'add', direct: false }])
   })
 
-  it('a parent folder that was git init-ed itself, or lives inside another repo (dotfiles in ~), is still searched one level down', async () => {
+  it('a parent folder that was git init-ed itself, or lives inside another repo (dotfiles in ~), is still searched below', async () => {
     const home = await localRepo(join(root, 'home'), 'https://github.com/student/dotfiles')
     const course = join(home, 'Course')
     await localRepo(join(course, '2026-Math1'), 'https://github.com/student/2026-Math1')
     expect(brief(await scan([course]))).toEqual([['2026-Math1', 'add']])
     await git(course, ['init', '-b', 'main'])
     expect(brief(await scan([course]))).toEqual([['2026-Math1', 'add']])
-    // 下面一层什么都没有：它所在的仓库（不算直接选的）
+    // 下面两层什么都没有：它所在的仓库（不算直接选的）
     mkdirSync(join(home, 'Documents'))
     expect(await scan([join(home, 'Documents')])).toMatchObject([{ folder: home, action: 'add', direct: false }])
     // 选的就是家目录这个仓库（origin 认得出），作业直接 clone 在下面：列出下面的作业库，家目录本身不列
@@ -595,6 +595,73 @@ describe('adding courses from folders you already have (scanFolders)', () => {
     symlinkSync(real, join(root, 'Course', '2026-PHY1'))
     symlinkSync(join(root, 'nowhere'), join(root, 'Course', 'dangling'))
     expect(brief(await scan([join(root, 'Course')]))).toEqual([['2026-PHY1', 'add']])
+  })
+
+  it('looks two levels down (a folder of course folders), not deeper; not inside repos it found, hidden folders, node_modules or ~/Library', async () => {
+    const parent = join(root, 'SpringSense')
+    await localRepo(join(parent, 'Course', '2026-Math1'), 'https://github.com/student/2026-Math1')
+    await localRepo(join(parent, '2026-PHY1'), 'https://github.com/student/2026-PHY1')
+    // 找到的仓库里面不再找（作业库里还放着的别的项目）
+    await localRepo(join(parent, '2026-PHY1', 'lib'), 'https://github.com/someone/lib')
+    // 第三层的不找
+    await localRepo(join(parent, 'Old', '2025', '2026-CSF'), 'https://github.com/student/2026-CSF')
+    // 隐藏文件夹、node_modules 里的不找；不在家目录下的 Library 照常找
+    await localRepo(join(parent, '.backup', '2026-AIL'), 'https://github.com/student/2026-AIL')
+    await localRepo(join(parent, 'node_modules', '2026-AIM'), 'https://github.com/student/2026-AIM')
+    await localRepo(join(parent, 'Library', '2026-AIM'), 'https://github.com/student/2026-AIM')
+    expect((await scan([parent])).map((i) => [i.folder, i.action, i.direct])).toEqual([
+      [join(parent, '2026-PHY1'), 'add', false],
+      [join(parent, 'Course', '2026-Math1'), 'add', false],
+      [join(parent, 'Library', '2026-AIM'), 'add', false]
+    ])
+
+    // 选了家目录：家目录下的 Library 不找
+    const home = ctx.paths.home
+    await localRepo(join(home, 'Library', '2026-CSF'), 'https://github.com/student/2026-CSF')
+    await localRepo(join(home, 'Documents', '2026-Math1'), 'https://github.com/student/2026-Math1')
+    expect(brief(await scan([home]))).toEqual([['2026-Math1', 'add']])
+
+    // 家目录是 dotfiles 仓库：从上一级找下来时不列它，也不进去找
+    const box = join(root, 'box')
+    const boxCtx = testContext(box)
+    await localRepo(boxCtx.paths.home, 'https://github.com/student/dotfiles')
+    await localRepo(join(boxCtx.paths.home, '2026-CSF'), 'https://github.com/student/2026-CSF')
+    await localRepo(join(box, 'Course', '2026-PHY1'), 'https://github.com/student/2026-PHY1')
+    expect(brief((await scanFolders(boxCtx, [box])).items)).toEqual([['2026-PHY1', 'add']])
+  })
+
+  it('two levels down: a symlink to a repo counts, symlinked folders are not entered; unreadable subfolders are skipped', async () => {
+    const parent = join(root, 'SpringSense')
+    mkdirSync(join(parent, 'Course'), { recursive: true })
+    const real = await localRepo(join(root, 'disk', '2026-PHY1'), 'https://github.com/student/2026-PHY1')
+    symlinkSync(real, join(parent, 'Course', '2026-PHY1'))
+    // 指向文件夹的链接不进去：别处的仓库不找，指回自己的链接也不会绕圈
+    await localRepo(join(root, 'outside', '2026-CSF'), 'https://github.com/student/2026-CSF')
+    symlinkSync(join(root, 'outside'), join(parent, 'outside'))
+    symlinkSync(parent, join(parent, 'loop'))
+    // 读不了的子文件夹跳过，旁边的照常找到；选的文件夹本身读不了时说明原因
+    const locked = join(parent, 'Locked')
+    await localRepo(join(locked, '2026-AIL'), 'https://github.com/student/2026-AIL')
+    chmodSync(locked, 0o000)
+    try {
+      expect((await scan([parent])).map((i) => [i.folder, i.action])).toEqual([[join(parent, 'Course', '2026-PHY1'), 'add']])
+      expect(await scan([locked])).toMatchObject([{ folder: locked, action: 'skip', reason: `没有权限读取这个文件夹：${locked}` }])
+    } finally {
+      chmodSync(locked, 0o755)
+    }
+  })
+
+  it('more than 50 repos below the folder (picked ~ or a whole disk): asks for the folder that holds the courses instead of checking them all', async () => {
+    const parent = join(root, 'Disk')
+    // 有 .git 就算仓库；超过上限时一个都不检查
+    for (let i = 0; i < 26; i++) mkdirSync(join(parent, `repo-${i}`, '.git'), { recursive: true })
+    for (let i = 0; i < 25; i++) mkdirSync(join(parent, 'Group', `repo-${i}`, '.git'), { recursive: true })
+    expect(await scan([parent])).toEqual([
+      { folder: parent, originUrl: null, action: 'skip', direct: true, reason: '这个文件夹下面的仓库太多了（超过 50 个），请选放课程的那个文件夹' }
+    ])
+    // 正好 50 个：照常一个个检查
+    rmSync(join(parent, 'Group', 'repo-0'), { recursive: true })
+    expect(await scan([parent])).toHaveLength(50)
   })
 
   it('the same homework repo in several folders: the one the course uses wins; several usable copies are not guessed; an unusable copy does not hide a good one', async () => {
@@ -639,7 +706,7 @@ describe('adding courses from folders you already have (scanFolders)', () => {
 
     mkdirSync(join(root, 'empty'))
     expect(await scan([join(root, 'empty'), join(root, 'nope'), join(dir, '.git'), 'relative'])).toEqual([
-      { folder: join(root, 'empty'), originUrl: null, action: 'skip', direct: true, reason: '这个文件夹不是 git 仓库，下面一层的子文件夹里也没有找到仓库' },
+      { folder: join(root, 'empty'), originUrl: null, action: 'skip', direct: true, reason: '这个文件夹不是 git 仓库，下面两层子文件夹里也没有找到仓库' },
       { folder: join(root, 'nope'), originUrl: null, action: 'skip', direct: true, reason: `找不到这个文件夹：${join(root, 'nope')}` },
       { folder: join(dir, '.git'), originUrl: null, action: 'skip', direct: true, reason: '不能选 .git 文件夹或它里面的文件夹，请选它外面的仓库文件夹' },
       { folder: 'relative', originUrl: null, action: 'skip', direct: true, reason: '请选择一个文件夹' }

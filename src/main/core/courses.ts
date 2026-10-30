@@ -671,29 +671,57 @@ export async function relocateCourse(ctx: AppContext, courseId: string, folder: 
   return requireCourse(ctx, courseId)
 }
 
-/** 下面一层子文件夹里的仓库（名字不以 . 开头：应用下载到一半的 .<仓库名>.cloning 等不看；指向仓库的符号链接也算），按名字排序 */
-function childRepos(dir: string): string[] | { reason: string } {
-  let entries: Dirent[]
+/** 选的文件夹往下找几层：放着几门课的文件夹（~/SpringSense/Course），或再上一级（~/SpringSense） */
+const SCAN_DEPTH = 2
+/** 找到的仓库超过这么多就不检查了：每个仓库要跑好几个 git 命令、再查一次 GitHub（多半是选了家目录或整个磁盘） */
+const MAX_SCAN_REPOS = 50
+
+/**
+ * 下面两层子文件夹里的仓库，按路径排序：
+ * - 名字以 . 开头的不看（应用下载到一半的 .<仓库名>.cloning 等），node_modules、家目录下的 Library 也不看；
+ * - 找到仓库就不再往它里面找（作业库里的子模块、别的项目不列，作业文件夹也不用读）；家目录是仓库时不列（见 reposIn）；
+ * - 指向仓库的符号链接也算，但不进指向文件夹的符号链接（不会绕圈，也不会找到别的磁盘上去）；
+ * - 选的文件夹本身读不了时说明原因，更深的子文件夹读不了就跳过。
+ */
+function nestedRepos(ctx: AppContext, dir: string): string[] | { reason: string } {
+  const found: string[] = []
+  const walk = (d: string, left: number): void => {
+    let entries: Dirent[]
+    try {
+      entries = readdirSync(d, { withFileTypes: true })
+    } catch (err) {
+      if (d === dir) throw err
+      return
+    }
+    const inHome = sameDir(d, ctx.paths.home)
+    for (const e of entries) {
+      if (found.length > MAX_SCAN_REPOS) return
+      if (e.name.startsWith('.') || e.name === 'node_modules' || (inHome && e.name === 'Library')) continue
+      if (!e.isDirectory() && !e.isSymbolicLink()) continue
+      const p = join(d, e.name)
+      if (isRepo(p)) {
+        if (!sameDir(p, ctx.paths.home)) found.push(p)
+      } else if (left > 1 && e.isDirectory()) walk(p, left - 1)
+    }
+  }
   try {
-    entries = readdirSync(dir, { withFileTypes: true })
+    walk(dir, SCAN_DEPTH)
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code
     if (code === 'EACCES' || code === 'EPERM') return { reason: `没有权限读取这个文件夹：${dir}` }
     throw err
   }
-  return entries
-    .filter((e) => (e.isDirectory() || e.isSymbolicLink()) && !e.name.startsWith('.') && isRepo(join(dir, e.name)))
-    .map((e) => join(dir, e.name))
-    .sort((a, b) => a.localeCompare(b))
+  if (found.length > MAX_SCAN_REPOS) return { reason: `这个文件夹下面的仓库太多了（超过 ${MAX_SCAN_REPOS} 个），请选放课程的那个文件夹` }
+  return found.sort((a, b) => a.localeCompare(b))
 }
 
 /**
  * 选的一个文件夹里有哪些仓库：
- * - 本身就是一个仓库（origin 是认得出的仓库链接），下面一层没有别的仓库 → 就是它；下面一层还有仓库时（作业库里还放着别的项目；
+ * - 本身就是一个仓库（origin 是认得出的仓库链接），下面两层没有别的仓库 → 就是它；下面两层还有仓库时（作业库里还放着别的项目；
  *   家目录是 dotfiles 仓库、作业直接 clone 在里面）都列出来、都不算直接选的（像不像作业库看认没认出老师的课程库）。家目录本身不列：
  *   它不会是作业库，而且检查它要对整个家目录跑 git status；
- * - 否则看下面一层的子文件夹（选的是放着几门课的上级文件夹；这个上级文件夹自己被 git init 过、或在别的仓库里面也一样）；
- * - 下面一层没有仓库时：本身是仓库（认不出 origin，下一步说明原因）就是它；在某个仓库里面（如作业库里的 assignment-01）就是那个仓库。
+ * - 否则看下面两层的子文件夹（见 nestedRepos：选的是放着几门课的文件夹或再上一级；这个文件夹自己被 git init 过、或在别的仓库里面也一样）；
+ * - 下面两层没有仓库时：本身是仓库（认不出 origin，下一步说明原因）就是它；在某个仓库里面（如作业库里的 assignment-01）就是那个仓库。
  * direct：选的就是这个仓库本身（不是在上级文件夹里找到的，也不是它所在的仓库）
  */
 async function reposIn(ctx: AppContext, folder: string): Promise<{ repos: string[]; direct: boolean } | { reason: string }> {
@@ -705,18 +733,18 @@ async function reposIn(ctx: AppContext, folder: string): Promise<{ repos: string
   if (self) {
     const origin = await remoteUrl(ctx, dir, 'origin')
     if (origin && parseRepoUrl(origin)) {
-      const kids = childRepos(dir)
+      const kids = nestedRepos(ctx, dir)
       if (!Array.isArray(kids) || kids.length === 0) return { repos: [dir], direct: true }
       return { repos: sameDir(dir, ctx.paths.home) ? kids : [dir, ...kids], direct: false }
     }
   }
-  const kids = childRepos(dir)
+  const kids = nestedRepos(ctx, dir)
   if (!Array.isArray(kids)) return kids
   if (kids.length) return { repos: kids, direct: false }
   if (self) return { repos: [dir], direct: true }
   const top = await enclosingRepo(ctx, dir).catch(() => null)
   if (top) return { repos: [top], direct: false }
-  return { reason: '这个文件夹不是 git 仓库，下面一层的子文件夹里也没有找到仓库' }
+  return { reason: '这个文件夹不是 git 仓库，下面两层子文件夹里也没有找到仓库' }
 }
 
 /** 一个仓库：按它的 origin 认出作业库，再看是新课程、已添加的课程换位置、已经在用，还是不能用。key：作业库（不分大小写），认不出时 null */
