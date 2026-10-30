@@ -209,6 +209,11 @@ export interface Api {
      * 有本地路径的文件和文件夹走 bridge.importFiles（路径只由 preload 从 File 取得，这里没有按路径复制的接口）
      */
     importData(courseId: string, destDir: string, fileName: string, data: Uint8Array): Promise<ImportResult>
+    /**
+     * 右键「添加到 .gitignore」：在仓库根目录的 .gitignore 里加一条只匹配这个文件 / 文件夹的规则（提交作业时一起提交）。
+     * already：本来就被忽略了，没有加；已经提交过的文件不能忽略（报错说明）
+     */
+    addToGitignore(courseId: string, path: string): Promise<{ already: boolean }>
     reveal(courseId: string, path: string): Promise<void>
     openExternal(courseId: string, path: string): Promise<void>
   }

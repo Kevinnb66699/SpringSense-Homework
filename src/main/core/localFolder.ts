@@ -52,6 +52,9 @@ function isDir(p: string): boolean {
 /** 系统自己放进文件夹的东西（Finder 的 .DS_Store 等）：有它们也算空文件夹 */
 export const OS_JUNK = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini'])
 
+/** 仓库里的这个路径是系统放进去的东西（见 OS_JUNK）：不算你的改动，提交面板里不列、课程卡片上不数它 */
+export const isOsJunk = (path: string): boolean => OS_JUNK.has(path.slice(path.lastIndexOf('/') + 1))
+
 export function isEmptyDir(p: string): boolean {
   return readdirSync(p).every((n) => OS_JUNK.has(n))
 }
@@ -174,7 +177,7 @@ export async function planLocalFolder(ctx: AppContext, parsed: ParsedRepoUrl, fo
     localPath: target,
     mode: 'reuse',
     branch,
-    dirtyFiles: (await statusEntries(ctx, target)).length,
+    dirtyFiles: (await statusEntries(ctx, target)).filter((e) => !isOsJunk(e.path)).length,
     upstreamUrl: await remoteUrl(ctx, target, 'upstream'),
     originUrl: await remoteUrl(ctx, target, 'origin')
   }

@@ -12,6 +12,7 @@ export function createFilesApi(ctx: AppContext): Api['files'] {
     trash: (courseId, path) => files.trash(ctx, courseId, path),
     saveImage: (courseId, mdPath, fileName, data) => files.saveImage(ctx, courseId, mdPath, fileName, data),
     importData: (courseId, destDir, fileName, data) => files.importData(ctx, courseId, destDir, fileName, data),
+    addToGitignore: (courseId, path) => files.addToGitignore(ctx, courseId, path),
     reveal: (courseId, path) => files.reveal(ctx, courseId, path),
     openExternal: (courseId, path) => files.openExternal(ctx, courseId, path)
   }

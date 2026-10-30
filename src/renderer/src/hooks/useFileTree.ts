@@ -13,7 +13,12 @@ interface Options {
   onTrashed?(path: string): void
   /** 拖进来 / 粘贴的文件复制好了（每个拖进来的文件或文件夹一条） */
   onImported?(items: ImportResult['items']): void
+  /** 右键「添加到 .gitignore」加好了规则（仓库根目录的 .gitignore 变了） */
+  onIgnored?(): void
 }
+
+/** 手动刷新时按钮至少转这么久（毫秒），免得一闪而过、看不出点了有没有用 */
+const MIN_REFRESH_MS = 400
 
 /** GitHub 单个文件的上限（主进程复制时也按这个检查）；没有本地路径的文件先在这里挡住，不把大文件读进内存 */
 const MAX_FILE_SIZE = 100 * 1024 * 1024
@@ -48,17 +53,6 @@ function ignoredMessage(ignored: string[], dir: string): string {
   return `有 ${ignored.length} 个文件被 .gitignore 忽略了，提交时不会带上：${listOf(rel)}。要交的话，请改一下 .gitignore 里的规则`
 }
 
-/** 里面有改动的文件夹（第一次打开时展开它们） */
-function changedDirs(n: FileNode, out: string[] = []): string[] {
-  for (const c of n.children ?? []) {
-    if (c.type !== 'dir') continue
-    const before = out.length
-    changedDirs(c, out)
-    if (out.length > before || c.children?.some((x) => !!x.gitStatus)) out.push(c.path)
-  }
-  return out
-}
-
 function validateName(name: string): string | null {
   if (!name) return '请输入名称'
   if (/[/\\]/.test(name)) return '名称里不能包含 / 或 \\'
@@ -81,24 +75,44 @@ export function useFileTree(courseId: string, dir: string, opts: Options = {}) {
   /** 正在复制拖进来 / 粘贴的文件（文件栏底部显示「正在复制 N 项…」）；这时再拖进来、粘贴的不处理，免得复制出两份 */
   const [importing, setImporting] = useState<{ dir: string; count: number } | null>(null)
   const importBusy = useRef(false)
-  const firstLoad = useRef(true)
+  /** 正在手动刷新（「刷新文件列表」按钮转圈、不能再点） */
+  const [refreshing, setRefreshing] = useState(false)
+  const refreshBusy = useRef(false)
+  // 只用最后一次读的结果：先发出、后返回的旧结果不覆盖新的文件树
+  const seq = useRef(0)
 
-  const reload = useCallback(async () => {
+  /** 重新读文件树；读不出来时返回错误（没变的旧树照常显示），成功或被更新的一次读取取代时返回 null */
+  const reload = useCallback(async (): Promise<unknown> => {
+    const my = ++seq.current
     try {
       const tree = await api.files.tree(courseId, dir)
+      if (my !== seq.current) return null
       setRoot(tree)
       setError(null)
-      if (firstLoad.current) {
-        firstLoad.current = false
-        const open = changedDirs(tree)
-        if (open.length) setExpanded((keys) => [...new Set([...keys, ...open])])
-      }
+      return null
     } catch (err) {
+      if (my !== seq.current) return null
       setError(errorText(err))
+      return err
     } finally {
-      setLoading(false)
+      if (my === seq.current) setLoading(false)
     }
   }, [courseId, dir])
+
+  /** 点「刷新文件列表」：按钮转圈（至少 MIN_REFRESH_MS），读完提示一下；读不出来时说原因。窗口回到前台等自动刷新用 reload，不提示 */
+  const refresh = async (): Promise<void> => {
+    if (refreshBusy.current) return
+    refreshBusy.current = true
+    setRefreshing(true)
+    try {
+      const [err] = await Promise.all([reload(), new Promise((r) => setTimeout(r, MIN_REFRESH_MS))])
+      if (err) feedback.error(err, '刷新文件列表失败')
+      else feedback.success('文件列表已刷新')
+    } finally {
+      refreshBusy.current = false
+      setRefreshing(false)
+    }
+  }
 
   useEffect(() => {
     void reload()
@@ -213,18 +227,33 @@ export function useFileTree(courseId: string, dir: string, opts: Options = {}) {
     api.files.openExternal(courseId, path).catch((err) => feedback.error(err, '无法用系统程序打开'))
   }
 
+  /** 右键「添加到 .gitignore」：规则写在仓库根目录的 .gitignore，提交作业时一起提交；已经提交过的文件主进程会拒绝并说明原因 */
+  const ignore = async (node: FileNode): Promise<void> => {
+    try {
+      const { already } = await api.files.addToGitignore(courseId, node.path)
+      feedback.success(already ? `「${node.name}」已经被忽略了` : `已把「${node.name}」添加到 .gitignore，提交作业时会一起提交这条规则`)
+      if (!already) optsRef.current.onIgnored?.()
+      void reload()
+    } catch (err) {
+      feedback.error(err)
+    }
+  }
+
   return {
     root,
     loading,
     error,
     reload,
+    refreshing,
+    refresh,
     selected,
     select: setSelected,
     expanded,
     setExpanded,
     dialog,
     dialogBusy,
-    openCreate: (mode: 'file' | 'dir') => setDialog({ mode, parent: targetDir() }),
+    /** parent：建在哪个文件夹（右键菜单）；不传 = 选中的文件夹 / 选中文件所在的文件夹 / 作业根目录 */
+    openCreate: (mode: 'file' | 'dir', parent?: string) => setDialog({ mode, parent: parent ?? targetDir() }),
     openRename: (node: FileNode) => setDialog({ mode: 'rename', node }),
     closeDialog: () => setDialog(null),
     submitDialog,
@@ -233,6 +262,7 @@ export function useFileTree(courseId: string, dir: string, opts: Options = {}) {
     importFiles,
     paste,
     reveal,
-    openExternal
+    openExternal,
+    ignore
   }
 }

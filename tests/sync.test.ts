@@ -499,3 +499,30 @@ describe('mergeIncoming from origin', () => {
     })
   })
 })
+
+describe('「添加到 .gitignore」改了根目录的 .gitignore 之后同步', () => {
+  it('老师没动 .gitignore：照常合并，加的规则留着；新建的 .gitignore 和老师新加的同名：改名挪开并说明', async () => {
+    writeLocal(course, { 'assignment-01/data.csv': 'x' })
+    await files.addToGitignore(ctx, course.id, 'assignment-01/data.csv')
+    await fx.teacherCommit({ 'assignment-03/README.md': '# 作业 3' }, 'Publish 03')
+    expect(await syncCourse(ctx, course.id)).toMatchObject({ ok: true, newCommits: 1 })
+    expect(read('.gitignore')).toBe('/assignment-01/data.csv\n')
+
+    await fx.teacherCommit({ '.gitignore': '*.log\n' }, 'Add gitignore')
+    const r = await syncCourse(ctx, course.id)
+    expect(r).toMatchObject({ ok: true, newCommits: 1 })
+    expect(r.notice).toContain('课程库新增的 .gitignore 与你未提交的文件同名，你的文件已改名为 .gitignore（我的）')
+    expect(read('.gitignore')).toBe('*.log\n')
+  })
+
+  it('老师也改了 .gitignore 的同一处：成为普通的「恢复暂存」冲突，在解决冲突页里处理，不是 git 报错', async () => {
+    await fx.teacherCommit({ '.gitignore': '*.log\n' }, 'Add gitignore')
+    expect((await syncCourse(ctx, course.id)).ok).toBe(true)
+    writeLocal(course, { 'assignment-01/data.csv': 'x' })
+    await files.addToGitignore(ctx, course.id, 'assignment-01/data.csv')
+    await fx.teacherCommit({ '.gitignore': '*.log\n*.tmp\n' }, 'Ignore tmp')
+    const r = await syncCourse(ctx, course.id)
+    expect(r).toMatchObject({ ok: false, conflict: { kind: 'stash', files: [{ path: '.gitignore' }] } })
+    expect(await getCourseStatus(ctx, course.id)).toMatchObject({ state: { kind: 'conflict' }, stashPending: true })
+  })
+})

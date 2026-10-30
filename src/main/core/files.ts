@@ -380,6 +380,61 @@ async function ignoredPaths(ctx: AppContext, course: Course, paths: string[]): P
   return r?.exitCode === 0 ? r.stdout.split('\0').filter(Boolean) : []
 }
 
+// ---------------- .gitignore（右键「添加到 .gitignore」、提交时补上 .DS_Store） ----------------
+
+/** 仓库根目录的 .gitignore：右键「添加到 .gitignore」的规则写在这里，提交作业时它默认一起提交 */
+export const ROOT_GITIGNORE = '.gitignore'
+
+/**
+ * .gitignore 里只匹配这一个文件 / 文件夹的规则：以 / 开头（从仓库根目录算），\ * ? [ 前面加反斜杠（不当通配符），
+ * 结尾的空格逐个转义（不然 git 会去掉），文件夹后面加 /。以 # 或 ! 开头的名字不用转义：规则以 / 开头，# 和 ! 不在行首
+ */
+export function gitignoreEntry(rel: string, isDir: boolean): string {
+  const body = rel.replace(/[\\*?[]/g, '\\$&').replace(/ +$/, (s) => '\\ '.repeat(s.length))
+  return `/${body}${isDir ? '/' : ''}`
+}
+
+/**
+ * 在 .gitignore 末尾加一行：文件不存在就新建；已经有一模一样的一行就不加；原来的内容一个字节不动，
+ * 最后一行没有换行先补上，换行符跟原文件（用 CRLF 的还用 CRLF）。返回是否加了
+ */
+export async function appendIgnoreLine(abs: string, line: string): Promise<boolean> {
+  const text = await fsp.readFile(abs, 'utf8').catch((err: NodeJS.ErrnoException) => (err.code === 'ENOENT' ? '' : Promise.reject(err)))
+  if (text.split('\n').some((l) => l.replace(/\r$/, '') === line)) return false
+  const eol = text.includes('\r\n') ? '\r\n' : '\n'
+  await fsp.appendFile(abs, `${text && !text.endsWith('\n') ? eol : ''}${line}${eol}`)
+  return true
+}
+
+/**
+ * 右键「添加到 .gitignore」：在仓库根目录的 .gitignore 里加一条只匹配它的规则（见 gitignoreEntry），提交作业时这条规则一起提交。
+ * 已经被忽略的不重复加（already）；已经提交过的不加：加了规则 git 也照样跟踪它，从作业库里去不掉
+ */
+export async function addToGitignore(ctx: AppContext, courseId: string, path: string): Promise<{ already: boolean }> {
+  const result = await withWorktreeLock(ctx, courseId, async () => {
+    const course = requireRepoCourse(ctx, courseId)
+    const cwd = course.localPath
+    const rel = normalizeRepoPath(path)
+    const name = posix.basename(rel)
+    if (name === ROOT_GITIGNORE) throw new UserError('.gitignore 本身不能加进 .gitignore')
+    if (/[\r\n]/.test(rel)) throw new UserError(`「${name}」的路径里有换行，没法写进 .gitignore`)
+    const st = await fsp.lstat(resolveEntryInRepo(course, rel)).catch(() => null)
+    if (!st) throw new UserError('文件不存在或已被删除')
+    const isDir = st.isDirectory()
+    if ((await ctx.git.runOk(['ls-files', '-z', '--', rel], { cwd })).split('\0').some(Boolean))
+      throw new UserError(
+        isDir ? `「${name}」里有已经提交过的文件，加到 .gitignore 也不会把它们从作业库里去掉` : `「${name}」已经提交过了，加到 .gitignore 也不会把它从作业库里去掉`
+      )
+    // 已经被忽略：文件在被忽略的列表里；文件夹（--directory）是它自己或上级文件夹整个被忽略（里面全是被忽略的文件时 git 也这样报）
+    const ignoredArgs = ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', ...(isDir ? ['--directory'] : []), '--', rel]
+    const ignored = (await ctx.git.runOk(ignoredArgs, { cwd })).split('\0').filter(Boolean)
+    if (isDir ? ignored.some((p) => p.endsWith('/') && `${rel}/`.startsWith(p)) : ignored.includes(rel)) return { already: true }
+    return { already: !(await appendIgnoreLine(resolveInRepo(course, ROOT_GITIGNORE), gitignoreEntry(rel, isDir))) }
+  })
+  if (!result.already) scheduleNotify(ctx, courseId)
+  return result
+}
+
 /** 要复制到的文件夹；树里还显示着、磁盘上已经没有的文件夹（里面的文件删除了还没提交）就建出来 */
 async function ensureDir(course: Course, dest: string): Promise<string> {
   const abs = resolveInRepo(course, dest, true)

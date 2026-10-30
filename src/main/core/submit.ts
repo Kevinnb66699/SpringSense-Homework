@@ -1,12 +1,13 @@
 // 一键提交：只 add/commit 所选路径，然后推送（远端有新提交时自动合并再推送）。
 import { existsSync, lstatSync, readdirSync } from 'node:fs'
-import { join } from 'node:path'
-import type { ChangedFile, Course, LocalChanges, SubmitResult } from '@shared/types'
+import { join, posix } from 'node:path'
+import type { ChangedFile, Course, FileGitStatus, LocalChanges, SubmitResult } from '@shared/types'
 import { setBusy, withWorktreeLock, type AppContext } from './context'
 import { emitCourseStatus } from './courses'
 import { errorDetail, explainGitError, GitError, UserError } from './errors'
 import type { GitResult } from './gitRunner'
-import { MAX_FILE_SIZE, normalizeRepoPath, notifyRepoChanged, requireRepoCourse } from './files'
+import { appendIgnoreLine, MAX_FILE_SIZE, normalizeRepoPath, notifyRepoChanged, requireRepoCourse, resolveInRepo, ROOT_GITIGNORE } from './files'
+import { isOsJunk } from './localFolder'
 import { countCommits, courseRepoProblem, hasMergeHead, identityArgs, ownEntries, resolvedMerges, revParse, statusEntries, unmergedPaths, unpushedRange } from './repo'
 import { mergeIncoming, withFetchLock } from './sync'
 
@@ -32,14 +33,22 @@ export async function commitWithIdentity(ctx: AppContext, cwd: string, args: str
   throw new GitError(['commit', ...args], r.exitCode, out)
 }
 
+/** 仓库根目录的 .gitignore（忽略规则）有新增或修改：提交作业时一起提交（删除了的不算，照常是作业文件夹外的改动） */
+const carriedRules = (e: { path: string; status: FileGitStatus }): boolean =>
+  e.path === ROOT_GITIGNORE && (e.status === 'untracked' || e.status === 'added' || e.status === 'modified')
+
+/** .DS_Store 这类系统放的文件不列出来（不会被勾选提交）；要和作业一起提交的根目录 .gitignore 标上 ignoreRules */
 export async function listChanges(ctx: AppContext, course: Course, dir?: string): Promise<ChangedFile[]> {
   const entries = await statusEntries(ctx, course.localPath)
-  return entries.map((e) => ({
-    path: e.path,
-    status: e.status,
-    ...(e.oldPath ? { oldPath: e.oldPath } : {}),
-    inAssignment: !!dir && (e.path === dir || e.path.startsWith(dir + '/'))
-  }))
+  return entries
+    .filter((e) => !isOsJunk(e.path))
+    .map((e) => ({
+      path: e.path,
+      status: e.status,
+      ...(e.oldPath ? { oldPath: e.oldPath } : {}),
+      inAssignment: !!dir && (e.path === dir || e.path.startsWith(dir + '/')),
+      ...(carriedRules(e) ? { ignoreRules: true } : {})
+    }))
 }
 
 /** 课程卡片上点开的列表最多列几条，多的显示「还有 N 个」 */
@@ -55,8 +64,8 @@ export async function localChanges(ctx: AppContext, course: Course): Promise<Loc
     unpushedRange(ctx, course),
     course.upstreamUrl ? revParse(ctx, cwd, upstream) : Promise.resolve(null)
   ])
-  // 合并冲突中：合并带进来的老师的文件不是我改的（和课程卡片上的数字一样不算）
-  const entries = ownEntries(cwd, status)
+  // 合并冲突中：合并带进来的老师的文件不是我改的（和课程卡片上的数字一样不算）；.DS_Store 这类系统放的文件也不算
+  const entries = ownEntries(cwd, status).filter((e) => !isOsJunk(e.path))
   // 能在作业工作区打开的文件夹 = 课程库里的顶层文件夹（和 scanCourse 一样；没有课程库时看 HEAD）
   const tree = await ctx.git.run(['ls-tree', '-d', '--name-only', '-z', upstreamSha ? upstream : 'HEAD'], { cwd })
   const dirs = tree.exitCode === 0 ? tree.stdout.split('\0').filter((d) => d && !d.startsWith('.')) : []
@@ -118,6 +127,24 @@ function checkSubmittable(cwd: string, rel: string): void {
   for (const name of readdirSync(abs)) checkSubmittable(cwd, `${rel}/${name}`)
 }
 
+/**
+ * 和作业一起提交的仓库根目录的 .gitignore：工作区里有没被忽略的 .DS_Store（Finder 放进文件夹的）时先在里面补一行 .DS_Store；
+ * 它有新增或修改（含右键「添加到 .gitignore」加的规则）就暂存它，返回 true。有改动却不在所选路径里的（提交面板里取消了勾选）不动它。
+ * 调用方须持有工作区锁
+ */
+async function stageIgnoreRules(ctx: AppContext, course: Course, paths: string[]): Promise<boolean> {
+  const cwd = course.localPath
+  const entries = await statusEntries(ctx, cwd)
+  const rules = entries.find((e) => e.path === ROOT_GITIGNORE)
+  if (rules && (!paths.includes(ROOT_GITIGNORE) || !carriedRules(rules))) return false
+  if (entries.some((e) => e.status === 'untracked' && posix.basename(e.path) === '.DS_Store'))
+    await appendIgnoreLine(resolveInRepo(course, ROOT_GITIGNORE), '.DS_Store')
+  const after = (await statusEntries(ctx, cwd, [ROOT_GITIGNORE])).find((e) => e.path === ROOT_GITIGNORE)
+  if (!after || !carriedRules(after)) return false
+  await ctx.git.runOk(['add', '-A', '--', ROOT_GITIGNORE], { cwd })
+  return true
+}
+
 export async function submit(ctx: AppContext, courseId: string, input: { paths: string[]; message: string }): Promise<SubmitResult> {
   return ctx.withCourseLock(courseId, async () => {
     const course = requireRepoCourse(ctx, courseId)
@@ -141,8 +168,10 @@ export async function submit(ctx: AppContext, courseId: string, input: { paths: 
           .split('\0')
           .filter(Boolean)
         if (!changed.length) throw new UserError('所选文件没有改动')
+        // 根目录的 .gitignore 跟着作业一起提交；出了问题（如它是指到仓库外的链接）就不带它，不耽误提交作业
+        const rules = await stageIgnoreRules(ctx, course, paths).catch(() => false)
         // 带路径的 commit（--only 语义）：只提交所选路径，其它已暂存的改动不受影响
-        await commitWithIdentity(ctx, cwd, ['-m', message, '--', ...changed])
+        await commitWithIdentity(ctx, cwd, ['-m', message, '--', ...new Set([...changed, ...(rules ? [ROOT_GITIGNORE] : [])])])
         return (await ctx.git.runOk(['rev-parse', 'HEAD'], { cwd })).trim()
       })
       // 推送不在工作区锁内：推送期间照常保存文件

@@ -73,7 +73,9 @@ export function useWorkspace(courseId: string, dir: string, openPath?: string) {
     onImported: (items) => {
       if (items.length === 1 && items[0].type === 'file') void tabs.open(items[0].path)
       void submit.reload()
-    }
+    },
+    // 仓库根目录的 .gitignore 变了：提交面板里出现它，被忽略的文件从改动里消失
+    onIgnored: () => void submit.reload()
   })
   const submit = useSubmitPanel(courseId, dir, {
     beforeSubmit: tabs.saveAll,
@@ -110,10 +112,11 @@ export function useWorkspace(courseId: string, dir: string, openPath?: string) {
     }
   })
 
-  const refresh = (): void => {
+  /** byHand：点了「刷新文件列表」（按钮转圈、刷新完提示）；参数是对象，直接交给 onClick 时鼠标事件不会被当成 byHand */
+  const refresh = (opts: { byHand?: boolean } = {}): void => {
     void loadInfo()
     void loadConflict()
-    void tree.reload()
+    void (opts.byHand ? tree.refresh() : tree.reload())
     void submit.reload()
     void history.reload()
     void tabs.reloadFromDisk(null, false)
@@ -180,6 +183,7 @@ export function useWorkspace(courseId: string, dir: string, openPath?: string) {
     conflict,
     goConflict,
     refresh,
+    refreshFiles: () => refresh({ byHand: true }),
     reveal: () => {
       api.files.reveal(courseId, dir).catch((err) => feedback.error(err))
     },

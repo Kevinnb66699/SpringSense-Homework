@@ -412,6 +412,14 @@ describe('SubmitPanel', () => {
     expect(elsewhere).toContain('这门课还有这次提交不在这个作业里，只在这台电脑上、老师还看不到；点「重试推送」会一起上传。')
     expect(elsewhere).not.toContain('这次提交现在只在这台电脑上')
   })
+  it('仓库根目录的 .gitignore（忽略规则）：和作业的改动放在一组，后面说明会一起提交', () => {
+    const rules: ChangedFile = { path: '.gitignore', status: 'modified', inAssignment: false, ignoreRules: true }
+    const out = plain(html(<SubmitPanel {...base} files={[...files, rules]} selected={[...base.selected, '.gitignore']} />))
+    expect(out).toContain('忽略规则，会和作业一起提交')
+    expect(out).toContain('已选 3 / 4')
+    expect(out).toContain('aria-label="选择 .gitignore"')
+    expect(out).not.toContain('aria-label="作业文件夹外的改动"')
+  })
 })
 
 describe('HistoryTimeline', () => {

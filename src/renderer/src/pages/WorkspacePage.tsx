@@ -278,13 +278,16 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
                 onClick={ws.openFile}
                 onNewFile={() => tree.openCreate('file')}
                 onNewFolder={() => tree.openCreate('dir')}
-                onRefresh={ws.refresh}
+                onCreateIn={(d, type) => tree.openCreate(type, d)}
+                onRefresh={ws.refreshFiles}
+                refreshing={tree.refreshing}
                 onCollapse={() => patchLayout({ leftOpen: false })}
                 onRename={tree.openRename}
                 onDelete={(n) => void tree.trash(n)}
                 onHistory={(n) => fileHistory.open(n.path)}
                 onReveal={(n) => tree.reveal(n.path)}
                 onOpenExternal={(n) => tree.openExternal(n.path)}
+                onIgnore={(n) => void tree.ignore(n)}
                 onDropFiles={(d, files) => void tree.importFiles(d, files)}
                 onPaste={tree.paste}
                 importing={tree.importing}

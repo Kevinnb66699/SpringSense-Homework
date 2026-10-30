@@ -178,6 +178,15 @@ describe('scanCourseAssignments', () => {
     expect((await status('assignment-01'))?.status).toBe('modified_after_submit')
   })
 
+  it('Finder 放进作业文件夹的 .DS_Store 不算改动（不会变成编辑中）', async () => {
+    root = makeTempDir()
+    const fx = await createCourseFixture(root)
+    const ctx = testContext(root, { now: fixedNow('2026-09-25T12:00:00+08:00') })
+    const course = await cloneFixtureCourse(ctx, fx, ID)
+    writeLocal(course, { 'assignment-01/.DS_Store': 'x', 'assignment-01/图片/Thumbs.db': 'x' })
+    expect(await getAssignment(ctx, `${ID}/assignment-01`)).toMatchObject({ status: 'not_submitted', changedFiles: 0 })
+  })
+
   it('安全撤回后回到未提交；课程库的更新还没进作业库时不算提交', async () => {
     root = makeTempDir()
     const fx = await createCourseFixture(root)
