@@ -127,7 +127,7 @@ export interface Api {
     inspectFolder(target: { originUrl?: string; courseId?: string }, folder: string): Promise<LocalFolderPlan>
     /** 改成用电脑上已有的、同一个作业库的仓库（不搬文件）；仓库里 upstream 指向别处时要 replaceUpstream 确认 */
     relocate(id: string, folder: string, opts: { replaceUpstream?: boolean }): Promise<CourseStatus>
-    /** 选的文件夹里有哪些作业库（文件夹本身是仓库就是它，否则看下面一层的子文件夹），各自是新课程、已添加课程换位置、已经在用还是不能用；只检查不改动 */
+    /** 选的文件夹里有哪些作业库（文件夹本身是仓库就是它，否则看下面两层的子文件夹），各自是新课程、已添加课程换位置、已经在用还是不能用；只检查不改动 */
     scanFolders(folders: string[]): Promise<FolderScan>
   }
   /** 作业工作区里的终端（只支持 macOS）：每个作业一个，离开页面也在后台继续跑 */

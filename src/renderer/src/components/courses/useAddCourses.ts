@@ -259,7 +259,7 @@ export function useAddCourses(statuses: CourseStatus[]): AddCoursesFlow {
   const fromFolders = async (): Promise<void> => {
     if (running || scanning) return
     const before = gen.current
-    const picked = await api.app.pickFolders({ title: '选择课程的仓库文件夹（可以选放着几门课的上级文件夹，也可以按住 ⌘ 选几个）' })
+    const picked = await api.app.pickFolders({ title: '选择课程的仓库文件夹（可以选放着课程的上级文件夹，会往下找两层；也可以按住 ⌘ 选几个）' })
     // 取消了：留在原来的地方（正在检测的课程库照常回来）
     if (gen.current !== before || picked.length === 0) return
     setScanError(null)

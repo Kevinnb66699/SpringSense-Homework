@@ -102,6 +102,7 @@ export default function DashboardPage(): React.JSX.Element {
         deepseekConfigured={!!view?.deepseek.hasKey}
         onConnectGithub={() => navigate('/settings')}
         onAddCourse={() => navigate('/courses', { state: { openAdd: true } })}
+        onAddFromFolder={() => navigate('/courses', { state: { fromFolders: true } })}
         onConfigureDeepseek={() => navigate('/settings')}
       />
     )

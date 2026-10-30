@@ -157,6 +157,13 @@
   color: var(--ss-success);
 }
 
+/* 主按钮，以及它左边的另一种做法（添加课程：从文件夹添加…） */
+.actions {
+  flex: none;
+  display: flex;
+  gap: 8px;
+}
+
 .manage {
   flex: none;
   height: 32px;

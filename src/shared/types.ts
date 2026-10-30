@@ -48,7 +48,7 @@ export interface LocalFolderPlan {
  * add：还没添加的课程，用这个仓库添加；relocate：已添加的课程，改用这个文件夹；current：已添加的课程已经在用这个文件夹；skip：不能用（见 reason）
  */
 export interface FolderScanItem {
-  /** 仓库文件夹（选的文件夹本身或它所在的仓库，或它下面一层的子文件夹）；选的文件夹里什么都没找到时是选的文件夹 */
+  /** 仓库文件夹（选的文件夹本身或它所在的仓库，或它下面两层里的子文件夹）；选的文件夹里什么都没找到时是选的文件夹 */
   folder: string
   /** 仓库 origin 的地址（没有 origin、不是仓库时为 null） */
   originUrl: string | null

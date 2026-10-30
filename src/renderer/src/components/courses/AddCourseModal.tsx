@@ -649,6 +649,22 @@ export default function AddCourseModal({ flow, hasToken, tokenUnreadable, sshCon
             </label>
             <span className={styles.introText}>就是你 fork 之后、在自己账号下的那个仓库。一行一个，可以一次添加多门课。</span>
           </div>
+          {/* 放在最上面：下面的提示、变高的输入框不会把它挤出视野 */}
+          <div className={styles.fromFolder}>
+            <IconFolder size={16} />
+            <span className={styles.lineText}>
+              <strong>电脑上已经有作业库了？</strong>选它的文件夹，或放着课程的上级文件夹（往下找两层），会从里面的 .git 认出作业库和课程库，直接用这些仓库。
+            </span>
+            <Btn variant="soft" size="md" icon={<IconFolder size={14} />} loading={flow.scanning} onClick={flow.fromFolders}>
+              从文件夹添加…
+            </Btn>
+          </div>
+          {flow.scanError && (
+            <span className={cx(styles.line, styles.badLine)} role="alert">
+              <IconXCircle size={16} className={styles.badIcon} />
+              <span className={styles.lineText}>{flow.scanError}</span>
+            </span>
+          )}
           <Input.TextArea
             id="repo-links"
             autoFocus
@@ -713,21 +729,6 @@ export default function AddCourseModal({ flow, hasToken, tokenUnreadable, sshCon
                 去设置
               </Btn>
             </div>
-          )}
-          <div className={styles.fromFolder}>
-            <IconFolder size={16} className={styles.mutedIcon} />
-            <span className={styles.lineText}>
-              <strong>电脑上已经有作业库了？</strong>选它的文件夹，或放着几门课的上级文件夹，会从里面的 .git 认出作业库和课程库，直接用这些仓库。
-            </span>
-            <Btn size="md" icon={<IconFolder size={14} />} loading={flow.scanning} onClick={flow.fromFolders}>
-              从文件夹添加…
-            </Btn>
-          </div>
-          {flow.scanError && (
-            <span className={cx(styles.line, styles.badLine)} role="alert">
-              <IconXCircle size={16} className={styles.badIcon} />
-              <span className={styles.lineText}>{flow.scanError}</span>
-            </span>
           )}
         </div>
       )}

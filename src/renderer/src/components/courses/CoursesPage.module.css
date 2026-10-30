@@ -77,6 +77,53 @@
   line-height: 18px;
 }
 
+/* 还没有课程：两种添加方式并排，一样大 */
+.choices {
+  width: 100%;
+  max-width: 560px;
+  margin-top: 8px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+.choice {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 20px 16px 16px;
+  border-radius: var(--ss-radius-card);
+  border: 1px solid var(--ss-border);
+  background: var(--ss-surface);
+  box-shadow: var(--ss-shadow-card);
+}
+.choiceIcon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ss-primary-tint);
+  color: var(--ss-primary-text);
+}
+.choiceTitle {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--ss-text);
+}
+/* 撑开剩下的高度：两张卡片的按钮对齐在底部 */
+.choiceText {
+  flex: 1 1 auto;
+  font-size: 12px;
+  line-height: 18px;
+}
+.choice > button {
+  margin-top: 6px;
+}
+
 .loading {
   display: flex;
   justify-content: center;

@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { Alert, Button, Spin } from 'antd'
 import type { Course, CourseStatus } from '@shared/types'
+import AddCourseChoices from '../components/courses/AddCourseChoices'
 import AddCourseModal from '../components/courses/AddCourseModal'
 import Btn from '../components/courses/Btn'
 import CourseCard from '../components/courses/CourseCard'
@@ -32,13 +33,19 @@ export default function CoursesPage(): React.JSX.Element {
   const [editing, setEditing] = useState<Course | null>(null)
   const [removing, setRemoving] = useState<CourseStatus | null>(null)
 
-  // 从看板的引导清单进入时直接打开添加弹窗
-  const openAdd = (location.state as { openAdd?: boolean } | null)?.openAdd
+  // 从看板的引导清单进入时直接打开添加弹窗，或直接选文件夹（fromFolders）
+  const { openAdd, fromFolders } = (location.state as { openAdd?: boolean; fromFolders?: boolean } | null) ?? {}
+  // 开发时 StrictMode 会把 effect 多跑一遍：选文件夹的系统对话框只弹一次
+  const pickedOnEntry = useRef(false)
   useEffect(() => {
-    if (!openAdd) return
-    add.openModal()
+    if (!openAdd && !fromFolders) return
+    if (fromFolders) {
+      if (pickedOnEntry.current) return
+      pickedOnEntry.current = true
+      void add.fromFolders()
+    } else add.openModal()
     navigate('/courses', { replace: true })
-  }, [openAdd])
+  }, [openAdd, fromFolders])
 
   const reveal = (id: string): void => {
     api.courses.reveal(id).catch((err) => fb.error(err))
@@ -83,8 +90,8 @@ export default function CoursesPage(): React.JSX.Element {
             <IconLibrary size={28} />
           </span>
           <span className={styles.emptyTitle}>还没有课程</span>
-          <span className={styles.emptyText}>每门课 = 你 fork 的作业库 + 老师的课程库。粘贴作业库链接就能开始。</span>
-          {addButton}
+          <span className={styles.emptyText}>每门课 = 你 fork 的作业库 + 老师的课程库。粘贴作业库链接，或者直接用电脑上已经有的作业库。</span>
+          <AddCourseChoices scanning={add.scanning} onPasteLinks={add.openModal} onFromFolders={add.fromFolders} />
         </div>
       ) : (
         <>

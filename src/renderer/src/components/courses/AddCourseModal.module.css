@@ -509,20 +509,21 @@
 
 /* ---- 从文件夹添加 ---- */
 
-/* 第一步下面：电脑上已经有作业库了？ */
+/* 第一步最上面：电脑上已经有作业库了？ */
 .fromFolder {
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 10px 12px;
   border-radius: 10px;
-  border: 1px dashed var(--ss-border-strong);
+  background: var(--ss-primary-tint);
   font-size: 13px;
   line-height: 20px;
   color: var(--ss-text-2);
 }
 .fromFolder > svg {
   flex: none;
+  color: var(--ss-primary-text);
 }
 .fromFolder strong {
   font-weight: 600;
