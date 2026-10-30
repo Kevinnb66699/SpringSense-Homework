@@ -162,7 +162,7 @@ export interface Api {
   }
   /** 备忘录（存在这台电脑上的 memos.json；每次有变化发 memos-changed） */
   memos: {
-    /** 没完成的在前（按提醒时间，再按新建时间），已完成的在后 */
+    /** 没完成的在前（按新建的先后），已完成的在后 */
     list(): Promise<Memo[]>
     /** 标题必填、最多 200 字，内容最多 2 万字；remindAt：带时区的 ISO 时间，null = 不提醒 */
     create(input: MemoInput): Promise<Memo>

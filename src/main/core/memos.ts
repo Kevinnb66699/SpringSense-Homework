@@ -230,7 +230,7 @@ export async function migrateAssignmentMemos(ctx: AppContext): Promise<number> {
   return added.length
 }
 
-/** 列表：没完成的在前（按提醒时间，再按新建时间），已完成的在后 */
+/** 列表：没完成的在前（按新建的先后），已完成的在后 */
 export async function listMemos(ctx: AppContext): Promise<Memo[]> {
   await ensureMemosMigrated(ctx)
   return sortMemos(load(ctx).items)
