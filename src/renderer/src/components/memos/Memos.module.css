@@ -1,4 +1,4 @@
-/* 备忘录页：顶部计数 + 新建，没完成的一列卡片，已完成的收在下面 */
+/* 备忘录页：顶部一行计数，没完成的是一张待办清单（最下面一行直接打字新建），已完成的收在下面 */
 
 .page {
   min-height: 100%;
@@ -9,14 +9,6 @@
   font-family: var(--ss-font);
 }
 
-.bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-bottom: 4px;
-}
 .count {
   display: flex;
   align-items: baseline;
@@ -33,25 +25,23 @@
   line-height: 18px;
   color: var(--ss-text-3);
 }
-.newBtn {
-  padding: 0 16px 0 12px;
-}
 
-.list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.allDone {
+.hint {
   margin: 0;
-  padding: 18px 20px;
-  border-radius: var(--ss-radius-card);
-  border: 1.5px dashed var(--ss-border-dashed);
-  font-size: 13px;
-  line-height: 20px;
+  padding: 0 4px;
+  font-size: 12px;
+  line-height: 18px;
   color: var(--ss-text-3);
-  text-align: center;
+}
+
+/* 一组备忘：一张卡片，一行一条，行之间一条细线 */
+.sheet {
+  box-sizing: border-box;
+  padding: 2px 0;
+  background: var(--ss-surface);
+  border: 1px solid var(--ss-border);
+  border-radius: var(--ss-radius-card);
+  box-shadow: var(--ss-shadow-card);
 }
 
 /* 「已完成（3）」：点一下展开 / 收起 */
@@ -85,145 +75,207 @@
 
 /* ---- 一条备忘 ---- */
 
-.card {
-  box-sizing: border-box;
+.row,
+.newLine {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 14px 18px 12px;
-  background: var(--ss-surface);
-  border: 1px solid var(--ss-border);
-  border-radius: var(--ss-radius-card);
-  box-shadow: var(--ss-shadow-card);
+  align-items: flex-start;
+  gap: 12px;
+  padding: 0 8px 0 16px;
+}
+.row {
   scroll-margin: 24px;
 }
-
-/* 点了备忘提醒打开的那条：描边闪两下后淡出 */
-.highlight {
-  animation: memoFlash 2.4s ease-out;
-}
-@keyframes memoFlash {
-  0%,
-  40% {
-    border-color: var(--ss-primary);
-    box-shadow: var(--ss-focus-ring);
-  }
-  100% {
-    border-color: var(--ss-border);
-    box-shadow: var(--ss-shadow-card);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .highlight {
-    animation: none;
-    border-color: var(--ss-primary);
-  }
+/* 右边空出 ⓘ 的位置（8 + 12 + 28）：行之间的线和上面的一样长 */
+.newLine {
+  padding-right: 48px;
 }
 
-.head {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.title {
+/* 线画在字的下面，不穿过左边的勾 */
+.body {
   flex: 1 1 auto;
   min-width: 0;
+  padding: 9px 0;
+}
+.row + .row .body,
+.list:not(:empty) + .newLine .body {
+  border-top: 1px solid var(--ss-divider);
+}
+
+/* 圆形的勾：完成了是实心的黄色 */
+.check {
+  flex: none;
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  margin-top: 10px;
+  padding: 0;
+  border: 1.5px solid var(--ss-border-hover);
+  border-radius: 50%;
+  background: none;
+  color: var(--ss-memo-check-mark);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease;
+}
+button.check:hover {
+  border-color: var(--ss-memo-check);
+}
+.check:focus-visible {
+  outline: none;
+  box-shadow: var(--ss-focus-halo);
+}
+.check[aria-checked='true'] {
+  border-color: var(--ss-memo-check);
+  background: var(--ss-memo-check);
+}
+/* 新建那一行前面的圈：虚一点，点不了 */
+.newLine .check {
+  border-color: var(--ss-border-dashed);
+  border-style: dashed;
+  cursor: default;
+}
+
+/* 直接能改的标题：没有边框，跟着字数长高 */
+.input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 22px;
   margin: 0;
-  font-size: 15px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  resize: none;
+  overflow: hidden;
+  field-sizing: content;
+  color: var(--ss-text);
+  font-family: inherit;
+  font-size: 14px;
   line-height: 22px;
-  font-weight: 600;
   overflow-wrap: anywhere;
+}
+.input::placeholder {
+  color: var(--ss-text-4);
+}
+.done .input {
+  color: var(--ss-text-3);
+  text-decoration: line-through;
+}
+
+/* 标题下面：提醒时间的小标签 + 备注的第一行 */
+.meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-top: 3px;
 }
 .remind {
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 1px 8px;
+  gap: 4px;
+  padding: 0 6px;
   border-radius: var(--ss-radius-tag);
   background: var(--ss-primary-tint);
   color: var(--ss-primary-text);
   font-size: 12px;
-  line-height: 20px;
+  line-height: 18px;
   white-space: nowrap;
 }
 .remindQuiet {
   background: var(--ss-surface-sunken);
   color: var(--ss-text-3);
 }
-
-/* 内容：保留换行；一行不要太长，很长时在卡片里滚动 */
-.content {
-  margin: 0;
-  max-width: 860px;
-  max-height: 360px;
-  overflow: auto;
-  font-size: 13px;
-  line-height: 21px;
-  color: var(--ss-text-2);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+.notes {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
 }
 
-.foot {
+/* ⓘ：鼠标移上来、光标在这一行、弹层开着时才显示 */
+.info {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-top: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ss-radius-control);
+  background: none;
+  color: var(--ss-primary-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+}
+.row:hover .info,
+.row:focus-within .info,
+.rowOpen .info {
+  opacity: 1;
+}
+.info:hover {
+  background: var(--ss-hover-soft);
+}
+.info:focus-visible {
+  outline: none;
+  box-shadow: var(--ss-focus-ring);
+}
+
+/* 点了备忘提醒打开的那条：底色闪两下后淡出 */
+.highlight {
+  animation: memoFlash 2.4s ease-out;
+}
+@keyframes memoFlash {
+  0%,
+  40% {
+    background: var(--ss-primary-tint);
+  }
+  100% {
+    background: transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .highlight {
+    animation: none;
+    background: var(--ss-primary-soft);
+  }
+}
+
+/* ---- ⓘ 弹层 ---- */
+
+.details {
+  box-sizing: border-box;
+  width: 320px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.detailsNote {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+}
+.detailsFoot {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
-  margin-top: 2px;
-}
-.meta {
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--ss-text-3);
 }
 .grow {
   flex: 1 1 auto;
-}
-
-.done .title {
-  color: var(--ss-text-3);
-  text-decoration: line-through;
-}
-.done .content {
-  color: var(--ss-text-3);
-}
-
-/* ---- 空 / 加载中 ---- */
-
-.empty {
-  flex: 1 1 auto;
-  min-height: 360px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  color: var(--ss-text-3);
-  text-align: center;
-}
-.emptyArt {
-  width: 120px;
-  height: 84px;
-  box-sizing: border-box;
-  border-radius: 12px;
-  border: 1.5px dashed var(--ss-border-dashed);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--ss-file-muted);
-}
-.emptyTitle {
-  font-size: 15px;
-  line-height: 22px;
-  font-weight: 600;
-  color: var(--ss-text-2);
-}
-.emptyText {
-  max-width: 420px;
-  font-size: 12px;
-  line-height: 18px;
 }
 
 .loading {

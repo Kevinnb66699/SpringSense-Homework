@@ -115,8 +115,8 @@ describe('备忘录', () => {
     await expect(updateMemo(ctx, 'nope', { done: true })).rejects.toThrow('找不到这条备忘')
     await expect(updateMemo(ctx, 42 as never, { done: true })).rejects.toThrow('找不到这条备忘')
     await expect(updateMemo(ctx, m.id, null as never)).rejects.toThrow('备忘的格式不对')
-    // 出错的都没写进去
-    expect((await listMemos(ctx)).map((x) => x.title)).toEqual(['a', 'a', '字'.repeat(200)])
+    // 出错的都没写进去（同一时刻新建的照新建的先后）
+    expect((await listMemos(ctx)).map((x) => x.title)).toEqual(['字'.repeat(200), 'a', 'a'])
   })
 
   it('内容按写的样子存：只去掉开头的空行和末尾的空白，第一行的缩进、中间的空行和缩进都留着', async () => {
@@ -127,7 +127,7 @@ describe('备忘录', () => {
     expect((await createMemo(ctx, { title: '空的', content: ' \n \t\n ', remindAt: null })).content).toBe('')
   })
 
-  it('顺序：没完成的在前（有提醒的按提醒时间，没有提醒的新建的在前），已完成的在后（最近改过的在前）', () => {
+  it('顺序：没完成的在前（按新建的先后，新建的在最后；设了提醒也不挪），已完成的在后（最近改过的在前）；时间一样的照原来的先后', () => {
     const memo = (id: string, patch: Partial<Memo>): Memo => ({
       id,
       title: id,
@@ -148,7 +148,10 @@ describe('备忘录', () => {
       memo('soon', { remindAt: at(30) }),
       memo('passed', { remindAt: at(-30) })
     ]
-    expect(sortMemos(list).map((m) => m.id)).toEqual(['passed', 'soon', 'later', 'new', 'old', 'done-new', 'done-old'])
+    expect(sortMemos(list).map((m) => m.id)).toEqual(['old', 'later', 'soon', 'passed', 'new', 'done-new', 'done-old'])
+    // 已完成的改过的时间一样：也照原来的先后，不按标题
+    const same = [memo('z', { done: true }), memo('a', { done: true })]
+    expect(sortMemos(same).map((m) => m.id)).toEqual(['z', 'a'])
   })
 
   it('改了提醒时间就重新提醒（清掉发过的标记）；同一个时刻换一种写法不算改', async () => {
@@ -315,10 +318,11 @@ describe('旧版本的作业备忘搬进备忘录', () => {
 
   it('每个作业一条：标题「作业标题（课程名）」，读不出标题时用文件夹名；内容是原来的备忘，记下是哪个作业；config.memos 原样留着', async () => {
     const list = await listMemos(ctx)
+    // 一起搬进来的照作业 key 的顺序
     expect(list.map((m) => [m.title, m.content, m.assignmentKey])).toEqual([
       ['assignment-09', '课已经移除了', 'student__2026-GONE/assignment-09'],
-      ['nope（2026-TEST）', '作业文件夹不见了', `${ID}/nope`],
-      ['作业 1（2026-TEST）', '第 3 题还没做完\n周五问助教', KEY]
+      ['作业 1（2026-TEST）', '第 3 题还没做完\n周五问助教', KEY],
+      ['nope（2026-TEST）', '作业文件夹不见了', `${ID}/nope`]
     ])
     expect(list.every((m) => !m.done && m.remindAt === null)).toBe(true)
     expect(memoEvents(ctx)).toBe(1)
@@ -344,9 +348,9 @@ describe('旧版本的作业备忘搬进备忘录', () => {
     again = restart()
     const list = await listMemos(again)
     expect(list.map((m) => [m.title, m.content])).toEqual([
-      ['作业 2（2026-TEST）', '旧版本里新写的'],
       ['assignment-09', '课已经移除了'],
-      ['作业 1（2026-TEST）', '第 3 题还没做完\n周五问助教']
+      ['作业 1（2026-TEST）', '第 3 题还没做完\n周五问助教'],
+      ['作业 2（2026-TEST）', '旧版本里新写的']
     ])
     expect(await listMemos(restart())).toHaveLength(3)
   })

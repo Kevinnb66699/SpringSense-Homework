@@ -1,94 +1,97 @@
 import { useEffect } from 'react'
 import { Alert, Button, Spin } from 'antd'
 import type { Memo } from '@shared/types'
-import Btn from '../components/courses/Btn'
-import { IconPlus } from '../components/courses/icons'
-import MemoCard, { memoDomId } from '../components/memos/MemoCard'
-import MemoEditModal from '../components/memos/MemoEditModal'
-import { useMemoBoard } from '../hooks/useMemoBoard'
-import { IconChevronDown, IconChevronRight, IconNote } from '../ui/icons'
+import MemoChecklist from '../components/memos/MemoChecklist'
+import MemoRow, { memoDomId } from '../components/memos/MemoRow'
+import { NEW_LINE, useMemoChecklist } from '../hooks/useMemoChecklist'
+import { IconChevronDown, IconChevronRight } from '../ui/icons'
 import { useNow } from '../ui/useNow'
 import styles from '../components/memos/Memos.module.css'
 
 export default function MemosPage(): React.JSX.Element {
-  const board = useMemoBoard()
+  const list = useMemoChecklist()
   const now = useNow()
-  const { active, done, highlight } = board
+  const { rows, done, highlight } = list
 
   // 点了备忘提醒：滚动到那条（在已完成里的和展开同时生效）
   useEffect(() => {
     if (highlight) document.getElementById(memoDomId(highlight.id))?.scrollIntoView({ block: 'center' })
   }, [highlight?.key])
 
-  const card = (m: Memo): React.JSX.Element => {
-    const a = board.assignmentOf(m)
+  const row = (m: Memo): React.JSX.Element => {
+    const a = list.assignmentOf(m)
     const lit = highlight?.id === m.id
     return (
-      <MemoCard
-        // 同一条再点一次提醒：重新挂载，描边再闪一下
+      <MemoRow
+        // 同一条再点一次提醒：重新挂载，再闪一下
         key={lit ? `${m.id}:${highlight?.key}` : m.id}
         memo={m}
+        title={list.titleOf(m)}
+        notes={list.notesOf(m)}
         now={now}
         highlighted={lit}
-        onOpenAssignment={a ? () => board.openAssignment(a) : undefined}
-        onToggleDone={() => void board.toggleDone(m)}
-        onEdit={() => board.startEdit(m)}
-        onDelete={() => void board.remove(m)}
+        detailsOpen={list.detailsId === m.id}
+        inputRef={list.bindInput(m.id)}
+        onTitleChange={(text) => list.editTitle(m.id, text)}
+        onTitleKeyDown={(e) => list.keyDown(m.id, e)}
+        onTitleBlur={() => void list.commitTitle(m.id)}
+        onToggleDone={() => void list.toggleDone(m)}
+        onDetailsOpenChange={(open) => list.openDetails(open ? m.id : null)}
+        onDetailsClose={() => list.closeDetails(m.id)}
+        onNotesChange={(text) => list.editNotes(m.id, text)}
+        onRemindChange={(remindAt) => void list.setRemindAt(m, remindAt)}
+        onOpenAssignment={a ? () => list.openAssignment(a) : undefined}
+        onDelete={() => void list.remove(m)}
       />
     )
   }
 
-  const newButton = (
-    <Btn variant="primary" size="lg" className={styles.newBtn} icon={<IconPlus size={16} />} onClick={board.startCreate}>
-      新建备忘
-    </Btn>
-  )
+  const empty = rows.length + done.length === 0
 
   return (
     <div className={styles.page}>
-      {board.error && (
+      {list.error && (
         <Alert
           type="error"
           showIcon
-          title={`读取备忘录失败：${board.error}`}
-          action={<Button size="small" onClick={() => void board.reload()}>重试</Button>}
+          title={`读取备忘录失败：${list.error}`}
+          action={<Button size="small" onClick={() => void list.reload()}>重试</Button>}
         />
       )}
-      {!board.loaded ? (
+      {!list.loaded ? (
         <div className={styles.loading}>
           <Spin />
         </div>
-      ) : active.length + done.length === 0 ? (
-        <div className={styles.empty}>
-          <span className={styles.emptyArt} aria-hidden="true">
-            <IconNote size={28} />
-          </span>
-          <span className={styles.emptyTitle}>还没有备忘</span>
-          <span className={styles.emptyText}>记下要做的事，比如「周五前问助教实验数据」，可以设个时间到点提醒你。备忘只存在这台电脑上。</span>
-          {newButton}
-        </div>
       ) : (
         <>
-          <div className={styles.bar}>
-            <div className={styles.count}>
-              <span className={styles.countMain}>{active.length} 条备忘</span>
-              <span className={styles.countSub}>{done.length ? `另有 ${done.length} 条已完成 · ` : ''}只存在这台电脑上，不会提交到作业库</span>
-            </div>
-            {newButton}
+          <div className={styles.count}>
+            <span className={styles.countMain}>{list.openCount ? `${list.openCount} 条备忘` : empty ? '还没有备忘' : '都完成了'}</span>
+            <span className={styles.countSub}>只存在这台电脑上，不会提交到作业库</span>
           </div>
-          {active.length ? <div className={styles.list}>{active.map(card)}</div> : <p className={styles.allDone}>都完成了，没有要做的事。</p>}
+          <MemoChecklist
+            label="备忘"
+            newLine={{
+              value: list.newDraft,
+              inputRef: list.bindInput(NEW_LINE),
+              onChange: list.editNew,
+              onKeyDown: (e) => list.keyDown(NEW_LINE, e),
+              onBlur: () => void list.commitNew()
+            }}
+          >
+            {rows.map(row)}
+          </MemoChecklist>
+          {empty && <p className={styles.hint}>直接打字，按回车记下一条，比如「周五前问助教实验数据」。点一条右边的 ⓘ 可以写备注、设个时间到点提醒你。</p>}
           {done.length > 0 && (
             <>
-              <button type="button" className={styles.doneToggle} aria-expanded={board.showDone} onClick={board.toggleShowDone}>
-                {board.showDone ? <IconChevronDown size={16} /> : <IconChevronRight size={16} />}
+              <button type="button" className={styles.doneToggle} aria-expanded={list.showDone} onClick={list.toggleShowDone}>
+                {list.showDone ? <IconChevronDown size={16} /> : <IconChevronRight size={16} />}
                 已完成（{done.length}）
               </button>
-              {board.showDone && <div className={styles.list}>{done.map(card)}</div>}
+              {list.showDone && <MemoChecklist label="已完成的备忘">{done.map(row)}</MemoChecklist>}
             </>
           )}
         </>
       )}
-      {board.editing && <MemoEditModal memo={board.editing === 'new' ? null : board.editing} now={now} onOk={board.save} onCancel={board.closeEditor} />}
     </div>
   )
 }

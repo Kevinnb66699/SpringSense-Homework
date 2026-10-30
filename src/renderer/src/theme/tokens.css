@@ -72,6 +72,10 @@
   --ss-neutral-tint: #ECE8E0;
   --ss-neutral-dot: #8A8F98;
 
+  /* 备忘录里完成了的勾：实心黄色，上面的对勾 */
+  --ss-memo-check: #F0B323;
+  --ss-memo-check-mark: #2B2100;
+
   /* 交互 */
   --ss-hover: #F4F1EA;
   --ss-hover-soft: #F1EEE7;
@@ -215,6 +219,9 @@
   --ss-neutral: #B2ADA4;
   --ss-neutral-tint: #2E2D29;
   --ss-neutral-dot: #8A8F98;
+
+  --ss-memo-check: #F4C247;
+  --ss-memo-check-mark: #1B1A17;
 
   --ss-hover: #2C2B27;
   --ss-hover-soft: #292824;

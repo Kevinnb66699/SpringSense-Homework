@@ -25,7 +25,9 @@ import CourseCard from '../../src/renderer/src/components/courses/CourseCard'
 import LocalChangesList from '../../src/renderer/src/components/courses/LocalChangesList'
 import AutoRefreshSection, { intervalLabel, waitingLabel } from '../../src/renderer/src/components/settings/AutoRefreshSection'
 import ReminderSection from '../../src/renderer/src/components/settings/ReminderSection'
-import MemoCard from '../../src/renderer/src/components/memos/MemoCard'
+import MemoChecklist from '../../src/renderer/src/components/memos/MemoChecklist'
+import { MemoDetails } from '../../src/renderer/src/components/memos/MemoDetailsPopover'
+import MemoRow from '../../src/renderer/src/components/memos/MemoRow'
 import type { AssignmentInfo, ChangedFile, CommitInfo, ConflictFile, CourseStatus, FileNode, LocalChanges, Memo } from '@shared/types'
 
 dayjs.locale('zh-cn')
@@ -259,7 +261,7 @@ describe('ReminderSection', () => {
   })
 })
 
-describe('MemoCard', () => {
+describe('备忘录：MemoChecklist / MemoRow / MemoDetails', () => {
   const memo: Memo = {
     id: 'm1',
     title: '问助教实验数据',
@@ -269,42 +271,89 @@ describe('MemoCard', () => {
     updatedAt: '2026-10-16T09:00:00+08:00',
     remindAt: '2026-10-17T20:00:00+08:00'
   }
-  const card = (m: Memo, extra: Partial<React.ComponentProps<typeof MemoCard>> = {}): string =>
-    plain(html(<MemoCard memo={m} now={NOW} onToggleDone={noop} onEdit={noop} onDelete={noop} {...extra} />))
+  const row = (m: Memo, extra: Partial<React.ComponentProps<typeof MemoRow>> = {}): string =>
+    plain(
+      html(
+        <MemoRow
+          memo={m}
+          title={m.title}
+          notes={m.content}
+          now={NOW}
+          detailsOpen={false}
+          inputRef={noop}
+          onTitleChange={noop}
+          onTitleKeyDown={noop}
+          onTitleBlur={noop}
+          onToggleDone={noop}
+          onDetailsOpenChange={noop}
+          onDetailsClose={noop}
+          onNotesChange={noop}
+          onRemindChange={noop}
+          onDelete={noop}
+          {...extra}
+        />
+      )
+    )
+  const details = (m: Memo, extra: Partial<React.ComponentProps<typeof MemoDetails>> = {}): string =>
+    plain(html(<MemoDetails memo={m} notes={m.content} now={NOW} onNotesChange={noop} onRemindChange={noop} onDelete={noop} onClose={noop} {...extra} />))
 
-  it('标题、内容（保留换行）、提醒时间、创建时间；没完成的是「标记完成」', () => {
-    const out = card(memo)
-    expect(out).toContain('id="memo-m1"')
-    expect(out).toContain('问助教实验数据')
-    expect(out).toMatch(/<p class="[^"]*content[^"]*">第 3 题的数据\n周五之前<\/p>/)
-    expect(out).toContain('10月17日 周六 20:00 提醒')
-    expect(out).toContain('创建于 09:00')
-    expect(out).not.toContain('更新于')
-    expect(out).toContain('标记完成')
-    expect(out).not.toContain('取消完成')
-    expect(out).toContain('编辑')
-    expect(out).toContain('删除')
-    // 不是搬自作业备忘的：没有「打开作业」；没被提醒打开：不高亮
-    expect(out).not.toContain('打开作业')
-    expect(out).not.toContain('data-highlighted')
+  it('一组：一行一条，最下面一行直接打字新建；「已完成」那一组没有新建的一行', () => {
+    const line = { value: '', inputRef: noop, onChange: noop, onKeyDown: noop, onBlur: noop }
+    const out = html(
+      <MemoChecklist label="备忘" newLine={line}>
+        <span>一条</span>
+      </MemoChecklist>
+    )
+    expect(out).toMatch(/role="list" aria-label="备忘"[^>]*><span>一条<\/span><\/div>/)
+    expect(out).toMatch(/<textarea[^>]*aria-label="新建备忘"[^>]*placeholder="新建备忘…"/)
+    expect(html(<MemoChecklist label="已完成的备忘">{null}</MemoChecklist>)).not.toContain('新建备忘')
   })
 
-  it('已提醒 / 已完成（不提醒、「取消完成」）/ 没有提醒时间和内容 / 搬自作业备忘 / 点提醒打开的高亮', () => {
-    expect(card({ ...memo, remindedFor: '2026-10-17T12:00:00.000Z', remindAt: '2026-10-17T12:00:00.000Z' })).toContain('10月17日 周六 20:00 已提醒')
-    const done = card({ ...memo, done: true, updatedAt: '2026-10-16T10:20:00+08:00' })
+  it('一条：圆形的勾、直接能改的标题、提醒时间的小标签、备注的第一行、ⓘ；没被提醒打开不高亮', () => {
+    const out = row(memo)
+    expect(out).toContain('id="memo-m1"')
+    expect(out).toMatch(/role="listitem" aria-label="问助教实验数据"/)
+    expect(out).toMatch(/role="checkbox" aria-checked="false" aria-label="完成"[^>]*><\/button>/)
+    expect(out).toMatch(/<textarea[^>]*aria-label="标题"[^>]*>问助教实验数据<\/textarea>/)
+    expect(out).toContain('10月17日 周六 20:00 提醒')
+    expect(out).toMatch(/<span class="[^"]*notes[^"]*">第 3 题的数据\n周五之前<\/span>/)
+    expect(out).toContain('aria-label="备注和提醒"')
+    // 没打开弹层：弹层里的东西不在
+    expect(out).not.toContain('删除')
+    expect(out).not.toContain('data-highlighted')
+    // 正在改的标题、备注：显示正在改的
+    expect(row(memo, { title: '问助教要实验数据', notes: '新的备注' })).toMatch(/>问助教要实验数据<\/textarea>[\s\S]*>新的备注</)
+  })
+
+  it('完成了（实心的勾、不提醒）/ 已提醒 / 当时已完成没有提醒 / 没有提醒和备注 / 点提醒打开的高亮', () => {
+    const done = row({ ...memo, done: true })
+    expect(done).toMatch(/role="checkbox" aria-checked="true" aria-label="完成"[^>]*><svg/)
     expect(done).toContain('已完成，不提醒')
+    expect(row({ ...memo, remindedFor: '2026-10-17T12:00:00.000Z', remindAt: '2026-10-17T12:00:00.000Z' })).toContain('10月17日 周六 20:00 已提醒')
     // 到点时已完成（没发通知），后来取消完成了：照实说，不说「已提醒」
     const skipped = { ...memo, remindedFor: '2026-10-17T12:00:00.000Z', remindAt: '2026-10-17T12:00:00.000Z', remindSkipped: true }
-    expect(card(skipped)).toContain('10月17日 周六 20:00 已过（当时已完成，没有提醒）')
-    expect(card(skipped)).not.toContain('已提醒')
-    expect(card({ ...skipped, done: true })).toContain('已完成，不提醒')
-    expect(done).toContain('取消完成')
-    expect(done).toContain('更新于 10:20')
-    const bare = card({ ...memo, content: '', remindAt: null })
-    expect(bare).not.toContain('提醒')
-    expect(bare).not.toMatch(/class="[^"]*content/)
-    expect(card(memo, { onOpenAssignment: noop })).toContain('打开作业')
-    expect(card(memo, { highlighted: true })).toContain('data-highlighted="true"')
+    expect(row(skipped)).toContain('10月17日 周六 20:00 已过（当时已完成，没有提醒）')
+    expect(row(skipped)).not.toContain('已提醒')
+    expect(row({ ...skipped, done: true })).toContain('已完成，不提醒')
+    const bare = row({ ...memo, content: '', remindAt: null })
+    expect(bare).not.toMatch(/class="[^"]*(remind|notes|meta)/)
+    expect(row(memo, { highlighted: true })).toContain('data-highlighted="true"')
+  })
+
+  it('ⓘ 弹层：备注、提醒时间、删除，搬自作业备忘的才有「打开作业」；选了已经过了的时间说马上提醒', () => {
+    const out = details(memo)
+    expect(out).toMatch(/<textarea[^>]*aria-label="备注"[^>]*>第 3 题的数据\n周五之前<\/textarea>/)
+    expect(out).toContain('value="2026-10-17 20:00"')
+    expect(out).toContain('删除')
+    expect(out).toContain('到了提醒时间会发一条系统通知')
+    expect(out).not.toContain('打开作业')
+    expect(details(memo, { onOpenAssignment: noop })).toContain('打开作业')
+    const passed = { ...memo, remindAt: '2026-10-16T10:30:00+08:00' }
+    expect(details(passed)).toContain('这个时间已经过了，马上提醒。')
+    // 提醒过了 / 已完成的：不说马上提醒
+    expect(details({ ...passed, remindedFor: passed.remindAt })).not.toContain('马上提醒')
+    expect(details({ ...passed, done: true })).not.toContain('马上提醒')
+    expect(details({ ...memo, remindAt: null })).toContain('placeholder="提醒时间（可以不设）"')
   })
 })
 
