@@ -203,6 +203,9 @@ describe('AppLayout', () => {
   it('头像：有地址时显示图片（不能拖走），没有时显示首字母', () => {
     const withAvatar = html(<AppLayout navKey="/" title="x" github={{ login: 'octo', avatarUrl: 'https://github.com/octo.png?size=64' }} onNavigate={noop}>x</AppLayout>)
     expect(withAvatar).toMatch(/<img[^>]*src="https:\/\/github\.com\/octo\.png\?size=64"[^>]*draggable="false"/)
+    // 图片还没加载出来：先显示首字母，图片盖在上面但不显示
+    expect(withAvatar).toMatch(/aria-hidden="true">O<img/)
+    expect(withAvatar).not.toMatch(/<img[^>]*class="[^"]*avatarLoaded/)
     const initial = html(<AppLayout navKey="/" title="x" github={{ login: 'octo' }} onNavigate={noop}>x</AppLayout>)
     expect(initial).not.toContain('<img')
     expect(initial).toMatch(/aria-hidden="true">O<\/span>/)

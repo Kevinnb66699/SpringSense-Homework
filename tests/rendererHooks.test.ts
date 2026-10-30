@@ -376,6 +376,20 @@ describe('notice 补充说明（文件被改名另存等）', () => {
     expect(feedback.success).toHaveBeenCalledWith('已撤回，并推送到你的作业库', undefined)
   })
 
+  it('作业库不在 GitHub 上（如 gitee）：没有「在 GitHub 上查看」', async () => {
+    statuses = [{ course: { id: 'c1', originUrl: 'https://gitee.com/me/2026-PHY1.git', branch: 'main' } }]
+    const { useAssignmentWeb } = await load('hooks/useAssignmentWeb')
+    const web = rt.mount(() => useAssignmentWeb('c1', 'hw1')).current
+    expect(web.folderUrl).toBeNull()
+    expect(web.commitUrl('a1b2c3d')).toBeNull()
+    const { useCommitHistory } = await load('hooks/useCommitHistory')
+    const h = rt.mount(() => useCommitHistory('c1', 'hw1'))
+    await flush()
+    api.git.revertCommit.mockResolvedValueOnce({ committed: true, pushed: true })
+    await h.current.revert({ sha: 'abc' }, { confirmed: true })
+    expect(feedback.success).toHaveBeenCalledWith('已撤回，并推送到你的作业库', undefined)
+  })
+
   it('课程同步出现冲突时也显示 notice', async () => {
     const { useSyncCourse } = await load('components/courses/useSyncCourse')
     store.sync.mockResolvedValueOnce({ courseId: 'c1', ok: false, newCommits: 1, conflict: conflictState, notice: 'answer.md 已改名为 answer（我的）.md' })
@@ -1145,5 +1159,61 @@ describe('备忘录：store（useMemos）和备忘录页（useMemoBoard）', () 
       h.current.openAssignment(a)
       expect(navigate).toHaveBeenCalledWith('/assignment/me__2026-PHY1/assignment%2004')
     })
+  })
+})
+
+describe('导航栏头像（ui/AppLayout 自己的加载状态）', () => {
+  type El = { type: unknown; props: Record<string, any> }
+  /** 组件函数返回的元素树里找 <img>（子组件不展开） */
+  const findImg = (node: unknown): El | null => {
+    if (Array.isArray(node)) {
+      for (const n of node) {
+        const found = findImg(n)
+        if (found) return found
+      }
+      return null
+    }
+    if (!node || typeof node !== 'object' || !('props' in node)) return null
+    const el = node as El
+    return el.type === 'img' ? el : findImg(el.props.children)
+  }
+
+  it('加载出来之前、加载失败时显示首字母；网络恢复、回到窗口时重试；换了账号重新加载', async () => {
+    const win = new EventTarget()
+    vi.stubGlobal('window', win)
+    const { default: AppLayout } = await load('ui/AppLayout')
+    const urlOf = (login: string): string => `https://github.com/${login}.png?size=64`
+    let login = 'alice'
+    const h = rt.mount(() => AppLayout({ navKey: '/', title: 'x', github: { login, avatarUrl: urlOf(login) }, onNavigate: () => {}, children: null }))
+    const img = (): El | null => findImg(h.current)
+
+    // 加载中：图片在，但还没标成加载出来（首字母露在下面）
+    expect(img()?.props.src).toBe(urlOf('alice'))
+    expect(img()?.props.className).not.toMatch(/avatarLoaded/)
+    // 加载失败：只剩首字母
+    img()!.props.onError()
+    await flush()
+    expect(img()).toBeNull()
+    // 网络恢复 / 回到窗口：再试一次
+    win.dispatchEvent(new Event('online'))
+    await flush()
+    expect(img()?.props.src).toBe(urlOf('alice'))
+    img()!.props.onError()
+    await flush()
+    expect(img()).toBeNull()
+    win.dispatchEvent(new Event('focus'))
+    await flush()
+    expect(img()?.props.src).toBe(urlOf('alice'))
+    img()!.props.onError()
+    await flush()
+
+    // 换了账号：不受上一个账号加载失败的影响
+    login = 'bob'
+    h.rerender()
+    expect(img()?.props.src).toBe(urlOf('bob'))
+    img()!.props.onLoad()
+    await flush()
+    expect(img()?.props.className).toMatch(/avatarLoaded/)
+    h.unmount()
   })
 })

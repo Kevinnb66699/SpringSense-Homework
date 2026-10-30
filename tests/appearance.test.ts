@@ -146,4 +146,22 @@ describe('玻璃材质（磨砂 / 液态）', () => {
     applyGlassPreset(frost, preset)
     expect(frost.glass).toEqual({ global: preset.global, regions: preset.regions })
   })
+
+  it('换玻璃预设时按区域现在看到的材质保留（跟随全局的区域不看它存着的旧材质）', () => {
+    const heavy = glassPresets.find(p => p.name === '重磨砂')!
+    // 全局液态；导航栏开独立样式选磨砂，再关掉独立样式：导航栏跟随全局，看到的是液态
+    const liquid = defaultAppearance()
+    updateGlassStyle(liquid.glass, 'global', 'material', 'liquid')
+    updateGlassStyle(liquid.glass, 'rail', 'material', undefined)
+    setGlassRegionCustom(liquid.glass, 'rail', false)
+    expect(resolveGlassStyle(liquid.glass, 'rail').material).toBe('liquid')
+    applyGlassPreset(liquid, heavy)
+    expect(resolveGlassStyle(liquid.glass, 'rail').material).toBe('liquid')
+    // 反过来：全局磨砂，导航栏选过液态又关掉独立样式，换预设后仍是磨砂
+    const frost = defaultAppearance()
+    updateGlassStyle(frost.glass, 'rail', 'material', 'liquid')
+    setGlassRegionCustom(frost.glass, 'rail', false)
+    applyGlassPreset(frost, heavy)
+    expect(resolveGlassStyle(frost.glass, 'rail').material).toBeUndefined()
+  })
 })

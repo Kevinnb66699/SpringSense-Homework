@@ -22,6 +22,9 @@ describe('repoWebUrl', () => {
     expect(repoWebUrl(null)).toBeNull()
     expect(repoWebUrl('')).toBeNull()
     expect(repoWebUrl('/local/path/repo.git')).toBeNull()
+    // 名字里没有 github 的 SSH 主机别名（可能是学校的 GitLab）：不知道是哪个网站，不给链接，免得打开 github.com 上别人的仓库
+    expect(repoWebUrl('git@gitlab-school:o/r.git')).toBeNull()
+    expect(repoWebUrl('git@localhost:o/r.git')).toBeNull()
   })
 
   it('和 sameRepoUrl 认的主机别名一致', () => {

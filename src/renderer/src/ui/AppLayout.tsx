@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import AppLogo from './AppLogo'
 import { cx } from './format'
 import { IconBoard, IconGithub, IconLibrary, IconNote, IconSettings, IconPicture } from './icons'
@@ -52,8 +52,19 @@ export default function AppLayout({
   onNavigate,
   children
 }: AppLayoutProps): React.JSX.Element {
-  // 加载失败的头像地址：换了账号（地址变了）自动重新加载
+  // 加载失败的头像地址：换了账号（地址变了）自动重新加载；网络恢复、回到这个窗口时再试一次
   const [brokenAvatar, setBrokenAvatar] = useState<string | null>(null)
+  // 已经加载出来的头像地址：加载出来之前先显示首字母
+  const [loadedAvatar, setLoadedAvatar] = useState<string | null>(null)
+  useEffect(() => {
+    const retry = (): void => setBrokenAvatar(null)
+    window.addEventListener('online', retry)
+    window.addEventListener('focus', retry)
+    return () => {
+      window.removeEventListener('online', retry)
+      window.removeEventListener('focus', retry)
+    }
+  }, [])
   const avatarUrl = github?.avatarUrl && github.avatarUrl !== brokenAvatar ? github.avatarUrl : null
   return (
     <div className={styles.app} data-wallpaper-shell>
@@ -83,13 +94,19 @@ export default function AppLayout({
           onClick={() => onNavigate('/settings')}
         >
           {github ? (
-            avatarUrl ? (
-              <img className={styles.avatar} src={avatarUrl} alt="" draggable={false} onError={() => setBrokenAvatar(avatarUrl)} />
-            ) : (
-              <span className={styles.avatar} aria-hidden="true">
-                {github.login.slice(0, 1).toUpperCase()}
-              </span>
-            )
+            <span className={styles.avatar} aria-hidden="true">
+              {github.login.slice(0, 1).toUpperCase()}
+              {avatarUrl && (
+                <img
+                  className={cx(styles.avatarImg, avatarUrl === loadedAvatar && styles.avatarLoaded)}
+                  src={avatarUrl}
+                  alt=""
+                  draggable={false}
+                  onLoad={() => setLoadedAvatar(avatarUrl)}
+                  onError={() => setBrokenAvatar(avatarUrl)}
+                />
+              )}
+            </span>
           ) : (
             <span className={styles.avatarEmpty} aria-hidden="true">
               <IconGithub size={16} />

@@ -1,5 +1,6 @@
 // Catppuccin palette: https://github.com/catppuccin/palette (MIT; third-party/).
 // dsh glass presets: https://github.com/elysia395/dsh-wallpaper-engine (MIT; third-party/).
+import { resolveGlassStyle } from './glass'
 import palettes from './palettes.json'
 import type { AppearanceSettings, GlassRegion, GlassStyle } from './wallpaper'
 export { palettes }
@@ -453,9 +454,9 @@ export const glassPresets: GlassPreset[] = [
 export function applyGlassPreset(settings: AppearanceSettings, preset: GlassPreset): void {
   const before = settings.glass
   settings.glass = structuredClone({ global: preset.global, regions: preset.regions })
-  // 预设只管颜色、模糊这些参数：材质（磨砂 / 液态）保持原来选的
-  const keep = (style: GlassStyle, old: GlassStyle): void => { if (old.material) style.material = old.material }
-  keep(settings.glass.global, before.global)
-  for (const key of Object.keys(settings.glass.regions) as GlassRegion[]) keep(settings.glass.regions[key], before.regions[key])
+  // 预设只管颜色、模糊这些参数：材质（磨砂 / 液态）保持各区域现在看到的（跟随全局的区域按全局算，不用它存着的旧值）
+  const keep = (style: GlassStyle, material: GlassStyle['material']): void => { if (material) style.material = material }
+  keep(settings.glass.global, before.global.material)
+  for (const key of Object.keys(settings.glass.regions) as GlassRegion[]) keep(settings.glass.regions[key], resolveGlassStyle(before, key).material)
   settings.picture.scrim = preset.scrim
 }

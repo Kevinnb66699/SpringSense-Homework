@@ -62,7 +62,10 @@ export function sameRepoUrl(a: string | null | undefined, b: string | null | und
 /** 仓库链接 → 网页地址 https://github.com/owner/repo（SSH 链接、GitHub 的主机别名都换成 github.com 的页面）；认不出来返回 null */
 export function repoWebUrl(url: string | null | undefined): string | null {
   const p = url ? parseRepoUrl(url) : null
-  return p ? `https://${githubAlias(p) ? 'github.com' : p.host}/${p.owner}/${p.repo}` : null
+  if (!p) return null
+  // 没有点的 SSH 主机别名，名字里带 github 的（github-school）才当 GitHub；别的（学校 GitLab 的 gitlab-school、localhost）不知道网页在哪个网站，不给链接
+  if (p.protocol === 'ssh' && !p.host.includes('.') && !p.host.includes('github')) return null
+  return `https://${githubAlias(p) ? 'github.com' : p.host}/${p.owner}/${p.repo}`
 }
 
 /** 路径的每一段分别编码（空格、中文、#、? 都转义），保留中间的 / */
