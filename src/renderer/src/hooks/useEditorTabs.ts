@@ -35,6 +35,9 @@ function contentOf(path: string, c: FileContent): Pick<EditorTab, 'kind' | 'text
   return c.kind === 'text' ? { kind: isMarkdownPath(path) ? 'markdown' : 'text', text: c.content, saved: c.content } : { kind: 'binary', size: c.size }
 }
 
+/** 主进程 files.read 在文件不存在时的报错（core/files.ts） */
+const GONE = '文件不存在或已被删除'
+
 /** 把 path 的标签挪到第 gap 个空隙（0 = 最前面，list.length = 最后面；按挪动前的位置数）。位置没变时返回原来的数组 */
 export function moveTab<T extends { path: string }>(list: T[], path: string, gap: number): T[] {
   const from = list.findIndex((t) => t.path === path)
@@ -274,14 +277,15 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
       if (paths.length) await autosaved()
       const loaded = await Promise.all(
         paths.map(async (path): Promise<EditorTab | null> => {
+          // 图片、PDF 等照常按扩展名预览（读一下只是看看它还在不在）
+          const preview = previewKindOf(path)
+          const base = { path, text: '', saved: '', revision: 0 }
           try {
             const c = await api.files.read(courseId, path)
-            // 图片、PDF 等照常按扩展名预览（读一下只是看看它还在不在）
-            const preview = previewKindOf(path)
-            const base = { path, text: '', saved: '', revision: 0 }
             return preview ? { ...base, kind: preview } : { ...base, ...contentOf(path, c) }
-          } catch {
-            return null
+          } catch (err) {
+            // 别的原因读不了（课程文件夹暂时访问不了等）：照样打开，标签里说为什么（和打开失败的标签一样，在文件树里再点一下重新读）
+            return errorText(err) === GONE ? null : { ...base, kind: preview, error: errorText(err) }
           }
         })
       )

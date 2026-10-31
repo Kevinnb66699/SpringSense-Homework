@@ -817,6 +817,44 @@ describe('编辑区标签：拖动换顺序、记住打开的标签（这次运�
     h.unmount()
   })
 
+  it('别的原因读不了（不是文件不在了）：照样打开成出错的标签，记着的不丢；文件树里再点一下重新读', async () => {
+    const { memory } = fakeDisk({ 'hw1/a.md': 'a', 'hw1/b.md': 'b' })
+    const read = api.files.read.getMockImplementation() as (c: string, p: string) => Promise<unknown>
+    let broken = (p: string): boolean => p === 'hw1/b.md'
+    api.files.read.mockImplementation(async (c: string, p: string) => {
+      if (broken(p)) throw new FakeApiError('EIO: i/o error, read')
+      return read(c, p)
+    })
+    memory.set(KEY, { paths: ['hw1/a.md', 'hw1/b.md', 'hw1/pic.png', 'hw1/gone.md'], active: 'hw1/b.md' })
+    let h = await mountTabs()
+    expect(paths(h)).toEqual(['hw1/a.md', 'hw1/b.md'])
+    expect(h.current.active).toBe('hw1/b.md')
+    expect(h.current.tabs[1]).toMatchObject({ path: 'hw1/b.md', error: 'EIO: i/o error, read' })
+    expect(memory.get(KEY)).toEqual({ paths: ['hw1/a.md', 'hw1/b.md'], active: 'hw1/b.md' })
+    broken = () => false
+    await h.current.open('hw1/b.md')
+    await flush()
+    expect(h.current.tabs[1]).toMatchObject({ path: 'hw1/b.md', kind: 'markdown', text: 'b' })
+    expect(h.current.tabs[1].error).toBeUndefined()
+    h.unmount()
+
+    // 一个都读不了（课程文件夹暂时访问不了）：标签都在，记着的原样不动
+    api.files.read.mockImplementation(async () => {
+      throw new FakeApiError('这门课的仓库还没有下载到本地，请先在课程管理里同步')
+    })
+    memory.set(KEY, { paths: ['hw1/a.md', 'hw1/pic.png'], active: 'hw1/pic.png' })
+    h = await mountTabs()
+    expect(paths(h)).toEqual(['hw1/a.md', 'hw1/pic.png'])
+    expect(h.current.active).toBe('hw1/pic.png')
+    expect(h.current.tabs.map((t: { error?: string }) => t.error)).toEqual([
+      '这门课的仓库还没有下载到本地，请先在课程管理里同步',
+      '这门课的仓库还没有下载到本地，请先在课程管理里同步'
+    ])
+    expect(h.current.tabs[1]).toMatchObject({ kind: 'image' })
+    expect(memory.get(KEY)).toEqual({ paths: ['hw1/a.md', 'hw1/pic.png'], active: 'hw1/pic.png' })
+    h.unmount()
+  })
+
   it('恢复好之前已经打开了别的文件：记着的排在前面，当前标签还是刚打开的', async () => {
     const { memory } = fakeDisk({ 'hw1/a.md': 'a', 'hw1/b.md': 'b', 'hw1/new.md': 'n' })
     memory.set(KEY, { paths: ['hw1/a.md', 'hw1/b.md'], active: 'hw1/a.md' })

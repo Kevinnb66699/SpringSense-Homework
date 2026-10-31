@@ -146,6 +146,14 @@
 .tabDragged {
   opacity: 0.5;
 }
+/* 拖动时指针下的标签不显示悬停底色，竖线是唯一的放置提示 */
+.tabsDragging .tab:not(.tabOn):hover {
+  background: transparent;
+}
+/* 拖动时指针移到 PDF 预览（iframe）上，事件照样发到这个页面：松开时照样放下 */
+.tabsDragging + .body iframe {
+  pointer-events: none;
+}
 .dropBefore::before,
 .dropAfter::after {
   content: '';

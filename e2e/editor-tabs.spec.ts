@@ -1,6 +1,7 @@
 // 编辑区的标签栏（离线）：拖动标签换顺序（竖线指示放到哪；点一下照样切换，×、中键照样关闭；标签多到要横向滚动时拖到两头会跟着滚；Esc 取消）；
 // 应用开着期间记住每个作业打开过的标签（顺序、当前标签）：回看板再回来、中间去过别的作业、文件在别处被删了（标签不再打开）、
-// 重新加载页面、关了窗口再打开（macOS）都还在；从课程卡片点文件进来时，那个文件打开在记着的标签上面；离开时没保存的照常自动保存；退出应用就忘了
+// 重新加载页面、关了窗口再打开（macOS）都还在；从课程卡片点文件进来时，那个文件打开在记着的标签上面（只这一次，重新加载页面不会再打开它）；
+// 拖动换顺序时编辑区不重建（滚动位置、PDF 都还在），拖到 PDF 预览上松开照样放下；窗口变窄时当前标签留在看得见的地方；离开时没保存的照常自动保存；退出应用就忘了
 import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
@@ -11,6 +12,19 @@ import { launchApp, nav, type LaunchedApp } from './app'
 test.describe.configure({ mode: 'serial' })
 
 const MANY = Array.from({ length: 14 }, (_, i) => `很长很长的文件名-第${String(i + 1).padStart(2, '0')}个练习.md`)
+/** 要往下滚的长文档 */
+const LONG = '# 长文档\n\n' + Array.from({ length: 200 }, (_, i) => `第 ${i + 1} 段`).join('\n\n') + '\n'
+const PDF = `%PDF-1.4
+1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj
+3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj
+4 0 obj<</Length 47>>stream
+BT /F1 28 Tf 40 90 Td (Hello PDF preview) Tj ET
+endstream endobj
+5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj
+trailer<</Root 1 0 R>>
+%%EOF
+`
 
 const root = makeTempDir('editor-tabs-')
 let launched: LaunchedApp
@@ -65,6 +79,9 @@ test.beforeAll(async () => {
     'assignment-01/c.py': 'print("c")\n',
     'assignment-02/README.md': '# 作业 2\n\n截止时间：2099 年 2 月 1 日 21:00\n',
     'assignment-02/x.md': '# X\n',
+    'assignment-02/long.md': LONG,
+    'assignment-02/讲义.pdf': PDF,
+    'assignment-02/notes/deep.md': '# 深处\n',
     'assignment-03/README.md': '# 作业 3\n\n截止时间：2099 年 3 月 1 日 21:00\n',
     ...Object.fromEntries(MANY.map((n) => [`assignment-03/${n}`, `# ${n}\n`]))
   })
@@ -117,6 +134,8 @@ test('拖动标签换顺序：竖线指示放到哪，拖完当前标签不变�
   await page.mouse.down()
   await page.mouse.move(r.x + r.width - 6, r.y + r.height / 2, { steps: 8 })
   await expect(indicator()).toHaveCount(1)
+  // 指针下的标签不显示悬停底色（竖线是唯一的放置提示）
+  await expect(page.locator('[data-tab-path="assignment-01/README.md"]')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
   await page.screenshot({ path: 'test-results/editor-tabs-drag.png', animations: 'disabled' })
   await page.keyboard.press('Escape')
   await expect(indicator()).toHaveCount(0)
@@ -214,6 +233,62 @@ test('从课程卡片点一个文件进来：那个文件打开、成为当前�
   await expect(page.getByTitle('作业 1（assignment-01）')).toBeVisible()
   await expect(activeTab()).toHaveText('d.md')
   expect(await order()).toEqual(['b.md', 'a.md', 'README.md', 'd.md'])
+
+  // 那个文件只打开这一次：关掉它、换了当前标签之后重新加载页面，它不会又回来、也不抢走当前标签
+  await page.getByRole('button', { name: '关闭 d.md' }).click()
+  await tab('a.md').click()
+  await page.reload()
+  await expect(page.getByTitle('作业 1（assignment-01）')).toBeVisible()
+  await expect(activeTab()).toHaveText('a.md')
+  expect(await order()).toEqual(['b.md', 'a.md', 'README.md'])
+})
+
+test('拖动换顺序时编辑区不重建：Markdown 滚到的位置还在；拖到 PDF 预览上松开照样放下；回来时当前标签在子文件夹里也展开出来', async () => {
+  await enter('assignment-02', '作业 2（assignment-02）')
+  await openInTree('long.md')
+  await openInTree('讲义.pdf')
+  await expect(page.locator('iframe[title="讲义.pdf"]')).toBeVisible()
+  expect(await order()).toEqual(['README.md', 'x.md', 'long.md', '讲义.pdf'])
+
+  // PDF 预览（iframe）收不到这个页面的事件：拖到最后、往下移到 PDF 上再松开，照样放下，拖动的样子都收起来
+  const from = (await tab('x.md').boundingBox())!
+  const last = (await tab('讲义.pdf').boundingBox())!
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(last.x + last.width - 6, last.y + last.height / 2, { steps: 8 })
+  await expect(indicator()).toHaveCount(1)
+  await page.mouse.move(last.x + last.width - 6, last.y + 240, { steps: 8 })
+  await page.mouse.up()
+  await expect(indicator()).toHaveCount(0)
+  await expect(page.locator('[class*="_tabDragged_"]')).toHaveCount(0)
+  expect(await page.evaluate(() => document.body.style.cursor)).toBe('')
+  expect(await order()).toEqual(['README.md', 'long.md', '讲义.pdf', 'x.md'])
+  await expect(activeTab()).toHaveText('讲义.pdf')
+
+  // 长文档往下滚一段，把它右边的标签拖到最前面：编辑区的节点一个都不挪（挪了 Markdown 会滚回顶上、PDF 会重新载入）
+  await tab('long.md').click()
+  const doc = page.locator('.vditor-ir .vditor-reset').filter({ visible: true }).first()
+  await expect(doc).toContainText('第 200 段')
+  await doc.evaluate((el) => (el.scrollTop = 600))
+  await page.locator('section[aria-label="编辑区"] > [class*="_body_"]').evaluate((el) => {
+    const w = window as unknown as { __paneMoves: number }
+    w.__paneMoves = 0
+    new MutationObserver((records) => (w.__paneMoves += records.length)).observe(el, { childList: true })
+  })
+  await dragTab('讲义.pdf', 'README.md')
+  expect(await order()).toEqual(['讲义.pdf', 'README.md', 'long.md', 'x.md'])
+  await expect(activeTab()).toHaveText('long.md')
+  expect(await doc.evaluate((el) => el.scrollTop)).toBe(600)
+  expect(await page.evaluate(() => (window as unknown as { __paneMoves: number }).__paneMoves)).toBe(0)
+
+  // 子文件夹里的文件是当前标签：回来时它所在的文件夹也展开，文件树里看得见是哪个文件
+  await page.getByRole('tree').getByText('notes', { exact: true }).click()
+  await openInTree('deep.md')
+  await back()
+  await enter('assignment-02', '作业 2（assignment-02）')
+  await expect(activeTab()).toHaveText('deep.md')
+  await expect(page.getByRole('tree').getByText('deep.md', { exact: true })).toBeVisible()
+  expect(await order()).toEqual(['讲义.pdf', 'README.md', 'long.md', 'x.md', 'deep.md'])
 })
 
 test('标签多到要横向滚动：拖到两头时标签栏跟着滚，照样能放到最前面；减少动态效果时变淡没有过渡', async () => {
@@ -244,6 +319,37 @@ test('标签多到要横向滚动：拖到两头时标签栏跟着滚，照样�
     expect(await duration()).toBe('0s')
   } finally {
     await page.emulateMedia({ reducedMotion: 'no-preference' })
+  }
+})
+
+test('窗口变窄：当前标签照样留在标签栏里看得见的地方', async () => {
+  const { app } = launched
+  const resize = async (width: number): Promise<void> => {
+    await app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setContentSize(w, 760), width)
+    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(width)
+  }
+  await resize(1600)
+  try {
+    // 宽的时候点最右边看得见的那个标签，再把窗口缩到最窄
+    const name = await bar().evaluate((el) => {
+      const right = el.getBoundingClientRect().right
+      const shown = [...el.querySelectorAll<HTMLElement>('[role="tab"]')].filter((t) => t.getBoundingClientRect().right <= right + 1)
+      return shown[shown.length - 1].innerText
+    })
+    await tab(name).click()
+    await resize(1024)
+    await expect
+      .poll(() =>
+        bar().evaluate((el) => {
+          const b = el.getBoundingClientRect()
+          const t = el.querySelector('[aria-selected="true"]')!.getBoundingClientRect()
+          return t.left >= b.left - 1 && t.right <= b.right + 1
+        })
+      )
+      .toBe(true)
+    await expect(activeTab()).toHaveText(name)
+  } finally {
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1280, 820))
   }
 })
 

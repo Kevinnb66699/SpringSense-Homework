@@ -85,6 +85,15 @@ export default function EditorTabs(props: Props): React.JSX.Element {
   useEffect(() => {
     barRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [active, tabs.length])
+  // 窗口变窄、旁边的栏变宽了也是
+  const hasBar = tabs.length > 0
+  useEffect(() => {
+    const bar = barRef.current
+    if (!bar) return
+    const ro = new ResizeObserver(() => bar.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }))
+    ro.observe(bar)
+    return () => ro.disconnect()
+  }, [hasBar])
   // 正在拖动的标签，和松开后会放到的空隙（null = 原来的位置，不显示竖线）
   const [drag, setDrag] = useState<{ path: string; gap: number | null } | null>(null)
   const dragEnd = useRef<(() => void) | null>(null)
@@ -378,7 +387,8 @@ export default function EditorTabs(props: Props): React.JSX.Element {
         })}
       </div>
       <div className={styles.body}>
-        {tabs.map((t) => (
+        {/* 按路径排、和标签栏上的顺序无关：拖动换顺序时编辑区的节点不挪动（挪动会让 Markdown 滚回顶上、PDF 重新载入） */}
+        {[...tabs].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)).map((t) => (
           <div key={t.path} className={styles.pane} style={{ display: t.path === active ? 'flex' : 'none' }}>
             {body(t)}
           </div>
