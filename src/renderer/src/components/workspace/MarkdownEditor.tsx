@@ -334,9 +334,11 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
             disabled={!ready}
             onMouseDown={keep}
             onClick={() => setMenu(menu === 'heading' ? null : 'heading')}
+            aria-label="标题"
+            title="标题"
           >
             <IconHeading size={15} />
-            标题
+            <span className={styles.label}>标题</span>
             <IconChevronDown size={12} className={styles.caret} />
           </button>
           {menu === 'heading' && (
@@ -353,9 +355,9 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
             </div>
           )}
         </div>
-        <button type="button" className={styles.tool} disabled={!ready} onMouseDown={keep} onClick={bold}>
+        <button type="button" className={styles.tool} disabled={!ready} onMouseDown={keep} onClick={bold} aria-label="加粗" title="加粗（⌘B）">
           <IconBold size={14} />
-          加粗
+          <span className={styles.label}>加粗</span>
         </button>
         <div className={styles.menuWrap}>
           <button
@@ -366,9 +368,11 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
             disabled={!ready}
             onMouseDown={keep}
             onClick={() => setMenu(menu === 'list' ? null : 'list')}
+            aria-label="列表"
+            title="列表"
           >
             <IconList size={15} />
-            列表
+            <span className={styles.label}>列表</span>
             <IconChevronDown size={12} className={styles.caret} />
           </button>
           {menu === 'list' && (
@@ -382,17 +386,17 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
           )}
         </div>
         <span className={styles.divider} aria-hidden="true" />
-        <button type="button" className={styles.tool} disabled={!ready} onMouseDown={keep} onClick={insertMath}>
+        <button type="button" className={styles.tool} disabled={!ready} onMouseDown={keep} onClick={insertMath} aria-label="公式" title="公式">
           <IconSigma size={14} />
-          公式
+          <span className={styles.label}>公式</span>
         </button>
-        <button type="button" className={styles.tool} disabled={!ready} onMouseDown={keep} onClick={() => native('[data-type="table"]')}>
+        <button type="button" className={styles.tool} disabled={!ready} onMouseDown={keep} onClick={() => native('[data-type="table"]')} aria-label="表格" title="表格">
           <IconTable size={15} />
-          表格
+          <span className={styles.label}>表格</span>
         </button>
-        <button type="button" className={styles.tool} disabled={!ready} onMouseDown={keep} onClick={pickImage}>
+        <button type="button" className={styles.tool} disabled={!ready} onMouseDown={keep} onClick={pickImage} aria-label="图片" title="插入图片">
           <IconImagePlus size={15} />
-          图片
+          <span className={styles.label}>图片</span>
         </button>
         <span className={styles.grow} />
         <span className={styles.hint}>粘贴或拖入的图片会存到 assets/</span>

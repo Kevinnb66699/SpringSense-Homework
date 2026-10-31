@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { DatePicker, Input, Popover } from 'antd'
 import dayjs from 'dayjs'
 import { MEMO_CONTENT_MAX } from '@shared/memos'
@@ -26,9 +26,11 @@ interface DetailsProps {
 
 /** ⓘ 弹层里的内容：备注、提醒时间、打开作业、删除。没有保存按钮，改了就存 */
 export function MemoDetails({ memo, notes, now, onNotesChange, onRemindChange, onOpenAssignment, onDelete, onClose }: DetailsProps): React.JSX.Element {
-  // 日期面板开着时的 Esc 是关上日期面板（选择框自己管），不关弹层。面板开关由这里控制（open），面板关上时这个状态一定已经是 false：
-  // 不受控时 antd 晚一帧才通知关上，紧接着按的第二下 Esc 会被当成还开着而不关弹层
+  // 日期面板开着时的 Esc 是关上日期面板（选择框自己管），不关弹层。面板开关由这里控制（open）：antd 晚一帧才通知「关上了」，
+  // 机器忙时紧接着按的第二下 Esc 会被当成面板还开着、关不上弹层，所以按下 Esc 时这里马上记为关上（见 onKeyDownCapture）
   const [pickerOpen, setPickerOpen] = useState(false)
+  // 关上日期面板的那一下 Esc（捕获阶段记为关上后，React 马上重新渲染，冒泡阶段看到的已经是「关着」：靠它认出来，不连弹层一起关）
+  const pickerEsc = useRef<Event | null>(null)
   // 选了一个已经过了的时间、还没提醒：马上就会提醒（已完成的不提醒）
   const passed = !memo.done && !!memo.remindAt && memo.remindedFor !== memo.remindAt && Date.parse(memo.remindAt) <= now.getTime()
   return (
@@ -36,8 +38,13 @@ export function MemoDetails({ memo, notes, now, onNotesChange, onRemindChange, o
       className={styles.details}
       role="dialog"
       aria-label="备注和提醒"
+      onKeyDownCapture={(e) => {
+        if (e.key !== 'Escape' || !pickerOpen) return
+        pickerEsc.current = e.nativeEvent
+        setPickerOpen(false)
+      }}
       onKeyDown={(e) => {
-        if (e.key !== 'Escape' || pickerOpen) return
+        if (e.key !== 'Escape' || pickerOpen || pickerEsc.current === e.nativeEvent) return
         e.stopPropagation()
         onClose()
       }}

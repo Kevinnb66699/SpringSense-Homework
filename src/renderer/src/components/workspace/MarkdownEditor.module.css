@@ -5,6 +5,8 @@
   display: flex;
   flex-direction: column;
   background: var(--ss-surface);
+  /* 编辑区的宽度随窗口、文件栏、右栏变化：工具条按它收起（见文件末尾） */
+  container: md-editor / inline-size;
 }
 
 /* ---- 格式工具条 ---- */
@@ -12,12 +14,14 @@
 .toolbar {
   position: relative;
   z-index: 3;
-  flex: 0 0 42px;
+  flex: none;
+  min-height: 42px;
   box-sizing: border-box;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
-  padding: 0 10px;
+  padding: 6px 10px;
   border-bottom: 1px solid var(--ss-divider);
   background: var(--ss-surface);
 }
@@ -320,4 +324,16 @@
 .savedPath {
   font-family: var(--ss-font-mono);
   color: var(--ss-text);
+}
+
+/* 编辑区窄时（窗口小、文件栏和右栏拉宽）：先藏起图片提示，再只留图标（按钮有名字和悬停提示），还放不下就折到第二行，不会叠在一起 */
+@container md-editor (max-width: 660px) {
+  .hint {
+    display: none;
+  }
+}
+@container md-editor (max-width: 460px) {
+  .label {
+    display: none;
+  }
 }
