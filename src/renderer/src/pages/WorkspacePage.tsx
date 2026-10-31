@@ -5,6 +5,7 @@ import { MANUAL_NO_AI_CHECK } from '@shared/manualAssignments'
 import type { ChangedFile, CommitInfo } from '@shared/types'
 import AiCheckPanel from '../components/workspace/AiCheckPanel'
 import EditorTabs from '../components/workspace/EditorTabs'
+import { isMod } from '../components/workspace/editorKeys'
 import FileHistoryModal from '../components/workspace/FileHistoryModal'
 import FileTree, { CollapsedFiles } from '../components/workspace/FileTree'
 import NewFileModal from '../components/workspace/NewFileModal'
@@ -15,6 +16,7 @@ import TerminalPanel from '../components/workspace/TerminalPanel'
 import WorkspaceHeader, { ConflictBanner } from '../components/workspace/WorkspaceHeader'
 import { findNode } from '../hooks/fileKind'
 import { useAssignmentWeb } from '../hooks/useAssignmentWeb'
+import { useOpenMotion } from '../hooks/useOpenMotion'
 import { terminalSupported, useTerminal } from '../hooks/useTerminal'
 import { useWorkspace } from '../hooks/useWorkspace'
 import { ApiError } from '../lib/api'
@@ -67,10 +69,15 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
   const web = useAssignmentWeb(courseId, dir)
   const [side, setSide] = useState<SideTab>('submit')
   const [layout, setLayout] = useState<Layout>(loadLayout)
+  // 左右栏、终端面板的展开 / 收起动画
+  const left = useOpenMotion(layout.leftOpen)
+  const right = useOpenMotion(layout.rightOpen)
   const termKey = `${courseId}/${dir}`
   const canTerminal = terminalSupported()
-  const term = useTerminal(termKey)
+  // 左右栏动画中途终端不跟着重排，放完再排一次
+  const term = useTerminal(termKey, left.moving || right.moving)
   const [termOpen, setTermOpen] = useState(() => canTerminal && terminalOpenFor.has(termKey))
+  const termMotion = useOpenMotion(termOpen)
   const toggleTerminal = (): void => {
     const next = !termOpen
     if (next) terminalOpenFor.add(termKey)
@@ -90,14 +97,18 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
   const termH = Math.min(layout.termH, termMax)
   const toggleRef = useRef(toggleTerminal)
   toggleRef.current = toggleTerminal
-  // ⌃`（和 VS Code 一样）开关终端
+  // ⌘J（Windows 上 Ctrl+J）、⌃J、⌃`（和 VS Code 一样）开关终端。在捕获阶段最先处理，焦点在哪都一样：
+  // 不再往下传给编辑器（Vditor 的 ⌘J 是任务列表，已经去掉了）、终端（⌃J 在终端里本来是换行）
   useEffect(() => {
     if (!canTerminal) return
     const onKey = (e: KeyboardEvent): void => {
-      if (e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'Backquote') {
-        e.preventDefault()
-        toggleRef.current()
-      }
+      const ctrlOnly = e.ctrlKey && !e.metaKey
+      const hit = !e.altKey && !e.shiftKey && (e.code === 'KeyJ' ? isMod(e) || ctrlOnly : e.code === 'Backquote' && ctrlOnly)
+      if (!hit) return
+      e.preventDefault()
+      e.stopPropagation()
+      // 按住不放时只开关一次
+      if (!e.repeat) toggleRef.current()
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
@@ -276,9 +287,14 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
         terminal={canTerminal ? { open: termOpen, onToggle: toggleTerminal } : undefined}
       />
       {ws.conflict && <ConflictBanner conflict={ws.conflict} courseId={courseId} onGoConflict={ws.goConflict} />}
-      <div className={styles.cols}>
-        {layout.leftOpen ? (
-          <>
+      <div className={cx(styles.cols, (left.moving || right.moving || termMotion.moving) && styles.colsMoving)}>
+        <div
+          className={cx(styles.slot, styles.slotLeft, !layout.leftOpen && styles.slotCollapsed, left.moving && styles.moving)}
+          style={layout.leftOpen ? { width: layout.leftW } : undefined}
+          data-panel="files"
+          onTransitionEnd={left.onTransitionEnd}
+        >
+          {left.shown ? (
             <div className={styles.left} style={{ width: layout.leftW }}>
               <FileTree
                 dir={dir}
@@ -307,12 +323,14 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
                 importing={tree.importing}
               />
             </div>
-            <ResizeHandle label="拖动调整文件栏宽度" side="left" value={layout.leftW} min={180} max={420} onChange={(w) => patchLayout({ leftW: w })} />
-          </>
-        ) : (
-          <div className={cx(styles.strip, styles.stripLeft)}>
-            <CollapsedFiles onOpen={() => patchLayout({ leftOpen: true })} />
-          </div>
+          ) : (
+            <div className={cx(styles.strip, styles.stripLeft)}>
+              <CollapsedFiles onOpen={() => patchLayout({ leftOpen: true })} />
+            </div>
+          )}
+        </div>
+        {left.shown && (
+          <ResizeHandle label="拖动调整文件栏宽度" side="left" value={layout.leftW} min={180} max={420} onChange={(w) => patchLayout({ leftW: w })} />
         )}
 
         <div className={styles.center}>
@@ -337,36 +355,43 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
                 sizeOf={(p) => findNode(tree.root, p)?.size}
               />
             </div>
-            {termOpen && (
-              <>
-                <ResizeHandle
-                  label="拖动调整终端高度"
-                  side="top"
-                  value={termH}
-                  min={120}
-                  max={termMax}
-                  onChange={(h) => patchLayout({ termH: h })}
-                />
-                <TerminalPanel term={term} height={termH} onHide={toggleTerminal} />
-              </>
+            {termMotion.shown && (
+              <ResizeHandle label="拖动调整终端高度" side="top" value={termH} min={120} max={termMax} onChange={(h) => patchLayout({ termH: h })} />
+            )}
+            {canTerminal && (
+              <div
+                className={cx(styles.termSlot, termMotion.moving && styles.moving)}
+                style={{ height: termOpen ? termH : 0 }}
+                data-panel="terminal"
+                onTransitionEnd={termMotion.onTransitionEnd}
+              >
+                {termMotion.shown && <TerminalPanel term={term} height={termH} onHide={toggleTerminal} />}
+              </div>
             )}
           </div>
         </div>
 
-        {layout.rightOpen ? (
-          <>
-            <ResizeHandle label="拖动调整右栏宽度" side="right" value={layout.rightW} min={280} max={480} onChange={(w) => patchLayout({ rightW: w })} />
+        {right.shown && (
+          <ResizeHandle label="拖动调整右栏宽度" side="right" value={layout.rightW} min={280} max={480} onChange={(w) => patchLayout({ rightW: w })} />
+        )}
+        <div
+          className={cx(styles.slot, !layout.rightOpen && styles.slotCollapsed, right.moving && styles.moving)}
+          style={layout.rightOpen ? { width: layout.rightW } : undefined}
+          data-panel="side"
+          onTransitionEnd={right.onTransitionEnd}
+        >
+          {right.shown ? (
             <div className={styles.right} style={{ width: layout.rightW }}>
               <SidePanel tab={side} onTab={setSide} changeCount={changeCount} onCollapse={() => patchLayout({ rightOpen: false })}>
                 {side === 'submit' ? submitPanel : side === 'check' ? checkPanel : historyPanel}
               </SidePanel>
             </div>
-          </>
-        ) : (
-          <div className={cx(styles.strip, styles.stripRight)}>
-            <CollapsedSide changeCount={changeCount} onOpen={() => patchLayout({ rightOpen: true })} />
-          </div>
-        )}
+          ) : (
+            <div className={cx(styles.strip, styles.stripRight)}>
+              <CollapsedSide changeCount={changeCount} onOpen={() => patchLayout({ rightOpen: true })} />
+            </div>
+          )}
+        </div>
       </div>
 
       {dialog && (

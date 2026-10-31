@@ -185,6 +185,8 @@ test('打开到一半就收起面板：在跑的程序不会因为等界面确�
     await type(`sleep 2; head -c 3000000 /dev/zero | tr '\\0' x; echo; touch '${done}'`)
     await panel.getByRole('button', { name: '收起终端（在后台继续运行）' }).click()
     await expect(panel).toHaveCount(0)
+    // 不放收起的动画：再按一次 ⌃` 时面板马上拿掉（不然动画放完时打开的回复多半已经到了，测不到这种情况）
+    await page.emulateMedia({ reducedMotion: 'reduce' })
     // ⌃` 打开，面板一挂上（打开的请求已经发出去、回复还不可能到）就再按一次 ⌃` 收起
     await page.evaluate(() => {
       const press = (): void => void window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Backquote', key: '`', ctrlKey: true, bubbles: true, cancelable: true }))

@@ -58,6 +58,9 @@ const CREATE_ITEMS: NonNullable<MenuProps['items']> = [
   { key: 'newDir', label: '新建文件夹', icon: <IconFolderPlus size={15} /> }
 ]
 
+/** 展开文件夹时里面的行淡入；一下子出来的行比这个多时不动画（大文件夹照样快） */
+const MAX_ANIMATED_ROWS = 100
+
 /** 子孙里有没有改动（文件夹名后面的橙点） */
 function hasChanges(n: FileNode): boolean {
   return !!n.children?.some((c) => !!c.gitStatus || hasChanges(c))
@@ -76,14 +79,21 @@ function visibleRows(nodes: FileNode[], expanded: Set<string>, depth: number, ou
 export default function FileTree(props: Props): React.JSX.Element {
   const { root, loading, error } = props
   const [menuFor, setMenuFor] = useState<string | null>(null)
+  /** 最近一次点开（或用右方向键展开）的文件夹：里面新出来的行淡入 */
+  const [opened, setOpened] = useState<string | null>(null)
   const paneRef = useRef<HTMLDivElement>(null)
   const drop = useFileDrop(props.dir, props.onDropFiles)
   usePasteFiles(paneRef, props.dir, props.onPaste)
   const expanded = new Set(props.expandedKeys)
   const rows = root ? visibleRows(root.children ?? [], expanded, 1, []) : []
+  // 只有刚挂上的行会放动画（行的 key 是路径，已经显示着的行加上这个 class 也不会再动）
+  const inOpened = (n: FileNode): boolean => opened !== null && n.path.startsWith(`${opened}/`)
+  const animateRows = opened !== null && rows.filter((r) => inOpened(r.node)).length <= MAX_ANIMATED_ROWS
 
   const toggle = (n: FileNode): void => {
-    const next = expanded.has(n.path) ? props.expandedKeys.filter((k) => k !== n.path) : [...props.expandedKeys, n.path]
+    const open = !expanded.has(n.path)
+    const next = open ? [...props.expandedKeys, n.path] : props.expandedKeys.filter((k) => k !== n.path)
+    if (open) setOpened(n.path)
     props.onExpand(next)
   }
 
@@ -177,7 +187,7 @@ export default function FileTree(props: Props): React.JSX.Element {
           >
             {/* 行的右键菜单不再冒泡到外面空白处的菜单（不然会同时打开两个） */}
             <div
-              className={styles.rowWrap}
+              className={cx(styles.rowWrap, animateRows && inOpened(n) && styles.rowIn)}
               data-drop-dir={n.type === 'dir' ? n.path : parentDir(n.path) || props.dir}
               onContextMenu={(e) => e.stopPropagation()}
             >

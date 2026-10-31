@@ -49,7 +49,7 @@ export default function WorkspaceHeader({ info, onBack, onReveal, terminal }: Pr
               className={cx(styles.btn, terminal.open && styles.btnOn)}
               aria-pressed={terminal.open}
               aria-label="终端"
-              title="在作业文件夹里打开终端（⌃`）"
+              title="在作业文件夹里打开终端（⌘J 或 ⌃`）"
               onClick={terminal.onToggle}
             >
               <IconTerminal size={16} />

@@ -55,8 +55,11 @@ function themeOf(dark: boolean): ITheme {
 let openCount = 0
 const latestOpen = new Map<string, number>()
 
-/** 作业工作区里的终端（逻辑部分；样子见 TerminalPanel）。key：作业 key（courseId/dir），每个作业一个终端 */
-export function useTerminal(key: string): TerminalController {
+/**
+ * 作业工作区里的终端（逻辑部分；样子见 TerminalPanel）。key：作业 key（courseId/dir），每个作业一个终端。
+ * holdFit：旁边的栏正在展开 / 收起，这期间不跟着重排（每一帧都按新宽度重排很费），变回 false 时按最后的大小排一次
+ */
+export function useTerminal(key: string, holdFit = false): TerminalController {
   const dark = useDarkMode()
   const [status, setStatus] = useState<TerminalStatus>('starting')
   const [exitCode, setExitCode] = useState<number | null>(null)
@@ -76,6 +79,10 @@ export function useTerminal(key: string): TerminalController {
   const replaying = useRef(false)
   /** 正在打开时敲的键（接上后再发，和普通终端一样可以提前打字） */
   const typedAhead = useRef('')
+  const holdRef = useRef(holdFit)
+  holdRef.current = holdFit
+  /** 按面板现在的大小重排（挂着 xterm 时才有） */
+  const fitRef = useRef<(() => void) | null>(null)
 
   const apply = useCallback((e: AppEvent): void => {
     const term = termRef.current
@@ -184,11 +191,14 @@ export function useTerminal(key: string): TerminalController {
       const fit = new FitAddon()
       term.loadAddon(fit)
       term.open(el)
-      try {
-        fit.fit()
-      } catch {
-        /* 还没有尺寸 */
+      const refit = (): void => {
+        try {
+          fit.fit()
+        } catch {
+          /* 还没有尺寸、面板收起了 */
+        }
       }
+      refit()
       const input = term.onData((d) => {
         const id = idRef.current
         if (replaying.current) return
@@ -203,21 +213,18 @@ export function useTerminal(key: string): TerminalController {
           if (id) void api.terminal.resize(id, cols, rows)
         }, 80)
       })
-      // 面板拖高拖矮、窗口变大变小：按新的大小重新排
+      // 面板拖高拖矮、窗口变大变小：按新的大小重新排（旁边的栏动画中途不排，见 holdFit）
       let frame = 0
       const observer = new ResizeObserver(() => {
+        if (holdRef.current) return
         cancelAnimationFrame(frame)
-        frame = requestAnimationFrame(() => {
-          try {
-            fit.fit()
-          } catch {
-            /* 面板收起了 */
-          }
-        })
+        frame = requestAnimationFrame(refit)
       })
       observer.observe(el)
       termRef.current = term
+      fitRef.current = refit
       cleanupRef.current = () => {
+        fitRef.current = null
         // 不再显示：主进程不用等这个界面确认收到输出
         const id = idRef.current
         if (id) void api.terminal.detach(id)
@@ -246,6 +253,11 @@ export function useTerminal(key: string): TerminalController {
   useEffect(() => {
     if (termRef.current) termRef.current.options.theme = themeOf(dark)
   }, [dark])
+
+  // 旁边的栏动画放完：按最后的大小排一次
+  useEffect(() => {
+    if (!holdFit) fitRef.current?.()
+  }, [holdFit])
 
   return {
     attach,

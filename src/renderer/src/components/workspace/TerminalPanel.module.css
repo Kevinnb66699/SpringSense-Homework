@@ -1,6 +1,7 @@
 /* 编辑区下面的终端面板 */
 .panel {
   flex: none;
+  box-sizing: border-box;
   min-height: 0;
   display: flex;
   flex-direction: column;

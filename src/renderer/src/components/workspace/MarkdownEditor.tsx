@@ -56,7 +56,7 @@ const LISTS = [
 /**
  * Typora 式 Markdown 编辑器（Vditor 即时渲染模式），资源从本地 ./vditor 加载。
  * 工具条是自己画的（标题 / 加粗 / 列表 / 公式 / 表格 / 图片），点击时转给隐藏起来的 Vditor 原生工具条执行；
- * 原生工具条保留完整，快捷键（⌘B、⌘I…）照常可用，⌘H、⌘M 留给系统（隐藏、最小化窗口），Tab 等见 editorKeys.ts。
+ * 原生工具条保留完整，快捷键（⌘B、⌘I…）照常可用，⌘H、⌘M 留给系统（隐藏、最小化窗口），⌘J 留给开关终端，Tab 等见 editorKeys.ts。
  * 链接和 Typora、VS Code 一样：点一下是把光标放进去改它，⌘ + 点击（Windows 上 Ctrl + 点击）才打开。
  */
 export default function MarkdownEditor(props: Props): React.JSX.Element {
@@ -107,7 +107,7 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
       theme: darkRef.current ? 'dark' : 'classic',
       cache: { enable: false },
       // 原生工具条隐藏起来，由上面自己画的工具条驱动；保留完整的按钮让快捷键继续有效。
-      // 标题 ⌘H、表格 ⌘M 不要（留给系统隐藏、最小化窗口；标题还有 ⌥⌘1–6）；缩进按钮只给 Tab 用，不要它的快捷键
+      // 标题 ⌘H、表格 ⌘M 不要（留给系统隐藏、最小化窗口；标题还有 ⌥⌘1–6）；任务列表 ⌘J 不要（留给开关终端）；缩进按钮只给 Tab 用，不要它的快捷键
       toolbar: [
         { name: 'headings', hotkey: '' },
         'bold',
@@ -117,7 +117,7 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
         '|',
         'list',
         'ordered-list',
-        'check',
+        { name: 'check', hotkey: '' },
         { name: 'outdent', hotkey: '' },
         { name: 'indent', hotkey: '' },
         '|',
