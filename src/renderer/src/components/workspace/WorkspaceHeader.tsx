@@ -19,6 +19,9 @@ interface Props {
 
 /** 工作区顶栏（放进外壳的顶栏）：‹ 看板 | 课程 标题 倒计时 提交状态 …… 终端 在 Finder 中打开 */
 export default function WorkspaceHeader({ info, onBack, onReveal, terminal }: Props): React.JSX.Element {
+  // 课程代号太长时会被截短：悬停看完整的代号和课程名
+  const code = courseCode(info.courseId)
+  const tagTitle = info.courseName && info.courseName !== code ? `${code} · ${info.courseName}` : code
   return (
     <PageHeader
       title={
@@ -28,7 +31,7 @@ export default function WorkspaceHeader({ info, onBack, onReveal, terminal }: Pr
             看板
           </button>
           <span className={styles.divider} aria-hidden="true" />
-          <CourseTag courseId={info.courseId} courseName={info.courseName} className={styles.tag} />
+          <CourseTag courseId={info.courseId} courseName={info.courseName} title={tagTitle} className={styles.tag} />
           <h1 className={styles.title} title={`${info.title}（${info.dir}）`}>
             {info.title}
           </h1>

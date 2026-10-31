@@ -89,8 +89,8 @@
   align-items: center;
   gap: 8px;
 }
-/* 窗口窄时（1260 以下，显示着更新提示时 1350 以下；最小 1024）两个按钮只留图标，作业标题不会被挤没；顶栏量的宽度 = 窗口宽度 - 120（见 AppLayout.module.css） */
-@container app-header (max-width: 1140px) {
+/* 窗口窄时（1180 以下，显示着更新提示时 1270 以下；最小 1024）两个按钮只留图标，作业标题不会被挤没；在「上次刷新」不显示之后。顶栏量的宽度 = 窗口宽度 - 120（见 AppLayout.module.css） */
+@container app-header (max-width: 1060px) {
   .btnLabel {
     display: none;
   }
@@ -98,7 +98,7 @@
     padding: 0 8px;
   }
 }
-@container app-header-update (max-width: 1230px) {
+@container app-header-update (max-width: 1150px) {
   .btnLabel {
     display: none;
   }
@@ -107,15 +107,17 @@
   }
 }
 
-/* 课程代号太长（自己起的作业库名）时截短，悬停看课程名 */
+/* 课程代号太长（自己起的作业库名）时截短（比作业标题留的 8 个字短），悬停看完整的代号和课程名 */
 .bar .tag {
   display: inline-block;
-  max-width: 10em;
+  max-width: 7em;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* 倒计时、提交状态：标题缩到底以后才缩，截短的部分是省略号（倒计时先丢后面的日期），悬停看完整内容 */
-.bar .deadline,
+/* 倒计时、提交状态：标题缩到底以后才缩，截短的部分是省略号，悬停看完整内容。倒计时先缩（只丢后面的日期，倒计时本身不截），再缩提交状态 */
+.bar .deadline {
+  flex: 0 10 auto;
+}
 .bar .status {
   flex: 0 1 auto;
   min-width: 0;

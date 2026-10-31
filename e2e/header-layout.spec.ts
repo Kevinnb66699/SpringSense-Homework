@@ -1,7 +1,8 @@
 // 顶栏在窄窗口里不重叠（离线）：每个页面、每个窗口宽度（含最小宽度 1024），顶栏右侧显示着更新提示，内容都取最长的
 // （很长的课程代号和课程名、很长的作业标题、最长的倒计时、「编辑中 · 120 个文件未提交」、「上次刷新 HH:MM」/「1 门课需要处理」/「正在同步」），
-// 量出顶栏里每一项的位置：两两不重叠、都在顶栏里面、内容没有溢出到外面（被截短的是省略号、有完整内容的悬停提示）、都点得到；
-// 工作区的作业标题至少留 8 个字。一般长度的内容在每个宽度都完整显示（右侧先收起）。最窄的工作区截图（浅色、深色）在 test-results/header-*.png。
+// 量出顶栏里每一项的位置：两两不重叠、都在顶栏里面、内容没有溢出到外面（被截短的是省略号、有完整内容的悬停提示）、都点得到，
+// 只剩图标或数字的按钮有悬停提示；工作区的作业标题至少留 8 个字，提交状态里的文件数不会被截掉一半。
+// 一般长度的内容在每个宽度都完整显示（右侧先收起，「上次刷新」比按钮文字先收起）。最窄的工作区截图（浅色、深色）在 test-results/header-*.png。
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
@@ -13,12 +14,14 @@ test.describe.configure({ mode: 'serial' })
 const root = makeTempDir('header-e2e-')
 const otherRoot = makeTempDir('header-e2e-other-')
 const LONG_ID = 'student__2026-COMPUTATIONAL-PHYSICS-LAB'
-const OTHER_ID = 'student__2026-CSF'
+// 冲突的那门课：自己起的作业库名，没有年份，课程名就是代号（很长）
+const OTHER_ID = 'student__computational-physics-homework'
+const OTHER_CODE = 'computational-physics-homework'
 const TYPICAL_ID = 'student__2026-PHY1'
 const TITLE = '用有限差分法和蒙特卡洛模拟两种方法分别求解二维非稳态热传导方程并比较误差与收敛速度'
 const WORKSPACE = `/assignment/${encodeURIComponent(LONG_ID)}/assignment-01`
-// 最小宽度 1024；1105、1201、1261、1351、1491 是刚过各级收起点（见 AppLayout.module.css）、最挤的宽度
-const WIDTHS = [1024, 1105, 1201, 1261, 1280, 1351, 1440, 1491]
+// 最小宽度 1024；1105、1181、1261、1271、1351、1491 是刚过各级收起点（见 AppLayout.module.css）、最挤的宽度
+const WIDTHS = [1024, 1105, 1181, 1261, 1271, 1280, 1351, 1440, 1491]
 const MIN_WIDTH = 1024
 
 interface PageCase {
@@ -88,6 +91,8 @@ interface Item extends Box {
   tooltip: string | null
   /** 按钮：中心点点到的是不是它自己 */
   clickable: boolean | null
+  /** 按钮的文字收起了，只剩图标或数字 */
+  iconOnly: boolean
 }
 
 /** 顶栏里看得见的每一项：只用来排版的 div 往里拆，其余元素算一项；绝对定位的（刷新进度线）不算 */
@@ -132,7 +137,8 @@ function measure(): Promise<{ header: Box; items: Item[] }> {
           spills,
           truncated,
           tooltip: he.closest('[title]')?.getAttribute('title') ?? null,
-          clickable
+          clickable,
+          iconOnly: c.tagName === 'BUTTON' && /^\d*$/.test(he.innerText.trim())
         })
       }
     }
@@ -159,6 +165,7 @@ async function checkHeader(what: string, expected: (string | RegExp)[]): Promise
       expect(i.tooltip, `${where}\n${i.label} 被截短了却没有悬停提示`).toBeTruthy()
     }
     if (i.clickable !== null) expect(i.clickable, `${where}\n${i.label} 被挡住了，点不到`).toBe(true)
+    if (i.iconOnly) expect(i.tooltip, `${where}\n${i.label} 只剩图标或数字，却没有悬停提示`).toBeTruthy()
   }
   for (let a = 0; a < items.length; a++)
     for (let b = a + 1; b < items.length; b++) {
@@ -180,6 +187,26 @@ async function checkTitleRoom(what: string): Promise<void> {
   expect(width, `${what}：作业标题只剩 ${Math.round(width)}px`).toBeGreaterThanOrEqual(127)
 }
 
+/** 工作区的提交状态被截短时，文件数还是完整的（不会变成「编辑中 · 12…」，看着像 12 个） */
+async function checkStatusCount(what: string): Promise<void> {
+  const r = await page
+    .getByRole('banner')
+    .getByTitle(/^编辑中 · \d+ 个文件未提交$/)
+    .evaluate((pill) => {
+      const label = pill.lastElementChild as HTMLElement
+      const text = label.textContent ?? ''
+      const m = /\d+/.exec(text) as RegExpExecArray
+      const upToCount = document.createRange()
+      upToCount.setStart(label.firstChild as Text, 0)
+      upToCount.setEnd(label.firstChild as Text, m.index + m[0].length)
+      const ctx = document.createElement('canvas').getContext('2d') as CanvasRenderingContext2D
+      ctx.font = getComputedStyle(label).font
+      const truncated = label.scrollWidth > label.clientWidth + 1
+      return { text, need: upToCount.getBoundingClientRect().width + (truncated ? ctx.measureText('…').width : 0), room: label.clientWidth }
+    })
+  expect(r.need, `${what}：提交状态「${r.text}」的文件数被截掉了`).toBeLessThanOrEqual(r.room + 0.5)
+}
+
 /** 每个页面、每个宽度都量一遍 */
 async function checkAll(state: string, pages: PageCase[]): Promise<void> {
   for (const p of pages) {
@@ -187,7 +214,10 @@ async function checkAll(state: string, pages: PageCase[]): Promise<void> {
     for (const w of WIDTHS) {
       await resize(w)
       await checkHeader(`${state} · ${p.name} ${w}px`, p.items)
-      if (p.route === WORKSPACE) await checkTitleRoom(`${state} · ${w}px`)
+      if (p.route === WORKSPACE) {
+        await checkTitleRoom(`${state} · ${w}px`)
+        await checkStatusCount(`${state} · ${w}px`)
+      }
     }
   }
 }
@@ -208,9 +238,11 @@ async function noToasts(): Promise<void> {
 
 test.beforeAll(async () => {
   const ctx = testContext(root)
+  // 明年 1 月 15 日截止：总是还有十几天以上（「还剩 N 天 M 小时」），不在今年、日期带年份（最长的写法）
+  const far = new Date().getFullYear() + 1
   const fixture = await createCourseFixture(root, {
     'README.md': '# 2026-COMPUTATIONAL-PHYSICS-LAB\n',
-    'assignment-01/README.md': `# 作业 1：${TITLE}\n\n截止时间：2027 年 1 月 15 日（星期五）21:00 前\n`
+    'assignment-01/README.md': `# 作业 1：${TITLE}\n\n截止时间：${far} 年 1 月 15 日 21:00 前\n`
   })
   const course = await cloneFixtureCourse(ctx, fixture, LONG_ID)
   // 很多没提交的文件：「编辑中 · 120 个文件未提交」
@@ -234,6 +266,9 @@ test.beforeAll(async () => {
   // 第二门课：之后让它和课程库的更新冲突，顶栏右侧变成「1 门课需要处理」
   otherFixture = await createCourseFixture(otherRoot)
   otherPath = (await cloneFixtureCourse(ctx, otherFixture, OTHER_ID)).localPath
+  ctx.config.update((c) => {
+    for (const x of c.courses) if (x.id === OTHER_ID) x.name = OTHER_CODE
+  })
   const launched = await launchApp({ userData: ctx.paths.userData, env: { SPRINGSENSE_NO_AUTO_REFRESH: '1', SPRINGSENSE_GITHUB_API_BASE: 'http://127.0.0.1:9' } })
   app = launched.app
   page = launched.page
@@ -264,21 +299,30 @@ test('需要新安装包、「上次刷新」：每个页面、每个宽度，�
   const finder = banner.getByText('在 Finder 中打开', { exact: true })
   const last = banner.getByText(/^上次刷新 \d\d:\d\d$/)
   await open(PAGES[0])
+  // 很长的课程代号截短了：悬停看完整的代号和课程名
+  await expect(banner.getByText('COMPUTATIONAL-PHYSICS-LAB', { exact: true })).toHaveAttribute(
+    'title',
+    'COMPUTATIONAL-PHYSICS-LAB · 计算物理实验：数值方法与模拟（2026 秋季学期）'
+  )
   await resize(1491)
   await expect(pill).toHaveText(/^新版本 0\.3\.0\s*下载新安装包$/, { useInnerText: true })
   await expect(last).toBeVisible()
   await expect(finder).toBeVisible()
   await resize(1351)
   await expect(pill).toHaveText('0.3.0', { useInnerText: true })
-  await expect(finder).toBeVisible()
-  await resize(1280)
-  await expect(finder).toBeHidden()
   await expect(last).toBeVisible()
-  await resize(1105)
+  // 默认窗口宽度：先不显示「上次刷新」（悬停刷新按钮看），按钮的文字还在
+  await resize(1280)
   await expect(last).toBeHidden()
+  await expect(finder).toBeVisible()
+  await expect(refresh).toHaveAttribute('title', /^上次刷新 \d\d:\d\d/)
+  await resize(1261)
+  await expect(finder).toBeHidden()
+  await resize(1105)
   await expect(refresh).toHaveText('刷新', { useInnerText: true })
+  // 最窄：更新提示还留着版本号（看得出是更新，不只是一个图标）
   await resize(MIN_WIDTH)
-  await expect(pill).toHaveText('', { useInnerText: true })
+  await expect(pill).toHaveText('0.3.0', { useInnerText: true })
   await expect(pill).toHaveAttribute('title', '新版本 0.3.0 需要重新安装')
   await expect(refresh).toHaveText('', { useInnerText: true })
   await shots('narrow')
@@ -297,6 +341,9 @@ test('一般长度的内容：有没有更新提示，每个宽度作业标题�
     items: ['返回看板', 'PHY1', '牛顿定律实验报告', /^还剩 \d+ 天/, '编辑中 · 3 个文件未提交', '终端', '在 Finder 中打开', '刷新']
   }
   await open(typical)
+  const banner = page.getByRole('banner')
+  const finder = banner.getByText('在 Finder 中打开', { exact: true })
+  const last = banner.getByText(/^上次刷新 \d\d:\d\d$/)
   for (const update of [{ status: 'ready', version: '0.2.17', notes: null }, { status: 'up-to-date' }]) {
     await sendUpdate(update)
     await expect(page.getByRole('banner').getByRole('button', { name: /^新版本 / })).toHaveCount(update.status === 'ready' ? 1 : 0)
@@ -309,6 +356,8 @@ test('一般长度的内容：有没有更新提示，每个宽度作业标题�
         .locator('h1, span')
         .evaluateAll((els) => els.filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent))
       expect(truncated, `${what}：被截短了`).toEqual([])
+      // 「上次刷新」比按钮的文字先收起
+      if (await finder.isHidden()) expect(await last.isHidden(), `${what}：按钮只剩图标了，「上次刷新」还在`).toBe(true)
     }
   }
 })
@@ -327,14 +376,21 @@ test('下载好了、有课冲突（「1 门课需要处理」）：每个页面
   await sendUpdate({ status: 'ready', version: '0.2.17', notes: null })
   await expect(banner.getByRole('button', { name: '新版本 0.2.17 重启以更新' })).toBeVisible()
   const problems = [/^新版本 \d/, '1 门课需要处理', '刷新']
-  await checkAll('有课冲突', [
-    ...PAGES.map((p) => ({ ...p, items: [...p.items.filter((i) => !RIGHT.includes(i)), ...problems] })),
-    { name: '冲突页', route: `/conflicts/${encodeURIComponent(OTHER_ID)}`, heading: '解决冲突', items: ['返回', '解决冲突', 'CSF', ...problems] }
-  ])
+  const conflictPage = { name: '冲突页', route: `/conflicts/${encodeURIComponent(OTHER_ID)}`, heading: '解决冲突', items: ['返回', '解决冲突', OTHER_CODE, ...problems] }
+  await checkAll('有课冲突', [...PAGES.map((p) => ({ ...p, items: [...p.items.filter((i) => !RIGHT.includes(i)), ...problems] })), conflictPage])
+  // 冲突页最窄：课程代号很长、课程名就是代号，截短成省略号，悬停看完整的代号
+  await open(conflictPage)
+  await resize(MIN_WIDTH)
+  const tag = banner.getByText(OTHER_CODE, { exact: true })
+  await expect(tag).toHaveAttribute('title', OTHER_CODE)
+  expect(await tag.evaluate((el) => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis'), '冲突页的课程代号没有截短').toBe(true)
+  // 点了会马上重启：悬停提示要说清楚
+  await expect(banner.getByRole('button', { name: '新版本 0.2.17 重启以更新' })).toHaveAttribute('title', '新版本 0.2.17 已下载好，点击立即重启并更新')
   // 最窄时「N 门课需要处理」只留数字，点开照样是刷新结果
   await open(PAGES[0])
   await resize(MIN_WIDTH)
   await expect(banner.getByText('门课需要处理', { exact: true })).toBeHidden()
+  await expect(banner.getByRole('button', { name: '1 门课需要处理' })).toHaveAttribute('title', /^1 门课需要处理/)
   await shots('narrow-conflict')
   await banner.getByRole('button', { name: '1 门课需要处理' }).click()
   await expect(page.getByRole('dialog', { name: '刷新结果' })).toBeVisible()
@@ -349,10 +405,17 @@ test('刷新中（「正在同步 1/2 门课」）：工作区每个宽度顶栏
       w.webContents.send('app-event', { type: 'refresh-state', state: { running: true, progress: { done: 1, total: 2 }, lastAt: new Date().toISOString() } })
   })
   await open(PAGES[0])
-  await expect(page.getByRole('banner').getByRole('button', { name: '刷新中' })).toBeVisible()
+  const banner = page.getByRole('banner')
+  await expect(banner.getByRole('button', { name: '刷新中' })).toBeVisible()
   for (const w of WIDTHS) {
     await resize(w)
     await checkHeader(`刷新中 · 工作区 ${w}px`, ['返回看板', TITLE, '终端', '在 Finder 中打开', '刷新中'])
     await checkTitleRoom(`刷新中 · ${w}px`)
+    await checkStatusCount(`刷新中 · ${w}px`)
   }
+  // 最窄时「正在同步」看不见了，读屏照样能读到进度；悬停刷新按钮也看得到
+  await resize(MIN_WIDTH)
+  await expect(banner.getByRole('status')).toHaveText('正在同步 1/2 门课')
+  await expect(banner.getByText('正在同步 1/2 门课')).toHaveCSS('position', 'absolute')
+  await expect(banner.getByRole('button', { name: '刷新中' })).toHaveAttribute('title', '正在同步 1/2 门课')
 })

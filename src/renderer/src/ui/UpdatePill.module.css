@@ -39,20 +39,12 @@
   font-weight: 600;
 }
 
-/* 工作区的顶栏挤（见 AppLayout.module.css）：窗口 1490 以下只留图标和版本号，1104 以下只留图标；悬停看完整说明 */
+/* 工作区的顶栏挤（见 AppLayout.module.css）：窗口 1490 以下只留图标和版本号（再窄也留着版本号，看得出是更新），悬停看完整说明 */
 @container app-header-crowded (max-width: 1370px) {
   .versionWord,
   .sep,
   .action,
   .arrow {
     display: none;
-  }
-}
-@container app-header-crowded (max-width: 984px) {
-  .version {
-    display: none;
-  }
-  .pill {
-    padding: 0 9px;
   }
 }

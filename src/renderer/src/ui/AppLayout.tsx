@@ -31,7 +31,7 @@ export interface AppLayoutProps {
   fullBleed?: boolean
   /** 页面自定义顶栏左侧内容的挂载点（工作区：返回、课程、标题…）；customHeader 时不显示 title */
   headerSlotRef?: React.Ref<HTMLDivElement>
-  /** 页面自定义顶栏右侧按钮的挂载点，排在 headerExtra 左边 */
+  /** 页面自定义顶栏右侧按钮的挂载点，排在 headerExtra 左边；里面有东西时顶栏算挤，右侧按顺序收起（容器查询，见 AppLayout.module.css） */
   headerExtraSlotRef?: React.Ref<HTMLDivElement>
   customHeader?: boolean
   onNavigate(key: NavKey): void

@@ -46,7 +46,7 @@ export default function DeadlineCountdown({
         <span className={styles.icon}>{icon}</span>
         <span className={styles.pillText}>
           {countdown}
-          {deadline && ` · ${formatDeadlineShort(deadline, now)}`}
+          {deadline && <span className={styles.pillDate}>{` · ${formatDeadlineShort(deadline, now)}`}</span>}
         </span>
       </span>
     )

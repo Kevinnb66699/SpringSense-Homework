@@ -156,7 +156,7 @@ test('拉取失败不弹提示，只在顶栏显示需要处理；恢复后下�
     const problems = banner.getByRole('button', { name: /1 门课需要处理/ })
     await expect(problems).toBeVisible({ timeout: 15_000 })
     // 有问题时也看得到什么时候再自动试一次：按钮的提示和弹层底部（弹层可能被下一次自动刷新关掉，关了就再点开）
-    await expect(problems).toHaveAttribute('title', /^下次自动刷新 \d\d:\d\d$/)
+    await expect(problems).toHaveAttribute('title', /^1 门课需要处理 · 下次自动刷新 \d\d:\d\d$/)
     await expect(async () => {
       if (!(await page.getByRole('dialog', { name: '刷新结果' }).isVisible())) await problems.click({ timeout: 1000 })
       await expect(page.getByRole('dialog', { name: '刷新结果' })).toContainText(/直到下次刷新\s*下次自动刷新 \d\d:\d\d/, { timeout: 1000 })
