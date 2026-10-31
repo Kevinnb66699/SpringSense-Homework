@@ -26,7 +26,8 @@ interface DetailsProps {
 
 /** ⓘ 弹层里的内容：备注、提醒时间、打开作业、删除。没有保存按钮，改了就存 */
 export function MemoDetails({ memo, notes, now, onNotesChange, onRemindChange, onOpenAssignment, onDelete, onClose }: DetailsProps): React.JSX.Element {
-  // 日期面板开着时的 Esc 是关上日期面板（选择框自己管），不关弹层
+  // 日期面板开着时的 Esc 是关上日期面板（选择框自己管），不关弹层。面板开关由这里控制（open），面板关上时这个状态一定已经是 false：
+  // 不受控时 antd 晚一帧才通知关上，紧接着按的第二下 Esc 会被当成还开着而不关弹层
   const [pickerOpen, setPickerOpen] = useState(false)
   // 选了一个已经过了的时间、还没提醒：马上就会提醒（已完成的不提醒）
   const passed = !memo.done && !!memo.remindAt && memo.remindedFor !== memo.remindAt && Date.parse(memo.remindAt) <= now.getTime()
@@ -58,6 +59,7 @@ export function MemoDetails({ memo, notes, now, onNotesChange, onRemindChange, o
         placeholder="提醒时间（可以不设）"
         value={memo.remindAt ? dayjs(memo.remindAt) : null}
         onChange={(d) => onRemindChange(d ? d.second(0).millisecond(0).toISOString() : null)}
+        open={pickerOpen}
         onOpenChange={setPickerOpen}
         disabledDate={(d) => d.isBefore(dayjs(now), 'day')}
         style={{ width: '100%' }}
