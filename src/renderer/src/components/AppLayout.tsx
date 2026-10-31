@@ -12,6 +12,7 @@ import { api } from '../lib/api'
 import { useAppEvent } from '../lib/useAppEvent'
 import GlobalRefresh from './RefreshButton'
 import UpdateNotice from './UpdateNotice'
+import UpdatePrompt from './UpdatePrompt'
 import WallpaperLayer from './wallpaper/WallpaperLayer'
 
 function pageOf(pathname: string): { title: string; navKey: NavKey | null; fullBleed: boolean } {
@@ -89,6 +90,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }): 
   return (
     <HeaderSlotContext.Provider value={slots}>
       <WallpaperLayer />
+      <UpdatePrompt />
       <div className="app-shell">
         <UiAppLayout
           navKey={page.navKey}

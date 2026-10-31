@@ -113,7 +113,7 @@ class FakeApiError extends Error {
 let rt: ReturnType<typeof createHookRuntime>
 let saveHandlers: Set<() => Promise<boolean>>
 let api: {
-  app: Record<'getRefreshState' | 'getAutoRefreshState' | 'refreshAll' | 'openExternal', ReturnType<typeof vi.fn>>
+  app: Record<'getRefreshState' | 'getAutoRefreshState' | 'refreshAll' | 'openExternal', ReturnType<typeof vi.fn>> & { restartToUpdate?: ReturnType<typeof vi.fn> }
   conflicts: Record<'get' | 'versions' | 'abort' | 'complete', ReturnType<typeof vi.fn>>
   courses: Record<'list', ReturnType<typeof vi.fn>>
   files: Record<'read' | 'write' | 'tree' | 'importData', ReturnType<typeof vi.fn>>
@@ -1897,5 +1897,141 @@ describe('看板上手动作业的文件夹提交状态（useManualFolders.folde
   it('一次性的过了截止时间还没完成：已截止的那张照样显示，多早提交的都算', async () => {
     const f = submitted(at(1, 9))
     expect(await onCards({ ...weekly, schedule: { kind: 'once', deadline: at(20, 21).toISOString() } }, f)).toEqual([['overdue', f]])
+  })
+})
+
+describe('新版本下载好了的弹窗（useUpdatePrompt）：每个版本只弹一次，设置页里不弹', () => {
+  type State = { status: string; version?: string; notes?: string | null; installerUrl?: string | null }
+  let update: State | null
+  let pathname: string
+  let navigate: ReturnType<typeof vi.fn>
+  let storage: Map<string, string> | null
+
+  beforeEach(() => {
+    update = null
+    pathname = '/'
+    navigate = vi.fn()
+    storage = new Map()
+    Object.assign(api.app, { restartToUpdate: vi.fn(async () => {}) })
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => {
+        if (!storage) throw new Error('blocked')
+        return storage.get(k) ?? null
+      },
+      setItem: (k: string, v: string) => {
+        if (!storage) throw new Error('blocked')
+        storage.set(k, v)
+      }
+    })
+    vi.doMock('react-router-dom', () => ({ useNavigate: () => navigate, useLocation: () => ({ pathname }) }))
+    const useUpdate = Object.assign((sel: (s: { state: State | null }) => unknown) => sel({ state: update }), { getState: () => ({ state: update }) })
+    vi.doMock(R + 'store/update', () => ({ useUpdate }))
+  })
+  afterEach(() => {
+    vi.doUnmock(R + 'store/update')
+    vi.unstubAllGlobals()
+  })
+
+  const mountPrompt = async () => {
+    const { useUpdatePrompt } = await load('hooks/useUpdatePrompt')
+    return rt.mount(() => useUpdatePrompt())
+  }
+  const ready = (version: string): State => ({ status: 'ready', version, notes: `改进：${version} 的说明` })
+
+  it('下载好了弹一次；点「稍后」后同一个版本不再弹（重新检查、重新打开应用也不弹），更新的版本再弹', async () => {
+    const h = await mountPrompt()
+    expect(h.current.prompt).toBeNull()
+    update = { status: 'downloading', version: '0.2.17' }
+    h.rerender()
+    expect(h.current.prompt).toBeNull()
+    update = ready('0.2.17')
+    h.rerender()
+    await flush()
+    expect(h.current.prompt).toEqual({ kind: 'ready', version: '0.2.17', notes: '改进：0.2.17 的说明' })
+    h.current.later()
+    await flush()
+    expect(h.current.prompt).toBeNull()
+    // 又检查了一次（还是这个版本）
+    update = { status: 'checking' }
+    h.rerender()
+    update = ready('0.2.17')
+    h.rerender()
+    await flush()
+    expect(h.current.prompt).toBeNull()
+    h.unmount()
+    // 退出再打开：记在 localStorage 里
+    expect(storage?.get('ss.update.prompted')).toBe('["0.2.17"]')
+    const again = await mountPrompt()
+    await flush()
+    expect(again.current.prompt).toBeNull()
+    // 更新的版本
+    update = ready('0.2.18')
+    again.rerender()
+    await flush()
+    expect(again.current.prompt).toMatchObject({ kind: 'ready', version: '0.2.18' })
+    // 两个版本都记着：哪个都不再弹
+    expect(JSON.parse(storage?.get('ss.update.prompted') ?? '[]')).toEqual(['0.2.17', '0.2.18'])
+  })
+
+  it('「重启以更新」：关掉弹窗并重启；需要新安装包时打开下载地址，没有地址就去设置页', async () => {
+    const h = await mountPrompt()
+    update = ready('0.2.17')
+    h.rerender()
+    await flush()
+    h.current.primary()
+    await flush()
+    expect(api.app.restartToUpdate).toHaveBeenCalledTimes(1)
+    expect(h.current.prompt).toBeNull()
+
+    update = { status: 'installer-required', version: '0.3.0', notes: null, installerUrl: 'https://example.com/a.dmg' }
+    h.rerender()
+    await flush()
+    expect(h.current.prompt).toEqual({ kind: 'installer', version: '0.3.0', notes: null })
+    h.current.primary()
+    expect(api.app.openExternal).toHaveBeenCalledWith('https://example.com/a.dmg')
+
+    update = { status: 'installer-required', version: '0.3.1', installerUrl: null }
+    h.rerender()
+    await flush()
+    h.current.primary()
+    expect(navigate).toHaveBeenCalledWith('/settings')
+  })
+
+  it('正在看设置页时不弹（那里本来就显示着），离开设置页后也不补弹', async () => {
+    pathname = '/settings'
+    const h = await mountPrompt()
+    update = ready('0.2.17')
+    h.rerender()
+    await flush()
+    expect(h.current.prompt).toBeNull()
+    pathname = '/'
+    h.rerender()
+    await flush()
+    expect(h.current.prompt).toBeNull()
+  })
+
+  it('弹着的时候又下载好了更新的版本：换成新的版本', async () => {
+    const h = await mountPrompt()
+    update = ready('0.2.17')
+    h.rerender()
+    await flush()
+    update = ready('0.2.18')
+    h.rerender()
+    await flush()
+    expect(h.current.prompt).toMatchObject({ version: '0.2.18' })
+  })
+
+  it('localStorage 用不了：这次运行里照样只弹一次（关了不会马上又弹）', async () => {
+    storage = null
+    const h = await mountPrompt()
+    update = ready('0.2.17')
+    h.rerender()
+    await flush()
+    expect(h.current.prompt).toMatchObject({ version: '0.2.17' })
+    h.current.later()
+    await flush()
+    h.rerender()
+    await flush()
+    expect(h.current.prompt).toBeNull()
   })
 })

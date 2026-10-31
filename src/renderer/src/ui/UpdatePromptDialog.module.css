@@ -1,0 +1,73 @@
+.body {
+  display: flex;
+  gap: 14px;
+  color: var(--ss-text);
+  font-family: var(--ss-font);
+}
+
+.icon {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--ss-primary-tint);
+  color: var(--ss-primary-text);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.title {
+  margin: 6px 0 0;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+
+.notes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--ss-radius-control);
+  background: var(--ss-surface-muted);
+}
+
+.label {
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--ss-text-3);
+}
+
+/* 说明很长时在框里滚动，按钮一直看得到 */
+.notesText {
+  margin: 0;
+  max-height: 40vh;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  font-size: 13px;
+  line-height: 21px;
+  color: var(--ss-text-2);
+}
+
+.hint {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ss-text-2);
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
