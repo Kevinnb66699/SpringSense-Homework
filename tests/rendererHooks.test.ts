@@ -91,6 +91,8 @@ function createHookRuntime() {
       unmount() {
         rerender = null
         for (const c of cells) if (typeof c.cleanup === 'function') c.cleanup()
+        // 之后可以再挂一个（离开页面又回来）
+        cells.length = 0
       }
     }
   }
@@ -117,6 +119,7 @@ let api: {
   conflicts: Record<'get' | 'versions' | 'abort' | 'complete', ReturnType<typeof vi.fn>>
   courses: Record<'list', ReturnType<typeof vi.fn>>
   files: Record<'read' | 'write' | 'tree' | 'importData', ReturnType<typeof vi.fn>>
+  tabs: Record<'get' | 'set', ReturnType<typeof vi.fn>>
   git: Record<'changes' | 'localChanges' | 'submit' | 'push' | 'log' | 'revertCommit', ReturnType<typeof vi.fn>>
   memos: Record<'list' | 'create' | 'update' | 'delete', ReturnType<typeof vi.fn>>
   feedback: Record<'list' | 'read' | 'markSeen' | 'markNotified', ReturnType<typeof vi.fn>>
@@ -150,6 +153,7 @@ beforeEach(() => {
     conflicts: { get: vi.fn(), versions: vi.fn(), abort: vi.fn(), complete: vi.fn() },
     courses: { list: vi.fn(async () => []) },
     files: { read: vi.fn(), write: vi.fn(async () => {}), tree: vi.fn(async () => ({ name: 'a1', path: 'a1', type: 'dir', children: [] })), importData: vi.fn() },
+    tabs: { get: vi.fn(async () => null), set: vi.fn(async () => {}) },
     git: { changes: vi.fn(async () => []), localChanges: vi.fn(), submit: vi.fn(), push: vi.fn(), log: vi.fn(async () => []), revertCommit: vi.fn() },
     memos: { list: vi.fn(async () => []), create: vi.fn(), update: vi.fn(), delete: vi.fn(async () => {}) },
     feedback: { list: vi.fn(async () => []), read: vi.fn(), markSeen: vi.fn(async () => {}), markNotified: vi.fn(async () => {}) }
@@ -674,6 +678,240 @@ describe('离开页面时的自动保存', () => {
     finishWrite()
     await flush()
     expect(lastUnsaved()).toBe(false)
+  })
+})
+
+describe('编辑区标签：拖动换顺序、记住打开的标签（这次运行期间，记在主进程里）', () => {
+  const KEY = 'c1/hw1'
+  const paths = (h: { current: { tabs: { path: string }[] } }): string[] => h.current.tabs.map((t) => t.path)
+  const lastSet = (): unknown => api.tabs.set.mock.calls.at(-1)
+
+  /** 磁盘上的文件（files.read / write 读写它）和主进程里记着的标签（tabs.get / set） */
+  function fakeDisk(files: Record<string, string>) {
+    const disk = new Map(Object.entries(files))
+    const memory = new Map<string, { paths: string[]; active: string | null }>()
+    api.files.read.mockImplementation(async (_c: string, p: string) => {
+      if (!disk.has(p)) throw new FakeApiError('文件不存在或已被删除')
+      return text(disk.get(p)!)
+    })
+    api.files.write.mockImplementation(async (_c: string, p: string, v: string) => void disk.set(p, v))
+    api.tabs.get.mockImplementation(async (k: string) => memory.get(k) ?? null)
+    api.tabs.set.mockImplementation(async (k: string, t: { paths: string[]; active: string | null }) => {
+      if (t.paths.length) memory.set(k, t)
+      else memory.delete(k)
+    })
+    return { disk, memory }
+  }
+
+  async function mountTabs(key: string | null = KEY) {
+    const { useEditorTabs } = await load('hooks/useEditorTabs')
+    const h = rt.mount(() => useEditorTabs('c1', { memoryKey: key ?? undefined }))
+    await flush()
+    return h
+  }
+
+  it('moveTab：挪到第几个空隙（按挪动前的位置数），放回原处不变', async () => {
+    const { moveTab } = await load('hooks/useEditorTabs')
+    const list = ['a', 'b', 'c', 'd'].map((path) => ({ path }))
+    const order = (gap: number, path = 'b'): string => moveTab(list, path, gap).map((t: { path: string }) => t.path).join('')
+    expect(order(0)).toBe('bacd')
+    expect(order(3)).toBe('acbd')
+    expect(order(4)).toBe('acdb')
+    expect(order(0, 'd')).toBe('dabc')
+    expect(order(2, 'a')).toBe('bacd')
+    // 越界的按两头算
+    expect(order(-3)).toBe('bacd')
+    expect(order(99)).toBe('acdb')
+    // 前后两个空隙都是原来的位置；没有这个标签：原样返回同一个数组
+    expect(moveTab(list, 'b', 1)).toBe(list)
+    expect(moveTab(list, 'b', 2)).toBe(list)
+    expect(moveTab(list, 'x', 0)).toBe(list)
+  })
+
+  it('没有记着的标签：恢复完什么都不打开；之后打开、换顺序、换当前、改名、关闭都记下来', async () => {
+    const { memory } = fakeDisk({ 'hw1/a.md': 'a', 'hw1/b.md': 'b', 'hw1/c.py': 'c', 'hw1/sub/d.md': 'd' })
+    const h = await mountTabs()
+    expect(api.tabs.get).toHaveBeenCalledWith(KEY)
+    expect(h.current.restored).toBe(true)
+    expect(paths(h)).toEqual([])
+    for (const p of ['hw1/a.md', 'hw1/b.md', 'hw1/c.py', 'hw1/sub/d.md']) await h.current.open(p)
+    await flush()
+    expect(memory.get(KEY)).toEqual({ paths: ['hw1/a.md', 'hw1/b.md', 'hw1/c.py', 'hw1/sub/d.md'], active: 'hw1/sub/d.md' })
+    h.current.move('hw1/c.py', 0)
+    await flush()
+    expect(paths(h)).toEqual(['hw1/c.py', 'hw1/a.md', 'hw1/b.md', 'hw1/sub/d.md'])
+    expect(memory.get(KEY)?.paths).toEqual(['hw1/c.py', 'hw1/a.md', 'hw1/b.md', 'hw1/sub/d.md'])
+    h.current.setActive('hw1/a.md')
+    await flush()
+    expect(memory.get(KEY)?.active).toBe('hw1/a.md')
+    h.current.renamePath('hw1/sub', 'hw1/notes')
+    await flush()
+    expect(memory.get(KEY)?.paths).toEqual(['hw1/c.py', 'hw1/a.md', 'hw1/b.md', 'hw1/notes/d.md'])
+    await h.current.close('hw1/b.md')
+    h.current.closeUnder('hw1/notes')
+    await flush()
+    expect(memory.get(KEY)).toEqual({ paths: ['hw1/c.py', 'hw1/a.md'], active: 'hw1/a.md' })
+    // 编辑内容不往主进程记（只记路径）；只有内容变了时不再记一遍
+    const calls = api.tabs.set.mock.calls.length
+    h.current.change('hw1/a.md', 'a 改了')
+    await flush()
+    expect(api.tabs.set).toHaveBeenCalledTimes(calls)
+    // 全关了：不再记（下次进来打开 README）
+    await h.current.close('hw1/c.py')
+    feedback.confirm.mockResolvedValueOnce(true)
+    await h.current.close('hw1/a.md')
+    await flush()
+    expect(memory.has(KEY)).toBe(false)
+    h.unmount()
+  })
+
+  it('回来时按原来的顺序恢复、内容从磁盘重新读，当前标签不变；不在了的文件不再打开；图片、二进制照常', async () => {
+    const { disk, memory } = fakeDisk({ 'hw1/a.md': 'a 旧', 'hw1/b.py': 'print(1)', 'hw1/pic.png': '' })
+    memory.set(KEY, { paths: ['hw1/b.py', 'hw1/gone.md', 'hw1/pic.png', 'hw1/a.md', 'hw1/data.bin'], active: 'hw1/a.md' })
+    disk.set('hw1/a.md', 'a 新')
+    const read = api.files.read.getMockImplementation() as (c: string, p: string) => Promise<unknown>
+    api.files.read.mockImplementation(async (c: string, p: string) => (p === 'hw1/data.bin' ? { kind: 'binary', size: 9 } : read(c, p)))
+    let resolveGet!: () => void
+    const gate = new Promise<void>((r) => (resolveGet = r))
+    const get = api.tabs.get.getMockImplementation() as (k: string) => Promise<unknown>
+    api.tabs.get.mockImplementation(async (k: string) => {
+      await gate
+      return get(k)
+    })
+    const h = await mountTabs()
+    // 恢复好之前不往回记（不然空列表会把记着的冲掉）
+    expect(h.current.restored).toBe(false)
+    expect(api.tabs.set).not.toHaveBeenCalled()
+    resolveGet()
+    await flush()
+    expect(h.current.restored).toBe(true)
+    expect(paths(h)).toEqual(['hw1/b.py', 'hw1/pic.png', 'hw1/a.md', 'hw1/data.bin'])
+    expect(h.current.active).toBe('hw1/a.md')
+    const tab = (p: string) => h.current.tabs.find((t: { path: string }) => t.path === p)
+    expect(tab('hw1/a.md')).toMatchObject({ kind: 'markdown', text: 'a 新', saved: 'a 新' })
+    expect(tab('hw1/b.py')).toMatchObject({ kind: 'text', text: 'print(1)' })
+    expect(tab('hw1/pic.png')).toMatchObject({ kind: 'image' })
+    expect(tab('hw1/data.bin')).toMatchObject({ kind: 'binary', size: 9 })
+    // 记着的也去掉了不在的文件
+    expect(lastSet()).toEqual([KEY, { paths: ['hw1/b.py', 'hw1/pic.png', 'hw1/a.md', 'hw1/data.bin'], active: 'hw1/a.md' }])
+    h.unmount()
+  })
+
+  it('当前标签的文件不在了：换成它后面的那个，后面没有就最后一个', async () => {
+    const { memory } = fakeDisk({ 'hw1/a.md': 'a', 'hw1/c.md': 'c' })
+    memory.set(KEY, { paths: ['hw1/a.md', 'hw1/b.md', 'hw1/c.md'], active: 'hw1/b.md' })
+    let h = await mountTabs()
+    expect(paths(h)).toEqual(['hw1/a.md', 'hw1/c.md'])
+    expect(h.current.active).toBe('hw1/c.md')
+    h.unmount()
+    memory.set(KEY, { paths: ['hw1/a.md', 'hw1/c.md', 'hw1/gone.md'], active: 'hw1/gone.md' })
+    h = await mountTabs()
+    expect(h.current.active).toBe('hw1/c.md')
+    h.unmount()
+    // 一个都不在了：什么都不打开，也不再记
+    memory.set(KEY, { paths: ['hw1/x.md', 'hw1/y.md'], active: 'hw1/x.md' })
+    h = await mountTabs()
+    expect(h.current.restored).toBe(true)
+    expect(paths(h)).toEqual([])
+    expect(memory.has(KEY)).toBe(false)
+    h.unmount()
+  })
+
+  it('别的原因读不了（不是文件不在了）：照样打开成出错的标签，记着的不丢；文件树里再点一下重新读', async () => {
+    const { memory } = fakeDisk({ 'hw1/a.md': 'a', 'hw1/b.md': 'b' })
+    const read = api.files.read.getMockImplementation() as (c: string, p: string) => Promise<unknown>
+    let broken = (p: string): boolean => p === 'hw1/b.md'
+    api.files.read.mockImplementation(async (c: string, p: string) => {
+      if (broken(p)) throw new FakeApiError('EIO: i/o error, read')
+      return read(c, p)
+    })
+    memory.set(KEY, { paths: ['hw1/a.md', 'hw1/b.md', 'hw1/pic.png', 'hw1/gone.md'], active: 'hw1/b.md' })
+    let h = await mountTabs()
+    expect(paths(h)).toEqual(['hw1/a.md', 'hw1/b.md'])
+    expect(h.current.active).toBe('hw1/b.md')
+    expect(h.current.tabs[1]).toMatchObject({ path: 'hw1/b.md', error: 'EIO: i/o error, read' })
+    expect(memory.get(KEY)).toEqual({ paths: ['hw1/a.md', 'hw1/b.md'], active: 'hw1/b.md' })
+    broken = () => false
+    await h.current.open('hw1/b.md')
+    await flush()
+    expect(h.current.tabs[1]).toMatchObject({ path: 'hw1/b.md', kind: 'markdown', text: 'b' })
+    expect(h.current.tabs[1].error).toBeUndefined()
+    h.unmount()
+
+    // 一个都读不了（课程文件夹暂时访问不了）：标签都在，记着的原样不动
+    api.files.read.mockImplementation(async () => {
+      throw new FakeApiError('这门课的仓库还没有下载到本地，请先在课程管理里同步')
+    })
+    memory.set(KEY, { paths: ['hw1/a.md', 'hw1/pic.png'], active: 'hw1/pic.png' })
+    h = await mountTabs()
+    expect(paths(h)).toEqual(['hw1/a.md', 'hw1/pic.png'])
+    expect(h.current.active).toBe('hw1/pic.png')
+    expect(h.current.tabs.map((t: { error?: string }) => t.error)).toEqual([
+      '这门课的仓库还没有下载到本地，请先在课程管理里同步',
+      '这门课的仓库还没有下载到本地，请先在课程管理里同步'
+    ])
+    expect(h.current.tabs[1]).toMatchObject({ kind: 'image' })
+    expect(memory.get(KEY)).toEqual({ paths: ['hw1/a.md', 'hw1/pic.png'], active: 'hw1/pic.png' })
+    h.unmount()
+  })
+
+  it('恢复好之前已经打开了别的文件：记着的排在前面，当前标签还是刚打开的', async () => {
+    const { memory } = fakeDisk({ 'hw1/a.md': 'a', 'hw1/b.md': 'b', 'hw1/new.md': 'n' })
+    memory.set(KEY, { paths: ['hw1/a.md', 'hw1/b.md'], active: 'hw1/a.md' })
+    let resolveGet!: () => void
+    const gate = new Promise<void>((r) => (resolveGet = r))
+    const get = api.tabs.get.getMockImplementation() as (k: string) => Promise<unknown>
+    api.tabs.get.mockImplementation(async (k: string) => {
+      await gate
+      return get(k)
+    })
+    const h = await mountTabs()
+    await h.current.open('hw1/new.md')
+    await h.current.open('hw1/b.md')
+    await flush()
+    resolveGet()
+    await flush()
+    expect(paths(h)).toEqual(['hw1/a.md', 'hw1/new.md', 'hw1/b.md'])
+    expect(h.current.active).toBe('hw1/b.md')
+    expect(memory.get(KEY)).toEqual({ paths: ['hw1/a.md', 'hw1/new.md', 'hw1/b.md'], active: 'hw1/b.md' })
+    h.unmount()
+  })
+
+  it('离开时没保存的修改照常自动保存；马上回来时等它写完再读，恢复的是保存后的内容', async () => {
+    const { disk } = fakeDisk({ 'hw1/a.md': 'old' })
+    let h = await mountTabs()
+    await h.current.open('hw1/a.md')
+    await flush()
+    h.current.change('hw1/a.md', 'new')
+    await flush()
+    let finishWrite!: () => void
+    api.files.write.mockImplementationOnce(
+      (_c: string, p: string, v: string) =>
+        new Promise<void>((r) => (finishWrite = () => {
+          disk.set(p, v)
+          r()
+        }))
+    )
+    h.unmount()
+    expect(api.files.write).toHaveBeenCalledWith('c1', 'hw1/a.md', 'new')
+    h = await mountTabs()
+    expect(h.current.restored).toBe(false)
+    finishWrite()
+    await flush()
+    expect(h.current.restored).toBe(true)
+    expect(h.current.tabs).toEqual([expect.objectContaining({ path: 'hw1/a.md', text: 'new', saved: 'new' })])
+    h.unmount()
+  })
+
+  it('没有 memoryKey：不读也不记（restored 一直是 true）', async () => {
+    fakeDisk({ 'hw1/a.md': 'a' })
+    const h = await mountTabs(null)
+    expect(h.current.restored).toBe(true)
+    await h.current.open('hw1/a.md')
+    await flush()
+    expect(api.tabs.get).not.toHaveBeenCalled()
+    expect(api.tabs.set).not.toHaveBeenCalled()
+    h.unmount()
   })
 })
 

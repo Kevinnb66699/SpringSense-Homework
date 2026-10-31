@@ -265,6 +265,12 @@ export interface ImportResult {
   ignored?: string[]
 }
 
+/** 作业工作区里打开着的标签（仓库内路径，按标签栏上的顺序）和当前标签 */
+export interface OpenTabs {
+  paths: string[]
+  active: string | null
+}
+
 /** 二进制文件：git.fileAt / conflicts.versions 对 ≤10MB 的文件附带 data（用于图片对比预览）；files.read 不附带（用 hwfile:// URL 预览） */
 export type FileContent = { kind: 'text'; content: string } | { kind: 'binary'; size: number; data?: Uint8Array }
 

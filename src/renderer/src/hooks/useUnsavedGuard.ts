@@ -20,6 +20,11 @@ export function trackAutosave(write: Promise<boolean>): void {
   void write.then(settle, settle)
 }
 
+/** 离开页面时的自动保存都写完了（不管成功没有）：回到作业时先等它们写完，再从磁盘读 */
+export function autosaved(): Promise<void> {
+  return Promise.allSettled([...autosaves]).then(() => {})
+}
+
 /**
  * 有未保存的编辑时：通知主进程（关闭窗口/退出前询问，并可请求全部保存），并拦截页面重载。
  * dirty 用于通知主进程；isDirtyNow 在页面卸载前同步检查最新状态；saveAll 返回是否全部保存成功。

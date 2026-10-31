@@ -24,6 +24,8 @@ interface Props {
   active: string | null
   onActivate(path: string): void
   onClose(path: string): void
+  /** 拖动标签换顺序：放到第 gap 个空隙（0 = 最前面，tabs.length = 最后面；按拖动前的位置数） */
+  onMove(path: string, gap: number): void
   onChange(path: string, value: string): void
   /** Markdown 编辑器里刚有输入（内容稍后由 onChange 报告） */
   onEdited(path: string): void
@@ -42,6 +44,10 @@ type TabMeta = PreviewMeta & { cursor?: CursorInfo }
 
 const SAVE_KEY = navigator.userAgent.includes('Mac') ? '⌘S' : 'Ctrl+S'
 const README_RE = /^readme\.(md|markdown)$/i
+/** 按下后横着移动超过这么多像素才算拖动，不然是点击 */
+const DRAG_START = 5
+/** 拖到标签栏左右两头这么宽的地方时，标签栏往那边滚（标签多到要横向滚动时） */
+const DRAG_EDGE = 32
 
 const TAB_ICON: Record<FileKind, (p: { size?: number; className?: string }) => React.JSX.Element> = {
   markdown: IconFileText,
@@ -79,6 +85,111 @@ export default function EditorTabs(props: Props): React.JSX.Element {
   useEffect(() => {
     barRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [active, tabs.length])
+  // 窗口变窄、旁边的栏变宽了也是
+  const hasBar = tabs.length > 0
+  useEffect(() => {
+    const bar = barRef.current
+    if (!bar) return
+    const ro = new ResizeObserver(() => bar.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }))
+    ro.observe(bar)
+    return () => ro.disconnect()
+  }, [hasBar])
+  // 正在拖动的标签，和松开后会放到的空隙（null = 原来的位置，不显示竖线）
+  const [drag, setDrag] = useState<{ path: string; gap: number | null } | null>(null)
+  const dragEnd = useRef<(() => void) | null>(null)
+  useEffect(() => () => dragEnd.current?.(), [])
+
+  /** 在标签上按下：横着移动超过 DRAG_START 才开始拖动；拖动时竖线指示放到哪，松开时换位置，按 Esc 取消。关闭按钮、中键照旧 */
+  const onTabPointerDown = (e: React.PointerEvent<HTMLElement>, path: string): void => {
+    const bar = barRef.current
+    if (e.button !== 0 || !bar || (e.target as Element).closest('[data-tab-close]')) return
+    const startX = e.clientX
+    let x = startX
+    let moving = false
+    /** 按了 Esc：不换位置，松开前也不再跟着动 */
+    let cancelled = false
+    let gap: number | null = null
+    let frame = 0
+    /** 指针在第几个空隙（按各标签的中线分）；放回原来的位置（它前后两个空隙）算 null */
+    const update = (): void => {
+      const els = [...bar.querySelectorAll<HTMLElement>('[data-tab-path]')]
+      const from = els.findIndex((el) => el.dataset.tabPath === path)
+      let g = els.findIndex((el) => {
+        const r = el.getBoundingClientRect()
+        return x < r.left + r.width / 2
+      })
+      if (g < 0) g = els.length
+      const next = from < 0 || g === from || g === from + 1 ? null : g
+      if (next === gap) return
+      gap = next
+      setDrag({ path, gap })
+    }
+    // 拖到两头时一直往那边滚，边滚边更新竖线的位置
+    const autoScroll = (): void => {
+      const r = bar.getBoundingClientRect()
+      const step = x < r.left + DRAG_EDGE ? -8 : x > r.right - DRAG_EDGE ? 8 : 0
+      if (step) {
+        bar.scrollLeft += step
+        update()
+      }
+      frame = requestAnimationFrame(autoScroll)
+    }
+    const onMove = (ev: PointerEvent): void => {
+      // 在窗口外面松开的（没收到 pointerup）：不换位置
+      if (!(ev.buttons & 1)) return end()
+      if (cancelled) return
+      x = ev.clientX
+      if (!moving) {
+        if (Math.abs(x - startX) < DRAG_START) return
+        moving = true
+        document.body.style.cursor = 'grabbing'
+        setDrag({ path, gap: null })
+        frame = requestAnimationFrame(autoScroll)
+      }
+      update()
+    }
+    /** 拖动的样子收起来（松开、Esc、取消） */
+    const stop = (): void => {
+      cancelAnimationFrame(frame)
+      if (!moving) return
+      document.body.style.cursor = ''
+      setDrag(null)
+    }
+    const end = (): void => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', end)
+      window.removeEventListener('keydown', onKey, true)
+      dragEnd.current = null
+      stop()
+    }
+    const onUp = (): void => {
+      if (moving) {
+        // 拖过了：松开后的 click 不算点了标签（Esc 取消之后也是）
+        const swallow = (ev: MouseEvent): void => {
+          ev.stopPropagation()
+          ev.preventDefault()
+        }
+        window.addEventListener('click', swallow, { capture: true, once: true })
+        setTimeout(() => window.removeEventListener('click', swallow, true), 0)
+        if (!cancelled && gap !== null) props.onMove(path, gap)
+      }
+      end()
+    }
+    const onKey = (ev: KeyboardEvent): void => {
+      if (ev.key !== 'Escape' || !moving || cancelled) return
+      ev.preventDefault()
+      ev.stopPropagation()
+      cancelled = true
+      stop()
+    }
+    dragEnd.current?.()
+    dragEnd.current = end
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', end)
+    window.addEventListener('keydown', onKey, true)
+  }
 
   const isReadme = (t: EditorTab): boolean =>
     t.kind === 'markdown' && parentDir(t.path) === dir && README_RE.test(baseName(t.path))
@@ -227,15 +338,27 @@ export default function EditorTabs(props: Props): React.JSX.Element {
 
   return (
     <section className={styles.editor} aria-label="编辑区">
-      <div ref={barRef} role="tablist" aria-label="打开的文件" className={styles.tabs}>
-        {tabs.map((t) => {
+      <div ref={barRef} role="tablist" aria-label="打开的文件" className={cx(styles.tabs, drag && styles.tabsDragging)}>
+        {tabs.map((t, i) => {
           const on = t.path === active
           const dirty = isDirty(t)
           const name = baseName(t.path)
           const kind = fileKindOf(name)
           const Icon = TAB_ICON[kind]
           return (
-            <div key={t.path} className={cx(styles.tab, on && styles.tabOn, dirty && styles.tabDirty)}>
+            <div
+              key={t.path}
+              data-tab-path={t.path}
+              className={cx(
+                styles.tab,
+                on && styles.tabOn,
+                dirty && styles.tabDirty,
+                drag?.path === t.path && styles.tabDragged,
+                drag?.gap === i && styles.dropBefore,
+                drag?.gap === tabs.length && i === tabs.length - 1 && styles.dropAfter
+              )}
+              onPointerDown={(e) => onTabPointerDown(e, t.path)}
+            >
               <button
                 type="button"
                 role="tab"
@@ -249,7 +372,14 @@ export default function EditorTabs(props: Props): React.JSX.Element {
                 <span className={styles.tabName}>{name}</span>
               </button>
               {dirty && <span role="img" aria-label="未保存" title={`未保存（${SAVE_KEY} 保存）`} className={styles.dot} />}
-              <button type="button" className={styles.close} aria-label={`关闭 ${name}`} title="关闭" onClick={() => props.onClose(t.path)}>
+              <button
+                type="button"
+                data-tab-close
+                className={styles.close}
+                aria-label={`关闭 ${name}`}
+                title="关闭"
+                onClick={() => props.onClose(t.path)}
+              >
                 <IconX size={13} />
               </button>
             </div>
@@ -257,7 +387,8 @@ export default function EditorTabs(props: Props): React.JSX.Element {
         })}
       </div>
       <div className={styles.body}>
-        {tabs.map((t) => (
+        {/* 按路径排、和标签栏上的顺序无关：拖动换顺序时编辑区的节点不挪动（挪动会让 Markdown 滚回顶上、PDF 重新载入） */}
+        {[...tabs].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)).map((t) => (
           <div key={t.path} className={styles.pane} style={{ display: t.path === active ? 'flex' : 'none' }}>
             {body(t)}
           </div>

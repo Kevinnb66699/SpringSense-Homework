@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
+import type { FileContent } from '@shared/types'
 import { api } from '../lib/api'
 import { useFeedback } from '../lib/feedback'
 import { baseName, errorText, isMarkdownPath, isUnder, previewKindOf, type TabKind } from './fileKind'
-import { trackAutosave, useUnsavedGuard } from './useUnsavedGuard'
+import { autosaved, trackAutosave, useUnsavedGuard } from './useUnsavedGuard'
 
 export interface EditorTab {
   path: string
@@ -29,18 +30,45 @@ export function isDirty(tab: EditorTab): boolean {
   return isTextTab(tab) && (tab.text !== tab.saved || !!tab.pending)
 }
 
+/** files.read 读到的内容放进标签 */
+function contentOf(path: string, c: FileContent): Pick<EditorTab, 'kind' | 'text' | 'saved'> | Pick<EditorTab, 'kind' | 'size'> {
+  return c.kind === 'text' ? { kind: isMarkdownPath(path) ? 'markdown' : 'text', text: c.content, saved: c.content } : { kind: 'binary', size: c.size }
+}
+
+/** 主进程 files.read 在文件不存在时的报错（core/files.ts） */
+const GONE = '文件不存在或已被删除'
+
+/** 把 path 的标签挪到第 gap 个空隙（0 = 最前面，list.length = 最后面；按挪动前的位置数）。位置没变时返回原来的数组 */
+export function moveTab<T extends { path: string }>(list: T[], path: string, gap: number): T[] {
+  const from = list.findIndex((t) => t.path === path)
+  if (from < 0) return list
+  const g = Math.max(0, Math.min(Math.trunc(gap), list.length))
+  const to = g > from ? g - 1 : g
+  if (to === from) return list
+  const rest = list.filter((_, i) => i !== from)
+  rest.splice(to, 0, list[from])
+  return rest
+}
+
 interface Options {
   /** 保存文件、插入图片后调用（刷新文件树与改动列表） */
   onFilesChanged?(): void
+  /**
+   * 记住打开的标签（`${courseId}/${dir}`）：进来时恢复这个作业上次打开的标签（这次运行期间，记在主进程里），
+   * 之后打开、关闭、改名、换顺序都记下来。恢复好之前 restored 为 false
+   */
+  memoryKey?: string
 }
 
-/** 多标签编辑：打开/关闭/保存（⌘S）、外部变化时从磁盘重新载入 */
+/** 多标签编辑：打开/关闭/保存（⌘S）、外部变化时从磁盘重新载入、拖动换顺序、记住打开的标签 */
 export function useEditorTabs(courseId: string, opts: Options = {}) {
   const feedback = useFeedback()
   const optsRef = useRef(opts)
   optsRef.current = opts
+  const memoryKey = opts.memoryKey
   const [tabs, setTabs] = useState<EditorTab[]>([])
   const [active, setActive] = useState<string | null>(null)
+  const [restored, setRestored] = useState(!memoryKey)
   const tabsRef = useRef(tabs)
   tabsRef.current = tabs
   const activeRef = useRef(active)
@@ -92,13 +120,7 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
     setTabs((ts) => (ts.some((t) => t.path === path) ? ts.map((t) => (t.path === path ? fresh : t)) : [...ts, fresh]))
     if (preview) return
     try {
-      const c = await api.files.read(courseId, path)
-      patch(
-        path,
-        c.kind === 'text'
-          ? { kind: isMarkdownPath(path) ? 'markdown' : 'text', text: c.content, saved: c.content }
-          : { kind: 'binary', size: c.size }
-      )
+      patch(path, contentOf(path, await api.files.read(courseId, path)))
     } catch (err) {
       patch(path, { error: errorText(err) })
     }
@@ -243,6 +265,53 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
     [courseId]
   )
 
+  // 进来时恢复这个作业上次打开的标签：按原来的顺序，内容从磁盘重新读（离开时已经保存过了）；文件已经不在了（删掉了、在别处改了名）的不再打开。
+  // 恢复好之前已经打开了别的文件的话，记着的标签排在它们前面、当前标签不变
+  useEffect(() => {
+    if (!memoryKey) return
+    let alive = true
+    void (async () => {
+      const saved = await api.tabs.get(memoryKey).catch(() => null)
+      const paths = saved?.paths ?? []
+      // 刚离开这个作业时的自动保存可能还没写完
+      if (paths.length) await autosaved()
+      const loaded = await Promise.all(
+        paths.map(async (path): Promise<EditorTab | null> => {
+          // 图片、PDF 等照常按扩展名预览（读一下只是看看它还在不在）
+          const preview = previewKindOf(path)
+          const base = { path, text: '', saved: '', revision: 0 }
+          try {
+            const c = await api.files.read(courseId, path)
+            return preview ? { ...base, kind: preview } : { ...base, ...contentOf(path, c) }
+          } catch (err) {
+            // 别的原因读不了（课程文件夹暂时访问不了等）：照样打开，标签里说为什么（和打开失败的标签一样，在文件树里再点一下重新读）
+            return errorText(err) === GONE ? null : { ...base, kind: preview, error: errorText(err) }
+          }
+        })
+      )
+      if (!alive) return
+      const keep = loaded.filter((t): t is EditorTab => !!t)
+      if (keep.length) {
+        // 当前标签不在了：换成它后面的那个（和关闭标签时一样）
+        const at = paths.indexOf(saved?.active ?? '')
+        const next = keep.find((t) => paths.indexOf(t.path) >= at) ?? keep[keep.length - 1]
+        setTabs((cur) => [...keep.filter((t) => !cur.some((c) => c.path === t.path)), ...cur])
+        setActive((cur) => cur ?? next.path)
+      }
+      setRestored(true)
+    })()
+    return () => {
+      alive = false
+    }
+  }, [memoryKey, courseId])
+
+  // 打开、关闭、改名、换顺序、换当前标签之后记下来；恢复好之前不记（不然刚进来时的空列表会把记着的冲掉）
+  const order = JSON.stringify(tabs.map((t) => t.path))
+  useEffect(() => {
+    if (!memoryKey || !restored) return
+    api.tabs.set(memoryKey, { paths: tabsRef.current.map((t) => t.path), active }).catch((err) => console.error('[tabs] set', err))
+  }, [memoryKey, restored, order, active])
+
   // 关闭窗口/退出前由主进程询问并请求全部保存；重载页面时拦截
   useUnsavedGuard(
     tabs.some(isDirty),
@@ -253,9 +322,13 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
   return {
     tabs,
     active,
+    /** 进来时记着的标签恢复好了（没有 memoryKey 时一直是 true） */
+    restored,
     setActive,
     open,
     close,
+    /** 拖动标签换顺序：把 path 挪到第 gap 个空隙（见 moveTab） */
+    move: (path: string, gap: number) => setTabs((ts) => moveTab(ts, path, gap)),
     change: (path: string, value: string) => {
       bump(path)
       patch(path, { text: value, pending: false })

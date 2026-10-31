@@ -54,7 +54,8 @@ export function useWorkspace(courseId: string, dir: string, openPath?: string) {
     onFilesChanged: () => {
       void tree.reload()
       void submit.reload()
-    }
+    },
+    memoryKey: `${courseId}/${dir}`
   })
   const tree = useFileTree(courseId, dir, {
     onCreated: (path, type) => {
@@ -151,26 +152,41 @@ export function useWorkspace(courseId: string, dir: string, openPath?: string) {
     return () => window.removeEventListener('focus', handler)
   }, [])
 
-  // 首次加载文件树后打开 openPath（和在文件树里点它一样：已删除的打开版本历史），找不到就默认打开作业 README
+  // 首次加载文件树、恢复了这个作业上次打开的标签之后，再打开 openPath（和在文件树里点它一样：已删除的打开版本历史）；
+  // 没有 openPath（或找不到它）、也没有记着的标签时默认打开作业 README
   const openedDefault = useRef(false)
   const root = tree.root
   const openTab = tabs.open
+  const restored = tabs.restored
+  const hasTabs = tabs.tabs.length > 0
+  const activePath = tabs.active
   useEffect(() => {
-    if (openedDefault.current || !root) return
+    if (openedDefault.current || !root || !restored) return
     openedDefault.current = true
+    // openPath 只用这一次：从这条历史记录里去掉，重新加载页面、从解决冲突页面返回时不再打开它（可能已经被关掉了）
+    if (openPath) void navigate(`/assignment/${encodeURIComponent(courseId)}/${encodeURIComponent(dir)}`, { replace: true })
+    // 展开文件所在的文件夹（只这一条路径），在文件树里看得见是哪个文件
+    const expandTo = (path: string): void => {
+      const up: string[] = []
+      for (let p = parentDir(path); p && p !== dir; p = parentDir(p)) up.push(p)
+      if (up.length) tree.setExpanded((keys) => [...new Set([...keys, ...up])])
+    }
     const target = openPath ? findNode(root, openPath) : undefined
     if (target?.type === 'file') {
-      // 展开它所在的文件夹（只这一条路径），在文件树里看得见是哪个文件
-      const up: string[] = []
-      for (let p = parentDir(target.path); p && p !== dir; p = parentDir(p)) up.push(p)
-      if (up.length) tree.setExpanded((keys) => [...new Set([...keys, ...up])])
+      expandTo(target.path)
       openFile(target)
+      return
+    }
+    if (hasTabs) {
+      // 恢复了记着的标签：当前标签的文件也展开出来（文件树里选中的不变）
+      const shown = activePath ? findNode(root, activePath) : undefined
+      if (shown) expandTo(shown.path)
       return
     }
     const files = (root.children ?? []).filter((n) => n.type === 'file')
     const readme = files.find((n) => README_RE.test(n.name)) ?? files.find((n) => isMarkdownPath(n.path))
     if (readme) void openTab(readme.path)
-  }, [root, openTab])
+  }, [root, openTab, restored])
 
   /** 点击文件树中的文件：已删除的文件打开版本历史（可从中恢复），其它在编辑区打开 */
   const openFile = (node: FileNode): void => {

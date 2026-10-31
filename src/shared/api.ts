@@ -23,6 +23,7 @@ import type {
   LocalFolderPlan,
   Memo,
   MemoInput,
+  OpenTabs,
   FileContent,
   FileNode,
   FolderScan,
@@ -218,6 +219,16 @@ export interface Api {
     prepare(courseId: string, login: string, path: string): Promise<{ size: number }>
     /** 不再等 read / prepare 的这个文件了（换了文件、关了弹窗）：主进程不再下载它（页面上还在显示的同一张图照样下载完），那次调用不用管它的结果 */
     cancel(courseId: string, login: string, path: string): Promise<void>
+  }
+  /**
+   * 作业工作区里打开过的标签（每个作业一份）：只记在主进程的内存里，回到作业、关了窗口再打开（macOS）、重新加载页面都还在；
+   * 退出应用（⌘Q、重启以更新）就忘了，不写到磁盘
+   */
+  tabs: {
+    /** key = `${courseId}/${dir}`；没记着返回 null */
+    get(key: string): Promise<OpenTabs | null>
+    /** 记下这个作业现在打开的标签；paths 为空 = 不再记（下次进来打开作业 README） */
+    set(key: string, tabs: OpenTabs): Promise<void>
   }
   files: {
     tree(courseId: string, dir: string): Promise<FileNode>
