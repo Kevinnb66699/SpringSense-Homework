@@ -2,7 +2,7 @@ import type { AssignmentInfo, ConflictState } from '@shared/types'
 import { PageHeader } from '../AppLayout'
 import CourseTag from '../../ui/CourseTag'
 import DeadlineCountdown from '../../ui/DeadlineCountdown'
-import SubmissionStatusTag from '../../ui/SubmissionStatusTag'
+import SubmissionStatusTag, { submissionStatusLabel } from '../../ui/SubmissionStatusTag'
 import { courseCode } from '../../ui/courseColors'
 import { IconAlertTriangle, IconArrowRight, IconFolder } from '../../ui/icons'
 import { cx } from '../../ui/format'
@@ -19,6 +19,9 @@ interface Props {
 
 /** 工作区顶栏（放进外壳的顶栏）：‹ 看板 | 课程 标题 倒计时 提交状态 …… 终端 在 Finder 中打开 */
 export default function WorkspaceHeader({ info, onBack, onReveal, terminal }: Props): React.JSX.Element {
+  // 课程代号太长时会被截短：悬停看完整的代号和课程名
+  const code = courseCode(info.courseId)
+  const tagTitle = info.courseName && info.courseName !== code ? `${code} · ${info.courseName}` : code
   return (
     <PageHeader
       title={
@@ -28,7 +31,7 @@ export default function WorkspaceHeader({ info, onBack, onReveal, terminal }: Pr
             看板
           </button>
           <span className={styles.divider} aria-hidden="true" />
-          <CourseTag courseId={info.courseId} courseName={info.courseName} />
+          <CourseTag courseId={info.courseId} courseName={info.courseName} title={tagTitle} className={styles.tag} />
           <h1 className={styles.title} title={`${info.title}（${info.dir}）`}>
             {info.title}
           </h1>
@@ -37,8 +40,16 @@ export default function WorkspaceHeader({ info, onBack, onReveal, terminal }: Pr
             deadline={info.deadline}
             deadlineText={info.deadlineText}
             deadlineSource={info.deadlineSource}
+            className={styles.deadline}
           />
-          <SubmissionStatusTag status={info.status} changedFiles={info.changedFiles} lastSubmittedAt={info.lastSubmittedAt} />
+          {/* 窗口窄时可能被截短：悬停看完整的状态 */}
+          <SubmissionStatusTag
+            status={info.status}
+            changedFiles={info.changedFiles}
+            lastSubmittedAt={info.lastSubmittedAt}
+            title={submissionStatusLabel(info, new Date())}
+            className={styles.status}
+          />
         </div>
       }
       extra={

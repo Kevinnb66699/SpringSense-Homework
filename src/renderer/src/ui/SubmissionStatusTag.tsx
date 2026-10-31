@@ -5,6 +5,8 @@ import styles from './SubmissionStatusTag.module.css'
 export type SubmissionStatusTagProps = Pick<AssignmentInfo, 'status' | 'changedFiles' | 'lastSubmittedAt'> & {
   /** 用于「已提交 · 10:32 / 昨天 / 10月12日」的格式化；不传取当前时间 */
   now?: Date
+  /** 悬停提示（顶栏里可能被截短，传完整的状态）；待推送时固定是怎么推送的说明 */
+  title?: string
   className?: string
 }
 
@@ -28,10 +30,10 @@ export default function SubmissionStatusTag(props: SubmissionStatusTagProps): Re
   return (
     <span
       className={cx(styles.pill, styles[props.status], props.className)}
-      title={props.status === 'unpushed' ? '已经提交了，但还只在这台电脑上。打开作业，在「提交」里点「重试推送」上传到 GitHub' : undefined}
+      title={props.status === 'unpushed' ? '已经提交了，但还只在这台电脑上。打开作业，在「提交」里点「重试推送」上传到 GitHub' : props.title}
     >
       <span className={styles.dot} aria-hidden="true" />
-      {submissionStatusLabel(props, props.now ?? new Date())}
+      <span className={styles.label}>{submissionStatusLabel(props, props.now ?? new Date())}</span>
     </span>
   )
 }

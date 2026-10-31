@@ -56,7 +56,7 @@ export interface RefreshButtonProps {
 
 /**
  * 顶栏右侧的全局刷新：空闲「上次刷新 10:32」/ 刷新中「正在同步 3/5 门课」/
- * 部分失败「N 门课需要处理」，点开弹层看是哪门课、怎么处理。
+ * 部分失败「N 门课需要处理」，点开弹层看是哪门课、怎么处理。顶栏挤时依次收起状态文字、按钮文字（容器查询，见 AppLayout.module.css）。
  */
 export default function RefreshButton(p: RefreshButtonProps): React.JSX.Element {
   const [open, setOpen] = useState(false)
@@ -65,6 +65,8 @@ export default function RefreshButton(p: RefreshButtonProps): React.JSX.Element 
   const showProblems = !p.running && active.length > 0
   const time = p.lastAt ? formatShortTime(p.lastAt, now) : null
   const next = p.nextWaiting ?? (p.nextAt ? `下次自动刷新 ${formatShortTime(p.nextAt, now)}` : undefined)
+  // 刷新按钮左边的状态；顶栏挤时不显示（见 CSS），刷新按钮的悬停提示里也有
+  const status = p.running ? (p.progress ? `正在同步 ${p.progress.done}/${p.progress.total} 门课` : '正在同步…') : time ? `上次刷新 ${time}` : '还没有刷新过'
 
   // Esc 关闭弹层（焦点在按钮或弹层里时）
   const onKeyDown = (e: React.KeyboardEvent): void => {
@@ -173,7 +175,7 @@ export default function RefreshButton(p: RefreshButtonProps): React.JSX.Element 
     <div className={styles.wrap}>
       {p.running ? (
         <span className={cx(styles.status, styles.statusBusy)} role="status">
-          {p.progress ? `正在同步 ${p.progress.done}/${p.progress.total} 门课` : '正在同步…'}
+          {status}
         </span>
       ) : showProblems ? (
         <Popover
@@ -188,24 +190,35 @@ export default function RefreshButton(p: RefreshButtonProps): React.JSX.Element 
           <button
             type="button"
             className={cx(styles.problems, open && styles.problemsOpen)}
-            title={next}
+            title={next ? `${active.length} 门课需要处理 · ${next}` : `${active.length} 门课需要处理`}
+            aria-label={`${active.length} 门课需要处理`}
             aria-haspopup="dialog"
             aria-expanded={open}
             onKeyDown={onKeyDown}
           >
             <IconAlertCircle size={16} className={styles.problemsIcon} />
-            {active.length} 门课需要处理
+            {active.length}
+            <span className={styles.problemsText}>门课需要处理</span>
             <IconChevronDown size={14} className={cx(styles.chevron, open && styles.chevronUp)} />
           </button>
         </Popover>
       ) : (
         <span className={styles.status} title={next}>
-          {time ? `上次刷新 ${time}` : '还没有刷新过'}
+          {status}
         </span>
       )}
-      <button type="button" className={styles.refresh} disabled={p.running} aria-busy={p.running || undefined} onClick={p.onRefresh}>
+      {/* 顶栏挤时只留图标（见 CSS），名字固定写全；悬停看上次、下次刷新或同步进度 */}
+      <button
+        type="button"
+        className={styles.refresh}
+        disabled={p.running}
+        aria-busy={p.running || undefined}
+        aria-label={p.running ? '刷新中' : '刷新'}
+        title={next && !p.running ? `${status} · ${next}` : status}
+        onClick={p.onRefresh}
+      >
         {p.running ? <IconSpinner size={16} className={cx(styles.spin, styles.spinPrimary)} /> : <IconRefresh size={16} className={styles.refreshIcon} />}
-        {p.running ? '刷新中' : '刷新'}
+        <span className={styles.refreshLabel}>{p.running ? '刷新中' : '刷新'}</span>
       </button>
     </div>
   )

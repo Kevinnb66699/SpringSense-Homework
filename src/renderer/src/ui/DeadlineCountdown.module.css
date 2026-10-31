@@ -169,6 +169,17 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+/* 胶囊被挤窄时（外面给了 flex-shrink）后面的日期截短成省略号，倒计时不截：日期那一列最窄是 0，胶囊最窄就是图标 + 倒计时 */
+.pillText {
+  display: grid;
+  grid-template-columns: auto minmax(0, max-content);
+}
+.pillDate {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
 
 .pill_normal {
   background: var(--ss-due-normal-bg);

@@ -75,6 +75,11 @@ describe('CourseTag', () => {
   it('不认识的课程用备用色', () => {
     expect(html(<CourseTag courseId="someone__2027-BIO2" />)).toMatch(/var\(--ss-course-extra\d\)/)
   })
+  it('可以指定悬停提示（顶栏里代号可能被截短）', () => {
+    expect(html(<CourseTag courseId="someone__my-physics-homework" courseName="my-physics-homework" />)).not.toContain('title=')
+    const out = html(<CourseTag courseId="someone__my-physics-homework" courseName="my-physics-homework" title="my-physics-homework" />)
+    expect(out).toContain('title="my-physics-homework"')
+  })
 })
 
 describe('SubmissionStatusTag', () => {
@@ -111,7 +116,9 @@ describe('DeadlineCountdown', () => {
   })
   it('顶栏胶囊用短写法', () => {
     const out = html(<DeadlineCountdown variant="pill" deadline="2026-10-17T21:00:00+08:00" deadlineSource="ai" now={NOW} />)
-    expect(out).toContain('还剩 1 天 10 小时 · 周六 21:00')
+    expect(out.replace(/<[^>]+>/g, '')).toContain('还剩 1 天 10 小时 · 周六 21:00')
+    // 窄的时候只截短后面的日期
+    expect(out).toMatch(/还剩 1 天 10 小时<span class="[^"]*pillDate[^"]*"> · 周六 21:00<\/span>/)
     expect(out).toContain('title="10月17日 周六 21:00 截止 · AI 提取"')
   })
 })
@@ -310,21 +317,31 @@ describe('RefreshButton', () => {
     expect(html(<RefreshButton running={false} lastAt={last} nextAt="2026-10-16T11:02:00+08:00" problems={[]} now={NOW} onRefresh={noop} />)).toContain(
       'title="下次自动刷新 11:02"'
     )
-    expect(html(<RefreshButton running={false} lastAt={last} nextAt={null} problems={[]} now={NOW} onRefresh={noop} />)).not.toContain('title=')
+    expect(html(<RefreshButton running={false} lastAt={last} nextAt={null} problems={[]} now={NOW} onRefresh={noop} />)).not.toContain('下次自动刷新')
   })
   it('有课需要处理时，「N 门课需要处理」上也显示下一次自动刷新；推迟时显示在等什么', () => {
     const last = '2026-10-16T10:32:00+08:00'
     const problems = [{ courseId: 'Kevinnb66699__2026-AIM', courseName: '2026-AIM', kind: 'error' as const, message: '同步失败：网络错误' }]
     const out = html(<RefreshButton running={false} lastAt={last} nextAt="2026-10-16T11:02:00+08:00" problems={problems} now={NOW} onRefresh={noop} />)
     expect(out).toContain('1 门课需要处理')
-    expect(out).toContain('title="下次自动刷新 11:02"')
+    expect(out).toContain('title="1 门课需要处理 · 下次自动刷新 11:02"')
     const waiting = '没联网，联网后再自动刷新'
     const next = { nextAt: '2026-10-16T11:02:00+08:00', nextWaiting: waiting }
     for (const list of [problems, []]) {
       const out = html(<RefreshButton running={false} lastAt={last} {...next} problems={list} now={NOW} onRefresh={noop} />)
-      expect(out).toContain(`title="${waiting}"`)
+      expect(out).toContain(list.length ? `title="1 门课需要处理 · ${waiting}"` : `title="${waiting}"`)
       expect(out).not.toContain('11:02')
     }
+  })
+  it('顶栏挤时只剩图标的刷新按钮：悬停看上次、下次刷新或同步进度', () => {
+    const last = '2026-10-16T10:32:00+08:00'
+    expect(html(<RefreshButton running={false} lastAt={last} nextAt="2026-10-16T11:02:00+08:00" problems={[]} now={NOW} onRefresh={noop} />)).toContain(
+      'title="上次刷新 10:32 · 下次自动刷新 11:02"'
+    )
+    expect(html(<RefreshButton running={false} lastAt={null} problems={[]} now={NOW} onRefresh={noop} />)).toContain('title="还没有刷新过"')
+    const busy = html(<RefreshButton running progress={{ done: 3, total: 5 }} lastAt={last} nextAt="2026-10-16T11:02:00+08:00" problems={[]} now={NOW} onRefresh={noop} />)
+    expect(busy).toContain('title="正在同步 3/5 门课"')
+    expect(busy).not.toContain('11:02')
   })
 })
 

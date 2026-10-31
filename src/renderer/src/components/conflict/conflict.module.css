@@ -95,6 +95,13 @@
   font-weight: 600;
   color: var(--ss-text);
 }
+/* 课程代号太长（自己起的作业库名）时截短，悬停看完整的代号和课程名 */
+.head .headTag {
+  display: inline-block;
+  max-width: 10em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .headSub {
   flex: 0 1 auto;
   min-width: 0;

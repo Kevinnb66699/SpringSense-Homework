@@ -188,6 +188,23 @@
   gap: 16px;
   padding: 0 20px 0 28px;
   border-bottom: 1px solid var(--ss-border);
+  /* 顶栏里的东西按顶栏自己的宽度收起（各组件里的 @container app-header…）：量的是去掉左右留白的宽度 = 窗口宽度 - 导航栏 72 - 留白 48 */
+  container: app-header / inline-size;
+}
+/*
+ * 页面在右侧放了自己的按钮（工作区：终端、在 Finder 中打开）时顶栏很挤（app-header-crowded），再显示着更新提示就更挤（app-header-update）。
+ * 窗口变窄时右侧按这个顺序收起，给左侧的作业标题、倒计时、提交状态让地方（括号里是窗口宽度，「有 / 没有更新提示」；按一般长度的内容留了余量）：
+ *   更新提示只留图标和版本号（1490 以下，UpdatePill）→ 不显示「上次刷新」，「N 门课需要处理」只留数字（1350 / 1260 以下，RefreshButton）→
+ *   终端、在 Finder 中打开只留图标（1270 / 1180 以下，WorkspaceHeader）→ 刷新按钮只留图标（1104 以下，RefreshButton）。
+ * 左侧还放不下（内容特别长）时作业标题先截短（留 8 个字），再截短倒计时后面的日期、提交状态，悬停看完整内容；顶栏里的东西不会叠在一起。
+ * 换成新设计时保留：顶栏的 container 和下面两条规则、.headerExtraSlot 挂载点、更新提示的 data-update-pill、各组件里的 @container 规则；
+ * e2e/header-layout.spec.ts 检查每个页面、每个宽度都不重叠。
+ */
+.header:has(.headerExtraSlot:not(:empty)) {
+  container-name: app-header app-header-crowded;
+}
+.header:has(.headerExtraSlot:not(:empty)):has([data-update-pill]) {
+  container-name: app-header app-header-crowded app-header-update;
 }
 
 .title {

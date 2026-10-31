@@ -87,6 +87,46 @@
   transform: rotate(180deg);
 }
 
+/*
+ * 工作区的顶栏挤（见 AppLayout.module.css）：窗口 1260 以下（显示着更新提示时 1350 以下）不显示「上次刷新」「正在同步」（底部有进度线）、
+ * 「N 门课需要处理」只留数字，悬停刷新按钮、数字看完整的；1104 以下刷新按钮只留图标。
+ * 「正在同步」是读屏的进度播报（role=status），只是看不见，读屏照样读
+ */
+@container app-header-update (max-width: 1230px) {
+  .status:not(.statusBusy),
+  .problemsText {
+    display: none;
+  }
+  .statusBusy {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+@container app-header-crowded (max-width: 1140px) {
+  .status:not(.statusBusy),
+  .problemsText {
+    display: none;
+  }
+  .statusBusy {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+@container app-header-crowded (max-width: 984px) {
+  .refreshLabel {
+    display: none;
+  }
+  .refresh {
+    padding: 0 8px;
+  }
+}
+
 /* ---- 弹层 ---- */
 
 .pop {
