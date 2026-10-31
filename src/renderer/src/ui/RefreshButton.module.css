@@ -87,6 +87,26 @@
   transform: rotate(180deg);
 }
 
+/*
+ * 工作区的顶栏挤（见 AppLayout.module.css）：窗口 1104 以下（显示着更新提示时 1200 以下）不显示「上次刷新」「正在同步」（底部有进度线），
+ * 1104 以下刷新按钮只留图标、「N 门课需要处理」只留数字
+ */
+@container app-header-update (max-width: 1080px) {
+  .status {
+    display: none;
+  }
+}
+@container app-header-crowded (max-width: 984px) {
+  .status,
+  .refreshLabel,
+  .problemsText {
+    display: none;
+  }
+  .refresh {
+    padding: 0 8px;
+  }
+}
+
 /* ---- 弹层 ---- */
 
 .pop {

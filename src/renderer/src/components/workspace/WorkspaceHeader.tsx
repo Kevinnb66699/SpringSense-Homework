@@ -2,7 +2,7 @@ import type { AssignmentInfo, ConflictState } from '@shared/types'
 import { PageHeader } from '../AppLayout'
 import CourseTag from '../../ui/CourseTag'
 import DeadlineCountdown from '../../ui/DeadlineCountdown'
-import SubmissionStatusTag from '../../ui/SubmissionStatusTag'
+import SubmissionStatusTag, { submissionStatusLabel } from '../../ui/SubmissionStatusTag'
 import { courseCode } from '../../ui/courseColors'
 import { IconAlertTriangle, IconArrowRight, IconFolder } from '../../ui/icons'
 import { cx } from '../../ui/format'
@@ -28,7 +28,7 @@ export default function WorkspaceHeader({ info, onBack, onReveal, terminal }: Pr
             看板
           </button>
           <span className={styles.divider} aria-hidden="true" />
-          <CourseTag courseId={info.courseId} courseName={info.courseName} />
+          <CourseTag courseId={info.courseId} courseName={info.courseName} className={styles.tag} />
           <h1 className={styles.title} title={`${info.title}（${info.dir}）`}>
             {info.title}
           </h1>
@@ -37,8 +37,16 @@ export default function WorkspaceHeader({ info, onBack, onReveal, terminal }: Pr
             deadline={info.deadline}
             deadlineText={info.deadlineText}
             deadlineSource={info.deadlineSource}
+            className={styles.deadline}
           />
-          <SubmissionStatusTag status={info.status} changedFiles={info.changedFiles} lastSubmittedAt={info.lastSubmittedAt} />
+          {/* 窗口窄时可能被截短：悬停看完整的状态 */}
+          <SubmissionStatusTag
+            status={info.status}
+            changedFiles={info.changedFiles}
+            lastSubmittedAt={info.lastSubmittedAt}
+            title={submissionStatusLabel(info, new Date())}
+            className={styles.status}
+          />
         </div>
       }
       extra={

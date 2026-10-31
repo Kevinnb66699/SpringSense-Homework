@@ -189,12 +189,14 @@ export default function RefreshButton(p: RefreshButtonProps): React.JSX.Element 
             type="button"
             className={cx(styles.problems, open && styles.problemsOpen)}
             title={next}
+            aria-label={`${active.length} 门课需要处理`}
             aria-haspopup="dialog"
             aria-expanded={open}
             onKeyDown={onKeyDown}
           >
             <IconAlertCircle size={16} className={styles.problemsIcon} />
-            {active.length} 门课需要处理
+            {active.length}
+            <span className={styles.problemsText}>门课需要处理</span>
             <IconChevronDown size={14} className={cx(styles.chevron, open && styles.chevronUp)} />
           </button>
         </Popover>
@@ -203,9 +205,17 @@ export default function RefreshButton(p: RefreshButtonProps): React.JSX.Element 
           {time ? `上次刷新 ${time}` : '还没有刷新过'}
         </span>
       )}
-      <button type="button" className={styles.refresh} disabled={p.running} aria-busy={p.running || undefined} onClick={p.onRefresh}>
+      {/* 顶栏挤时只留图标（见 CSS），名字固定写全 */}
+      <button
+        type="button"
+        className={styles.refresh}
+        disabled={p.running}
+        aria-busy={p.running || undefined}
+        aria-label={p.running ? '刷新中' : '刷新'}
+        onClick={p.onRefresh}
+      >
         {p.running ? <IconSpinner size={16} className={cx(styles.spin, styles.spinPrimary)} /> : <IconRefresh size={16} className={styles.refreshIcon} />}
-        {p.running ? '刷新中' : '刷新'}
+        <span className={styles.refreshLabel}>{p.running ? '刷新中' : '刷新'}</span>
       </button>
     </div>
   )

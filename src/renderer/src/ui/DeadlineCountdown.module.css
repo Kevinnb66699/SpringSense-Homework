@@ -169,6 +169,12 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+/* 胶囊被挤窄时（外面给了 min-width: 0）文字截短成省略号，倒计时在前面、先丢后面的日期 */
+.pillText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 .pill_normal {
   background: var(--ss-due-normal-bg);

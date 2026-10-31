@@ -20,7 +20,7 @@ export default function ConflictHeader({ courseId, courseName, subtitle, onBack 
       </button>
       <span className={styles.headDivider} aria-hidden="true" />
       <h1 className={styles.headTitle}>解决冲突</h1>
-      {courseId && <CourseTag courseId={courseId} courseName={courseName} />}
+      {courseId && <CourseTag courseId={courseId} courseName={courseName} className={styles.headTag} />}
       {subtitle && <span className={styles.headSub}>{subtitle}</span>}
     </div>
   )

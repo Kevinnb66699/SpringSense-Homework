@@ -44,8 +44,10 @@ export default function DeadlineCountdown({
     return (
       <span className={cx(styles.pill, styles[`pill_${u}`], className)} title={full}>
         <span className={styles.icon}>{icon}</span>
-        {countdown}
-        {deadline && ` · ${formatDeadlineShort(deadline, now)}`}
+        <span className={styles.pillText}>
+          {countdown}
+          {deadline && ` · ${formatDeadlineShort(deadline, now)}`}
+        </span>
       </span>
     )
   }
