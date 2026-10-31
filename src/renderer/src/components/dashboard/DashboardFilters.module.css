@@ -139,3 +139,20 @@
   font-variant-numeric: tabular-nums;
 }
 
+
+/* 「老师的评语」里没看过的份数 */
+.feedbackCount {
+  min-width: 18px;
+  height: 18px;
+  box-sizing: border-box;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--ss-primary);
+  color: var(--ss-on-primary);
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 600;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}

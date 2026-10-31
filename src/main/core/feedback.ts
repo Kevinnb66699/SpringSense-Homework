@@ -23,11 +23,14 @@ const SHA_RE = /^[0-9a-f]{40}([0-9a-f]{24})?$/
 interface Found {
   path: string
   dir: string
+  /** 评语的版本：老师最后一次改它之后的 blob（之后你自己的提交、合并改到它都不算新的版本，看过、提示过都按它记） */
   blob: string
+  /** 作业库上现在的 blob（评语窗口显示的内容；可能带着你之后的改动） */
+  current: string
   author: string
   date: string
   subject: string
-  /** 最后一次改这个文件的是你自己（比如在评语里写了回复又推送了）：这个版本你当然看过 */
+  /** 老师最后一次改了之后你自己又改过这个文件（比如在评语里写了回复又推送了；合并不算）：这个版本你当然看过 */
   byStudent: boolean
 }
 
@@ -36,6 +39,9 @@ interface CourseRecord {
   since: string
   /** 那时这门课的添加时间：移除后重新添加的课重新从「已有的都算看过」开始 */
   addedAt: string
+  /** 上次检查时的课程库和分支（没有课程库为 null 和 ''）：换了、清空了课程库时，新列出来的是课程库里本来就有的东西，记为看过、提示过 */
+  upstreamUrl: string | null
+  upstreamBranch: string
   /** 仓库内路径 → 看过的版本（blob） */
   seen: Map<string, string>
   /** 仓库内路径 → 提示过的版本 */
@@ -80,9 +86,17 @@ function readMap(v: unknown): Map<string, string> {
 /** 文件里的一门课：改坏了的不要（当作没检查过，下次从「已有的都算看过」开始） */
 function readCourse(v: unknown): CourseRecord | null {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null
-  const { since, addedAt, seen, notified, ...extra } = v as Record<string, unknown>
+  const { since, addedAt, upstreamUrl, upstreamBranch, seen, notified, ...extra } = v as Record<string, unknown>
   if (typeof since !== 'string' || typeof addedAt !== 'string') return null
-  return { since, addedAt, seen: readMap(seen), notified: readMap(notified), extra }
+  return {
+    since,
+    addedAt,
+    upstreamUrl: typeof upstreamUrl === 'string' ? upstreamUrl : null,
+    upstreamBranch: typeof upstreamBranch === 'string' ? upstreamBranch : '',
+    seen: readMap(seen),
+    notified: readMap(notified),
+    extra
+  }
 }
 
 /**
@@ -141,7 +155,18 @@ function load(ctx: AppContext): FeedbackData {
 function save(ctx: AppContext, data: FeedbackData): void {
   const file = storeFile(ctx)
   const courses = Object.fromEntries(
-    [...data.courses].map(([id, r]) => [id, { ...r.extra, since: r.since, addedAt: r.addedAt, seen: Object.fromEntries(r.seen), notified: Object.fromEntries(r.notified) }])
+    [...data.courses].map(([id, r]) => [
+      id,
+      {
+        ...r.extra,
+        since: r.since,
+        addedAt: r.addedAt,
+        upstreamUrl: r.upstreamUrl,
+        upstreamBranch: r.upstreamBranch,
+        seen: Object.fromEntries(r.seen),
+        notified: Object.fromEntries(r.notified)
+      }
+    ])
   )
   try {
     mkdirSync(ctx.paths.userData, { recursive: true })
@@ -205,17 +230,41 @@ const stemOf = (path: string): string => {
   return ext && ext !== base ? base.slice(0, -ext.length) : base
 }
 
+/** 应用读写不了的路径（带反斜杠等，见 normalizeRepoPath）：不列，不然看不了、也记不下提示过，每次都会再弹 */
+const usable = (path: string): boolean => {
+  try {
+    return normalizeRepoPath(path) === path
+  } catch {
+    return false
+  }
+}
+
 /**
  * origin/<分支> 上的评语：作业库里有、课程库（upstream/<分支>）里没有的非合并提交（合并进来的老师在课程库的提交、合并提交都不算；
  * 没有课程库时是作业库的全部提交），作者不是你，新增或修改了的文件，文件名是评语（见 NAME_RE）或者提交说明里提到了评语（MESSAGE_RE）。
- * 只列作业库上现在还在的文件，版本是它现在的 blob；同一个文件按最近一次这样的提交算老师、时间和说明。
- * origin / upstream 是这次检查用的提交（同一时刻的分支），upstream 为 null = 没有课程库
+ * 只列作业库上现在还在的文件；版本是老师最后一次改它之后的 blob：之后你自己的提交、合并（比如推送被拒绝后合并了作业库）改到它不算新的评语。
+ * 同一个文件按最近一次这样的提交算老师、时间和说明。origin / upstream 是这次检查用的提交（同一时刻的分支），upstream 为 null = 没有课程库
  */
 async function detect(ctx: AppContext, course: Course, origin: string, upstream: string | null): Promise<Found[]> {
   const cwd = course.localPath
   const me = await whoAmI(ctx, course)
-  // 提交信息放在最后（可以有好几行）；-z 时它后面是 \0，然后是一对对的「状态\0路径\0」
-  const args = ['log', '--no-merges', '--no-renames', '--root', '--no-show-signature', '-z', '--name-status', '--diff-filter=AM', '--format=%x1e%H%x1f%an%x1f%ae%x1f%aI%x1f%B', origin]
+  // 提交信息放在最后（可以有好几行）；-z 时它后面是 \0，然后是一对对的「改动\0路径\0」（--raw：「:旧模式 新模式 旧 blob 新 blob 状态」，
+  // 合并提交是和每个父提交都不一样的文件：「::」开头、每个父提交一个模式、blob 和状态字母，倒数第二个是合并后的 blob）。
+  // 按 UTF-8 输出：设了 i18n.logOutputEncoding（如 gbk）时中文的名字、说明也认得出来
+  const args = [
+    'log',
+    '--no-renames',
+    '--root',
+    '--no-show-signature',
+    '--encoding=UTF-8',
+    '-z',
+    '--raw',
+    '--no-abbrev',
+    '--diff-merges=dense-combined',
+    '--diff-filter=AM',
+    '--format=%x1e%H%x1f%an%x1f%ae%x1f%aI%x1f%B',
+    origin
+  ]
   if (upstream) args.push(`^${upstream}`)
   const r = await ctx.git.run([...args, '--'], { cwd })
   if (r.exitCode !== 0) throw new GitError(args, r.exitCode, r.stderr || r.stdout)
@@ -227,8 +276,10 @@ async function detect(ctx: AppContext, course: Course, origin: string, upstream:
     mine: boolean
     mentions: boolean
   }
-  /** 路径 → 最近一次改它的是不是你 */
-  const newestMine = new Map<string, boolean>()
+  /** 路径 → 老师（不是你）最近一次改了它之后的 blob */
+  const version = new Map<string, string>()
+  /** 老师最近一次改了之后，你自己又提交过改动的路径（合并不算） */
+  const edited = new Set<string>()
   /** 路径 → 最近一次把它算成评语的老师的提交 */
   const teacher = new Map<string, Commit>()
   let commit: Commit | null = null
@@ -241,11 +292,18 @@ async function detect(ctx: AppContext, course: Course, origin: string, upstream:
       commit = { author, date: date.trim(), subject: message.split('\n')[0].trim(), mine: isMe(me, author, email), mentions: MESSAGE_RE.test(message) }
       continue
     }
-    if (!commit || (tok !== 'A' && tok !== 'M')) continue
+    if (!commit || !tok.startsWith(':')) continue
     const path = tokens[++i]
-    if (!path || hidden(path)) continue
-    if (!newestMine.has(path)) newestMine.set(path, commit.mine)
-    if (!commit.mine && !teacher.has(path) && (commit.mentions || NAME_RE.test(stemOf(path)))) teacher.set(path, commit)
+    const fields = tok.split(' ')
+    const blob = fields.at(-2) ?? ''
+    if (!path || !/^[AM]+$/.test(fields.at(-1) ?? '') || !SHA_RE.test(blob) || hidden(path) || !usable(path)) continue
+    const merge = tok.startsWith('::')
+    // 从新到旧：碰到老师的改动之前碰到的都是你在老师之后做的
+    if (!version.has(path)) {
+      if (!commit.mine) version.set(path, blob)
+      else if (!merge) edited.add(path)
+    }
+    if (!merge && !commit.mine && !teacher.has(path) && (commit.mentions || NAME_RE.test(stemOf(path)))) teacher.set(path, commit)
   }
   if (!teacher.size) return []
 
@@ -256,8 +314,18 @@ async function detect(ctx: AppContext, course: Course, origin: string, upstream:
   }
   const found: Found[] = []
   for (const [path, c] of teacher) {
-    const blob = blobs.get(path)
-    if (blob) found.push({ path, dir: dirOf(path), blob, author: c.author, date: c.date, subject: c.subject, byStudent: newestMine.get(path) === true })
+    const current = blobs.get(path)
+    if (current)
+      found.push({
+        path,
+        dir: dirOf(path),
+        blob: version.get(path) ?? current,
+        current,
+        author: c.author,
+        date: c.date,
+        subject: c.subject,
+        byStudent: edited.has(path)
+      })
   }
   return found
 }
@@ -298,35 +366,47 @@ function toItem(course: Course, rec: CourseRecord, f: Found): TeacherFeedback {
 
 /**
  * 检查一门课的评语，返回带着看过、提示过的列表。第一次检查这门课（升级到有评语提示的版本后、新添加的课）时已有的都记为看过、提示过，不弹；
- * 什么都没找到也记下检查过，之后来的第一份评语照样会弹。正在下载、还没下载到本地、不能检查时返回 []，不记。
+ * 什么都没找到也记下检查过，之后来的第一份评语照样会弹。正在下载、还没下载到本地、不能检查（还没检查过的课正在获取更新时也是）时返回 []，不记。
  * quiet：不发 feedback-changed（调用方自己拿结果）
  */
 async function checkCourse(ctx: AppContext, courseId: string, quiet: boolean): Promise<TeacherFeedback[]> {
   return ctx.withCourseLock(`${courseId}:feedback`, async () => {
     const course = ctx.config.course(courseId)
-    if (!course || !isRepo(course.localPath) || getBusy(ctx, courseId)?.phase === 'clone') return []
+    const busy = course ? getBusy(ctx, courseId) : undefined
+    if (!course || !isRepo(course.localPath) || busy?.phase === 'clone') return []
     const found = await scan(ctx, course)
     if (!found) return []
     // 从这里到保存不再等待：几门课同时检查也不会互相覆盖 feedback.json
     const data = load(ctx)
     const old = data.courses.get(courseId)
-    let rec: CourseRecord =
-      old && old.addedAt === course.addedAt
-        ? old
-        : {
-            since: ctx.now().toISOString(),
-            addedAt: course.addedAt,
-            seen: new Map(found.map((f) => [f.path, f.blob])),
-            notified: new Map(found.map((f) => [f.path, f.blob])),
-            extra: {}
-          }
+    const known = old && old.addedAt === course.addedAt ? old : null
+    // 还没检查过的课正在获取更新、合并（刚添加、同步中）：等它做完再把已有的记为看过（拿获取之前的分支记的话，获取到的已有评语会被当成新的弹出来）
+    if (!known && (busy || getBusy(ctx, courseId))) return []
+    const upstreamUrl = course.upstreamUrl ?? null
+    const upstreamBranch = upstreamUrl ? course.upstreamBranch : ''
+    const all = (list: Found[]): Map<string, string> => new Map(list.map((f) => [f.path, f.blob]))
+    let rec: CourseRecord = known ?? {
+      since: ctx.now().toISOString(),
+      addedAt: course.addedAt,
+      upstreamUrl,
+      upstreamBranch,
+      seen: all(found),
+      notified: all(found),
+      extra: {}
+    }
+    if (rec.upstreamUrl !== upstreamUrl || rec.upstreamBranch !== upstreamBranch) {
+      // 换了、清空了课程库：哪些是课程库里老师自己的提交跟着变了，新列出来的（以前没记过的）多半是课程库里本来就有的东西，记为看过、提示过，不弹
+      const fresh = all(found.filter((f) => !rec.seen.has(f.path) && !rec.notified.has(f.path)))
+      rec = { ...rec, upstreamUrl, upstreamBranch, seen: new Map([...rec.seen, ...fresh]), notified: new Map([...rec.notified, ...fresh]) }
+    }
     const mine = found.filter((f) => f.byStudent && rec.seen.get(f.path) !== f.blob)
     if (mine.length) rec = { ...rec, seen: new Map([...rec.seen, ...mine.map((f): [string, string] => [f.path, f.blob])]) }
     if (rec !== old) save(ctx, { ...data, courses: new Map(data.courses).set(courseId, rec) })
     const sig = found.map((f) => `${f.path}\0${f.blob}`).join('\n')
     const last = perCtx(reported, ctx)
     const changed = rec !== old || last.get(courseId) !== sig
-    last.set(courseId, sig)
+    // 只记告诉了界面的（quiet 的结果界面不一定拿得到，比如读评语时）：不然获取更新后真正检查时会以为界面已经知道了。quiet 的只用来记第一次
+    if (!quiet || !last.has(courseId)) last.set(courseId, sig)
     if (changed && !quiet) ctx.emit({ type: 'feedback-changed' })
     return found.map((f) => toItem(course, rec, f))
   })
@@ -359,14 +439,17 @@ export async function listFeedback(ctx: AppContext): Promise<TeacherFeedback[]> 
 /** 读一份评语：作业库（origin/<分支>）上现在的版本，不读本地的文件 */
 export async function readFeedback(ctx: AppContext, courseId: string, path: string): Promise<TeacherFeedbackContent> {
   const rel = normalizeRepoPath(path)
-  const cwd = requireCourse(ctx, courseId).localPath
-  const item = (await checkCourse(ctx, courseId, true)).find((f) => f.path === rel)
+  const course = requireCourse(ctx, courseId)
+  const cwd = course.localPath
+  // 只看作业库上有哪些评语（和列表用的同一次检查结果），不记看过、提示过
+  const item = isRepo(cwd) && getBusy(ctx, courseId)?.phase !== 'clone' ? (await scan(ctx, course))?.find((f) => f.path === rel) : undefined
   if (!item) throw new UserError('找不到这份评语，可能已经被删掉了，请刷新后再看')
-  const { blob } = item
-  const size = Number((await ctx.git.runOk(['cat-file', '-s', blob], { cwd })).trim()) || 0
+  // 返回的 blob 是评语的版本（记看过用），内容是作业库上现在的文件
+  const { blob, current } = item
+  const size = Number((await ctx.git.runOk(['cat-file', '-s', current], { cwd })).trim()) || 0
   if (size > TEXT_MAX) return { kind: 'large', size, blob }
-  const r = await ctx.git.runBuffer(['cat-file', 'blob', blob], { cwd })
-  if (r.exitCode !== 0) throw new GitError(['cat-file', 'blob', blob], r.exitCode, r.stderr)
+  const r = await ctx.git.runBuffer(['cat-file', 'blob', current], { cwd })
+  if (r.exitCode !== 0) throw new GitError(['cat-file', 'blob', current], r.exitCode, r.stderr)
   return isBinary(r.stdout) ? { kind: 'binary', size, blob } : { kind: 'text', content: r.stdout.toString('utf8'), size, blob }
 }
 
@@ -385,10 +468,16 @@ export function markFeedbackSeen(ctx: AppContext, courseId: string, path: string
   ctx.emit({ type: 'feedback-changed' })
 }
 
-/** 这些评语的这些版本提示过了（弹窗里列出来了）：之后不再弹 */
+/** 这些评语的这些版本提示过了（弹窗里列出来了）：之后不再弹。格式不对的跳过（不连累同一批里别的） */
 export function markFeedbackNotified(ctx: AppContext, items: { courseId: string; path: string; blob: string }[]): void {
   if (!Array.isArray(items)) throw new UserError('评语的格式不对')
-  const keys = items.map((i) => validKey(i?.courseId, i?.path, i?.blob))
+  const keys = items.flatMap((i) => {
+    try {
+      return [validKey(i?.courseId, i?.path, i?.blob)]
+    } catch {
+      return []
+    }
+  })
   const data = load(ctx)
   const courses = new Map(data.courses)
   let changed = false

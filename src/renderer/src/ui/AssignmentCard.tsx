@@ -43,6 +43,8 @@ export interface CardFeedback {
   fresh: boolean
   /** 这个文件夹里有几份评语 */
   count: number
+  /** 其中几份还没看过 */
+  unseen: number
 }
 
 function classmatesTitle(c: CardClassmates): string {
@@ -261,7 +263,8 @@ export default function AssignmentCard({
         ) : (
           <SubmissionStatusTag status={item.status} changedFiles={item.changedFiles} lastSubmittedAt={item.lastSubmittedAt} now={now} />
         )}
-        {!item.hidden && feedback && onOpenFeedback && <FeedbackTag feedback={feedback} onClick={() => onOpenFeedback(item)} />}
+        {/* 隐藏了的作业（打开「显示已隐藏的项目」时看得到）也标：评语多半在交完、隐藏了之后才来 */}
+        {feedback && onOpenFeedback && <FeedbackTag feedback={feedback} label={item.title || item.dir} onClick={() => onOpenFeedback(item)} />}
         {!item.hidden && classmates && onOpenClassmates && (
           <button
             type="button"
@@ -278,18 +281,19 @@ export default function AssignmentCard({
   )
 }
 
-/** 卡片底部的「新评语」/「评语」（手动添加的作业的卡片也用） */
-export function FeedbackTag({ feedback, onClick }: { feedback: CardFeedback; onClick(): void }): React.JSX.Element {
-  const many = feedback.count > 1 ? `（${feedback.count} 份）` : ''
+/** 卡片底部的「新评语」/「评语」（手动添加的作业的卡片也用）；label：哪个作业（读屏时说出来） */
+export function FeedbackTag({ feedback, label, onClick }: { feedback: CardFeedback; label: string; onClick(): void }): React.JSX.Element {
+  const text = feedback.fresh ? '新评语' : '评语'
+  const title =
+    feedback.count > 1
+      ? `老师的评语（共 ${feedback.count} 份${feedback.unseen ? `，${feedback.unseen} 份没看过` : ''}），点开查看`
+      : feedback.fresh
+        ? '老师给了新的评语，点开查看'
+        : '老师的评语'
   return (
-    <button
-      type="button"
-      className={cx(styles.feedback, feedback.fresh && styles.feedbackNew)}
-      title={feedback.fresh ? `老师给了新的评语${many}，点开查看` : `老师的评语${many}`}
-      onClick={onClick}
-    >
+    <button type="button" className={cx(styles.feedback, feedback.fresh && styles.feedbackNew)} title={title} aria-label={`${text}：${label}`} onClick={onClick}>
       <IconMessage size={13} />
-      {feedback.fresh ? '新评语' : '评语'}
+      {text}
     </button>
   )
 }

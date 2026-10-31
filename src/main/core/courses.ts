@@ -397,7 +397,7 @@ export async function remoteHeadBranch(ctx: AppContext, cwd: string, remote: str
 
 /**
  * clone course.originUrl 到 course.localPath，添加 upstream 远端并 fetch，设置提交身份。URL 可以是本地路径（测试用）。
- * localPath 已是该课程的仓库时跳过 clone，只补齐远端与身份。调用方须持有 course lock。
+ * localPath 已是该课程的仓库时跳过 clone，只补齐远端与身份（并获取一次作业库）。调用方须持有 course lock。
  * 复用的仓库（course.reused）：不改它的 origin 和提交身份；upstream 没有才添加、地址不同时才改（添加 / 改位置时已经确认过）；
  * 文件夹不见了不会重新下载（可能被移动了），而是报错让用户重新选位置。
  */
@@ -413,9 +413,12 @@ export async function cloneCourse(ctx: AppContext, course: Course): Promise<void
     void emitCourseStatus(ctx, course.id)
   }
   try {
+    // 电脑上本来就有的仓库（复用你自己的、默认位置上原来就有的）：它的作业库分支可能很久没获取过了，下面先获取一次
+    const existing = isRepo(cwd)
+    if (existing) busy = setBusy(ctx, course.id, { phase: 'fetch', message: '正在获取作业库' })
     if (course.reused) {
-      if (!isRepo(cwd)) throw new UserError(missingFolder(cwd))
-    } else if (isRepo(cwd)) await ctx.git.runOk(['remote', 'set-url', 'origin', course.originUrl], { cwd })
+      if (!existing) throw new UserError(missingFolder(cwd))
+    } else if (existing) await ctx.git.runOk(['remote', 'set-url', 'origin', course.originUrl], { cwd })
     else {
       const st = lstatSync(cwd, { throwIfNoEntry: false })
       if (st && !(st.isDirectory() && isEmptyDir(cwd))) throw new UserError(`本地目录已存在且不是这门课的仓库：${cwd}`)
@@ -461,6 +464,14 @@ export async function cloneCourse(ctx: AppContext, course: Course): Promise<void
       }
     }
 
+    if (existing) {
+      await emitCourseStatus(ctx, course.id)
+      // 作业库里已经有的老师评语（添加课程后的第一次检查记为看过，见 checkFeedback）要按作业库现在的样子算，不然会在下次刷新时当成新的弹出来。
+      // 没连上网也不影响添加、换位置
+      await withFetchLock(ctx, course.id, () => ctx.git.runOk(['fetch', '--prune', 'origin'], { cwd, network: true })).catch((err: unknown) =>
+        console.error(`[clone] 获取 ${course.id} 的作业库失败:`, err)
+      )
+    }
     // 下载落地了（或本来就在）：之后获取课程库失败、中途退出都不算第一次下载没完成
     if (courseState(ctx, course.id).pendingClone)
       updateCourseState(ctx, course.id, (s) => {

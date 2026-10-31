@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import type { ManualCard } from '@shared/manualAssignments'
 import type { TeacherFeedback } from '@shared/types'
 import { api } from '../lib/api'
 import type { CardFeedback } from '../ui/AssignmentCard'
@@ -20,6 +21,8 @@ interface TeacherFeedbackStore {
   error: string | null
   /** 「老师给了新的评语」弹窗里列着的（feedbackKey）；空 = 没弹 */
   prompt: string[]
+  /** 「老师的评语」列表（看板上点开的，列出全部评语）开着 */
+  listing: boolean
   /** 正在看的评语；null = 评语窗口没打开 */
   viewing: FeedbackTarget | null
   /** 重新读（feedback-changed 事件） */
@@ -27,6 +30,9 @@ interface TeacherFeedbackStore {
   /** 弹窗里加上这些（已经在里面的不重复） */
   addPrompt(keys: string[]): void
   closePrompt(): void
+  /** 打开 / 关掉「老师的评语」列表（放在仓库根目录、不在任何作业卡片上的评语也从这里看） */
+  openList(): void
+  closeList(): void
   /** 打开评语窗口；path 不传 = 这个文件夹里第一份没看过的（都看过了就是最新的一份） */
   open(courseId: string, dir: string, path?: string): void
   close(): void
@@ -43,6 +49,7 @@ export const useTeacherFeedback = create<TeacherFeedbackStore>()((set, get) => (
   loaded: false,
   error: null,
   prompt: [],
+  listing: false,
   viewing: null,
   async load() {
     const my = ++seq
@@ -60,6 +67,12 @@ export const useTeacherFeedback = create<TeacherFeedbackStore>()((set, get) => (
   },
   closePrompt() {
     set({ prompt: [] })
+  },
+  openList() {
+    set({ listing: true })
+  },
+  closeList() {
+    set({ listing: false })
   },
   open(courseId, dir, path) {
     const files = get().items.filter((f) => f.courseId === courseId && f.dir === dir)
@@ -97,5 +110,18 @@ export const useTeacherFeedback = create<TeacherFeedbackStore>()((set, get) => (
 export function cardFeedback(items: TeacherFeedback[], courseId: string | null, dir: string | null): CardFeedback | null {
   if (!courseId || !dir) return null
   const files = items.filter((f) => f.courseId === courseId && f.dir === dir)
-  return files.length ? { fresh: files.some((f) => !f.seen), count: files.length } : null
+  const unseen = files.filter((f) => !f.seen).length
+  return files.length ? { fresh: unseen > 0, count: files.length, unseen } : null
+}
+
+/** 手动作业的文件夹每一期共用：评语只标在每个作业最新的一张卡片上（这一期，没有就是最近的一期；cards 按 manualCards 的顺序，同 folderOf） */
+export function latestManualCards(cards: ManualCard[]): Set<string> {
+  const ids = new Set<string>()
+  const keys = new Set<string>()
+  for (const c of cards)
+    if (!ids.has(c.item.id)) {
+      ids.add(c.item.id)
+      keys.add(c.key)
+    }
+  return keys
 }

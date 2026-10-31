@@ -120,7 +120,7 @@ export default function ManualAssignmentCard({
             打开
           </Btn>
         )}
-        {feedback && onOpenFeedback && <FeedbackTag feedback={feedback} onClick={() => onOpenFeedback(card)} />}
+        {feedback && onOpenFeedback && <FeedbackTag feedback={feedback} label={item.title} onClick={() => onOpenFeedback(card)} />}
         {folder && open && (
           <SubmissionStatusTag status={folder.status} changedFiles={folder.changedFiles} lastSubmittedAt={folder.lastSubmittedAt} now={now} className={own.status} />
         )}

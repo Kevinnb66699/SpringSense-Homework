@@ -1,7 +1,7 @@
 import { Segmented, Switch } from 'antd'
 import { courseCode, courseColorVars } from '../../ui/courseColors'
 import { cx } from '../../ui/format'
-import { IconPlus } from '../../ui/icons'
+import { IconMessage, IconPlus } from '../../ui/icons'
 import Btn from '../courses/Btn'
 import styles from './DashboardFilters.module.css'
 
@@ -22,9 +22,13 @@ interface Props {
   onShowHiddenChange(show: boolean): void
   /** 「添加作业」：手动添加一个作业（一次性或每周循环）；不传不显示 */
   onAdd?(): void
+  /** 老师的评语有几份、几份没看过；没有评语传 null（不显示「老师的评语」） */
+  feedback?: { count: number; unseen: number } | null
+  /** 「老师的评语」：列出全部评语（放在仓库根目录、不在作业卡片上的也在里面） */
+  onOpenFeedback?(): void
 }
 
-/** 看板顶部一行：进行中 / 历史作业（Segmented）+「添加作业」+ 课程筛选（多选）+「显示已隐藏的项目」开关 */
+/** 看板顶部一行：进行中 / 历史作业（Segmented）+「添加作业」+「老师的评语」（有评语时）+ 课程筛选（多选）+「显示已隐藏的项目」开关 */
 export default function DashboardFilters(p: Props): React.JSX.Element {
   const toggle = (id: string): void => {
     const next = p.selected.includes(id) ? p.selected.filter((x) => x !== id) : [...p.selected, id]
@@ -54,6 +58,18 @@ export default function DashboardFilters(p: Props): React.JSX.Element {
         {p.onAdd && (
           <Btn size="sm" icon={<IconPlus size={14} />} onClick={p.onAdd}>
             添加作业
+          </Btn>
+        )}
+        {p.feedback && p.onOpenFeedback && (
+          <Btn
+            size="sm"
+            variant={p.feedback.unseen ? 'soft' : 'default'}
+            icon={<IconMessage size={14} />}
+            title={`老师的评语：共 ${p.feedback.count} 份${p.feedback.unseen ? `，${p.feedback.unseen} 份没看过` : ''}`}
+            onClick={p.onOpenFeedback}
+          >
+            老师的评语
+            {p.feedback.unseen > 0 && <span className={styles.feedbackCount}>{p.feedback.unseen}</span>}
           </Btn>
         )}
         {p.courses.length > 0 && (

@@ -1,8 +1,9 @@
 // 老师的评语（离线）：用本地裸仓库扮演课程库 / 作业库（课程直接写进配置，不走添加流程），「老师」直接往作业库推评语。
-// 两个作业都已经交了（评语一般在交了之后才来，卡片在「历史作业」里）。
-// 覆盖：打开应用时已有的评语不弹 → 老师推了 assignment-01/feedback.md（带公式和表格）→ 点「刷新」弹出「老师给了新的评语」
-//      → 「查看」打开只读的评语窗口（公式、表格渲染出来）→ 卡片从「新评语」变成「评语」→ 再刷新不再弹；
-//      → 又来一份，弹出后不看直接「知道了」→ 再刷新不再弹，但卡片上还是「新评语」→ 点卡片上的「新评语」看、「打开作业」进工作区；
+// 两个作业都已经交了（评语一般在交了之后才来，卡片在「历史作业」里），添加课程之前老师已经给 assignment-02 写了 REVIEW.md。
+// 覆盖：打开应用时已有的评语不弹（卡片上是不显眼的「评语」）→ 老师推了 assignment-01/feedback.md（带公式、表格和图片）→ 点「刷新」弹出「老师给了新的评语」
+//      → 「查看」打开只读的评语窗口（公式、表格渲染出来，图片换成说明）→ 卡片从「新评语」变成「评语」→ 再刷新不再弹；
+//      → 放在仓库根目录的评语（不在任何卡片上）：看板上的「老师的评语」里列着、能看；
+//      → 又来一份，弹出后不看直接「知道了」→ 再刷新不再弹，但卡片上还是「新评语」→ 点卡片上的「新评语」看（同一个作业的几份评语可以切换）、「打开作业」进工作区；
 //      本地的文件夹一直没动（评语不下载到本地、git status 干净）。
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -14,7 +15,7 @@ import { launchApp, nav, type LaunchedApp } from './app'
 test.describe.configure({ mode: 'serial' })
 
 const TEACHER = { GIT_AUTHOR_NAME: 'M RY', GIT_AUTHOR_EMAIL: 'mry@school.example', GIT_COMMITTER_NAME: 'M RY', GIT_COMMITTER_EMAIL: 'mry@school.example' }
-const FEEDBACK = ['# assignment-01 评语', '', '总体不错，注意能量守恒 $E = mc^2$。', '', '| 题号 | 得分 |', '| --- | --- |', '| 1 | 9 |', '| 2 | 8 |', ''].join('\n')
+const FEEDBACK = ['# assignment-01 评语', '', '总体不错，注意能量守恒 $E = mc^2$。', '', '| 题号 | 得分 |', '| --- | --- |', '| 1 | 9 |', '| 2 | 8 |', '', '![评分表](rubric.png)', ''].join('\n')
 
 let root = ''
 let fx: CourseFixture
@@ -25,7 +26,9 @@ let userData = ''
 const shot = (name: string): Promise<Buffer> => page.screenshot({ path: `test-results/teacher-feedback-${name}.png`, animations: 'disabled' })
 const card = (dir: string): ReturnType<Page['locator']> => page.locator('article').filter({ hasText: dir })
 const prompt = (): ReturnType<Page['getByRole']> => page.getByRole('dialog', { name: '老师给了新的评语' })
-const viewer = (): ReturnType<Page['locator']> => page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: /^老师的评语/ }) })
+const viewer = (): ReturnType<Page['getByRole']> => page.getByRole('dialog', { name: /^老师的评语 · / })
+/** 卡片上的「新评语」/「评语」（读屏的名字带着作业名） */
+const tag = (dir: string, text: '新评语' | '评语', title: string): ReturnType<Page['getByRole']> => card(dir).getByRole('button', { name: `${text}：${title}`, exact: true })
 
 /** 老师直接往作业库推一次提交 */
 async function teacherPushes(file: string, content: string, message: string): Promise<void> {
@@ -57,8 +60,9 @@ test.beforeAll(async () => {
     'assignment-01/README.md': '# 作业 1\n\n截止时间：2099 年 1 月 1 日 21:00\n',
     'assignment-02/README.md': '# 作业 2\n\n截止时间：2099 年 2 月 1 日 21:00\n'
   })
-  // 学生已经交了两个作业（推到了作业库）
+  // 学生已经交了两个作业（推到了作业库）；老师已经给作业 2 写了评语
   await fx.remoteStudentCommit({ 'assignment-01/answer.md': '作业 1 的答案\n', 'assignment-02/answer.md': '作业 2 的答案\n' }, '提交作业 1、2')
+  await teacherPushes('assignment-02/REVIEW.md', '以前的评语：第一题再想想。\n', 'assignment-02 review')
   course = await cloneFixtureCourse(ctx, fx)
   launched = await launchApp({ userData, env: { SPRINGSENSE_NO_AUTO_REFRESH: '1' } })
   page = launched.page
@@ -80,6 +84,9 @@ test('打开应用时作业库里已有的评语不弹；老师推了新的评�
   await expect.poll(() => existsSync(file) && !!JSON.parse(readFileSync(file, 'utf8')).courses?.[course.id]).toBe(true)
   await expect(prompt()).toHaveCount(0)
   await expect(card('assignment-01').getByRole('button', { name: /评语/ })).toHaveCount(0)
+  // 已有的评语算看过：不显眼的「评语」
+  await expect(tag('assignment-02', '评语', '作业 2')).toBeVisible()
+  await expect(tag('assignment-02', '新评语', '作业 2')).toHaveCount(0)
 
   await teacherPushes('assignment-01/feedback.md', FEEDBACK, 'Add assignment-01 feedback')
   await refresh()
@@ -89,7 +96,7 @@ test('打开应用时作业库里已有的评语不弹；老师推了新的评�
   await expect(row).toContainText('作业 1')
   await expect(row).toContainText('feedback.md')
   await expect(row).toContainText('M RY')
-  await expect(card('assignment-01').getByRole('button', { name: '新评语', exact: true })).toBeVisible()
+  await expect(tag('assignment-01', '新评语', '作业 1')).toBeVisible()
   await shot('01-prompt')
 })
 
@@ -99,7 +106,8 @@ test('查看：只读的评语窗口显示作业库上的版本（公式、表�
   await expect(viewer()).toContainText('assignment-01')
   await expect(viewer().locator('.katex').first()).toBeVisible()
   await expect(viewer().locator('table')).toContainText('得分')
-  await expect(viewer().getByText(/只读：这是你作业库/)).toBeVisible()
+  await expect(viewer().getByText('图片没有显示：评分表')).toBeVisible()
+  await expect(viewer().getByText(/只读：这里显示的是作业库里的版本/)).toBeVisible()
   await shot('02-viewer')
   await viewer().getByRole('button', { name: '关闭', exact: true }).click()
   await expect(viewer()).toHaveCount(0)
@@ -107,8 +115,8 @@ test('查看：只读的评语窗口显示作业库上的版本（公式、表�
   await expect(prompt().getByText('已查看')).toBeVisible()
   await prompt().getByRole('button', { name: '知道了' }).click()
   await expect(prompt()).toHaveCount(0)
-  await expect(card('assignment-01').getByRole('button', { name: '评语', exact: true })).toBeVisible()
-  await expect(card('assignment-01').getByRole('button', { name: '新评语', exact: true })).toHaveCount(0)
+  await expect(tag('assignment-01', '评语', '作业 1')).toBeVisible()
+  await expect(tag('assignment-01', '新评语', '作业 1')).toHaveCount(0)
 
   // 再刷新：没有新的，不再弹
   await refresh()
@@ -116,8 +124,28 @@ test('查看：只读的评语窗口显示作业库上的版本（公式、表�
   await expect(prompt()).toHaveCount(0)
 })
 
-test('弹出后没看就关掉：再刷新不再弹，卡片上还是「新评语」；点它查看、打开作业', async () => {
-  await teacherPushes('assignment-02/review.md', '第二题的推导少了一步。\n', 'assignment-02 review')
+test('放在仓库根目录的评语（不在任何作业卡片上）：看板上的「老师的评语」里列着，可以再看', async () => {
+  await teacherPushes('feedback.md', '# 期中总评\n\n整体不错。\n', 'Add midterm feedback')
+  await refresh()
+  await expect(prompt()).toBeVisible()
+  await expect(prompt().getByRole('listitem')).toContainText('仓库根目录')
+  await prompt().getByRole('button', { name: '知道了' }).click()
+  await expect(prompt()).toHaveCount(0)
+
+  await page.getByRole('button', { name: /^老师的评语/ }).click()
+  const list = page.getByRole('dialog', { name: '老师的评语', exact: true })
+  await expect(list.getByRole('listitem')).toHaveCount(3)
+  await list.getByRole('button', { name: '查看 2026-TEST feedback.md 的评语', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: '老师的评语 · 仓库根目录', exact: true })).toContainText('整体不错。')
+  await shot('03-root')
+  await viewer().getByRole('button', { name: '关闭', exact: true }).click()
+  await expect(viewer()).toHaveCount(0)
+  await list.locator('.ant-modal-footer').getByRole('button', { name: '关闭', exact: true }).click()
+  await expect(list).toHaveCount(0)
+})
+
+test('弹出后没看就关掉：再刷新不再弹，卡片上还是「新评语」；点它查看（几份评语可以切换）、打开作业', async () => {
+  await teacherPushes('assignment-02/feedback.md', '第二题的推导少了一步。\n', 'Add assignment-02 feedback')
   await refresh()
   await expect(prompt()).toBeVisible()
   await expect(prompt().getByRole('listitem')).toHaveCount(1)
@@ -128,12 +156,15 @@ test('弹出后没看就关掉：再刷新不再弹，卡片上还是「新评�
   await refresh()
   await page.waitForTimeout(800)
   await expect(prompt()).toHaveCount(0)
-  const fresh = card('assignment-02').getByRole('button', { name: '新评语', exact: true })
+  const fresh = tag('assignment-02', '新评语', '作业 2')
   await expect(fresh).toBeVisible()
 
+  // 先打开没看过的那份；以前的 REVIEW.md 在左边，可以切过去
   await fresh.click()
   await expect(viewer()).toContainText('第二题的推导少了一步。')
-  await expect(card('assignment-02').getByRole('button', { name: '评语', exact: true })).toBeVisible()
+  await expect(tag('assignment-02', '评语', '作业 2')).toBeVisible()
+  await viewer().getByRole('button', { name: 'REVIEW.md' }).click()
+  await expect(viewer()).toContainText('以前的评语：第一题再想想。')
   await viewer().getByRole('button', { name: '打开作业' }).click()
   await expect(viewer()).toHaveCount(0)
   await expect(page.getByTitle('作业 2（assignment-02）')).toBeVisible()
@@ -141,7 +172,8 @@ test('弹出后没看就关掉：再刷新不再弹，卡片上还是「新评�
 
 test('本地的文件夹一直没动：评语不下载到本地，git status 干净', async () => {
   expect(existsSync(join(course.localPath, 'assignment-01/feedback.md'))).toBe(false)
-  expect(existsSync(join(course.localPath, 'assignment-02/review.md'))).toBe(false)
+  expect(existsSync(join(course.localPath, 'assignment-02/feedback.md'))).toBe(false)
+  expect(existsSync(join(course.localPath, 'feedback.md'))).toBe(false)
   expect((await git(course.localPath, ['status', '--porcelain', '--untracked-files=all'])).trim()).toBe('')
   // 作业库上有，本地的分支上没有
   expect((await git(course.localPath, ['ls-tree', '-r', '--name-only', 'origin/main'])).split('\n')).toContain('assignment-01/feedback.md')

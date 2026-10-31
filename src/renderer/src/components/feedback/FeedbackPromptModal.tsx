@@ -15,12 +15,17 @@ export interface FeedbackPromptItem {
 
 interface Props {
   items: FeedbackPromptItem[]
+  /** all：看板上点「老师的评语」打开的全部评语（不是刷新后弹出的新评语） */
+  all?: boolean
   onView(f: TeacherFeedback): void
   onClose(): void
 }
 
-/** 「老师给了新的评语」：刷新后发现的新评语，一条一条列出来（课程、作业、文件名、老师、时间），每条可以「查看」。父组件在需要时才渲染它 */
-export default function FeedbackPromptModal({ items, onView, onClose }: Props): React.JSX.Element {
+/**
+ * 「老师给了新的评语」：刷新后发现的新评语，一条一条列出来（课程、作业、文件名、老师、时间），每条可以「查看」。
+ * all 时是「老师的评语」：同样的列表列出全部评语。父组件在需要时才渲染它
+ */
+export default function FeedbackPromptModal({ items, all = false, onView, onClose }: Props): React.JSX.Element {
   const now = new Date()
   return (
     <Modal
@@ -31,17 +36,21 @@ export default function FeedbackPromptModal({ items, onView, onClose }: Props): 
           <span className={styles.promptIcon} aria-hidden="true">
             <IconMessage size={18} />
           </span>
-          老师给了新的评语
+          {all ? '老师的评语' : '老师给了新的评语'}
         </span>
       }
       onCancel={onClose}
       footer={
         <Btn variant="primary" onClick={onClose}>
-          知道了
+          {all ? '关闭' : '知道了'}
         </Btn>
       }
     >
-      <p className={styles.promptLead}>老师把评语直接放进了你的作业库（GitHub 上）。以后也可以点作业卡片上的「评语」再看。</p>
+      <p className={styles.promptLead}>
+        {all
+          ? '老师直接放进你作业库里的评语，新的在前。'
+          : '老师把评语直接放进了你的作业库。以后在作业看板上点「老师的评语」，或者点作业卡片上的「评语」，都能再看。'}
+      </p>
       <ul className={styles.promptList}>
         {items.map(({ feedback: f, title }) => (
           <li key={`${f.courseId}\0${f.path}\0${f.blob}`} className={styles.promptItem}>

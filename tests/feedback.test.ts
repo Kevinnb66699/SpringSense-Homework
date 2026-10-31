@@ -2,8 +2,10 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Course } from '@shared/types'
-import { addCourse } from '../src/main/core/courses'
+import { setBusy } from '../src/main/core/context'
+import { addCourse, updateCourse } from '../src/main/core/courses'
 import { listFeedback, markFeedbackNotified, markFeedbackSeen, readFeedback } from '../src/main/core/feedback'
+import { push } from '../src/main/core/submit'
 import { syncCourse } from '../src/main/core/sync'
 import { cloneFixtureCourse, createCourseFixture, git, makeTempDir, removeDir, testContext, TEST_IDENTITY, type CourseFixture, type FileMap, type TestContext } from './helpers/fixtures'
 
@@ -49,6 +51,22 @@ async function pushToOrigin(files: FileMap, message: string, author = GRADER): P
 }
 
 const changedEvents = (): number => ctx.events.filter((e) => e.type === 'feedback-changed').length
+const savedCourse = (): Record<string, unknown> | undefined => {
+  const file = join(ctx.paths.userData, 'feedback.json')
+  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).courses[course.id] : undefined
+}
+
+/** https://github.com/student/<repo>.git → 夹具里的裸库（origin.git、upstream.git），不访问网络；返回恢复原样的函数 */
+function redirectGithub(): () => void {
+  const gitconfig = join(root, 'gitconfig')
+  writeFileSync(gitconfig, `[url "${join(root, 'remote')}/"]\n\tinsteadOf = https://github.com/student/\n`)
+  const prev = process.env.GIT_CONFIG_GLOBAL
+  process.env.GIT_CONFIG_GLOBAL = gitconfig
+  return () => {
+    if (prev === undefined) delete process.env.GIT_CONFIG_GLOBAL
+    else process.env.GIT_CONFIG_GLOBAL = prev
+  }
+}
 const statusLines = async (): Promise<string[]> => (await git(course.localPath, ['status', '--porcelain', '--untracked-files=all'])).split('\n').filter(Boolean)
 
 /** 第一次同步：已有的评语记为看过（不弹） */
@@ -193,6 +211,76 @@ describe('老师的评语：检查', () => {
     // 不是评语的文件不给读
     await expect(readFeedback(ctx, course.id, 'assignment-01/README.md')).rejects.toThrow(/找不到这份评语/)
   })
+
+  it('应用读写不了的路径（带反斜杠）不列，不连累同一批里别的评语记提示过', async () => {
+    await baseline()
+    await pushToOrigin({ 'assignment-02\\feedback.md': 'a', 'assignment-01/feedback.md': 'b' }, 'Add feedback')
+    await syncCourse(ctx, course.id)
+    const list = await listFeedback(ctx)
+    expect(list.map((f) => f.path)).toEqual(['assignment-01/feedback.md'])
+    markFeedbackNotified(ctx, [
+      { courseId: course.id, path: 'assignment-02\\feedback.md', blob: list[0].blob },
+      { courseId: course.id, path: list[0].path, blob: list[0].blob }
+    ])
+    expect(await listFeedback(ctx)).toMatchObject([{ path: 'assignment-01/feedback.md', notified: true }])
+  })
+
+  it('设了 i18n.logOutputEncoding（如 gbk）：中文的提交说明、老师的名字照样认得出', async () => {
+    await baseline()
+    await git(course.localPath, ['config', 'i18n.logOutputEncoding', 'gbk'])
+    await pushToOrigin({ 'assignment-01/answer.md': '我的答案\n\n> 这里不对\n' }, '作业一 批改', { name: '老师', email: 'laoshi@school.example' })
+    await syncCourse(ctx, course.id)
+    expect(await listFeedback(ctx)).toMatchObject([{ path: 'assignment-01/answer.md', author: '老师', subject: '作业一 批改' }])
+  })
+
+  it('这个仓库的 git 配置里的身份（和应用设置里的不一样）提交的也是你自己的', async () => {
+    await git(course.localPath, ['config', 'user.name', 'Kevin on laptop'])
+    await git(course.localPath, ['config', 'user.email', 'laptop@example.com'])
+    await baseline()
+    await pushToOrigin({ 'assignment-01/REVIEWS.md': '1' }, 'assignment-01 submission', { name: 'Someone Else', email: 'laptop@example.com' })
+    await pushToOrigin({ 'assignment-02/REVIEWS.md': '2' }, 'assignment-02 submission', { name: 'Kevin on laptop', email: 'k@elsewhere.example' })
+    await syncCourse(ctx, course.id)
+    expect(await listFeedback(ctx)).toEqual([])
+  })
+
+  it('推送被拒绝后合并了作业库：合并改到看过的评语不算新的评语（内容是合并后的）；没看过的照样提示', async () => {
+    await baseline()
+    const lines = (n: number, change: Record<number, string> = {}): string => Array.from({ length: n }, (_, i) => change[i] ?? `第 ${i + 1} 行`).join('\n') + '\n'
+    const commitLocal = async (files: FileMap, message: string, date?: string): Promise<void> => {
+      for (const [rel, content] of Object.entries(files)) writeFileSync(join(course.localPath, rel), content!)
+      await git(course.localPath, ['add', '-A'])
+      await git(course.localPath, ['commit', '-m', message], date ? { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } : {})
+    }
+    mkdirSync(join(course.localPath, 'intro_exam'))
+    await commitLocal({ 'intro_exam/answer.md': lines(6), 'intro_exam/notes.md': lines(6) }, 'intro exam')
+    await git(course.localPath, ['push', 'origin', 'HEAD:main'])
+    // 你在电脑上又改了答案（还没推送，比老师批注早）；老师在作业库里的答案上批注
+    await commitLocal({ 'intro_exam/answer.md': lines(6, { 5: '我补充的' }), 'intro_exam/notes.md': lines(6, { 5: '我补充的' }) }, 'more', '2026-10-30T00:00:00Z')
+    await pushToOrigin({ 'intro_exam/answer.md': lines(6, { 1: '> 老师：这里不对' }), 'intro_exam/notes.md': lines(6, { 1: '> 老师：这里也不对' }) }, 'intro exam review')
+    await syncCourse(ctx, course.id)
+    const before = await listFeedback(ctx)
+    expect(before.map((f) => [f.path, f.seen, f.notified])).toEqual([
+      ['intro_exam/answer.md', false, false],
+      ['intro_exam/notes.md', false, false]
+    ])
+    // 看了 answer.md；notes.md 没看、也没提示过
+    markFeedbackSeen(ctx, course.id, before[0].path, before[0].blob)
+
+    // 推送被拒绝：合并作业库（自动合并了两边的改动）再推送
+    expect(await push(ctx, course.id)).toMatchObject({ pushed: true })
+    await syncCourse(ctx, course.id)
+    const after = await listFeedback(ctx)
+    expect(after.map((f) => [f.path, f.author, f.seen, f.notified])).toEqual([
+      ['intro_exam/answer.md', GRADER.name, true, true],
+      ['intro_exam/notes.md', GRADER.name, false, false]
+    ])
+    expect(after[0].blob).toBe(before[0].blob)
+    expect(await readFeedback(ctx, course.id, 'intro_exam/answer.md')).toMatchObject({
+      kind: 'text',
+      content: lines(6, { 1: '> 老师：这里不对', 5: '我补充的' }),
+      blob: before[0].blob
+    })
+  })
 })
 
 describe('老师的评语：看过、提示过', () => {
@@ -326,5 +414,85 @@ describe('老师的评语：看过、提示过', () => {
     const before = changedEvents()
     expect((await syncCourse(ctx, course.id)).ok).toBe(false)
     expect(changedEvents()).toBe(before)
+  })
+
+  it('获取到了作业库、课程库却没获取到时不检查（分不出哪些是课程库里老师自己的提交）', async () => {
+    await baseline()
+    // 老师在课程库发布了复习题；作业库在 GitHub 上「Sync fork」直接拿到了它
+    await fx.teacherCommit({ 'assignment-03/review.md': '# 复习题\n' }, 'Add review questions')
+    const web = join(root, 'remote', 'sync-fork')
+    await git(root, ['clone', fx.originBare, web])
+    await git(web, ['pull', '--no-rebase', fx.upstreamBare, 'main'])
+    await git(web, ['push', 'origin', 'HEAD:main'])
+    await git(course.localPath, ['remote', 'set-url', 'upstream', join(root, 'missing.git')])
+    const before = changedEvents()
+    expect((await syncCourse(ctx, course.id)).ok).toBe(false)
+    expect(await git(course.localPath, ['ls-tree', '--name-only', '-r', 'origin/main'])).toContain('assignment-03/review.md')
+    expect(changedEvents()).toBe(before)
+  })
+
+  it('同步获取了作业库还没检查时读了一份旧的评语：之后的检查照样告诉界面有新的', async () => {
+    await baseline()
+    await pushToOrigin({ 'assignment-01/feedback.md': 'A' }, 'feedback')
+    await syncCourse(ctx, course.id)
+    const [a] = await listFeedback(ctx)
+    markFeedbackSeen(ctx, course.id, a.path, a.blob)
+    await pushToOrigin({ 'assignment-02/feedback.md': 'B' }, 'feedback')
+    // 同步已经获取了作业库（还在合并）；这时在卡片上打开了看过的 A
+    await git(course.localPath, ['fetch', 'origin'])
+    await readFeedback(ctx, course.id, a.path)
+    const before = changedEvents()
+    await syncCourse(ctx, course.id)
+    expect(changedEvents()).toBe(before + 1)
+    expect((await listFeedback(ctx)).map((f) => [f.path, f.seen, f.notified]).sort()).toEqual([
+      [a.path, true, true],
+      ['assignment-02/feedback.md', false, false]
+    ])
+  })
+
+  it('换了、清空了课程库：课程库里本来就有的东西不当成新的评语弹出来，之后老师新推的照常提示', async () => {
+    await baseline()
+    await fx.teacherCommit({ 'assignment-03/review.md': '# 复习题\n' }, 'Add review questions')
+    await syncCourse(ctx, course.id)
+    await git(course.localPath, ['push', 'origin', 'HEAD:main'])
+    await syncCourse(ctx, course.id)
+    expect(await listFeedback(ctx)).toEqual([])
+    await updateCourse(ctx, course.id, { upstreamUrl: null })
+    expect(await listFeedback(ctx)).toMatchObject([{ path: 'assignment-03/review.md', seen: true, notified: true }])
+    await pushToOrigin({ 'assignment-01/feedback.md': '新的' }, 'feedback')
+    await syncCourse(ctx, course.id)
+    expect((await listFeedback(ctx)).filter((f) => !f.notified).map((f) => f.path)).toEqual(['assignment-01/feedback.md'])
+  })
+
+  it('添加电脑上已有的仓库（很久没获取过）：先获取作业库，老师已经放进去的评语记为看过，下次刷新不弹', async () => {
+    const restore = redirectGithub()
+    try {
+      // 你自己 clone 的仓库；之后老师推了评语，这个仓库没获取过
+      const dir = join(root, 'mine', 'origin')
+      await git(root, ['clone', 'https://github.com/student/origin', dir])
+      await git(dir, ['remote', 'add', 'upstream', 'https://github.com/student/upstream'])
+      await git(dir, ['fetch', 'upstream'])
+      await pushToOrigin({ 'assignment-01/feedback.md': '添加课程之前就有了' }, 'Add assignment-01 feedback')
+      const other = testContext(join(root, 'other'), { now: () => NOW })
+      const added = await addCourse(other, { originUrl: 'https://github.com/student/origin', upstreamUrl: 'https://github.com/student/upstream', localPath: dir })
+      expect(added.reused).toBe(true)
+      expect((await syncCourse(other, added.id)).ok).toBe(true)
+      expect(await listFeedback(other)).toMatchObject([{ courseId: added.id, path: 'assignment-01/feedback.md', seen: true, notified: true }])
+    } finally {
+      restore()
+    }
+  })
+
+  it('还没检查过的课正在获取更新（刚添加、同步中）：先不记已有的，做完了再记', async () => {
+    await pushToOrigin({ 'assignment-01/feedback.md': '旧的评语' }, 'feedback')
+    const busy = setBusy(ctx, course.id, { phase: 'fetch', message: '正在获取作业库' })
+    expect(await listFeedback(ctx)).toEqual([])
+    expect(savedCourse()).toBeUndefined()
+    busy.release()
+    await baseline()
+    expect(await listFeedback(ctx)).toMatchObject([{ path: 'assignment-01/feedback.md', seen: true, notified: true }])
+    // 检查过的课同步时照常列出来
+    setBusy(ctx, course.id, { phase: 'fetch', message: '正在获取更新' })
+    expect(await listFeedback(ctx)).toMatchObject([{ path: 'assignment-01/feedback.md' }])
   })
 })

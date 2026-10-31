@@ -26,7 +26,7 @@ import { useCourses } from '../store/courses'
 import { useManual } from '../store/manualAssignments'
 import { useRefresh } from '../store/refresh'
 import { useSettings } from '../store/settings'
-import { cardFeedback, useTeacherFeedback } from '../store/teacherFeedback'
+import { cardFeedback, latestManualCards, useTeacherFeedback } from '../store/teacherFeedback'
 import styles from '../components/dashboard/DashboardPage.module.css'
 
 /** 同学的提交情况多久重新看一次缓存（过期的主进程会在后台重新查） */
@@ -90,6 +90,7 @@ export default function DashboardPage(): React.JSX.Element {
   // 老师的评语（作业文件夹里的，历史作业也有：评语一般在交了之后才来）
   const feedbackItems = useTeacherFeedback((s) => s.items)
   const openFeedback = useTeacherFeedback((s) => s.open)
+  const openFeedbackList = useTeacherFeedback((s) => s.openList)
   /** 手动作业在作业库里的文件夹（建好了才有） */
   const manualDir = (m: ManualAssignment): string | null => (m.folder?.created && m.folder.courseId === m.courseId ? m.folder.dir : null)
 
@@ -270,6 +271,8 @@ export default function DashboardPage(): React.JSX.Element {
     ...(filter.showHidden ? hidden.map((a): Entry => ({ kind: 'course', a })) : [])
   ]
   const courseName = (id: string | null): string | undefined => (id ? statuses.find((s) => s.course.id === id)?.course.name : undefined)
+  // 手动作业的文件夹每一期共用：评语只标在最新的一张卡片上
+  const latestManual = latestManualCards(manualAll)
 
   const showSyncDetail = (courseId: string): void => {
     const s = statuses.find((x) => x.course.id === courseId)
@@ -295,6 +298,8 @@ export default function DashboardPage(): React.JSX.Element {
         onSelectedChange={(ids) => setFilter({ courseIds: ids })}
         onShowHiddenChange={(showHidden) => setFilter({ showHidden })}
         onAdd={() => setManualEditing('new')}
+        feedback={feedbackItems.length ? { count: feedbackItems.length, unseen: feedbackItems.filter((f) => !f.seen).length } : null}
+        onOpenFeedback={openFeedbackList}
       />
       <CourseBanners
         statuses={statuses}
@@ -343,7 +348,7 @@ export default function DashboardPage(): React.JSX.Element {
                 canOpen={manualFolders.canOpen(e.c.item)}
                 opening={manualFolders.opening(e.c.item)}
                 folder={manualFolders.folderOf(e.c, now)}
-                feedback={cardFeedback(feedbackItems, e.c.item.courseId, manualDir(e.c.item))}
+                feedback={latestManual.has(e.c.key) ? cardFeedback(feedbackItems, e.c.item.courseId, manualDir(e.c.item)) : null}
                 onOpenFeedback={(c) => openFeedback(c.item.courseId!, manualDir(c.item)!)}
                 onAction={(action, c) => void onManualAction(action, c)}
               />

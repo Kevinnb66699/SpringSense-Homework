@@ -103,11 +103,12 @@ export function useFeedbackViewer() {
         if (url) void api.app.openExternal(url).catch((err) => fb.error(err, '打开链接失败'))
       }
     },
-    /** 进作业工作区（关掉评语窗口和提示） */
+    /** 进作业工作区（关掉评语窗口、提示和「老师的评语」列表） */
     openAssignment: (): void => {
       if (!target || !where.known) return
       useTeacherFeedback.getState().close()
       useTeacherFeedback.getState().closePrompt()
+      useTeacherFeedback.getState().closeList()
       void navigate(`/assignment/${encodeURIComponent(target.courseId)}/${encodeURIComponent(target.dir)}`)
     }
   }

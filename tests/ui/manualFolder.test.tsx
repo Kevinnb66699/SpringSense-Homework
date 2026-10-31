@@ -7,6 +7,7 @@ import { ConfigProvider } from 'antd'
 import { manualCards, MANUAL_NO_AI_CHECK, type ManualAssignment } from '@shared/manualAssignments'
 import AiCheckPanel from '../../src/renderer/src/components/workspace/AiCheckPanel'
 import ManualAssignmentCard from '../../src/renderer/src/ui/ManualAssignmentCard'
+import { latestManualCards } from '../../src/renderer/src/store/teacherFeedback'
 import { lightTheme } from '../../src/renderer/src/theme'
 
 const NOW = new Date('2026-10-26T09:00:00+08:00')
@@ -55,6 +56,29 @@ describe('ManualAssignmentCard：作业库里的文件夹', () => {
       if (c.category === 'ongoing') expect(out).toContain('编辑中 · 1 个文件未提交')
       else expect(out).not.toContain('编辑中')
     }
+  })
+})
+
+describe('ManualAssignmentCard：老师在作业库里这个文件夹放的评语', () => {
+  it('有没看过的是「新评语」，都看过了是「评语」（读屏时带上作业名）；没有评语、没有打开评语的办法时不显示', () => {
+    const tag = (feedback: { fresh: boolean; count: number; unseen: number } | null, canView = true): string =>
+      html(<ManualAssignmentCard card={card} now={NOW} canOpen feedback={feedback} onOpenFeedback={canView ? noop : undefined} onAction={noop} />)
+    expect(tag({ fresh: true, count: 1, unseen: 1 })).toContain('aria-label="新评语：每周物理练习"')
+    expect(tag({ fresh: true, count: 1, unseen: 1 })).toMatch(/class="[^"]*feedbackNew/)
+    expect(tag({ fresh: false, count: 1, unseen: 0 })).toContain('aria-label="评语：每周物理练习"')
+    expect(tag({ fresh: false, count: 1, unseen: 0 })).not.toMatch(/class="[^"]*feedbackNew/)
+    expect(tag(null)).not.toContain('评语')
+    expect(tag({ fresh: true, count: 1, unseen: 1 }, false)).not.toContain('评语')
+  })
+
+  it('文件夹每一期共用：评语只标在每个作业最新的一张卡片上（这一期，没有就是最近的一期）', () => {
+    const weekly = manualCards({ ...item, since: '2026-09-30T00:00:00+08:00', done: { '2026-10-15T21:00': '2026-10-15T20:00:00+08:00' } }, NOW)
+    // 已经完成了的一次性作业：只有一张（在历史里）
+    const deadline = '2026-10-20T21:00:00+08:00'
+    const once = manualCards({ ...item, id: 'm-2', schedule: { kind: 'once', deadline }, done: { [new Date(deadline).toISOString()]: '2026-10-20T20:00:00+08:00' } }, NOW)
+    expect(once.map((c) => c.category)).toEqual(['history'])
+    expect(weekly.map((c) => c.state)).toEqual(['current', 'overdue', 'done', 'missed', 'missed'])
+    expect([...latestManualCards([...weekly, ...once])]).toEqual([weekly[0].key, once[0].key])
   })
 })
 
