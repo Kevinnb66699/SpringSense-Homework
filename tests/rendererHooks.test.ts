@@ -119,6 +119,7 @@ let api: {
   files: Record<'read' | 'write' | 'tree' | 'importData', ReturnType<typeof vi.fn>>
   git: Record<'changes' | 'localChanges' | 'submit' | 'push' | 'log' | 'revertCommit', ReturnType<typeof vi.fn>>
   memos: Record<'list' | 'create' | 'update' | 'delete', ReturnType<typeof vi.fn>>
+  feedback: Record<'list' | 'read' | 'markSeen' | 'markNotified', ReturnType<typeof vi.fn>>
 }
 let setUnsaved: ReturnType<typeof vi.fn>
 /** bridge.importFiles（拖进来 / 粘贴的本地文件）与 pathForFile */
@@ -150,7 +151,8 @@ beforeEach(() => {
     courses: { list: vi.fn(async () => []) },
     files: { read: vi.fn(), write: vi.fn(async () => {}), tree: vi.fn(async () => ({ name: 'a1', path: 'a1', type: 'dir', children: [] })), importData: vi.fn() },
     git: { changes: vi.fn(async () => []), localChanges: vi.fn(), submit: vi.fn(), push: vi.fn(), log: vi.fn(async () => []), revertCommit: vi.fn() },
-    memos: { list: vi.fn(async () => []), create: vi.fn(), update: vi.fn(), delete: vi.fn(async () => {}) }
+    memos: { list: vi.fn(async () => []), create: vi.fn(), update: vi.fn(), delete: vi.fn(async () => {}) },
+    feedback: { list: vi.fn(async () => []), read: vi.fn(), markSeen: vi.fn(async () => {}), markNotified: vi.fn(async () => {}) }
   }
   setUnsaved = vi.fn()
   importFiles = vi.fn()
@@ -179,7 +181,18 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
-  for (const m of ['react', 'antd', 'react-router-dom', R + 'lib/api', R + 'lib/feedback', R + 'store/courses', R + 'store/refresh', R + 'store/memos', R + 'store/assignments'])
+  for (const m of [
+    'react',
+    'antd',
+    'react-router-dom',
+    R + 'lib/api',
+    R + 'lib/feedback',
+    R + 'store/courses',
+    R + 'store/refresh',
+    R + 'store/memos',
+    R + 'store/assignments',
+    R + 'store/teacherFeedback'
+  ])
     vi.doUnmock(m)
 })
 
@@ -2033,5 +2046,160 @@ describe('新版本下载好了的弹窗（useUpdatePrompt）：每个版本只�
     h.rerender()
     await flush()
     expect(h.current.prompt).toBeNull()
+  })
+})
+
+describe('老师的评语', () => {
+  const fb = (path: string, patch: Record<string, unknown> = {}) => ({
+    courseId: 'c1',
+    courseName: '物理',
+    path,
+    dir: path.includes('/') ? path.slice(0, path.indexOf('/')) : '',
+    blob: 'a'.repeat(40),
+    author: 'M RY',
+    date: '2026-10-30T01:00:00.000Z',
+    subject: 'feedback',
+    seen: false,
+    notified: false,
+    ...patch
+  })
+
+  it('store：打开一个文件夹的评语时先看没看过的那份（都看过了是最新的一份）；看过了先在界面上改掉；卡片上的份数', async () => {
+    const { useTeacherFeedback, cardFeedback } = await load('store/teacherFeedback')
+    const items = [fb('a1/review.md', { seen: true, notified: true }), fb('a1/feedback.md'), fb('feedback.md', { seen: true, notified: true })]
+    api.feedback.list.mockResolvedValueOnce(items)
+    await useTeacherFeedback.getState().load()
+    useTeacherFeedback.getState().open('c1', 'a1')
+    expect(useTeacherFeedback.getState().viewing).toEqual({ courseId: 'c1', dir: 'a1', path: 'a1/feedback.md' })
+    await useTeacherFeedback.getState().markSeen('c1', 'a1/feedback.md', 'a'.repeat(40))
+    expect(api.feedback.markSeen).toHaveBeenCalledWith('c1', 'a1/feedback.md', 'a'.repeat(40))
+    expect(useTeacherFeedback.getState().items[1]).toMatchObject({ seen: true, notified: true })
+    useTeacherFeedback.getState().open('c1', 'a1')
+    expect(useTeacherFeedback.getState().viewing.path).toBe('a1/review.md')
+    // 放在仓库根目录的（dir ''）：从「老师的评语」列表里打开
+    useTeacherFeedback.getState().open('c1', '')
+    expect(useTeacherFeedback.getState().viewing).toEqual({ courseId: 'c1', dir: '', path: 'feedback.md' })
+
+    expect(cardFeedback(items, 'c1', 'a1')).toEqual({ fresh: true, count: 2, unseen: 1 })
+    expect(cardFeedback(items, 'c1', 'a2')).toBeNull()
+    // 仓库根目录的评语不在任何卡片上
+    expect(cardFeedback(items, 'c1', '')).toBeNull()
+    expect(cardFeedback(items, null, 'a1')).toBeNull()
+  })
+
+  describe('useFeedbackPrompt', () => {
+    let refresh: { state: { running: boolean } }
+    let doc: { activeElement: unknown; addEventListener: ReturnType<typeof vi.fn>; removeEventListener: ReturnType<typeof vi.fn> }
+
+    beforeEach(() => {
+      refresh = { state: { running: false } }
+      doc = { activeElement: null, addEventListener: vi.fn(), removeEventListener: vi.fn() }
+      vi.stubGlobal('document', doc)
+      vi.doMock(R + 'store/refresh', () => ({ useRefresh: Object.assign((sel: (s: unknown) => unknown) => sel(refresh), { getState: () => refresh }) }))
+      // 真的 store，只是 hook 换成直接读它现在的状态（测试里的 React 没有 useSyncExternalStore）
+      vi.doMock(R + 'store/teacherFeedback', async (importOriginal) => {
+        const real = (await importOriginal()) as { useTeacherFeedback: { getState(): unknown } }
+        const store = real.useTeacherFeedback
+        return { ...real, useTeacherFeedback: Object.assign((sel: (s: unknown) => unknown) => sel(store.getState()), store) }
+      })
+    })
+
+    const mount = async () => {
+      const { useFeedbackPrompt } = await load('hooks/useFeedbackPrompt')
+      const { useTeacherFeedback } = await load('store/teacherFeedback')
+      return { h: rt.mount(() => useFeedbackPrompt()), store: useTeacherFeedback }
+    }
+
+    it('刷新中先等它结束；结束后弹一次，列出来就记为提示过；之后再读到同样的评语不再弹', async () => {
+      refresh.state.running = true
+      const { h, store } = await mount()
+      const a = fb('a1/feedback.md')
+      api.feedback.list.mockResolvedValue([a, fb('a2/review.md', { seen: true, notified: true })])
+      await store.getState().load()
+      h.rerender()
+      expect(h.current.open).toBe(false)
+      expect(api.feedback.markNotified).not.toHaveBeenCalled()
+
+      refresh.state.running = false
+      h.rerender()
+      await flush()
+      h.rerender()
+      expect(h.current.open).toBe(true)
+      expect(h.current.items.map((f: { path: string }) => f.path)).toEqual(['a1/feedback.md'])
+      expect(api.feedback.markNotified).toHaveBeenCalledTimes(1)
+      expect(api.feedback.markNotified).toHaveBeenCalledWith([{ courseId: 'c1', path: 'a1/feedback.md', blob: a.blob }])
+
+      // 看了（seen 变了）：还在弹窗里，标着已查看
+      await store.getState().markSeen('c1', a.path, a.blob)
+      h.rerender()
+      expect(h.current.items).toEqual([expect.objectContaining({ path: a.path, seen: true })])
+      h.current.close()
+      h.rerender()
+      expect(h.current.open).toBe(false)
+
+      // 主进程又发来同样的列表（已经记为提示过）：不再弹
+      api.feedback.list.mockResolvedValue([{ ...a, seen: true, notified: true }])
+      await store.getState().load()
+      h.rerender()
+      await flush()
+      h.rerender()
+      expect(h.current.open).toBe(false)
+      expect(api.feedback.markNotified).toHaveBeenCalledTimes(1)
+    })
+
+    it('正在编辑器里打字、开着别的弹窗：先不弹（也不记提示过），离开了再弹；弹窗开着时新来的加进去', async () => {
+      doc.activeElement = { tagName: 'DIV', isContentEditable: true, closest: () => null }
+      const { h, store } = await mount()
+      api.feedback.list.mockResolvedValue([fb('a1/feedback.md')])
+      await store.getState().load()
+      h.rerender()
+      await flush()
+      expect(h.current.open).toBe(false)
+      expect(api.feedback.markNotified).not.toHaveBeenCalled()
+
+      // 焦点到了别的弹窗里（比如新版本的提示）：还是等着
+      const focusin = doc.addEventListener.mock.calls.find((c) => c[0] === 'focusin')![1] as () => void
+      doc.activeElement = { tagName: 'BUTTON', isContentEditable: false, closest: (sel: string) => (sel === '[role="dialog"]' ? {} : null) }
+      focusin()
+      await flush()
+      h.rerender()
+      expect(h.current.open).toBe(false)
+
+      // 看板上的「进行中 / 历史作业」（单选）不算在打字
+      doc.activeElement = { tagName: 'INPUT', type: 'radio', isContentEditable: false, closest: () => null }
+      focusin()
+      await flush()
+      h.rerender()
+      await flush()
+      h.rerender()
+      expect(h.current.items.map((f: { path: string }) => f.path)).toEqual(['a1/feedback.md'])
+      expect(api.feedback.markNotified).toHaveBeenCalledTimes(1)
+
+      // 焦点进了这个弹窗：又来了一份，加进同一个弹窗
+      doc.activeElement = { tagName: 'BUTTON', isContentEditable: false, closest: () => ({}) }
+      focusin()
+      await flush()
+      api.feedback.list.mockResolvedValue([fb('a2/review.md', { date: '2026-10-31T01:00:00.000Z' }), { ...fb('a1/feedback.md'), notified: true }])
+      await store.getState().load()
+      h.rerender()
+      await flush()
+      h.rerender()
+      expect(h.current.items.map((f: { path: string }) => f.path)).toEqual(['a1/feedback.md', 'a2/review.md'])
+      expect(api.feedback.markNotified).toHaveBeenCalledTimes(2)
+    })
+
+    it('「老师的评语」列表：有评语时打开，列出全部', async () => {
+      const { h, store } = await mount()
+      api.feedback.list.mockResolvedValue([fb('feedback.md', { seen: true, notified: true }), fb('a1/review.md', { seen: true, notified: true })])
+      await store.getState().load()
+      store.getState().openList()
+      h.rerender()
+      expect(h.current.open).toBe(false)
+      expect(h.current.list.open).toBe(true)
+      expect(h.current.list.items.map((f: { path: string }) => f.path)).toEqual(['feedback.md', 'a1/review.md'])
+      h.current.list.close()
+      h.rerender()
+      expect(h.current.list.open).toBe(false)
+    })
   })
 })

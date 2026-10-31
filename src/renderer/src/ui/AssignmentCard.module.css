@@ -331,6 +331,47 @@
   color: var(--ss-text-3);
 }
 
+/* 老师的评语：有没看过的是醒目的「新评语」，都看过了是不显眼的「评语」 */
+.feedback {
+  position: relative;
+  z-index: 2;
+  flex: none;
+  height: 24px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  border: 1px solid var(--ss-border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ss-text-3);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.feedback:hover {
+  border-color: var(--ss-border-hover);
+  background: var(--ss-hover-soft);
+  color: var(--ss-text);
+}
+.feedback:focus-visible {
+  outline: none;
+  box-shadow: var(--ss-focus-ring);
+}
+.feedbackNew,
+.feedbackNew:hover {
+  border-color: transparent;
+  background: var(--ss-primary-tint);
+  color: var(--ss-primary-text);
+  font-weight: 600;
+}
+.feedbackNew:hover {
+  color: var(--ss-primary-strong);
+}
+
 .unhide {
   position: relative;
   z-index: 2;

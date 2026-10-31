@@ -10,6 +10,7 @@ import { useRefresh } from '../store/refresh'
 import { useSettings } from '../store/settings'
 import { api } from '../lib/api'
 import { useAppEvent } from '../lib/useAppEvent'
+import TeacherFeedback from './feedback/TeacherFeedback'
 import GlobalRefresh from './RefreshButton'
 import UpdateNotice from './UpdateNotice'
 import UpdatePrompt from './UpdatePrompt'
@@ -112,6 +113,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }): 
           {children}
         </UiAppLayout>
       </div>
+      <TeacherFeedback />
     </HeaderSlotContext.Provider>
   )
 }

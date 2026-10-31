@@ -28,6 +28,8 @@ import ReminderSection from '../../src/renderer/src/components/settings/Reminder
 import MemoChecklist from '../../src/renderer/src/components/memos/MemoChecklist'
 import { MemoDetails } from '../../src/renderer/src/components/memos/MemoDetailsPopover'
 import MemoRow from '../../src/renderer/src/components/memos/MemoRow'
+import DashboardFilters from '../../src/renderer/src/components/dashboard/DashboardFilters'
+import { FeedbackBody } from '../../src/renderer/src/components/feedback/FeedbackViewer'
 import type { AssignmentInfo, ChangedFile, CommitInfo, ConflictFile, CourseStatus, FileNode, LocalChanges, Memo } from '@shared/types'
 
 dayjs.locale('zh-cn')
@@ -168,6 +170,24 @@ describe('AssignmentCard', () => {
     expect(html(<AssignmentCard item={phy1} now={NOW} onOpen={noop} onAction={noop} />)).not.toContain('同学的提交')
   })
 
+  it('老师的评语：有没看过的显示醒目的「新评语」，都看过了是不显眼的「评语」；隐藏的作业也显示（评语多半在交完、隐藏了之后才来），没有评语时不显示', () => {
+    const card = (feedback: { fresh: boolean; count: number; unseen: number } | null, item = phy1): string =>
+      html(<AssignmentCard item={item} now={NOW} onOpen={noop} onAction={noop} feedback={feedback} onOpenFeedback={noop} />)
+    expect(plain(card({ fresh: true, count: 1, unseen: 1 }))).toContain('>新评语</button>')
+    expect(card({ fresh: true, count: 1, unseen: 1 })).toMatch(/class="[^"]*feedbackNew/)
+    expect(card({ fresh: true, count: 1, unseen: 1 })).toContain('title="老师给了新的评语，点开查看"')
+    // 读屏时说出是哪个作业的评语
+    expect(card({ fresh: true, count: 1, unseen: 1 })).toContain('aria-label="新评语：万有引力作业"')
+    // 几份里只有一部分没看过：说清楚
+    expect(card({ fresh: true, count: 2, unseen: 1 })).toContain('老师的评语（共 2 份，1 份没看过），点开查看')
+    expect(card({ fresh: false, count: 2, unseen: 0 })).toContain('title="老师的评语（共 2 份），点开查看"')
+    expect(plain(card({ fresh: false, count: 1, unseen: 0 }))).toContain('>评语</button>')
+    expect(card({ fresh: false, count: 1, unseen: 0 })).toContain('aria-label="评语：万有引力作业"')
+    expect(card({ fresh: false, count: 1, unseen: 0 })).not.toMatch(/class="[^"]*feedbackNew/)
+    expect(card({ fresh: true, count: 1, unseen: 1 }, { ...phy1, hidden: true })).toContain('aria-label="新评语：万有引力作业"')
+    expect(card(null)).not.toContain('评语')
+  })
+
   it('用时：AI 的预计 + 已花的时间；自己的预计优先；都没有时不显示', () => {
     const time = { ...phy1.time, aiMinutes: 125, aiBasis: '3 道计算题', spentMs: 45 * 60e3 + 30e3 }
     const out = html(<AssignmentCard item={{ ...phy1, time }} now={NOW} onOpen={noop} onAction={noop} />)
@@ -180,6 +200,54 @@ describe('AssignmentCard', () => {
     expect(html(<AssignmentCard item={phy1} now={NOW} onOpen={noop} onAction={noop} />)).not.toContain('预计')
     // 已隐藏的不显示
     expect(html(<AssignmentCard item={{ ...phy1, time, hidden: true }} now={NOW} onOpen={noop} onAction={noop} />)).not.toContain('预计约')
+  })
+})
+
+describe('老师的评语', () => {
+  const feedback = { courseId: 'c1', courseName: '物理 I', path: 'assignment-04/feedback.pdf', dir: 'assignment-04', blob: 'a'.repeat(40), author: 'M RY', date: '2026-10-16T10:00:00+08:00', subject: 'feedback', seen: false, notified: true }
+  const body = (data: { kind: 'binary' | 'large'; size: number }, url: string | null): string =>
+    plain(
+      html(
+        <FeedbackBody
+          v={{ current: feedback, content: { loading: false, data: { ...data, blob: feedback.blob } }, webUrl: () => url, openWeb: noop, retry: noop, linkBase: () => '', openFile: noop }}
+        />
+      )
+    )
+
+  it('评语窗口：不是文本、太大的不预览；作业库在 GitHub 上时给「在 GitHub 上查看」', () => {
+    const web = 'https://github.com/student/2026-PHY1/blob/main/assignment-04/feedback.pdf'
+    expect(body({ kind: 'binary', size: 2048 }, web)).toContain('feedback.pdf · 2.0 KB，这种文件不能在应用里预览')
+    expect(body({ kind: 'binary', size: 2048 }, web)).toContain('在 GitHub 上查看')
+    expect(body({ kind: 'large', size: 6 * 1024 * 1024 }, web)).toContain('文件太大（超过 5 MB），不在应用里预览')
+    expect(body({ kind: 'large', size: 6 * 1024 * 1024 }, web)).toContain('在 GitHub 上查看')
+    expect(body({ kind: 'binary', size: 2048 }, null)).toContain('这种文件不能在应用里预览')
+    expect(body({ kind: 'binary', size: 2048 }, null)).not.toContain('在 GitHub 上查看')
+  })
+
+  it('看板上的「老师的评语」：有评语才显示，带着没看过的份数', () => {
+    const bar = (fb: { count: number; unseen: number } | null): string =>
+      plain(
+        html(
+          <DashboardFilters
+            tab="history"
+            counts={null}
+            courses={[]}
+            selected={[]}
+            showHidden={false}
+            hiddenCount={0}
+            onTabChange={noop}
+            onSelectedChange={noop}
+            onShowHiddenChange={noop}
+            feedback={fb}
+            onOpenFeedback={noop}
+          />
+        )
+      )
+    expect(bar({ count: 3, unseen: 1 })).toContain('title="老师的评语：共 3 份，1 份没看过"')
+    expect(bar({ count: 3, unseen: 1 })).toMatch(/老师的评语<span class="[^"]*feedbackCount[^"]*">1<\/span>/)
+    expect(bar({ count: 3, unseen: 0 })).toContain('title="老师的评语：共 3 份"')
+    expect(bar({ count: 3, unseen: 0 })).not.toContain('feedbackCount')
+    expect(bar(null)).not.toContain('老师的评语')
   })
 })
 

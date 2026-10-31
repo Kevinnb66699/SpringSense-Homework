@@ -14,6 +14,7 @@ import {
   IconChevronDown,
   IconEye,
   IconEyeOff,
+  IconMessage,
   IconMore,
   IconSparkles,
   IconSpinner,
@@ -35,6 +36,15 @@ export interface CardClassmates {
   checking?: boolean
   /** 还有几位同学这次没查到（网络、限流）：数字可能偏少，显示成灰色 */
   unchecked?: number
+}
+
+/** 卡片上老师的评语（老师推到你作业库里这个文件夹的评语）：fresh = 有还没看过的（「新评语」），否则是不显眼的「评语」 */
+export interface CardFeedback {
+  fresh: boolean
+  /** 这个文件夹里有几份评语 */
+  count: number
+  /** 其中几份还没看过 */
+  unseen: number
 }
 
 function classmatesTitle(c: CardClassmates): string {
@@ -62,6 +72,10 @@ export interface AssignmentCardProps {
   classmates?: CardClassmates | null
   /** 点「同学已提交 x/N」：打开同学列表 */
   onOpenClassmates?(item: AssignmentInfo): void
+  /** 老师的评语；没有不传 */
+  feedback?: CardFeedback | null
+  /** 点「新评语」/「评语」：打开评语 */
+  onOpenFeedback?(item: AssignmentInfo): void
   className?: string
 }
 
@@ -80,6 +94,8 @@ export default function AssignmentCard({
   onConfigureAi,
   classmates,
   onOpenClassmates,
+  feedback,
+  onOpenFeedback,
   className
 }: AssignmentCardProps): React.JSX.Element {
   const now = useNow(fixedNow)
@@ -247,6 +263,8 @@ export default function AssignmentCard({
         ) : (
           <SubmissionStatusTag status={item.status} changedFiles={item.changedFiles} lastSubmittedAt={item.lastSubmittedAt} now={now} />
         )}
+        {/* 隐藏了的作业（打开「显示已隐藏的项目」时看得到）也标：评语多半在交完、隐藏了之后才来 */}
+        {feedback && onOpenFeedback && <FeedbackTag feedback={feedback} label={item.title || item.dir} onClick={() => onOpenFeedback(item)} />}
         {!item.hidden && classmates && onOpenClassmates && (
           <button
             type="button"
@@ -260,5 +278,22 @@ export default function AssignmentCard({
         )}
       </div>
     </article>
+  )
+}
+
+/** 卡片底部的「新评语」/「评语」（手动添加的作业的卡片也用）；label：哪个作业（读屏时说出来） */
+export function FeedbackTag({ feedback, label, onClick }: { feedback: CardFeedback; label: string; onClick(): void }): React.JSX.Element {
+  const text = feedback.fresh ? '新评语' : '评语'
+  const title =
+    feedback.count > 1
+      ? `老师的评语（共 ${feedback.count} 份${feedback.unseen ? `，${feedback.unseen} 份没看过` : ''}），点开查看`
+      : feedback.fresh
+        ? '老师给了新的评语，点开查看'
+        : '老师的评语'
+  return (
+    <button type="button" className={cx(styles.feedback, feedback.fresh && styles.feedbackNew)} title={title} aria-label={`${text}：${label}`} onClick={onClick}>
+      <IconMessage size={13} />
+      {text}
+    </button>
   )
 }

@@ -7,6 +7,7 @@ import { getConflictState } from './conflicts'
 import { canReclone, cloneCourse, courseState, emitCourseStatus, missingFolder, remoteHeadBranch, sameNameUnrelated, updateCourseState, verifySameNameUpstream } from './courses'
 import { getBusy, requireCourse, setBusy, withWorktreeLock, type AppContext } from './context'
 import { errorDetail, GitError, RepoStateError, UserError } from './errors'
+import { checkFeedback } from './feedback'
 import type { GitResult } from './gitRunner'
 import { countCommits, courseRepoProblem, identityArgs, isAncestor, isRepo, revParse, statusEntries, unmergedPaths } from './repo'
 
@@ -99,13 +100,23 @@ export async function syncCourse(ctx: AppContext, courseId: string, opts: SyncOp
   if (getBusy(ctx, courseId)?.phase === 'clone') return { courseId, ok: true, newCommits: 0, notice: '这门课还在下载中，下载完成后会自动获取课程更新' }
   // doSync 实际处理的文件夹（等过换位置的锁之后可能已经是新文件夹）
   let folder = requireCourse(ctx, courseId).localPath
+  // 作业库和课程库都获取成功了（之后合并失败也算）
+  let fetched = false
   try {
     let result: SyncResult
     let live = false
     try {
-      result = await doSync(ctx, courseId, (cwd) => {
-        folder = cwd
-      }, opts)
+      result = await doSync(
+        ctx,
+        courseId,
+        (cwd) => {
+          folder = cwd
+        },
+        opts,
+        () => {
+          fetched = true
+        }
+      )
     } catch (err) {
       live = err instanceof RepoStateError
       result = { courseId, ok: false, newCommits: 0, error: err instanceof Error ? err.message : String(err), detail: errorDetail(err) }
@@ -117,6 +128,8 @@ export async function syncCourse(ctx: AppContext, courseId: string, opts: SyncOp
       updateCourseState(ctx, courseId, (s) => {
         s.lastSyncAt = ctx.now().toISOString()
       })
+    // 看看作业库上有没有老师新推上来的评语（只读 git，出错不影响同步）
+    if (fetched) await checkFeedback(ctx, courseId)
     return result
   } finally {
     await emitCourseStatus(ctx, courseId)
@@ -132,8 +145,8 @@ function recordResult(ctx: AppContext, courseId: string, result: SyncResult, liv
   })
 }
 
-/** 网络部分（fetch）只持有 fetch 锁；本地部分（暂存 / 合并 / 恢复）在 course lock 内。onFolder：确定了要处理的文件夹 */
-async function doSync(ctx: AppContext, courseId: string, onFolder: (cwd: string) => void, opts: SyncOptions = {}): Promise<SyncResult> {
+/** 网络部分（fetch）只持有 fetch 锁；本地部分（暂存 / 合并 / 恢复）在 course lock 内。onFolder：确定了要处理的文件夹；onFetched：作业库和课程库都获取成功了 */
+async function doSync(ctx: AppContext, courseId: string, onFolder: (cwd: string) => void, opts: SyncOptions = {}, onFetched?: () => void): Promise<SyncResult> {
   if (isRepo(requireCourse(ctx, courseId).localPath)) {
     // 第一次下载其实已经完成了（比如是退回的旧版本接着下载的）：不再当成没下载完
     if (courseState(ctx, courseId).pendingClone)
@@ -170,6 +183,7 @@ async function doSync(ctx: AppContext, courseId: string, onFolder: (cwd: string)
         })
       }
     })
+    onFetched?.()
 
     return await ctx.withCourseLock(courseId, async () => {
       const c = requireCourse(ctx, courseId)

@@ -5,7 +5,7 @@ import { cx } from '../../ui/format'
 import { linkLabel, resolveLink } from './markdownLinks'
 import { mathOptions } from './markdownMath'
 import { followLink } from './openLink'
-import { untrustedNodes } from './untrustedHtml'
+import { untrustedNodes, type BlockedNote } from './untrustedHtml'
 import { untrustedMathRender } from './untrustedMath'
 import md from './markdown.module.css'
 import styles from './MarkdownPreview.module.css'
@@ -25,6 +25,8 @@ interface Props {
   onRendered?(el: HTMLElement): void
   /** 同学写的内容：不自动加载外部图片等远程地址（见 untrustedHtml.ts） */
   untrusted?: boolean
+  /** untrusted 时没加载的图片换成的说明；不传是同学 Markdown 里的外部图片的说法 */
+  blockedNote?: BlockedNote
   className?: string
 }
 
@@ -34,7 +36,17 @@ const CDN = './vditor'
  * 只读的 Markdown 渲染（和编辑器同一个 Lute 引擎）。只渲染 KaTeX 公式；
  * 代码块不做 mermaid / echarts 等预览——这些渲染器会执行文件里的代码。
  */
-export default function MarkdownPreview({ markdown, linkBase, docPath, onOpenFile, size = 'normal', onRendered, untrusted = false, className }: Props): React.JSX.Element {
+export default function MarkdownPreview({
+  markdown,
+  linkBase,
+  docPath,
+  onOpenFile,
+  size = 'normal',
+  onRendered,
+  untrusted = false,
+  blockedNote,
+  className
+}: Props): React.JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
   const feedback = useFeedback()
   const after = useRef(onRendered)
@@ -53,7 +65,7 @@ export default function MarkdownPreview({ markdown, linkBase, docPath, onOpenFil
     })
       .then((html) => {
         if (cancelled) return
-        if (untrusted) el.replaceChildren(...untrustedNodes(html, styles.blocked))
+        if (untrusted) el.replaceChildren(...untrustedNodes(html, styles.blocked, blockedNote))
         else el.innerHTML = html
         markTableCells(el)
         // 鼠标停在链接上时看得到它指向哪里（同学写的链接文字可以和地址不一样）
@@ -74,7 +86,7 @@ export default function MarkdownPreview({ markdown, linkBase, docPath, onOpenFil
     return () => {
       cancelled = true
     }
-  }, [markdown, linkBase, docPath, untrusted])
+  }, [markdown, linkBase, docPath, untrusted, blockedNote])
 
   // 只读预览里点一下就打开链接（见 followLink）；窗口本身从不跳转
   const onClick = (e: React.MouseEvent<HTMLDivElement>): void => {

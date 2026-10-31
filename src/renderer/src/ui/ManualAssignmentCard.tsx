@@ -1,6 +1,7 @@
 import { Dropdown, type MenuProps } from 'antd'
 import { scheduleLabel, type ManualCard } from '@shared/manualAssignments'
 import Btn from '../components/courses/Btn'
+import { FeedbackTag, type CardFeedback } from './AssignmentCard'
 import CourseTag from './CourseTag'
 import DeadlineCountdown from './DeadlineCountdown'
 import SubmissionStatusTag from './SubmissionStatusTag'
@@ -27,6 +28,10 @@ export interface ManualAssignmentCardProps {
   opening?: boolean
   /** 作业库里的文件夹的提交状态（建好了才有；只在进行中的卡片上显示） */
   folder?: Pick<AssignmentInfo, 'status' | 'changedFiles' | 'lastSubmittedAt'> | null
+  /** 老师在作业库里这个文件夹放的评语；没有不传 */
+  feedback?: CardFeedback | null
+  /** 点「新评语」/「评语」：打开评语 */
+  onOpenFeedback?(card: ManualCard): void
   onAction(action: ManualCardAction, card: ManualCard): void
 }
 
@@ -43,6 +48,8 @@ export default function ManualAssignmentCard({
   canOpen = false,
   opening = false,
   folder,
+  feedback,
+  onOpenFeedback,
   onAction
 }: ManualAssignmentCardProps): React.JSX.Element {
   const now = useNow(fixedNow)
@@ -113,6 +120,7 @@ export default function ManualAssignmentCard({
             打开
           </Btn>
         )}
+        {feedback && onOpenFeedback && <FeedbackTag feedback={feedback} label={item.title} onClick={() => onOpenFeedback(card)} />}
         {folder && open && (
           <SubmissionStatusTag status={folder.status} changedFiles={folder.changedFiles} lastSubmittedAt={folder.lastSubmittedAt} now={now} className={own.status} />
         )}

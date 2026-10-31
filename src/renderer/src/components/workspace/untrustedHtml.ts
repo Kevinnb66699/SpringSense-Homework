@@ -16,11 +16,23 @@ export function isLocalSource(url: string): boolean {
 /** 内联样式里能带地址的写法（url()、image-set()，以及能拼出它们的转义） */
 export const styleLoads = (style: string): boolean => /url|image-set|\\/i.test(style)
 
+/** 没有加载的图片换成的说明：label（后面跟着图片的替代文字）和鼠标停在上面时的解释 */
+export interface BlockedNote {
+  label: string
+  title: string
+}
+
+/** 同学的 Markdown 里的外部图片 */
+export const CLASSMATE_BLOCKED: BlockedNote = {
+  label: '外部图片没有加载',
+  title: '同学 Markdown 里的外部图片不会自动加载（外部网站能借此知道谁在什么时候看了），可以在 GitHub 上查看'
+}
+
 /**
  * 把 HTML 解析成节点（DOMParser 建的文档是"惰性"的：解析时不会请求图片），去掉会请求外部地址的元素和属性后再放进页面。
- * blockedClass：外部图片换成的说明文字的样式
+ * blockedClass：外部图片换成的说明文字的样式；note：说明文字（默认是同学 Markdown 里的外部图片）
  */
-export function untrustedNodes(html: string, blockedClass: string): Node[] {
+export function untrustedNodes(html: string, blockedClass: string, note: BlockedNote = CLASSMATE_BLOCKED): Node[] {
   const doc = new DOMParser().parseFromString(html, 'text/html')
   for (const el of [...doc.body.querySelectorAll('*')]) {
     const tag = el.localName
@@ -35,11 +47,11 @@ export function untrustedNodes(html: string, blockedClass: string): Node[] {
     }
     if (tag === 'img' && !el.hasAttribute('src')) {
       const alt = el.getAttribute('alt')?.trim()
-      const note = doc.createElement('span')
-      note.className = blockedClass
-      note.title = '同学 Markdown 里的外部图片不会自动加载（外部网站能借此知道谁在什么时候看了），可以在 GitHub 上查看'
-      note.textContent = alt ? `外部图片没有加载：${alt}` : '外部图片没有加载'
-      el.replaceWith(note)
+      const span = doc.createElement('span')
+      span.className = blockedClass
+      span.title = note.title
+      span.textContent = alt ? `${note.label}：${alt}` : note.label
+      el.replaceWith(span)
     }
   }
   return [...doc.body.childNodes]
