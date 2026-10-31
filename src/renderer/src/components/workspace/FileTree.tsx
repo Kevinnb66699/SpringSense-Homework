@@ -1,8 +1,9 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Dropdown, type MenuProps } from 'antd'
 import type { FileNode } from '@shared/types'
 import { baseName, parentDir } from '../../hooks/fileKind'
 import { useFileDrop, usePasteFiles } from '../../hooks/useFileDrop'
+import { motionMs } from '../../hooks/useOpenMotion'
 import FileTreeRow from '../../ui/FileTreeRow'
 import { cx } from '../../ui/format'
 import { IconChevronDown, IconExternal, IconEyeOff, IconFolder, IconFolderOpen, IconPencil, IconRefresh } from '../../ui/icons'
@@ -58,6 +59,9 @@ const CREATE_ITEMS: NonNullable<MenuProps['items']> = [
   { key: 'newDir', label: '新建文件夹', icon: <IconFolderPlus size={15} /> }
 ]
 
+/** 展开文件夹时里面的行淡入；一下子出来的行比这个多时不动画（大文件夹照样快） */
+const MAX_ANIMATED_ROWS = 100
+
 /** 子孙里有没有改动（文件夹名后面的橙点） */
 function hasChanges(n: FileNode): boolean {
   return !!n.children?.some((c) => !!c.gitStatus || hasChanges(c))
@@ -76,14 +80,25 @@ function visibleRows(nodes: FileNode[], expanded: Set<string>, depth: number, ou
 export default function FileTree(props: Props): React.JSX.Element {
   const { root, loading, error } = props
   const [menuFor, setMenuFor] = useState<string | null>(null)
+  /** 刚点开（或用右方向键展开）的文件夹：里面新出来的行淡入。放不放在点开时就定好，淡入的时长过了就清掉 */
+  const [opened, setOpened] = useState<{ path: string; animate: boolean } | null>(null)
   const paneRef = useRef<HTMLDivElement>(null)
   const drop = useFileDrop(props.dir, props.onDropFiles)
   usePasteFiles(paneRef, props.dir, props.onPaste)
   const expanded = new Set(props.expandedKeys)
   const rows = root ? visibleRows(root.children ?? [], expanded, 1, []) : []
+  // 已经显示着的行再加上淡入的 class 会重放一遍（整个文件夹闪一下）：所以放不放只在点开时定，之后行数怎么变都不改
+  const rowIn = (n: FileNode): boolean => !!opened?.animate && n.path.startsWith(`${opened.path}/`)
+  useEffect(() => {
+    if (!opened) return
+    const timer = setTimeout(() => setOpened(null), motionMs())
+    return () => clearTimeout(timer)
+  }, [opened])
 
   const toggle = (n: FileNode): void => {
-    const next = expanded.has(n.path) ? props.expandedKeys.filter((k) => k !== n.path) : [...props.expandedKeys, n.path]
+    const open = !expanded.has(n.path)
+    const next = open ? [...props.expandedKeys, n.path] : props.expandedKeys.filter((k) => k !== n.path)
+    if (open) setOpened({ path: n.path, animate: visibleRows(n.children ?? [], new Set(next), 0, []).length <= MAX_ANIMATED_ROWS })
     props.onExpand(next)
   }
 
@@ -177,7 +192,7 @@ export default function FileTree(props: Props): React.JSX.Element {
           >
             {/* 行的右键菜单不再冒泡到外面空白处的菜单（不然会同时打开两个） */}
             <div
-              className={styles.rowWrap}
+              className={cx(styles.rowWrap, rowIn(n) && styles.rowIn)}
               data-drop-dir={n.type === 'dir' ? n.path : parentDir(n.path) || props.dir}
               onContextMenu={(e) => e.stopPropagation()}
             >

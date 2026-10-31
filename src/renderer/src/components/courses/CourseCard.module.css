@@ -12,6 +12,14 @@
   font-family: var(--ss-font);
   font-size: 14px;
   line-height: 22px;
+  transition:
+    box-shadow var(--ss-motion-fast) var(--ss-ease),
+    transform var(--ss-motion-fast) var(--ss-ease);
+}
+/* 悬停：微微浮起（只是 transform，不挤动别的卡片） */
+.card:hover {
+  box-shadow: var(--ss-shadow-card-hover);
+  transform: translateY(-1px);
 }
 
 /* ---- 第一行：课程标签 + 名称 + 状态 ---- */
@@ -378,7 +386,7 @@
 }
 .chevron {
   flex: none;
-  transition: transform 0.15s ease;
+  transition: transform var(--ss-motion-fast) var(--ss-ease);
 }
 .chevronOpen {
   transform: rotate(180deg);

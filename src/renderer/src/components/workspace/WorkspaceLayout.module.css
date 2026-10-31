@@ -12,6 +12,33 @@
   display: flex;
 }
 
+/* 左右两栏的外框：宽度在栏宽（行内样式）和收起后的窄条之间变。里面的栏保持自己的宽度，多出来的裁掉（动画中途不会挤成一团）；
+   文件栏贴着右边、右栏贴着左边（会动的那条边），像从两边滑出来 */
+.slot {
+  flex: none;
+  min-height: 0;
+  display: flex;
+  overflow: clip;
+}
+.slotLeft {
+  justify-content: flex-end;
+}
+/* 收起：窄条 40 + 边线 1 */
+.slotCollapsed {
+  width: 41px;
+}
+/* 只在展开 / 收起的时候过渡（拖动条拖的时候没有）：左右栏变宽度，终端面板变高度 */
+.moving {
+  transition:
+    width var(--ss-motion) var(--ss-ease),
+    height var(--ss-motion) var(--ss-ease);
+}
+/* 动画中途拖动条不能拖 */
+.colsMoving .handle,
+.colsMoving .handleRow {
+  pointer-events: none;
+}
+
 .left,
 .right {
   flex: none;
@@ -22,6 +49,12 @@
 .strip {
   flex: 0 0 40px;
   min-height: 0;
+  animation: stripIn var(--ss-motion-fast) var(--ss-ease);
+}
+@keyframes stripIn {
+  from {
+    opacity: 0;
+  }
 }
 .stripLeft {
   border-right: 1px solid var(--ss-border);
@@ -52,9 +85,9 @@
   width: 1px;
   background: var(--ss-border);
   transition:
-    background 0.15s ease,
-    left 0.15s ease,
-    width 0.15s ease;
+    background var(--ss-motion-fast) var(--ss-ease),
+    left var(--ss-motion-fast) var(--ss-ease),
+    width var(--ss-motion-fast) var(--ss-ease);
 }
 .handle:hover .handleLine,
 .handle:active .handleLine,
@@ -100,6 +133,14 @@
   flex: 1 1 auto;
   min-height: 0;
 }
+/* 终端面板的外框：高度在 0 和面板高度之间变；面板保持自己的高度、贴着上边（像从下面滑上来），多出来的裁掉 */
+.termSlot {
+  flex: none;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: clip;
+}
 
 .missing {
   height: 100%;
@@ -123,4 +164,10 @@
 .loading {
   display: block;
   margin-top: 80px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .strip {
+    animation: none;
+  }
 }

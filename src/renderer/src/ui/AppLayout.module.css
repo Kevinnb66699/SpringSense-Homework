@@ -248,6 +248,31 @@
   flex-direction: column;
 }
 
+/* 换页面：新页面淡入，从上面一点落下来（往上偏移不会撑出滚动条）。弹窗是 antd 自己的动画，不在这里面 */
+.content > * {
+  animation: pageIn var(--ss-motion) var(--ss-ease);
+}
+@keyframes pageIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+/* 开着壁纸时只落下来、不淡入：透明度不到 1 时里面的玻璃（backdrop-filter）透不到壁纸，动画放完才突然变模糊 */
+:global(html[data-wallpaper='true']) .content > * {
+  animation-name: pageInGlass;
+}
+@keyframes pageInGlass {
+  from {
+    transform: translateY(-4px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .content > * {
+    animation: none;
+  }
+}
+
 @media (max-width: 720px) {
   .app {
     flex-direction: column;

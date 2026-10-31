@@ -123,7 +123,7 @@ test('终端：在作业文件夹里打开，离开页面后还在，结束后�
     await expect.poll(() => screen(page)).toContain('后台还在')
 
     // 收起后 ⌃` 再打开：还是同一个终端
-    await panel.getByRole('button', { name: '收起终端（在后台继续运行）' }).click()
+    await panel.getByRole('button', { name: '收起终端（⌘J，在后台继续运行）' }).click()
     await expect(panel).toHaveCount(0)
     await page.keyboard.press('Control+Backquote')
     await expect(panel).toBeVisible()
@@ -163,7 +163,7 @@ test('重新打开面板时，旧输出里的终端查询不会再被回答、�
     await page.waitForTimeout(300)
     expect(await screen(page)).not.toMatch(/\^\[\[/)
     // 收起再打开：重新显示旧输出时不能再回答一次（回答会被 cat -v 显示成 ^[[行;列R）
-    await panel.getByRole('button', { name: '收起终端（在后台继续运行）' }).click()
+    await panel.getByRole('button', { name: '收起终端（⌘J，在后台继续运行）' }).click()
     await page.getByRole('button', { name: '终端', exact: true }).click()
     await expect.poll(() => screen(page)).toMatch(/\nREAD_DONE/)
     await page.waitForTimeout(800)
@@ -183,8 +183,10 @@ test('打开到一半就收起面板：在跑的程序不会因为等界面确�
   try {
     // 过一会儿输出 3M 字（超过流量控制的上限），输出完留下一个文件
     await type(`sleep 2; head -c 3000000 /dev/zero | tr '\\0' x; echo; touch '${done}'`)
-    await panel.getByRole('button', { name: '收起终端（在后台继续运行）' }).click()
+    await panel.getByRole('button', { name: '收起终端（⌘J，在后台继续运行）' }).click()
     await expect(panel).toHaveCount(0)
+    // 不放收起的动画：再按一次 ⌃` 时面板马上拿掉（不然动画放完时打开的回复多半已经到了，测不到这种情况）
+    await page.emulateMedia({ reducedMotion: 'reduce' })
     // ⌃` 打开，面板一挂上（打开的请求已经发出去、回复还不可能到）就再按一次 ⌃` 收起
     await page.evaluate(() => {
       const press = (): void => void window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Backquote', key: '`', ctrlKey: true, bubbles: true, cancelable: true }))
@@ -207,7 +209,7 @@ test('打开到一半就收起面板：在跑的程序不会因为等界面确�
 test('打开终端的请求还没回来时就打字：接上后照样发给 shell', async () => {
   const { app, page, panel, root } = await setup('terminal-typeahead-')
   try {
-    await panel.getByRole('button', { name: '收起终端（在后台继续运行）' }).click()
+    await panel.getByRole('button', { name: '收起终端（⌘J，在后台继续运行）' }).click()
     await expect(panel).toHaveCount(0)
     // 主进程晚 1 秒才回复打开终端（换掉 Electron 内部的 invoke 处理表里的 'api'）
     await app.evaluate(({ ipcMain }) => {

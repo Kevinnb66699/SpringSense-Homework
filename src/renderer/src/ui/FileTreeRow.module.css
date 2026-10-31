@@ -39,7 +39,7 @@
 
 .chevron {
   color: var(--ss-chevron);
-  transition: transform 0.15s ease;
+  transition: transform var(--ss-motion-fast) var(--ss-ease);
 }
 .chevronClosed {
   transform: rotate(-90deg);

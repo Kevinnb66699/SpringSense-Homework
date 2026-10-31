@@ -13,11 +13,14 @@
   font-size: 14px;
   line-height: 22px;
   transition:
-    box-shadow 0.15s ease,
-    border-color 0.15s ease;
+    box-shadow var(--ss-motion-fast) var(--ss-ease),
+    border-color var(--ss-motion-fast) var(--ss-ease),
+    transform var(--ss-motion-fast) var(--ss-ease);
 }
+/* 悬停：微微浮起（只是 transform，不挤动别的卡片） */
 .card:hover {
   box-shadow: var(--ss-shadow-card-hover);
+  transform: translateY(-1px);
 }
 
 .urgent {
@@ -180,7 +183,7 @@
 }
 
 .chevron {
-  transition: transform 0.15s ease;
+  transition: transform var(--ss-motion-fast) var(--ss-ease);
 }
 .chevronUp {
   transform: rotate(180deg);

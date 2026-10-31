@@ -100,6 +100,16 @@
 .rowWrap {
   position: relative;
 }
+/* 刚展开的文件夹里的行：从上面一点淡入 */
+.rowIn {
+  animation: ftRowIn var(--ss-motion) var(--ss-ease);
+}
+@keyframes ftRowIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
 
 .menu {
   min-width: 200px;
@@ -171,7 +181,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .sk,
-  .spinning {
+  .spinning,
+  .rowIn {
     animation: none;
   }
 }
