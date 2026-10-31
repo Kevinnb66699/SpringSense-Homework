@@ -54,7 +54,8 @@ export function useWorkspace(courseId: string, dir: string, openPath?: string) {
     onFilesChanged: () => {
       void tree.reload()
       void submit.reload()
-    }
+    },
+    memoryKey: `${courseId}/${dir}`
   })
   const tree = useFileTree(courseId, dir, {
     onCreated: (path, type) => {
@@ -151,12 +152,15 @@ export function useWorkspace(courseId: string, dir: string, openPath?: string) {
     return () => window.removeEventListener('focus', handler)
   }, [])
 
-  // 首次加载文件树后打开 openPath（和在文件树里点它一样：已删除的打开版本历史），找不到就默认打开作业 README
+  // 首次加载文件树、恢复了这个作业上次打开的标签之后，再打开 openPath（和在文件树里点它一样：已删除的打开版本历史）；
+  // 没有 openPath（或找不到它）、也没有记着的标签时默认打开作业 README
   const openedDefault = useRef(false)
   const root = tree.root
   const openTab = tabs.open
+  const restored = tabs.restored
+  const hasTabs = tabs.tabs.length > 0
   useEffect(() => {
-    if (openedDefault.current || !root) return
+    if (openedDefault.current || !root || !restored) return
     openedDefault.current = true
     const target = openPath ? findNode(root, openPath) : undefined
     if (target?.type === 'file') {
@@ -167,10 +171,11 @@ export function useWorkspace(courseId: string, dir: string, openPath?: string) {
       openFile(target)
       return
     }
+    if (hasTabs) return
     const files = (root.children ?? []).filter((n) => n.type === 'file')
     const readme = files.find((n) => README_RE.test(n.name)) ?? files.find((n) => isMarkdownPath(n.path))
     if (readme) void openTab(readme.path)
-  }, [root, openTab])
+  }, [root, openTab, restored])
 
   /** 点击文件树中的文件：已删除的文件打开版本历史（可从中恢复），其它在编辑区打开 */
   const openFile = (node: FileNode): void => {

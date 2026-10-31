@@ -405,6 +405,7 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
                 active={tabs.active}
                 onActivate={tabs.setActive}
                 onClose={(p) => void tabs.close(p)}
+                onMove={tabs.move}
                 onChange={tabs.change}
                 onEdited={tabs.markEdited}
                 onSave={() => void tabs.save()}

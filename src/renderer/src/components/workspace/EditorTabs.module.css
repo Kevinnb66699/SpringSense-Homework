@@ -21,6 +21,8 @@
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
+  /* 拖动标签换顺序时不选中文字 */
+  user-select: none;
 }
 .tabs::-webkit-scrollbar {
   display: none;
@@ -38,6 +40,7 @@
   border: 1px solid transparent;
   border-bottom: 0;
   border-radius: 8px 8px 0 0;
+  transition: opacity var(--ss-motion-fast) var(--ss-ease);
 }
 .tab:not(.tabOn):hover {
   background: var(--ss-hover-soft);
@@ -132,6 +135,33 @@
 .close:hover {
   opacity: 1;
   background: var(--ss-rail);
+}
+
+/* 拖动换顺序：被拖的标签变淡，竖线指示松开后放到哪（标签之间的空隙里） */
+.tabsDragging,
+.tabsDragging .tabBtn,
+.tabsDragging .close {
+  cursor: grabbing;
+}
+.tabDragged {
+  opacity: 0.5;
+}
+.dropBefore::before,
+.dropAfter::after {
+  content: '';
+  position: absolute;
+  top: 6px;
+  bottom: 4px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--ss-primary);
+  pointer-events: none;
+}
+.dropBefore::before {
+  left: -2px;
+}
+.dropAfter::after {
+  right: -2px;
 }
 
 /* 未保存的标签：平时显示橙点，悬停或聚焦时换成关闭按钮 */

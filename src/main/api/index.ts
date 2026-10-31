@@ -15,6 +15,7 @@ import { createManualApi } from './manualAssignments'
 import { createMemosApi } from './memos'
 import { createSettingsApi } from './settings'
 import { createSshApi } from './ssh'
+import { createTabsApi } from './tabs'
 import { createTerminalApi } from './terminal'
 
 export function createApi(ctx: AppContext, updater: Updater, wallpaper: Api['wallpaper'], terminals: TerminalManager): Api {
@@ -31,6 +32,7 @@ export function createApi(ctx: AppContext, updater: Updater, wallpaper: Api['wal
     memos: createMemosApi(ctx),
     manual: createManualApi(ctx),
     terminal: createTerminalApi(ctx, terminals),
+    tabs: createTabsApi(),
     files: createFilesApi(ctx),
     git: createGitApi(ctx),
     conflicts: createConflictsApi(ctx)
