@@ -6,6 +6,7 @@ import { useManual } from './manualAssignments'
 import { useMemos } from './memos'
 import { useRefresh } from './refresh'
 import { useSettings } from './settings'
+import { useTeacherFeedback } from './teacherFeedback'
 import { useUpdate } from './update'
 
 /** 首次加载各 store 并订阅主进程事件；返回取消订阅函数。由 AppLayout 挂载时调用一次。 */
@@ -18,6 +19,7 @@ export function connectStores(): () => void {
   void useClassmates.getState().load()
   void useMemos.getState().load()
   void useManual.getState().load()
+  void useTeacherFeedback.getState().load()
   // 连接 / 断开 / 换了 GitHub Token：同学的提交情况要重新查（设置接口直接返回新的 SettingsView，没有事件）
   const offSettings = useSettings.subscribe((s, prev) => {
     const a = s.view?.github
@@ -36,6 +38,7 @@ export function connectStores(): () => void {
       case 'courses-changed':
         void useCourses.getState().load()
         void useClassmates.getState().load()
+        void useTeacherFeedback.getState().load()
         break
       case 'classmates-changed':
         void useClassmates.getState().load()
@@ -45,6 +48,9 @@ export function connectStores(): () => void {
         break
       case 'manual-assignments-changed':
         void useManual.getState().load()
+        break
+      case 'feedback-changed':
+        void useTeacherFeedback.getState().load()
         break
       case 'refresh-state':
         useRefresh.getState().setState(e.state)

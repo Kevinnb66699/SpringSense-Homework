@@ -7,6 +7,7 @@ import { createAssignmentsApi } from './assignments'
 import { createClassmatesApi } from './classmates'
 import { createConflictsApi } from './conflicts'
 import { createCoursesApi } from './courses'
+import { createFeedbackApi } from './feedback'
 import { createFilesApi } from './files'
 import { createGitApi } from './git'
 import { createGithubApi } from './github'
@@ -26,6 +27,7 @@ export function createApi(ctx: AppContext, updater: Updater, wallpaper: Api['wal
     courses: createCoursesApi(ctx),
     assignments: createAssignmentsApi(ctx),
     classmates: createClassmatesApi(ctx),
+    feedback: createFeedbackApi(ctx),
     memos: createMemosApi(ctx),
     manual: createManualApi(ctx),
     terminal: createTerminalApi(ctx, terminals),

@@ -499,6 +499,34 @@ export interface CourseClassmates {
   error: string | null
 }
 
+/**
+ * 老师的评语（feedback.list）：老师批改后直接推到你作业库（GitHub 上的 origin）里的评语文件（feedback.md、REVIEW.md 等，
+ * 或者提交说明里写着评语、批改的文件；见 main/core/feedback.ts）。内容以作业库上的版本为准，不一定已经在这台电脑的文件夹里
+ */
+export interface TeacherFeedback {
+  courseId: string
+  courseName: string
+  /** 仓库内路径（作业库上的） */
+  path: string
+  /** 所在的顶层文件夹（一般是作业文件夹）；放在仓库根目录的是 '' */
+  dir: string
+  /** 这个版本（作业库上这个文件的 blob）：看过、提示过都按它记，老师改了评语就是新的版本 */
+  blob: string
+  /** 写评语的老师（提交的作者） */
+  author: string
+  /** 老师提交这份评语的时间（ISO） */
+  date: string
+  /** 那次提交的说明（第一行） */
+  subject: string
+  /** 看过这个版本 */
+  seen: boolean
+  /** 提示过这个版本（弹窗里列出过；没点查看也算，之后不再弹） */
+  notified: boolean
+}
+
+/** 评语的内容（feedback.read，作业库上的版本）：text = 文本；binary = 不是文本；large = 太大（超过 5 MB），都到 GitHub 上看。blob：读到的是哪个版本 */
+export type TeacherFeedbackContent = { blob: string; size: number } & ({ kind: 'text'; content: string } | { kind: 'binary' } | { kind: 'large' })
+
 /** 某位同学的作业库里一个作业文件夹下的文件（classmates.files，只读） */
 export interface ClassmateFolder {
   login: string
@@ -542,6 +570,8 @@ export type AppEvent =
   | { type: 'open-memo'; id: string }
   /** 手动添加的作业有变化（新建、修改、删除、完成）：重新取 manual.list */
   | { type: 'manual-assignments-changed' }
+  /** 老师的评语有变化（获取更新后发现了新的评语、看过了、提示过了）：重新取 feedback.list */
+  | { type: 'feedback-changed' }
   /** 点了手动添加的作业的截止提醒：打开作业看板 */
   | { type: 'open-board' }
   /** 终端的输出（seq 从 1 开始递增；打开终端时拿到的 output 已经包含序号 ≤ TerminalSession.seq 的块） */

@@ -1,6 +1,6 @@
 // 仓库链接 → GitHub 网页地址（推送成功后「在 GitHub 上查看」、课程卡片上的链接）和头像地址
 import { describe, expect, it } from 'vitest'
-import { commitWebUrl, githubAvatarUrl, repoWebUrl, sameRepoUrl, treeWebUrl } from '@shared/githubUrl'
+import { blobWebUrl, commitWebUrl, githubAvatarUrl, repoWebUrl, sameRepoUrl, treeWebUrl } from '@shared/githubUrl'
 
 describe('repoWebUrl', () => {
   it.each([
@@ -49,6 +49,14 @@ describe('treeWebUrl / commitWebUrl', () => {
   it('认不出来的仓库、空分支返回 null', () => {
     expect(treeWebUrl('/local/repo', 'main', 'hw')).toBeNull()
     expect(treeWebUrl(origin, '', 'hw')).toBeNull()
+  })
+
+  it('文件页面（老师的评语）：路径每一段分别编码；没有文件、认不出来的仓库返回 null', () => {
+    expect(blobWebUrl(origin, 'main', 'assignment-1/REVIEW.md')).toBe('https://github.com/Kevinnb66699/2026-PHY1/blob/main/assignment-1/REVIEW.md')
+    expect(blobWebUrl(origin, 'main', '作业 一/评语 #1.md')).toBe('https://github.com/Kevinnb66699/2026-PHY1/blob/main/%E4%BD%9C%E4%B8%9A%20%E4%B8%80/%E8%AF%84%E8%AF%AD%20%231.md')
+    expect(blobWebUrl(origin, 'main', '')).toBeNull()
+    expect(blobWebUrl(origin, '', 'a.md')).toBeNull()
+    expect(blobWebUrl('/local/repo', 'main', 'a.md')).toBeNull()
   })
 
   it('提交页面用完整 sha；不是 sha 的不拼链接', () => {

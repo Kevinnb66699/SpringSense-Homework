@@ -168,6 +168,18 @@ describe('AssignmentCard', () => {
     expect(html(<AssignmentCard item={phy1} now={NOW} onOpen={noop} onAction={noop} />)).not.toContain('同学的提交')
   })
 
+  it('老师的评语：有没看过的显示醒目的「新评语」，都看过了是不显眼的「评语」；隐藏的作业、没有评语时不显示', () => {
+    const card = (feedback: { fresh: boolean; count: number } | null, item = phy1): string =>
+      html(<AssignmentCard item={item} now={NOW} onOpen={noop} onAction={noop} feedback={feedback} onOpenFeedback={noop} />)
+    expect(card({ fresh: true, count: 1 })).toContain('>新评语</button>')
+    expect(card({ fresh: true, count: 1 })).toMatch(/class="[^"]*feedbackNew/)
+    expect(card({ fresh: true, count: 2 })).toContain('老师给了新的评语（2 份），点开查看')
+    expect(card({ fresh: false, count: 1 })).toContain('>评语</button>')
+    expect(card({ fresh: false, count: 1 })).not.toMatch(/class="[^"]*feedbackNew/)
+    expect(card({ fresh: true, count: 1 }, { ...phy1, hidden: true })).not.toContain('评语')
+    expect(card(null)).not.toContain('评语')
+  })
+
   it('用时：AI 的预计 + 已花的时间；自己的预计优先；都没有时不显示', () => {
     const time = { ...phy1.time, aiMinutes: 125, aiBasis: '3 道计算题', spentMs: 45 * 60e3 + 30e3 }
     const out = html(<AssignmentCard item={{ ...phy1, time }} now={NOW} onOpen={noop} onAction={noop} />)

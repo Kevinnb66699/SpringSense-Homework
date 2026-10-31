@@ -34,6 +34,8 @@ import type {
   SshKeyInfo,
   SubmitResult,
   SyncResult,
+  TeacherFeedback,
+  TeacherFeedbackContent,
   TerminalSession,
   UpdateState
 } from './types'
@@ -187,6 +189,20 @@ export interface Api {
     openFolder(id: string): Promise<{ courseId: string; dir: string }>
     /** 已经建好的文件夹的提交状态（manualId = 哪个手动作业）；不在 assignments.list 里 */
     folders(): Promise<AssignmentInfo[]>
+  }
+  /**
+   * 老师的评语（只读）：老师推到你作业库里的评语文件。每次获取更新之后检查，有变化发 feedback-changed；
+   * 看过、提示过哪个版本存在这台电脑上的 feedback.json。内容读的是作业库上的版本，不改动你电脑上的文件夹
+   */
+  feedback: {
+    /** 所有课程的评语（新的在前），带着看过、提示过没有 */
+    list(): Promise<TeacherFeedback[]>
+    /** 读一份评语（作业库上现在的版本；返回的 blob 是读到的版本） */
+    read(courseId: string, path: string): Promise<TeacherFeedbackContent>
+    /** 看过了这个版本（同时算提示过） */
+    markSeen(courseId: string, path: string, blob: string): Promise<void>
+    /** 提示过这些版本（弹窗里列出来了）：之后不再弹 */
+    markNotified(items: { courseId: string; path: string; blob: string }[]): Promise<void>
   }
   /** 同学的提交情况（只读，数据来自 GitHub 接口；需要 GitHub Token） */
   classmates: {

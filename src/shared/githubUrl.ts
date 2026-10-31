@@ -79,6 +79,14 @@ export function treeWebUrl(url: string | null | undefined, branch: string, dir: 
   return `${repo}/tree/${encodePath(branch)}${path ? `/${path}` : ''}`
 }
 
+/** 作业库某个分支里的文件：https://github.com/owner/repo/blob/分支/路径 */
+export function blobWebUrl(url: string | null | undefined, branch: string, path: string): string | null {
+  const repo = repoWebUrl(url)
+  const file = encodePath(path)
+  if (!repo || !branch || !file) return null
+  return `${repo}/blob/${encodePath(branch)}/${file}`
+}
+
 /** 一次提交的页面：https://github.com/owner/repo/commit/sha */
 export function commitWebUrl(url: string | null | undefined, sha: string): string | null {
   const repo = repoWebUrl(url)

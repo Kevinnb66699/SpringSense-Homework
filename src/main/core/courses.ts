@@ -18,6 +18,7 @@ import {
   type BusyInfo
 } from './context'
 import { errorDetail, UserError } from './errors'
+import { checkFeedback } from './feedback'
 import { getRepo, NETWORK_UNREACHABLE, TOKEN_INVALID } from './githubApi'
 import { enclosingRepo, isEmptyDir, isInside, isOsJunk, OS_JUNK, planLocalFolder, remoteUrl, resolveReusedUpstream, sameDir, sameRepo } from './localFolder'
 import { countCommits, countMyUnpushed, courseRepoProblem, currentBranch, isRepo, ownEntries, statusEntries } from './repo'
@@ -314,6 +315,8 @@ export async function addCourse(ctx: AppContext, input: AddCourseInput): Promise
     }
     await mergeUpstreamAfterClone(ctx, id)
   })
+  // 作业库里已有的老师评语记为看过（不弹）：之后老师新推上来的才提示
+  await checkFeedback(ctx, id)
   ctx.emit({ type: 'courses-changed' })
   ctx.emit({ type: 'assignments-changed' })
   await emitCourseStatus(ctx, id)

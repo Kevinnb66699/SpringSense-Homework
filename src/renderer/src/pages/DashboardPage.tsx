@@ -26,6 +26,7 @@ import { useCourses } from '../store/courses'
 import { useManual } from '../store/manualAssignments'
 import { useRefresh } from '../store/refresh'
 import { useSettings } from '../store/settings'
+import { cardFeedback, useTeacherFeedback } from '../store/teacherFeedback'
 import styles from '../components/dashboard/DashboardPage.module.css'
 
 /** 同学的提交情况多久重新看一次缓存（过期的主进程会在后台重新查） */
@@ -86,6 +87,11 @@ export default function DashboardPage(): React.JSX.Element {
   const [peers, setPeers] = useState<AssignmentInfo | null>(null)
   const viewer = useClassmateViewer(peers && { courseId: peers.courseId, dir: peers.dir })
   const peersInfo = peers ? classmatesFor(classmates[peers.courseId], peers.dir) : null
+  // 老师的评语（作业文件夹里的，历史作业也有：评语一般在交了之后才来）
+  const feedbackItems = useTeacherFeedback((s) => s.items)
+  const openFeedback = useTeacherFeedback((s) => s.open)
+  /** 手动作业在作业库里的文件夹（建好了才有） */
+  const manualDir = (m: ManualAssignment): string | null => (m.folder?.created && m.folder.courseId === m.courseId ? m.folder.dir : null)
 
   // 打开看板时、之后每 5 分钟看一次：过期的在后台重新查，不卡住看板
   useEffect(() => {
@@ -337,6 +343,8 @@ export default function DashboardPage(): React.JSX.Element {
                 canOpen={manualFolders.canOpen(e.c.item)}
                 opening={manualFolders.opening(e.c.item)}
                 folder={manualFolders.folderOf(e.c, now)}
+                feedback={cardFeedback(feedbackItems, e.c.item.courseId, manualDir(e.c.item))}
+                onOpenFeedback={(c) => openFeedback(c.item.courseId!, manualDir(c.item)!)}
                 onAction={(action, c) => void onManualAction(action, c)}
               />
             ) : (
@@ -351,6 +359,8 @@ export default function DashboardPage(): React.JSX.Element {
                 onConfigureAi={() => navigate('/settings')}
                 classmates={cardClassmates(classmatesFor(classmates[e.a.courseId], e.a.dir))}
                 onOpenClassmates={setPeers}
+                feedback={cardFeedback(feedbackItems, e.a.courseId, e.a.dir)}
+                onOpenFeedback={(a) => openFeedback(a.courseId, a.dir)}
               />
             )
           )}
