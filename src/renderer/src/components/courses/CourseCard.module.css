@@ -386,7 +386,7 @@
 }
 .chevron {
   flex: none;
-  transition: transform 0.15s ease;
+  transition: transform var(--ss-motion-fast) var(--ss-ease);
 }
 .chevronOpen {
   transform: rotate(180deg);

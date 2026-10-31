@@ -85,9 +85,9 @@
   width: 1px;
   background: var(--ss-border);
   transition:
-    background 0.15s ease,
-    left 0.15s ease,
-    width 0.15s ease;
+    background var(--ss-motion-fast) var(--ss-ease),
+    left var(--ss-motion-fast) var(--ss-ease),
+    width var(--ss-motion-fast) var(--ss-ease);
 }
 .handle:hover .handleLine,
 .handle:active .handleLine,

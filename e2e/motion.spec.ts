@@ -1,6 +1,7 @@
-// 动画和终端快捷键（离线）：⌘J 在 Markdown 编辑器（不插入任务列表、内容不变）、终端、代码编辑器里都能开关终端，⌃`、⌃J 照样能用；
-// 左右栏、终端面板展开 / 收起有过渡，动画中途里面的栏保持原来的宽度，最后的宽度、高度对；拖动条拖的时候没有过渡；
-// 系统设置了「减少动态效果」时直接变（过渡时长为 0）；文件树展开文件夹时新出来的行淡入，键盘导航照常，大文件夹不动画；卡片悬停浮起
+// 动画和终端快捷键（离线）：⌘J 在 Markdown 编辑器（不插入任务列表、内容不变）、终端、代码编辑器里都能开关终端，⌃` 照样能用，
+// 终端外面 ⌃J 也行、终端里的 ⌃J 照样发给 shell；开着对话框时不管；在终端里收起后焦点回到打开前的地方，收起 / 展开栏后焦点在对面的按钮上；
+// 左右栏、终端面板展开 / 收起有过渡，动画中途里面的栏保持原来的宽度（点不到），最后的宽度、高度对；拖动条拖的时候没有过渡；
+// 系统设置了「减少动态效果」时直接变（过渡时长为 0）；文件树展开文件夹时新出来的行淡入（只在点开时定，已经显示着的行不重放），键盘导航照常，大文件夹不动画；卡片悬停浮起
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { cloneFixtureCourse, createCourseFixture, makeTempDir, removeDir, testContext, writeLocal } from '../tests/helpers/fixtures'
 import { launchApp, type LaunchedApp } from './app'
@@ -13,6 +14,9 @@ let page: Page
 
 const big: Record<string, string> = {}
 for (let i = 0; i < 150; i++) big[`assignment-01/big/f${String(i).padStart(3, '0')}.txt`] = `${i}\n`
+// mid：50 个文件 + 子文件夹 sub 里 60 个（两个都展开时超过 100 行，收起 sub 后不到 100 行）
+for (let i = 0; i < 50; i++) big[`assignment-01/mid/m${String(i).padStart(3, '0')}.txt`] = `${i}\n`
+for (let i = 0; i < 60; i++) big[`assignment-01/mid/sub/s${String(i).padStart(3, '0')}.txt`] = `${i}\n`
 
 const terminal = (): Locator => page.locator('section[aria-label="终端"]')
 const screen = (): Promise<string> => page.locator('section[aria-label="终端"] .xterm-rows').innerText()
@@ -78,7 +82,7 @@ test('卡片悬停微微浮起；换页面时新页面淡入', async () => {
   await expect(page.getByRole('tree')).toBeVisible()
 })
 
-test('⌘J 在 Markdown 编辑器、终端、代码编辑器里都能开关终端；⌃`、⌃J 照样能用', async () => {
+test('⌘J 在 Markdown 编辑器、终端、代码编辑器里都能开关终端；⌃` 照样能用，终端外面 ⌃J 也行，终端里的 ⌃J 发给 shell', async () => {
   test.skip(process.platform !== 'darwin', '终端只支持 macOS')
   const toggle = page.getByRole('button', { name: '终端', exact: true })
   await expect(toggle).toHaveAttribute('title', /⌘J/)
@@ -107,16 +111,20 @@ test('⌘J 在 Markdown 编辑器、终端、代码编辑器里都能开关终�
   await page.keyboard.press('Control+Backquote')
   await expect(terminal()).toBeVisible()
   await expect.poll(() => screen()).toMatch(/\nREADY1/)
-  // ⌃J 也行（在终端里不再当成换行发给 shell）
+  // 终端里的 ⌃J 照样发给 shell（换行，命令执行了），面板不收起
   await terminal().locator('.xterm').click()
-  await page.keyboard.type('echo NOT_SENT')
+  await page.keyboard.type("echo SENT''_J")
+  await page.keyboard.press('Control+KeyJ')
+  await expect.poll(() => screen()).toMatch(/\nSENT_J/)
+  await expect(terminal()).toBeVisible()
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  // 终端外面（文件树里）⌃J 也能开关
+  await row('answer.md').focus()
   await page.keyboard.press('Control+KeyJ')
   await expect(terminal()).toHaveCount(0)
-  await page.keyboard.press('Meta+KeyJ')
+  await expect(row('answer.md')).toBeFocused()
+  await page.keyboard.press('Control+KeyJ')
   await expect(terminal()).toBeVisible()
-  expect(await screen()).not.toMatch(/\nNOT_SENT/)
-  await terminal().locator('.xterm').click()
-  await page.keyboard.press('Control+C')
 
   // 代码编辑器里：⌘J 收起，内容不变
   await row('notes').click()
@@ -134,6 +142,64 @@ test('⌘J 在 Markdown 编辑器、终端、代码编辑器里都能开关终�
   await page.keyboard.press('Control+Backquote')
   await expect(terminal()).toHaveCount(0)
   await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+})
+
+test('在终端里收起后焦点回到编辑器原来的位置；收起 / 展开栏后焦点在对面的按钮上；开着对话框时 ⌘J、⌃` 不管', async () => {
+  // 终端只支持 macOS
+  const mac = process.platform === 'darwin'
+  const toggle = page.getByRole('button', { name: '终端', exact: true })
+  if (mac) {
+    await expect(toggle).toHaveAttribute('title', '在作业文件夹里打开终端（⌘J 或 ⌃`）')
+    await expect(toggle).toHaveAttribute('aria-keyshortcuts', 'Meta+J Control+`')
+    // Markdown 编辑器里光标在行尾：⌘J 打开（焦点进终端），⌘J 收起，接着打字还在原来的位置
+    await row('answer.md').click()
+    await editor().getByText('第一段文字。').click()
+    await page.keyboard.press('End')
+    await page.keyboard.press('Meta+KeyJ')
+    await expect(terminal().locator('textarea')).toBeFocused()
+    await expect(toggle).toHaveAttribute('title', '收起终端（⌘J 或 ⌃`）')
+    await page.keyboard.press('Meta+KeyJ')
+    await expect(terminal()).toHaveCount(0)
+    await page.keyboard.type('XYZ')
+    await expect(editor()).toContainText('第一段文字。XYZ')
+    // 点面板上的收起按钮也一样；打开前焦点在顶栏按钮上时回到顶栏按钮
+    await toggle.focus()
+    await page.keyboard.press('Enter')
+    await expect(terminal().locator('textarea')).toBeFocused()
+    await terminal().getByRole('button', { name: '收起终端（⌘J，在后台继续运行）' }).click()
+    await expect(terminal()).toHaveCount(0)
+    await expect(toggle).toBeFocused()
+  }
+
+  // 键盘收起 / 展开文件栏：焦点从「收起文件栏」到窄条上的「展开文件栏」，再回来
+  await page.getByRole('button', { name: '收起文件栏' }).focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('button', { name: '展开文件栏' })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('button', { name: '收起文件栏' })).toBeFocused()
+  await expect.poll(() => width('files')).toBe(244)
+  // 正在收起的右栏点不到（inert），放完换成窄条
+  const inert = await page.evaluate(async () => {
+    document.querySelector<HTMLElement>('button[aria-label="收起右栏"]')!.click()
+    await new Promise((r) => setTimeout(r, 0))
+    return (document.querySelector('[data-panel="side"]')!.firstElementChild as HTMLElement).inert
+  })
+  expect(inert).toBe(true)
+  await page.getByRole('button', { name: '展开右栏' }).click()
+  await expect.poll(() => width('side')).toBe(340)
+  expect(await page.locator('[data-panel="side"]').evaluate((el) => (el.firstElementChild as HTMLElement).inert)).toBe(false)
+
+  // 新建文件的对话框开着：⌘J、⌃` 不开终端，焦点留在输入框里
+  await page.getByRole('button', { name: '新建文件', exact: true }).first().click()
+  const name = page.getByRole('dialog').getByRole('textbox')
+  await expect(name).toBeFocused()
+  for (const key of ['Meta+KeyJ', 'Control+Backquote']) {
+    await page.keyboard.press(key)
+    if (mac) await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    await expect(name).toBeFocused()
+  }
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
 })
 
 test('左右栏、终端面板展开 / 收起有过渡，里面的栏不被挤；最后的宽度、高度对；拖动条拖的时候没有过渡', async () => {
@@ -295,4 +361,22 @@ test('文件树：展开文件夹时新出来的行淡入，键盘导航照常�
   await expect(row('f149.txt')).toBeAttached()
   await row('big').click()
   await expect(row('f000.txt')).toHaveCount(0)
+
+  // mid 里的 sub 也展开着：点开 mid 时一下子出来 111 行，不动画；紧接着收起 sub（剩 51 行）时已经显示着的行也不重放淡入
+  await row('mid').click()
+  await row('sub').click()
+  await expect(row('s059.txt')).toBeAttached()
+  await row('mid').click()
+  await expect(row('m000.txt')).toHaveCount(0)
+  const replay = await page.evaluate(async () => {
+    const count = (): number => document.getAnimations().filter((a) => ((a as CSSAnimation).animationName ?? '').includes('ftRowIn')).length
+    document.querySelector<HTMLElement>('[role="treeitem"][aria-label="mid"]')!.click()
+    await new Promise((r) => setTimeout(r, 0))
+    const opened = count()
+    document.querySelector<HTMLElement>('[role="treeitem"][aria-label="sub"]')!.click()
+    await new Promise((r) => setTimeout(r, 0))
+    return { opened, afterSub: count(), rows: document.querySelectorAll('[role="treeitem"][aria-label^="m0"]').length }
+  })
+  expect(replay).toEqual({ opened: 0, afterSub: 0, rows: 50 })
+  await expect(row('s000.txt')).toHaveCount(0)
 })

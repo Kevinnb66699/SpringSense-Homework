@@ -39,7 +39,7 @@ export default function TerminalPanel({ term, height, onHide }: Props): React.JS
             <IconStopSquare size={14} />
           </IconButton>
         )}
-        <IconButton label="收起终端（在后台继续运行）" onClick={onHide}>
+        <IconButton label="收起终端（⌘J，在后台继续运行）" onClick={onHide}>
           <IconX size={14} />
         </IconButton>
       </div>

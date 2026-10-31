@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 const reduceMotion = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
 /** 展开 / 收起的时长（tokens.css 的 --ss-motion），毫秒 */
-function motionMs(): number {
+export function motionMs(): number {
   const v = getComputedStyle(document.documentElement).getPropertyValue('--ss-motion').trim()
   const n = parseFloat(v)
   if (!Number.isFinite(n)) return 200

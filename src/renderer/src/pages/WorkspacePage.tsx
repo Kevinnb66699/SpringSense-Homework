@@ -60,6 +60,32 @@ function loadLayout(): Layout {
 
 const REVERTS_RE = /This reverts commit ([0-9a-f]{7,40})/
 
+/** 收起 / 展开文件栏、右栏时焦点在那一栏里：换成窄条 / 栏之后焦点放到这个按钮上（[收起后, 展开后]） */
+const PANEL_BUTTONS = { left: ['展开文件栏', '收起文件栏'], right: ['展开右栏', '收起右栏'] } as const
+
+/** 焦点在哪（编辑器里还有光标位置） */
+interface FocusSpot {
+  el: HTMLElement
+  range: Range | null
+}
+function focusSpot(): FocusSpot | null {
+  const el = document.activeElement
+  if (!(el instanceof HTMLElement) || el === document.body) return null
+  const sel = window.getSelection()
+  return { el, range: sel && sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null }
+}
+/** 焦点放回去：编辑器（contenteditable）光标也放回原来的位置。元素已经不在了返回 false */
+function restoreFocus(spot: FocusSpot | null): boolean {
+  if (!spot?.el.isConnected) return false
+  spot.el.focus({ preventScroll: true })
+  if (spot.range && spot.el.isContentEditable && spot.el.contains(spot.range.startContainer)) {
+    const sel = window.getSelection()
+    sel?.removeAllRanges()
+    sel?.addRange(spot.range)
+  }
+  return document.activeElement === spot.el
+}
+
 function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string; openPath?: string }): React.JSX.Element {
   const navigate = useNavigate()
   const ws = useWorkspace(courseId, dir, openPath)
@@ -78,13 +104,22 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
   const term = useTerminal(termKey, left.moving || right.moving)
   const [termOpen, setTermOpen] = useState(() => canTerminal && terminalOpenFor.has(termKey))
   const termMotion = useOpenMotion(termOpen)
+  const termSlot = useRef<HTMLDivElement>(null)
+  /** 打开终端前焦点在哪：在终端里收起时放回去（⌘J 打开、再 ⌘J 收起后接着在编辑器里打字） */
+  const termReturn = useRef<FocusSpot | null>(null)
   const toggleTerminal = (): void => {
     const next = !termOpen
     if (next) terminalOpenFor.add(termKey)
     else terminalOpenFor.delete(termKey)
     setTermOpen(next)
-    // 打开后光标放进终端（xterm 在面板挂上时才创建）
-    if (next) setTimeout(() => term.focus(), 50)
+    if (next) {
+      termReturn.current = focusSpot()
+      // 打开后光标放进终端（xterm 在面板挂上时才创建）
+      setTimeout(() => term.focus(), 50)
+    } else if (termSlot.current?.contains(document.activeElement)) {
+      // 焦点在终端里：放回打开前的地方，那里没了就放到顶栏的「终端」按钮上（不然面板拿掉后掉到 body）
+      if (!restoreFocus(termReturn.current)) document.querySelector<HTMLElement>('button[aria-label="终端"][aria-pressed]')?.focus()
+    }
   }
   // 终端面板的高度不超过窗口能放下的（窗口变小、换到小屏幕时，编辑区不会被挤没）
   const [winH, setWinH] = useState(() => window.innerHeight)
@@ -97,14 +132,18 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
   const termH = Math.min(layout.termH, termMax)
   const toggleRef = useRef(toggleTerminal)
   toggleRef.current = toggleTerminal
-  // ⌘J（Windows 上 Ctrl+J）、⌃J、⌃`（和 VS Code 一样）开关终端。在捕获阶段最先处理，焦点在哪都一样：
-  // 不再往下传给编辑器（Vditor 的 ⌘J 是任务列表，已经去掉了）、终端（⌃J 在终端里本来是换行）
+  // ⌘J（Windows 上 Ctrl+J）、⌃`（和 VS Code 一样）开关终端，终端外面 ⌃J 也行。在捕获阶段最先处理，焦点在哪都一样：
+  // 不再往下传给编辑器（Vditor 的 ⌘J 是任务列表，已经去掉了）、终端。
+  // 终端里的 ⌃J 是给 shell / 里面的程序的（换行、fzf 和 vim 往下…），和终端里的 Ctrl+S 一样不拦；开着对话框时不管（不然终端在对话框后面开关、焦点被抢走）。
+  // 焦点在 PDF 预览（iframe）里时按键到不了这里，先点一下别处
   useEffect(() => {
     if (!canTerminal) return
     const onKey = (e: KeyboardEvent): void => {
       const ctrlOnly = e.ctrlKey && !e.metaKey
-      const hit = !e.altKey && !e.shiftKey && (e.code === 'KeyJ' ? isMod(e) || ctrlOnly : e.code === 'Backquote' && ctrlOnly)
-      if (!hit) return
+      const target = e.target instanceof Element ? e.target : null
+      const ctrlJ = ctrlOnly && !target?.closest('.xterm')
+      const hit = !e.altKey && !e.shiftKey && (e.code === 'KeyJ' ? isMod(e) || ctrlJ : e.code === 'Backquote' && ctrlOnly)
+      if (!hit || target?.closest('[role="dialog"], .ant-modal-wrap')) return
       e.preventDefault()
       e.stopPropagation()
       // 按住不放时只开关一次
@@ -133,6 +172,26 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
     }
   }, [layout])
   const patchLayout = (p: Partial<Layout>): void => setLayout((l) => ({ ...l, ...p }))
+  const leftSlot = useRef<HTMLDivElement>(null)
+  const rightSlot = useRef<HTMLDivElement>(null)
+  /** 收起 / 展开时焦点在那一栏里：等换好（收起要等动画放完、窄条挂上）后把焦点放到对面的按钮上 */
+  const panelFocus = useRef<'left' | 'right' | null>(null)
+  const setPanelOpen = (side: 'left' | 'right', open: boolean): void => {
+    if ((side === 'left' ? leftSlot : rightSlot).current?.contains(document.activeElement)) panelFocus.current = side
+    patchLayout(side === 'left' ? { leftOpen: open } : { rightOpen: open })
+  }
+  useEffect(() => {
+    const side = panelFocus.current
+    if (!side) return
+    const slot = (side === 'left' ? leftSlot : rightSlot).current
+    const label = PANEL_BUTTONS[side][Number(side === 'left' ? layout.leftOpen : layout.rightOpen)]
+    const btn = slot?.querySelector<HTMLElement>(`button[aria-label="${label}"]`)
+    if (!slot || !btn) return
+    panelFocus.current = null
+    // 这期间用户已经把焦点放到别处了就不动
+    const now = document.activeElement
+    if (!now || now === document.body || slot.contains(now)) btn.focus()
+  })
 
   const result = submit.result
   const lastPushError = submit.lastPushError?.message ?? null
@@ -289,13 +348,15 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
       {ws.conflict && <ConflictBanner conflict={ws.conflict} courseId={courseId} onGoConflict={ws.goConflict} />}
       <div className={cx(styles.cols, (left.moving || right.moving || termMotion.moving) && styles.colsMoving)}>
         <div
+          ref={leftSlot}
           className={cx(styles.slot, styles.slotLeft, !layout.leftOpen && styles.slotCollapsed, left.moving && styles.moving)}
           style={layout.leftOpen ? { width: layout.leftW } : undefined}
           data-panel="files"
           onTransitionEnd={left.onTransitionEnd}
         >
+          {/* 正在收起的栏点不到、Tab 不进去（马上就拿掉了） */}
           {left.shown ? (
-            <div className={styles.left} style={{ width: layout.leftW }}>
+            <div className={styles.left} style={{ width: layout.leftW }} inert={left.moving && !layout.leftOpen}>
               <FileTree
                 dir={dir}
                 root={tree.root}
@@ -311,7 +372,7 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
                 onCreateIn={(d, type) => tree.openCreate(type, d)}
                 onRefresh={ws.refreshFiles}
                 refreshing={tree.refreshing}
-                onCollapse={() => patchLayout({ leftOpen: false })}
+                onCollapse={() => setPanelOpen('left', false)}
                 onRename={tree.openRename}
                 onDelete={(n) => void tree.trash(n)}
                 onHistory={(n) => fileHistory.open(n.path)}
@@ -325,7 +386,7 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
             </div>
           ) : (
             <div className={cx(styles.strip, styles.stripLeft)}>
-              <CollapsedFiles onOpen={() => patchLayout({ leftOpen: true })} />
+              <CollapsedFiles onOpen={() => setPanelOpen('left', true)} />
             </div>
           )}
         </div>
@@ -360,8 +421,10 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
             )}
             {canTerminal && (
               <div
+                ref={termSlot}
                 className={cx(styles.termSlot, termMotion.moving && styles.moving)}
                 style={{ height: termOpen ? termH : 0 }}
+                inert={termMotion.moving && !termOpen}
                 data-panel="terminal"
                 onTransitionEnd={termMotion.onTransitionEnd}
               >
@@ -375,20 +438,21 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
           <ResizeHandle label="拖动调整右栏宽度" side="right" value={layout.rightW} min={280} max={480} onChange={(w) => patchLayout({ rightW: w })} />
         )}
         <div
+          ref={rightSlot}
           className={cx(styles.slot, !layout.rightOpen && styles.slotCollapsed, right.moving && styles.moving)}
           style={layout.rightOpen ? { width: layout.rightW } : undefined}
           data-panel="side"
           onTransitionEnd={right.onTransitionEnd}
         >
           {right.shown ? (
-            <div className={styles.right} style={{ width: layout.rightW }}>
-              <SidePanel tab={side} onTab={setSide} changeCount={changeCount} onCollapse={() => patchLayout({ rightOpen: false })}>
+            <div className={styles.right} style={{ width: layout.rightW }} inert={right.moving && !layout.rightOpen}>
+              <SidePanel tab={side} onTab={setSide} changeCount={changeCount} onCollapse={() => setPanelOpen('right', false)}>
                 {side === 'submit' ? submitPanel : side === 'check' ? checkPanel : historyPanel}
               </SidePanel>
             </div>
           ) : (
             <div className={cx(styles.strip, styles.stripRight)}>
-              <CollapsedSide changeCount={changeCount} onOpen={() => patchLayout({ rightOpen: true })} />
+              <CollapsedSide changeCount={changeCount} onOpen={() => setPanelOpen('right', true)} />
             </div>
           )}
         </div>

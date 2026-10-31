@@ -183,7 +183,7 @@
 }
 
 .chevron {
-  transition: transform 0.15s ease;
+  transition: transform var(--ss-motion-fast) var(--ss-ease);
 }
 .chevronUp {
   transform: rotate(180deg);
