@@ -44,6 +44,18 @@ describe('ManualAssignmentCard：作业库里的文件夹', () => {
     expect(out).not.toContain('在作业库里的文件夹')
     expect(out).not.toContain('已提交')
   })
+
+  it('文件夹是每一期共用的：历史里的（完成了的、没完成的）不显示提交状态，进行中的（包括已截止的）才显示', () => {
+    // 10-01 起每周四：10-29 这一期、10-22 已截止、10-15 完成了、10-08 和 10-01 没完成
+    const cards = manualCards({ ...item, since: '2026-09-30T00:00:00+08:00', done: { '2026-10-15T21:00': '2026-10-15T20:00:00+08:00' } }, NOW)
+    expect(cards.map((c) => c.state)).toEqual(['current', 'overdue', 'done', 'missed', 'missed'])
+    const folder = { status: 'editing' as const, changedFiles: 1, lastSubmittedAt: null }
+    for (const c of cards) {
+      const out = html(<ManualAssignmentCard card={c} now={NOW} canOpen folder={folder} onAction={noop} />)
+      if (c.category === 'ongoing') expect(out).toContain('编辑中 · 1 个文件未提交')
+      else expect(out).not.toContain('编辑中')
+    }
+  })
 })
 
 describe('AiCheckPanel：不能 AI 检查', () => {

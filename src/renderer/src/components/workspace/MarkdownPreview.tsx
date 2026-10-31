@@ -6,6 +6,7 @@ import { linkLabel, resolveLink } from './markdownLinks'
 import { mathOptions } from './markdownMath'
 import { followLink } from './openLink'
 import { untrustedNodes } from './untrustedHtml'
+import { untrustedMathRender } from './untrustedMath'
 import md from './markdown.module.css'
 import styles from './MarkdownPreview.module.css'
 import { markTableCells } from './tableCells'
@@ -60,7 +61,9 @@ export default function MarkdownPreview({ markdown, linkBase, docPath, onOpenFil
           const target = resolveLink(a.getAttribute('href'), { base: linkBase, docPath })
           if (target) a.title = linkLabel(target)
         }
-        Vditor.mathRender(el, { cdn: CDN, math: mathOptions() })
+        // 同学的公式不交给 Vditor：它把 KaTeX 的报错信息（带着公式原文）当 HTML 放进页面（见 untrustedMath.ts）
+        if (untrusted) untrustedMathRender(el, CDN, () => !cancelled)
+        else Vditor.mathRender(el, { cdn: CDN, math: mathOptions() })
         after.current?.(el)
       })
       .catch((err) => {

@@ -8,6 +8,7 @@ import type { Course } from '@shared/types'
 import { toClassmateFileUrl } from '@shared/fileUrl'
 import {
   CLASSMATES_TTL_MS,
+  cancelClassmateFile,
   classmateFolder,
   classmatesOverview,
   foldersTouched,
@@ -1037,6 +1038,103 @@ describe('同学的提交情况', () => {
       }
       expect(await Promise.all(prepared)).toEqual(big.map(() => ({ size: 10 })))
       expect(gh.calls.filter((c) => c.path.includes('/big'))).toHaveLength(4)
+    })
+
+    /** 结果或说明（被中断的是「已取消」） */
+    const outcome = <T>(p: Promise<T>): Promise<T | string> => p.catch((err: Error) => err.message)
+    const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 20))
+
+    it('换了文件、关了弹窗：没人等的图片 / PDF 不再下载（排着队的不发请求），正在看的不用一直排在它们后面', async () => {
+      const { ctx, gh } = await withAlice()
+      const big = Array.from({ length: 3 }, () => trickle(10 * 1024 * 1024))
+      const aborted: number[] = []
+      gh.override = (path, signal) => {
+        const m = /\/big(\d)\.pdf/.exec(path)
+        if (!m) return null
+        signal?.addEventListener('abort', () => aborted.push(Number(m[1])))
+        return big[Number(m[1])].respond(signal)
+      }
+      const prepare = (name: string) => outcome(prepareClassmateFile(ctx, COURSE.id, 'alice', `assignment-01/${name}`))
+      const [a, b, c] = ['big0.pdf', 'big1.pdf', 'big2.pdf'].map(prepare)
+      await tick()
+      expect(gh.calls.filter((x) => x.path.includes('/big'))).toHaveLength(2)
+      big[0].push(1024)
+      big[1].push(1024)
+      // 还在排队的不要了：马上结束，之后也不请求
+      cancelClassmateFile(ctx, COURSE.id, 'alice', 'assignment-01/big2.pdf')
+      expect(await c).toBe('已取消')
+      // 现在看的这张小图排在两个大文件后面
+      const fig = prepareClassmateFile(ctx, COURSE.id, 'alice', 'assignment-01/assets/fig.png')
+      await tick()
+      expect(gh.calls.some((x) => x.path.includes('fig.png'))).toBe(false)
+      // 前两个也没人看了：中断下载，空出名额
+      cancelClassmateFile(ctx, COURSE.id, 'alice', 'assignment-01/big0.pdf')
+      cancelClassmateFile(ctx, COURSE.id, 'alice', 'assignment-01/big1.pdf')
+      expect(await fig).toEqual({ size: 8 })
+      expect([await a, await b]).toEqual(['已取消', '已取消'])
+      expect(aborted.sort()).toEqual([0, 1])
+      expect(gh.calls.filter((x) => x.path.includes('/big2'))).toEqual([])
+      // 已经有结果的、没在等的、非法路径：放手也没事
+      cancelClassmateFile(ctx, COURSE.id, 'alice', 'assignment-01/assets/fig.png')
+      cancelClassmateFile(ctx, COURSE.id, 'alice', '../x.png')
+      // 再打开就重新下载
+      big[0] = trickle(0)
+      const again = prepare('big0.pdf')
+      await tick()
+      expect(gh.calls.filter((x) => x.path.includes('/big0'))).toHaveLength(2)
+      cancelClassmateFile(ctx, COURSE.id, 'alice', 'assignment-01/big0.pdf')
+      expect(await again).toBe('已取消')
+    })
+
+    it('页面上还在显示同一个图片（hwfile 也在等这个下载）：界面不等 prepare 了，照样下载完', async () => {
+      const { ctx, gh } = await withAlice()
+      const slow = trickle(4)
+      gh.override = (path, signal) => (path.includes('photo.png') ? slow.respond(signal) : null)
+      const prepared = outcome(prepareClassmateFile(ctx, COURSE.id, 'alice', 'assignment-01/photo.png'))
+      const served = serveClassmateFile(ctx, toClassmateFileUrl(COURSE.id, 'alice', 'assignment-01/photo.png'))
+      await tick()
+      cancelClassmateFile(ctx, COURSE.id, 'alice', 'assignment-01/photo.png')
+      await tick()
+      slow.push(4)
+      slow.end()
+      const res = await served
+      expect(res.status).toBe(200)
+      expect((await res.arrayBuffer()).byteLength).toBe(4)
+      expect(await prepared).toEqual({ size: 4 })
+      expect(gh.calls.filter((x) => x.path.includes('photo.png'))).toHaveLength(1)
+    })
+
+    it('好几个大的文本文件在慢慢读：另外排队（最多 2 个），不占列文件夹的名额；同一个文件同时只读一次，换了文件就不再读', async () => {
+      const { ctx, gh } = await withAlice()
+      const data = Array.from({ length: 5 }, () => trickle(4 * 1024 * 1024))
+      gh.override = (path, signal) => {
+        const m = /\/data(\d)\.csv/.exec(path)
+        return m ? data[Number(m[1])].respond(signal) : null
+      }
+      const read = (i: number) => outcome(readClassmateFile(ctx, COURSE.id, 'alice', `assignment-01/data${i}.csv`))
+      const calls = (i: number): Call[] => gh.calls.filter((c) => c.path.includes(`/data${i}.csv`))
+      const reads = [0, 1, 2, 3, 4].map(read)
+      // A → B → A：还在读的 A 不再读第二次
+      const again = read(0)
+      await tick()
+      expect(gh.calls.filter((c) => c.path.includes('/data'))).toHaveLength(2)
+      // 同学的文件列表照样马上列出来（以前 4 个文本文件就把所有名额占满了）
+      const listed = await Promise.race([
+        classmateFolder(ctx, COURSE.id, 'alice', 'assignment-01').then((f) => f.files.length),
+        new Promise((r) => setTimeout(() => r('还在等'), 1000))
+      ])
+      expect(listed).toBeGreaterThan(0)
+      // 都不看了：在读的中断，排着队的拿掉，空出的名额给后面的
+      for (const i of [0, 1, 2]) cancelClassmateFile(ctx, COURSE.id, 'alice', `assignment-01/data${i}.csv`)
+      expect([await reads[0], await again, await reads[1], await reads[2]]).toEqual(['已取消', '已取消', '已取消', '已取消'])
+      await tick()
+      for (const i of [3, 4]) {
+        data[i].push(`a,b\n${i}\n`)
+        data[i].end()
+      }
+      expect(await reads[3]).toEqual({ kind: 'text', content: 'a,b\n3\n' })
+      expect(await reads[4]).toEqual({ kind: 'text', content: 'a,b\n4\n' })
+      expect([calls(0).length, calls(1).length, calls(2).length]).toEqual([1, 1, 0])
     })
 
     it('出错的响应（如 403）说明读到一半卡住：也是 30 秒没有新数据就算失败，不会一直等下去', async () => {

@@ -6,6 +6,7 @@ import { withWorktreeLock } from '../src/main/core/context'
 import { getCourseStatus } from '../src/main/core/courses'
 import { addToGitignore } from '../src/main/core/files'
 import { revertCommit } from '../src/main/core/history'
+import { createManualAssignment, openManualFolder } from '../src/main/core/manualAssignments'
 import { statusEntries } from '../src/main/core/repo'
 import { listChanges, localChanges, push, submit } from '../src/main/core/submit'
 import { mergeIncoming, syncCourse } from '../src/main/core/sync'
@@ -120,6 +121,26 @@ describe('submit / push', () => {
     expect(r.totalCommits).toBe(12)
     // 没有提交改到作业文件夹：打开第一个作业文件夹（推送在哪个作业里都能做）
     expect(r.pushDir).toBe('CODE')
+  })
+
+  it('localChanges: files in a manual assignment folder open its workspace; unpushed commits that only touch it push from there', async () => {
+    await setup()
+    const cwd = course.localPath
+    const m = createManualAssignment(ctx, { title: '读书笔记', note: '', courseId: course.id, schedule: { kind: 'weekly', weekdays: [4], time: '21:00' } })
+    const { dir } = await openManualFolder(ctx, m.id)
+    writeLocal(course, { [`${dir}/第一章.md`]: '笔记\n', 'notes/草稿.md': 'draft' })
+    const files = (await localChanges(ctx, course)).files.sort((a, b) => (a.path < b.path ? -1 : 1))
+    expect(files).toEqual([
+      { path: 'notes/草稿.md', status: 'untracked', dir: null },
+      { path: `${dir}/README.md`, status: 'untracked', dir },
+      { path: `${dir}/第一章.md`, status: 'untracked', dir }
+    ])
+    // 没推送的提交没改到作业：还是打开第一个老师的作业文件夹
+    await git(cwd, ['commit', '--allow-empty', '-m', '空提交'])
+    expect((await localChanges(ctx, course)).pushDir).toBe('CODE')
+    await git(cwd, ['add', '--', dir])
+    await git(cwd, ['commit', '-m', '读书笔记'])
+    expect(await localChanges(ctx, course)).toMatchObject({ totalCommits: 2, pushDir: dir })
   })
 
   it('commits only the selected paths, keeps other changes, and pushes to origin', async () => {
@@ -545,6 +566,27 @@ describe('.DS_Store 和仓库根目录的 .gitignore', () => {
     expect(gitignore()).toBe('/assignment-01/data.csv\n.DS_Store\n/assignment-01/其它.md\n')
     expect(await git(course.localPath, ['show', 'HEAD:.gitignore'])).toBe('/assignment-01/data.csv\n.DS_Store\n')
     expect(await statusOf()).toEqual([' M .gitignore'])
+  })
+
+  it('提交过的 .gitignore 被删掉了：「添加到 .gitignore」不新建一个只有这条规则的（不然提交时原来的规则都丢了）', async () => {
+    await setup({ ...DEFAULT_COURSE_FILES, '.gitignore': '*.log\n__pycache__/\n' })
+    rmSync(join(course.localPath, '.gitignore'))
+    writeLocal(course, { 'assignment-01/data.csv': 'x' })
+    await expect(addToGitignore(ctx, course.id, 'assignment-01/data.csv')).rejects.toThrow('仓库根目录的 .gitignore 被删掉了，请先恢复它再添加规则')
+    expect(existsSync(join(course.localPath, '.gitignore'))).toBe(false)
+    expect((await listChanges(ctx, course, 'assignment-01')).find((f) => f.path === '.gitignore')).toEqual({ path: '.gitignore', status: 'deleted', inAssignment: false })
+  })
+
+  it('合并冲突中不能「添加到 .gitignore」：合并带进来的老师的文件不会被移出这次合并（完成合并时就被删掉了）', async () => {
+    await setup()
+    writeLocal(course, { 'assignment-02/README.md': 'student version\n' })
+    await git(course.localPath, ['commit', '-am', 'my edit'])
+    await fx.teacherCommit({ 'assignment-02/README.md': 'teacher version\n', 'assignment-03/data.csv': '1,2\n' }, 'Teacher edit')
+    expect((await syncCourse(ctx, course.id)).conflict?.kind).toBe('merge')
+    expect(await statusOf()).toContain('A  assignment-03/data.csv')
+    await expect(addToGitignore(ctx, course.id, 'assignment-03/data.csv')).rejects.toThrow('请先解决冲突再添加到 .gitignore')
+    expect(await statusOf()).toContain('A  assignment-03/data.csv')
+    expect(existsSync(join(course.localPath, '.gitignore'))).toBe(false)
   })
 
   it('删掉了的 .gitignore 不会被补回来；所选文件没有改动时不动 .gitignore', async () => {

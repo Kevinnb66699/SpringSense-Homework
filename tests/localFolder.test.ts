@@ -1,5 +1,5 @@
 // 课程的本地存放位置：复用电脑上已有的仓库、下载到自己选的文件夹、改已有课程的位置、默认存放目录
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createSettingsApi } from '../src/main/api/settings'
@@ -554,6 +554,7 @@ describe('adding courses from folders you already have (scanFolders)', () => {
       ['origin', 'relocate']
     ])
     expect(items.every((i) => !i.direct)).toBe(true)
+    // 下面一层的照常数未提交的修改（draft.md）；下面第二层的不数，见下面 fsmonitor / 过滤器那条
     expect(items[1]).toMatchObject({
       originUrl: 'git@github.com:student/2026-PHY1.git',
       plan: { localPath: phy, mode: 'reuse', branch: 'main', dirtyFiles: 1, upstreamUrl: 'git@github.com:teacher/2026-PHY1.git' }
@@ -754,6 +755,34 @@ describe('adding courses from folders you already have (scanFolders)', () => {
     const [item] = await scan([join(root, 'usb')])
     expect(item.action).toBe('skip')
     expect(item.detail).toBeTruthy()
+  })
+
+  it("repos found below the picked folder are not git status-ed (their .git/config filters could run commands); no repo's core.fsmonitor command runs", async () => {
+    // 解压出来的别人的仓库（带着 .git）：.git/config 里配了 clean 过滤器和 fsmonitor 命令，运行了就会往 ran 里记一行
+    const parent = join(root, 'Downloads')
+    const hw = await localRepo(join(parent, 'share', 'hw'), 'https://github.com/x/hw.git')
+    writeFileSync(join(hw, 'a.txt'), 'a\n')
+    await git(hw, ['add', 'a.txt'])
+    await git(hw, ['commit', '-m', 'a'])
+    const ran = join(root, 'ran.txt')
+    await git(hw, ['config', 'filter.x.clean', `echo filter >> '${ran}'; cat`])
+    mkdirSync(join(hw, '.git', 'info'), { recursive: true })
+    writeFileSync(join(hw, '.git', 'info', 'attributes'), '* filter=x\n')
+    await git(hw, ['config', 'core.fsmonitor', `echo fsmonitor >> '${ran}'; false`])
+    // 解压后文件的修改时间和索引里记的不一样：git status 要过一遍 clean 过滤器重新算内容
+    utimesSync(join(hw, 'a.txt'), new Date(2001, 0, 1), new Date(2001, 0, 1))
+    writeFileSync(join(hw, 'draft.md'), '还没交\n')
+
+    // 选的是上两级的文件夹：在下面第二层找到了它，不跑 git status（未提交的修改不数）
+    const below = await scan([parent])
+    expect(existsSync(ran) ? readFileSync(ran, 'utf8') : '').toBe('')
+    expect(below).toMatchObject([{ folder: hw, action: 'add', direct: false, plan: { mode: 'reuse', branch: 'main', dirtyFiles: 0 } }])
+
+    // 直接选的就是它：照常数未提交的修改，但它配置的 fsmonitor 命令也不运行
+    rmSync(join(hw, '.git', 'info', 'attributes'))
+    const picked = await scan([hw])
+    expect(existsSync(ran) ? readFileSync(ran, 'utf8') : '').toBe('')
+    expect(picked).toMatchObject([{ folder: hw, action: 'add', direct: true, plan: { mode: 'reuse', dirtyFiles: 1 } }])
   })
 
   it('a repo that cannot be reused as a new course (a rebase in progress) is skipped with the reason', async () => {

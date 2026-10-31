@@ -1,6 +1,7 @@
 // 渲染层数据/逻辑 hooks：用一个极简的 hooks 运行时代替 React（项目没有 DOM 测试环境），api / antd / 反馈全部换成假的；window / document 也是假的
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { sortMemos } from '@shared/memos'
+import { manualCards, type ManualAssignment } from '@shared/manualAssignments'
 import type { AutoRefreshState } from '@shared/types'
 
 interface Cell {
@@ -1021,6 +1022,23 @@ describe('文件树：手动刷新、右键新建 / 添加到 .gitignore、不�
     await h.current.submit()
     expect(api.git.submit).toHaveBeenLastCalledWith('c1', { paths: ['hw1/a.md'], message: expect.any(String) })
   })
+
+  it('提交面板：自动生成的提交说明不数 .gitignore（它单独提交）；只勾了它时说明是更新忽略规则', async () => {
+    const { useSubmitPanel } = await load('hooks/useSubmitPanel')
+    api.git.changes.mockResolvedValue([
+      { path: 'hw1/a.md', status: 'modified', inAssignment: true },
+      { path: '.gitignore', status: 'modified', inAssignment: false, ignoreRules: true }
+    ])
+    const h = rt.mount(() => useSubmitPanel('c1', 'hw1'))
+    await flush()
+    expect(h.current.message).toBe('提交 hw1：修改 1 个文件')
+    h.current.toggle('hw1/a.md', false)
+    await flush()
+    expect(h.current.message).toBe('更新忽略规则（.gitignore）')
+    api.git.submit.mockResolvedValue({ committed: true, pushed: true, commit: 'abc1234' })
+    await h.current.submit()
+    expect(api.git.submit).toHaveBeenLastCalledWith('c1', { paths: ['.gitignore'], message: '更新忽略规则（.gitignore）' })
+  })
 })
 
 describe('实际用时（useActiveTime）：窗口在前台、有操作的时间；每分钟、到后台、离开作业时报给主进程', () => {
@@ -1802,5 +1820,82 @@ describe('导航栏头像（ui/AppLayout 自己的加载状态）', () => {
     await flush()
     expect(img()?.props.className).toMatch(/avatarLoaded/)
     h.unmount()
+  })
+})
+
+describe('看板上手动作业的文件夹提交状态（useManualFolders.folderOf）：只在最新的进行中的那期显示，每周的上一期交的不算这一期', () => {
+  type Folder = { status: string; changedFiles: number; lastSubmittedAt: string | null }
+  let folders: Record<string, Folder>
+  // 本机时间（每周的截止时间按本机时间算）：2026-10-15、10-22、10-29 是周四
+  const at = (day: number, h: number, mi = 0): Date => new Date(2026, 9, day, h, mi)
+  const NOW = at(23, 10)
+  const weekly: ManualAssignment = {
+    id: 'm-1',
+    title: '每周物理练习',
+    note: '',
+    courseId: 'c1',
+    schedule: { kind: 'weekly', weekdays: [4], time: '21:00' },
+    since: at(10, 0).toISOString(),
+    done: {},
+    folder: { courseId: 'c1', dir: '每周物理练习', created: true },
+    createdAt: at(10, 0).toISOString(),
+    updatedAt: at(10, 0).toISOString()
+  }
+  const submitted = (d: Date): Folder => ({ status: 'submitted', changedFiles: 0, lastSubmittedAt: d.toISOString() })
+  const NOT_SUBMITTED = { status: 'not_submitted', changedFiles: 0, lastSubmittedAt: null }
+
+  beforeEach(() => {
+    vi.doMock('react-router-dom', () => ({ useNavigate: () => vi.fn() }))
+    vi.doMock(R + 'store/manualAssignments', () => ({ useManual: (sel: (s: unknown) => unknown) => sel({ folders }) }))
+  })
+  afterEach(() => vi.doUnmock(R + 'store/manualAssignments'))
+
+  /** 每张卡片（manualCards 的顺序）：期的状态 → 卡片上显示的文件夹状态 */
+  const onCards = async (m: ManualAssignment, f: Folder): Promise<[string, unknown][]> => {
+    folders = { [m.id]: f }
+    const { useManualFolders } = await load('hooks/useManualFolders')
+    const h = rt.mount(() => useManualFolders())
+    return manualCards(m, NOW).map((c) => [c.state, h.current.folderOf(c, NOW)])
+  }
+
+  it('这一期和上一期（已截止）并存：只在这一期显示，历史里的不显示', async () => {
+    const f = submitted(at(23, 9))
+    expect(await onCards(weekly, f)).toEqual([
+      ['current', f],
+      ['overdue', null],
+      ['missed', null]
+    ])
+    const editing = { status: 'editing', changedFiles: 2, lastSubmittedAt: at(20, 9).toISOString() }
+    expect(await onCards(weekly, editing)).toEqual([
+      ['current', editing],
+      ['overdue', null],
+      ['missed', null]
+    ])
+  })
+
+  it('每周的：上一期截止时间之前（含）提交的，这一期算未开始；之后提交的才是已提交', async () => {
+    expect((await onCards(weekly, submitted(at(22, 20))))[0]).toEqual(['current', NOT_SUBMITTED])
+    expect((await onCards(weekly, submitted(at(22, 21))))[0]).toEqual(['current', NOT_SUBMITTED])
+    const after = submitted(at(22, 21, 1))
+    expect((await onCards(weekly, after))[0]).toEqual(['current', after])
+    // 上一期交过、之后又改了：这一期算编辑中
+    const changedSince = { status: 'modified_after_submit', changedFiles: 1, lastSubmittedAt: at(22, 20).toISOString() }
+    expect((await onCards(weekly, changedSince))[0]).toEqual(['current', { status: 'editing', changedFiles: 1, lastSubmittedAt: null }])
+    const changedAfter = { ...changedSince, lastSubmittedAt: at(23, 9).toISOString() }
+    expect((await onCards(weekly, changedAfter))[0]).toEqual(['current', changedAfter])
+  })
+
+  it('这一期提前完成了：显示在上一期（已截止）那张上，按它自己的上一期算', async () => {
+    const f = submitted(at(22, 20))
+    expect(await onCards({ ...weekly, done: { '2026-10-29T21:00': at(23, 9).toISOString() } }, f)).toEqual([
+      ['overdue', f],
+      ['done', null],
+      ['missed', null]
+    ])
+  })
+
+  it('一次性的过了截止时间还没完成：已截止的那张照样显示，多早提交的都算', async () => {
+    const f = submitted(at(1, 9))
+    expect(await onCards({ ...weekly, schedule: { kind: 'once', deadline: at(20, 21).toISOString() } }, f)).toEqual([['overdue', f]])
   })
 })

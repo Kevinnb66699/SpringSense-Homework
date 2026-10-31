@@ -336,7 +336,7 @@ export default function DashboardPage(): React.JSX.Element {
                 busy={manualBusy.includes(e.c.key)}
                 canOpen={manualFolders.canOpen(e.c.item)}
                 opening={manualFolders.opening(e.c.item)}
-                folder={manualFolders.folderOf(e.c.item)}
+                folder={manualFolders.folderOf(e.c, now)}
                 onAction={(action, c) => void onManualAction(action, c)}
               />
             ) : (

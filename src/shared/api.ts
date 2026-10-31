@@ -200,6 +200,8 @@ export interface Api {
     read(courseId: string, login: string, path: string): Promise<FileContent>
     /** 预览同学的图片 / PDF 之前先下载好（之后预览地址直接用下载好的内容）；返回大小，下载失败抛出中文说明 */
     prepare(courseId: string, login: string, path: string): Promise<{ size: number }>
+    /** 不再等 read / prepare 的这个文件了（换了文件、关了弹窗）：主进程不再下载它（页面上还在显示的同一张图照样下载完），那次调用不用管它的结果 */
+    cancel(courseId: string, login: string, path: string): Promise<void>
   }
   files: {
     tree(courseId: string, dir: string): Promise<FileNode>

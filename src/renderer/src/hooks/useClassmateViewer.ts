@@ -127,6 +127,8 @@ export function useClassmateViewer(target: { courseId: string; dir: string } | n
       .catch((err) => !cancelled && setContentOf({ key: contentKey, value: { loading: false, error: errorText(err) } }))
     return () => {
       cancelled = true
+      // 换了文件、关了弹窗：让主进程别再下载（几 MB 的文件在慢的网络上要好几分钟，会占着名额，让正在看的文件排在后面）
+      api.classmates.cancel(courseId, login, path).catch(() => {})
     }
   }, [courseId, login, path, contentKey])
 
@@ -141,6 +143,7 @@ export function useClassmateViewer(target: { courseId: string; dir: string } | n
       .catch((err) => !cancelled && setPreparedOf({ key: blobKey, value: { loading: false, error: errorText(err) } }))
     return () => {
       cancelled = true
+      api.classmates.cancel(courseId, login, path).catch(() => {})
     }
   }, [courseId, login, path, blobKey])
 

@@ -8,7 +8,7 @@ import { requireCourse, withWorktreeLock, type AppContext } from './context'
 import { emitCourseStatus } from './courses'
 import { UserError } from './errors'
 import { isOsJunk } from './localFolder'
-import { isRepo, statusEntries } from './repo'
+import { hasMergeHead, isRepo, statusEntries } from './repo'
 
 const MAX_TEXT_SIZE = 5 * 1024 * 1024
 /** GitHub 拒收超过 100MB 的文件（GH001）：提交前检查；复制进仓库时也按这个上限 */
@@ -431,6 +431,8 @@ export async function addToGitignore(ctx: AppContext, courseId: string, path: st
   const result = await withWorktreeLock(ctx, courseId, async () => {
     const course = requireRepoCourse(ctx, courseId)
     const cwd = course.localPath
+    // 合并进行中：合并带进来的文件不在 HEAD 里，下面会把它移出暂存区，完成合并时就被删掉了
+    if (hasMergeHead(cwd)) throw new UserError('请先解决冲突再添加到 .gitignore')
     const rel = normalizeRepoPath(path)
     const name = posix.basename(rel)
     if (name === ROOT_GITIGNORE) throw new UserError('.gitignore 本身不能加进 .gitignore')
@@ -448,10 +450,14 @@ export async function addToGitignore(ctx: AppContext, courseId: string, path: st
     const ignoredArgs = ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', ...(isDir ? ['--directory'] : []), '--', rel]
     const ignored = (await ctx.git.runOk(ignoredArgs, { cwd })).split('\0').filter(Boolean)
     if (isDir ? ignored.some((p) => p.endsWith('/') && p !== `${rel}/` && `${rel}/`.startsWith(p)) : ignored.includes(rel)) return { already: true }
+    // 提交过的 .gitignore 在磁盘上被删掉了：新建一个只有这一条的会把原来的规则都丢掉（提交作业时默认一起提交）
+    const rulesAbs = resolveInRepo(course, ROOT_GITIGNORE)
+    if (!(await fsp.lstat(rulesAbs).catch(() => null)) && (await ctx.git.run(['cat-file', '-e', `HEAD:${ROOT_GITIGNORE}`], { cwd })).exitCode === 0)
+      throw new UserError('仓库根目录的 .gitignore 被删掉了，请先恢复它再添加规则')
     // 在暂存区里（上面查过不在 HEAD 里，就是还没提交过的）：移出暂存区，文件留着
     const staged = (await ctx.git.runOk(['ls-files', '-z', '--', rel], { cwd })).split('\0').some(Boolean)
     if (staged) await ctx.git.runOk(['rm', '--cached', '-r', '-f', '-q', '--', rel], { cwd })
-    const added = await appendIgnoreLine(resolveInRepo(course, ROOT_GITIGNORE), gitignoreEntry(rel, isDir))
+    const added = await appendIgnoreLine(rulesAbs, gitignoreEntry(rel, isDir))
     if (added) await unionMergeRules(ctx, cwd)
     return { already: !added && !staged }
   })

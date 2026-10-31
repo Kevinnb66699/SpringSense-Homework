@@ -110,8 +110,16 @@ export async function enclosingRepo(ctx: AppContext, dir: string): Promise<strin
  * - folder 还不存在、或是空文件夹，而且名字就是仓库名（界面上显示的下载位置原样传回来）→ 下载到 folder；
  * - 否则看 folder/<仓库名>：是这门课的仓库 → 复用；不存在或是空文件夹 → 下载到这里；是别的东西 → 报错。
  * 对返回的 localPath 再算一次，结果不变。exceptCourseId：改已有课程的位置时，不和它自己比较是否重叠。
+ * countDirty 为 false 时不跑 git status，dirtyFiles 记为 0：从上级文件夹往下找到的仓库你还没选（可能是解压出来的别人的仓库），
+ * 它 .git/config 里的过滤器（filter.*.clean）在 git status 时会运行；未提交的修改数只是显示给你看的
  */
-export async function planLocalFolder(ctx: AppContext, parsed: ParsedRepoUrl, folder: string, exceptCourseId?: string): Promise<LocalFolderPlan> {
+export async function planLocalFolder(
+  ctx: AppContext,
+  parsed: ParsedRepoUrl,
+  folder: string,
+  exceptCourseId?: string,
+  opts: { countDirty?: boolean } = {}
+): Promise<LocalFolderPlan> {
   if (!folder || !isAbsolute(folder)) throw new UserError('请选择一个文件夹')
   const dir = resolve(folder)
   // .git 文件夹里面不是工作区（git 在这里也认不出外面的仓库）
@@ -180,7 +188,7 @@ export async function planLocalFolder(ctx: AppContext, parsed: ParsedRepoUrl, fo
     localPath: target,
     mode: 'reuse',
     branch,
-    dirtyFiles: (await statusEntries(ctx, target)).filter((e) => !isOsJunk(e)).length,
+    dirtyFiles: opts.countDirty === false ? 0 : (await statusEntries(ctx, target)).filter((e) => !isOsJunk(e)).length,
     upstreamUrl: await remoteUrl(ctx, target, 'upstream'),
     originUrl: await remoteUrl(ctx, target, 'origin')
   }

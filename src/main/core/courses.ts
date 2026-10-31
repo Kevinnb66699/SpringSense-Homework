@@ -1,6 +1,6 @@
 // 课程（作业库 fork + 课程库 upstream）的添加、clone、状态、修改与移除
 import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, statSync, type Dirent } from 'node:fs'
-import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { buildRepoUrl, courseIdOf, parseRepoUrl } from '@shared/githubUrl'
 import type { AddCourseInput, Course, CourseInspectResult, CourseStatus, FolderScan, FolderScanItem, LocalFolderPlan, ParsedRepoUrl } from '@shared/types'
 import type { CourseRuntimeState } from './config'
@@ -598,18 +598,23 @@ function relocateTargetProblem(course: Course, plan: LocalFolderPlan): string | 
   return null
 }
 
-/** 选了文件夹之后这门课会怎么放（只检查，不改任何东西）；target 是要添加的作业库链接，或已有课程的 id */
-export async function inspectFolder(ctx: AppContext, target: { originUrl?: string; courseId?: string }, folder: string): Promise<LocalFolderPlan> {
+/** 选了文件夹之后这门课会怎么放（只检查，不改任何东西）；target 是要添加的作业库链接，或已有课程的 id；opts 见 planLocalFolder */
+export async function inspectFolder(
+  ctx: AppContext,
+  target: { originUrl?: string; courseId?: string },
+  folder: string,
+  opts: { countDirty?: boolean } = {}
+): Promise<LocalFolderPlan> {
   if (target.courseId) {
     const c = requireCourse(ctx, target.courseId)
-    const plan = await planLocalFolder(ctx, courseRepo(c), folder, c.id)
+    const plan = await planLocalFolder(ctx, courseRepo(c), folder, c.id, opts)
     const problem = plan.mode === 'reuse' ? relocateTargetProblem(c, plan) : null
     if (problem) throw new UserError(problem)
     return plan
   }
   const parsed = target.originUrl ? parseRepoUrl(target.originUrl) : null
   if (!parsed) throw new UserError(BAD_ORIGIN_URL)
-  return planLocalFolder(ctx, parsed, folder)
+  return planLocalFolder(ctx, parsed, folder, undefined, opts)
 }
 
 /**
@@ -761,7 +766,7 @@ async function reposIn(ctx: AppContext, folder: string): Promise<{ repos: string
 }
 
 /** 一个仓库：按它的 origin 认出作业库，再看是新课程、已添加的课程换位置、已经在用，还是不能用。key：作业库（不分大小写），认不出时 null */
-async function scanRepo(ctx: AppContext, dir: string, direct: boolean): Promise<{ item: FolderScanItem; key: string | null }> {
+async function scanRepo(ctx: AppContext, dir: string, direct: boolean, countDirty: boolean): Promise<{ item: FolderScanItem; key: string | null }> {
   const skip = (reason: string, err?: unknown, originUrl: string | null = null): FolderScanItem => {
     const detail = err === undefined ? undefined : errorDetail(err)
     return { folder: dir, originUrl, action: 'skip', direct, reason, ...(detail ? { detail } : {}) }
@@ -779,10 +784,12 @@ async function scanRepo(ctx: AppContext, dir: string, direct: boolean): Promise<
   const key = courseIdOf(parsed).toLowerCase()
   const existing = addedCourse(ctx, parsed)
   const course = existing && { id: existing.id, name: existing.name, localPath: existing.localPath, upstreamUrl: existing.upstreamUrl }
+  // countDirty 为 false（下面第二层找到的仓库）时不跑 git status、不数未提交的修改：它自己的 .git/config 可能配了会运行的命令（见 planLocalFolder）
+  const opts = { countDirty }
   try {
-    if (!existing) return { item: { folder: dir, originUrl: origin, action: 'add', direct, plan: await planLocalFolder(ctx, parsed, dir) }, key }
+    if (!existing) return { item: { folder: dir, originUrl: origin, action: 'add', direct, plan: await planLocalFolder(ctx, parsed, dir, undefined, opts) }, key }
     if (sameDir(existing.localPath, dir)) return { item: { folder: dir, originUrl: origin, action: 'current', direct, course }, key }
-    return { item: { folder: dir, originUrl: origin, action: 'relocate', direct, course, plan: await inspectFolder(ctx, { courseId: existing.id }, dir) }, key }
+    return { item: { folder: dir, originUrl: origin, action: 'relocate', direct, course, plan: await inspectFolder(ctx, { courseId: existing.id }, dir, opts) }, key }
   } catch (err) {
     return { item: { ...skip(err instanceof Error ? err.message : String(err), err, origin), ...(course ? { course } : {}) }, key }
   }
@@ -819,7 +826,9 @@ export async function scanFolders(ctx: AppContext, folders: string[]): Promise<F
     for (const dir of found.repos) {
       if (dirs.some((d) => sameDir(d, dir))) continue
       dirs.push(dir)
-      scanned.push(await scanRepo(ctx, dir, found.direct))
+      // 选的仓库本身、下面一层、它所在的仓库照常数未提交的修改（和只找一层时一样）；下面第二层的不数
+      const rel = relative(resolve(folder), dir)
+      scanned.push(await scanRepo(ctx, dir, found.direct, rel.startsWith('..') || rel.split(sep).length < 2))
     }
   }
   const toSkip = (s: { item: FolderScanItem }, reason: string): void => {

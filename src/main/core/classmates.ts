@@ -27,6 +27,8 @@ const CONCURRENCY = 4
  * 不能让同学的文件列表、文本文件和后台的比较一直等着
  */
 const PREVIEW_CONCURRENCY = 2
+/** 同时读的同学文本文件数（也另外排队）：几 MB 的 notebook、数据文件同样要下载好几分钟，不能占着列文件夹和比较的名额 */
+const TEXT_CONCURRENCY = 2
 const FORK_PAGES_MAX = 10
 const FOLDER_FILES_MAX = 500
 /** 列一个作业文件夹时最多请求几次 trees 接口（每个子文件夹一次） */
@@ -100,18 +102,36 @@ interface CacheFile {
   limitedUntil?: string
 }
 
-interface Runtime {
+interface Slots {
+  active: number
+  queue: (() => void)[]
+}
+
+/** 另外排队的请求：previews = 图片 / PDF 的下载（PREVIEW_CONCURRENCY），texts = 读同学的文本文件（TEXT_CONCURRENCY） */
+type Lane = 'previews' | 'texts'
+const LANE_MAX: Record<Lane, number> = { previews: PREVIEW_CONCURRENCY, texts: TEXT_CONCURRENCY }
+
+/** 进行中的下载：几个调用方共用一个；waiters = 还有几个在等，都不等了就用 ac 中断 */
+interface Shared<T> {
+  promise: Promise<T>
+  ac: AbortController
+  waiters: number
+}
+
+interface Runtime extends Slots {
   file: CacheFile
   /** courseId → 进行中的查询 */
   checking: Map<string, Promise<void>>
-  active: number
-  queue: (() => void)[]
-  /** 图片 / PDF 的下载另外排队（PREVIEW_CONCURRENCY） */
-  previews: { active: number; queue: (() => void)[] }
+  previews: Slots
+  texts: Slots
   /** 预览过的图片 / PDF（PDF 阅读器会多次请求同一个地址） */
   blobs: Map<string, { at: number; data: Buffer }>
   /** 正在下载的图片 / PDF：同一个文件同时只下载一次 */
-  downloads: Map<string, Promise<Buffer>>
+  downloads: Map<string, Shared<Buffer>>
+  /** 正在读的文本文件：同一个文件同时只读一次 */
+  reads: Map<string, Shared<FileContent>>
+  /** 界面在等的 prepare / read（课程、同学、路径 → 放手的函数）：classmates.cancel 时放手 */
+  viewing: Map<string, (() => void)[]>
   /** 最后一个缓存过期时把缓存整个清掉（不再看同学的文件时不一直占着内存） */
   blobTimer?: ReturnType<typeof setTimeout>
   /** 被 GitHub 说无效的 Token（只在内存里）：换成别的 Token 后不用等 RETRY_MS */
@@ -126,6 +146,12 @@ interface Target {
 }
 
 class RateLimitError extends UserError {}
+/** 界面不等了（换了文件、关了弹窗），下载中断了：界面不会显示这个说明 */
+class CancelledError extends UserError {
+  constructor() {
+    super('已取消')
+  }
+}
 /** 同学的图片 / PDF 没读到：status 是 hwfile 协议回给预览的状态码 */
 class PreviewError extends UserError {
   constructor(
@@ -164,7 +190,7 @@ function loadFile(ctx: AppContext): CacheFile {
 
 function state(ctx: AppContext): Runtime {
   let s = runtimes.get(ctx)
-  if (!s) runtimes.set(ctx, (s = { file: loadFile(ctx), checking: new Map(), active: 0, queue: [], previews: { active: 0, queue: [] }, blobs: new Map(), downloads: new Map(), invalidToken: null }))
+  if (!s) runtimes.set(ctx, (s = { file: loadFile(ctx), checking: new Map(), active: 0, queue: [], previews: { active: 0, queue: [] }, texts: { active: 0, queue: [] }, blobs: new Map(), downloads: new Map(), reads: new Map(), viewing: new Map(), invalidToken: null }))
   return s
 }
 
@@ -181,12 +207,12 @@ function saveFile(ctx: AppContext): void {
 /**
  * 所有课程共用的并发限制：最多 CONCURRENCY 个请求同时进行。
  * urgent：学生正在看的（同学的文件列表、文件内容）排到队伍最前面，不用等后台几百个比较请求；
- * preview：图片 / PDF 的下载，另外排队（最多 PREVIEW_CONCURRENCY 个）
+ * lane：同学的图片 / PDF、文本文件另外排队（见 Lane）；signal 中断了的（界面不等了）还在排队就从队伍里拿掉，不占名额
  */
-function limited<T>(ctx: AppContext, fn: () => Promise<T>, urgent = false, preview = false): Promise<T> {
+function limited<T>(ctx: AppContext, fn: () => Promise<T>, urgent = false, lane?: Lane, signal?: AbortSignal): Promise<T> {
   const s = state(ctx)
-  const slots = preview ? s.previews : s
-  const max = preview ? PREVIEW_CONCURRENCY : CONCURRENCY
+  const slots: Slots = lane ? s[lane] : s
+  const max = lane ? LANE_MAX[lane] : CONCURRENCY
   return new Promise<T>((resolve, reject) => {
     const run = (): void => {
       slots.active++
@@ -197,9 +223,22 @@ function limited<T>(ctx: AppContext, fn: () => Promise<T>, urgent = false, previ
           slots.queue.shift()?.()
         })
     }
-    if (slots.active < max) run()
-    else if (urgent) slots.queue.unshift(run)
-    else slots.queue.push(run)
+    if (signal?.aborted) reject(new CancelledError())
+    else if (slots.active < max) run()
+    else {
+      if (urgent) slots.queue.unshift(run)
+      else slots.queue.push(run)
+      signal?.addEventListener(
+        'abort',
+        () => {
+          const i = slots.queue.indexOf(run)
+          if (i < 0) return
+          slots.queue.splice(i, 1)
+          reject(new CancelledError())
+        },
+        { once: true }
+      )
+    }
   })
 }
 
@@ -280,16 +319,18 @@ const sizeText = (n: number): string => (n < 1024 * 1024 ? `${Math.round(n / 102
  * GET 一个接口并读完响应体，最多 limit 字节（超过返回 data = null，不再继续下载）；状态码不是 2xx 时 data = null，调用方看 res
  * （GitHub 的说明也已经读好了：同样有超时，调用方再读它不会卡住）。
  * 等响应头最多 HEADER_MS；之后只要一直有数据就接着读，IDLE_MS 没收到新数据才算失败，最多 DOWNLOAD_MAX_MS。
- * 太慢、读到一半连接断了抛中文说明：what 是在读什么（如「fig.png」），tail 接在说明后面
+ * 太慢、读到一半连接断了抛中文说明：what 是在读什么（如「fig.png」），tail 接在说明后面。
+ * signal 中断（界面不等了）时马上停下，抛 CancelledError
  */
 async function fetchBody(
   ctx: AppContext,
   path: string,
   token: string,
   what: string,
-  opts: { limit?: number; accept?: string; tail?: string } = {}
+  opts: { limit?: number; accept?: string; tail?: string; signal?: AbortSignal } = {}
 ): Promise<{ res: Response; data: Buffer | null }> {
-  const { limit = Infinity, tail = '，可以重试或在 GitHub 上查看' } = opts
+  const { limit = Infinity, tail = '，可以重试或在 GitHub 上查看', signal } = opts
+  if (signal?.aborted) throw new CancelledError()
   const ac = new AbortController()
   let slow = false
   let cancel: (() => void) | undefined
@@ -299,6 +340,7 @@ async function fetchBody(
     // 不跟着 signal 中断的响应体：直接取消读取
     cancel?.()
   }
+  signal?.addEventListener('abort', stop, { once: true })
   let idle = setTimeout(stop, HEADER_MS)
   const total = setTimeout(stop, DOWNLOAD_MAX_MS)
   try {
@@ -306,6 +348,7 @@ async function fetchBody(
     try {
       res = await ghGet(ctx, path, token, { accept: opts.accept, signal: ac.signal })
     } catch (err) {
+      if (signal?.aborted) throw new CancelledError()
       if (slow) throw new UserError(`从 GitHub 读取${what}超时（${HEADER_MS / 1000} 秒没有回应）${tail}`)
       throw err
     }
@@ -339,6 +382,7 @@ async function fetchBody(
     } catch (err) {
       if (!slow) throw new UserError(`从 GitHub 下载${what}时连接断了（${progress()}）${tail}`, err instanceof Error ? err.message : String(err))
     }
+    if (signal?.aborted) throw new CancelledError()
     if (slow) throw new UserError(`从 GitHub 下载${what}太慢，没下载完（${progress()}）${tail}`)
     const data = Buffer.concat(chunks)
     if (!res.ok) return { res: new Response(data.length ? new Uint8Array(data) : null, { status: res.status, statusText: res.statusText, headers: res.headers }), data: null }
@@ -346,6 +390,7 @@ async function fetchBody(
   } finally {
     clearTimeout(idle)
     clearTimeout(total)
+    signal?.removeEventListener('abort', stop)
   }
 }
 
@@ -795,19 +840,73 @@ export async function classmateFolder(ctx: AppContext, courseId: string, login: 
   return result
 }
 
-/** preview：图片 / PDF（另外排队） */
-function fetchRaw(ctx: AppContext, token: string, fork: ForkRecord, path: string, limit: number, preview = false): Promise<{ res: Response; data: Buffer | null }> {
+/** 同学的一个文件的原始内容（lane：图片 / PDF、文本文件各自排队，不占列文件夹和比较的名额）；signal 中断时停下 */
+function fetchRaw(ctx: AppContext, token: string, fork: ForkRecord, path: string, limit: number, lane: Lane, signal: AbortSignal): Promise<{ res: Response; data: Buffer | null }> {
   const url = `${repoPath(fork.login, fork.repo)}/contents/${encPath(path)}?ref=${enc(fork.branch)}`
-  return limited(ctx, () => fetchBody(ctx, url, token, `「${nameOf(path)}」`, { limit, accept: RAW }), true, preview)
+  return limited(ctx, () => fetchBody(ctx, url, token, `「${nameOf(path)}」`, { limit, accept: RAW, signal }), true, lane, signal)
+}
+
+const fileKey = (courseId: string, fork: ForkRecord, path: string): string => [courseId, fork.login, fork.repo, fork.branch, path].join('\0')
+
+/**
+ * 同一个 key 同时只做一次 start，进行中的就跟着等。返回结果和 release（不等了，可以调用多次）：
+ * 最后一个等着的放手时中断它（排着队的不再占名额，下载到一半的停下），之后再请求这个 key 就重新开始
+ */
+function joinJob<T>(jobs: Map<string, Shared<T>>, key: string, start: (signal: AbortSignal) => Promise<T>): { promise: Promise<T>; release: () => void } {
+  let job = jobs.get(key)
+  if (!job) {
+    const ac = new AbortController()
+    const created: Shared<T> = {
+      ac,
+      waiters: 0,
+      promise: start(ac.signal).finally(() => {
+        if (jobs.get(key) === created) jobs.delete(key)
+      })
+    }
+    jobs.set(key, (job = created))
+  }
+  const j = job
+  j.waiters++
+  let released = false
+  return {
+    promise: j.promise,
+    release: () => {
+      if (released) return
+      released = true
+      if (--j.waiters > 0 || jobs.get(key) !== j) return
+      jobs.delete(key)
+      j.ac.abort()
+    }
+  }
+}
+
+const viewKey = (courseId: string, login: string, path: string): string => [courseId, login.toLowerCase(), path].join('\0')
+
+/** 界面在等的 prepare / read：记下来，classmates.cancel（换了文件、关了弹窗）时放手；有结果了也放手 */
+async function forViewer<T>(ctx: AppContext, key: string, job: { promise: Promise<T>; release: () => void }): Promise<T> {
+  const { viewing } = state(ctx)
+  viewing.set(key, [...(viewing.get(key) ?? []), job.release])
+  try {
+    return await job.promise
+  } finally {
+    job.release()
+    const rest = viewing.get(key)?.filter((r) => r !== job.release)
+    if (rest?.length) viewing.set(key, rest)
+    else viewing.delete(key)
+  }
 }
 
 /** 读同学的一个文件：文本返回内容；二进制（或超过 5MB）只返回大小，图片 / PDF 由界面用 hwfile://classmate/… 地址显示 */
 export async function readClassmateFile(ctx: AppContext, courseId: string, login: string, path: string): Promise<FileContent> {
   const { token, fork } = requireFork(ctx, courseId, login)
-  const { res, data } = await fetchRaw(ctx, token, fork, normalizeRepoPath(path), CLASSMATE_TEXT_MAX)
-  if (!res.ok) throw await readFailure(ctx, res, '读取同学的文件')
-  if (!data) return { kind: 'binary', size: Number(res.headers.get('content-length')) || CLASSMATE_TEXT_MAX + 1 }
-  return isBinary(data) ? { kind: 'binary', size: data.length } : { kind: 'text', content: data.toString('utf8') }
+  const p = normalizeRepoPath(path)
+  const job = joinJob(state(ctx).reads, fileKey(courseId, fork, p), async (signal): Promise<FileContent> => {
+    const { res, data } = await fetchRaw(ctx, token, fork, p, CLASSMATE_TEXT_MAX, 'texts', signal)
+    if (!res.ok) throw await readFailure(ctx, res, '读取同学的文件')
+    if (!data) return { kind: 'binary', size: Number(res.headers.get('content-length')) || CLASSMATE_TEXT_MAX + 1 }
+    return isBinary(data) ? { kind: 'binary', size: data.length } : { kind: 'text', content: data.toString('utf8') }
+  })
+  return forViewer(ctx, viewKey(courseId, login, p), job)
 }
 
 const extOf = (path: string): string => {
@@ -832,29 +931,24 @@ function remember(s: Runtime, key: string, data: Buffer, now: number): void {
 }
 
 /**
- * 同学的一个图片 / PDF：下载过的 BLOB_TTL_MS 内用缓存；同一个文件同时只下载一次（预览前的 prepare、Markdown 里的同一张图、PDF 阅读器都会请求）。
- * 没读到抛中文说明：限流是 RateLimitError，其它是 PreviewError（带着给 hwfile 协议的状态码）或下载太慢、连接断了的 UserError
+ * 同学的一个图片 / PDF：下载过的 BLOB_TTL_MS 内用缓存；同一个文件同时只下载一次（预览前的 prepare、Markdown 里的同一张图、PDF 阅读器都会请求），
+ * 等着的都放手（release）了就中断。没读到抛中文说明：限流是 RateLimitError，其它是 PreviewError（带着给 hwfile 协议的状态码）或下载太慢、连接断了的 UserError
  */
-function classmateBlob(ctx: AppContext, courseId: string, found: { token: string; fork: ForkRecord }, path: string): Promise<Buffer> {
+function classmateBlob(ctx: AppContext, courseId: string, found: { token: string; fork: ForkRecord }, path: string): { promise: Promise<Buffer>; release: () => void } {
   const s = state(ctx)
   const { token, fork } = found
-  const key = [courseId, fork.login, fork.repo, fork.branch, path].join('\0')
+  const key = fileKey(courseId, fork, path)
   const cached = s.blobs.get(key)
-  if (cached && ctx.now().getTime() - cached.at <= BLOB_TTL_MS) return Promise.resolve(cached.data)
-  let running = s.downloads.get(key)
-  if (!running) {
-    running = (async () => {
-      const { res, data } = await fetchRaw(ctx, token, fork, path, CLASSMATE_PREVIEW_MAX, true)
-      // 被限流也要记下来（readFailure 抛 RateLimitError），之后的请求先不发
-      if (!res.ok) throw new PreviewError((await readFailure(ctx, res, '读取同学的文件')).message, res.status === 404 ? 404 : 502)
-      if (!data) throw new PreviewError(`「${nameOf(path)}」文件太大（超过 ${CLASSMATE_PREVIEW_MAX / 1024 / 1024} MB），不在应用里预览`, 413)
-      // 下载可能花了好几分钟：从下载完开始算缓存时间
-      remember(s, key, data, ctx.now().getTime())
-      return data
-    })().finally(() => s.downloads.delete(key))
-    s.downloads.set(key, running)
-  }
-  return running
+  if (cached && ctx.now().getTime() - cached.at <= BLOB_TTL_MS) return { promise: Promise.resolve(cached.data), release: () => {} }
+  return joinJob(s.downloads, key, async (signal) => {
+    const { res, data } = await fetchRaw(ctx, token, fork, path, CLASSMATE_PREVIEW_MAX, 'previews', signal)
+    // 被限流也要记下来（readFailure 抛 RateLimitError），之后的请求先不发
+    if (!res.ok) throw new PreviewError((await readFailure(ctx, res, '读取同学的文件')).message, res.status === 404 ? 404 : 502)
+    if (!data) throw new PreviewError(`「${nameOf(path)}」文件太大（超过 ${CLASSMATE_PREVIEW_MAX / 1024 / 1024} MB），不在应用里预览`, 413)
+    // 下载可能花了好几分钟：从下载完开始算缓存时间
+    remember(s, key, data, ctx.now().getTime())
+    return data
+  })
 }
 
 /** 预览同学的图片 / PDF 之前先下载好（界面在这期间显示进度说明，失败时显示原因、可以重试）；之后 hwfile 地址直接用缓存 */
@@ -862,7 +956,25 @@ export async function prepareClassmateFile(ctx: AppContext, courseId: string, lo
   const found = requireFork(ctx, courseId, login)
   const p = normalizeRepoPath(path)
   if (!PREVIEW_TYPES[extOf(p)]) throw new UserError('这种文件不能在应用里预览')
-  return { size: (await classmateBlob(ctx, courseId, found, p)).length }
+  return { size: (await forViewer(ctx, viewKey(courseId, login, p), classmateBlob(ctx, courseId, found, p))).length }
+}
+
+/**
+ * 界面不再等 read / prepare 的这个文件了（换了文件、关了弹窗）：放手。没有别人在等（如页面上还在显示的同一张图）就中断下载，
+ * 不让没人看的大文件占着名额、让正在看的文件排在它后面
+ */
+export function cancelClassmateFile(ctx: AppContext, courseId: string, login: string, path: string): void {
+  let p: string
+  try {
+    p = normalizeRepoPath(path)
+  } catch {
+    return
+  }
+  const { viewing } = state(ctx)
+  const key = viewKey(courseId, login, p)
+  const releases = viewing.get(key) ?? []
+  viewing.delete(key)
+  for (const release of releases) release()
 }
 
 /** hwfile://classmate/<courseId>/<同学>/<path> 协议：只提供图片和 PDF，内容由主进程从 GitHub 读取（渲染进程拿不到 Token） */
@@ -882,8 +994,10 @@ export async function serveClassmateFile(ctx: AppContext, url: string): Promise<
   const headers: Record<string, string> = { 'content-type': type, 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' }
   // SVG 里可以写脚本：就算被当成页面打开也不执行
   if (type === 'image/svg+xml') headers['content-security-policy'] = "default-src 'none'; style-src 'unsafe-inline'; img-src data:"
+  // 也算在等这个下载，有结果才放手：界面不再等 prepare（classmates.cancel）时，页面上还在显示的图片照样下载完
+  const job = classmateBlob(ctx, parsed.courseId, found, path)
   try {
-    return new Response(new Uint8Array(await classmateBlob(ctx, parsed.courseId, found, path)), { headers })
+    return new Response(new Uint8Array(await job.promise), { headers })
   } catch (err) {
     const status = err instanceof RateLimitError ? 429 : err instanceof PreviewError ? err.status : 502
     // 说明是中文的（PDF 预览里会直接显示出来）
@@ -891,5 +1005,7 @@ export async function serveClassmateFile(ctx: AppContext, url: string): Promise<
       status,
       headers: { 'content-type': 'text/plain; charset=utf-8', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' }
     })
+  } finally {
+    job.release()
   }
 }

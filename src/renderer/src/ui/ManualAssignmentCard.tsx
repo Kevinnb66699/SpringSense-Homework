@@ -25,7 +25,7 @@ export interface ManualAssignmentCardProps {
   canOpen?: boolean
   /** 正在建文件夹、打开（「打开」转圈） */
   opening?: boolean
-  /** 作业库里的文件夹的提交状态（建好了才有） */
+  /** 作业库里的文件夹的提交状态（建好了才有；只在进行中的卡片上显示） */
   folder?: Pick<AssignmentInfo, 'status' | 'changedFiles' | 'lastSubmittedAt'> | null
   onAction(action: ManualCardAction, card: ManualCard): void
 }
@@ -33,7 +33,7 @@ export interface ManualAssignmentCardProps {
 /**
  * 手动添加的作业的一期（样子沿用作业卡片）：左上角课程标签（不属于任何课时是「我的」）和循环规则，右上角「…」菜单（编辑 / 删除）；
  * 中间是名称和说明、截止时间；底部：没完成的有「完成」按钮，完成了的显示完成时间和「撤销」，更早没完成的写「这一期没完成」。
- * 属于某门课的还有「打开」（进作业工作区）和作业库里那个文件夹的提交状态；「完成」照样自己点。
+ * 属于某门课的还有「打开」（进作业工作区）和作业库里那个文件夹的提交状态（文件夹每一期共用：历史里的不显示）；「完成」照样自己点。
  */
 export default function ManualAssignmentCard({
   card,
@@ -113,7 +113,7 @@ export default function ManualAssignmentCard({
             打开
           </Btn>
         )}
-        {folder && (
+        {folder && open && (
           <SubmissionStatusTag status={folder.status} changedFiles={folder.changedFiles} lastSubmittedAt={folder.lastSubmittedAt} now={now} className={own.status} />
         )}
       </div>

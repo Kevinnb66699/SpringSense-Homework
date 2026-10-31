@@ -44,8 +44,11 @@ export interface GitRunnerConfig {
   networkIdleTimeoutMs?: number
 }
 
-/** 每条 git 命令都带的参数：路径按字面匹配（文件名里的 [ ] * 不当通配符）、关闭路径转义（中文文件名原样输出）、关闭颜色 */
-const BASE_ARGS = ['--literal-pathspecs', '-c', 'core.quotepath=false', '-c', 'color.ui=false']
+/**
+ * 每条 git 命令都带的参数：路径按字面匹配（文件名里的 [ ] * 不当通配符）、关闭路径转义（中文文件名原样输出）、关闭颜色、
+ * 关闭 fsmonitor（仓库自己的 .git/config 可以把 core.fsmonitor 设成任意命令，git status 时会运行；别人给的仓库也一样。应用用不到它）
+ */
+const BASE_ARGS = ['--literal-pathspecs', '-c', 'core.quotepath=false', '-c', 'color.ui=false', '-c', 'core.fsmonitor=false']
 
 /** 网络命令额外的参数：HTTPS 连续 60 秒低于 1KB/s 即中止（git 默认永不超时） */
 const NETWORK_ARGS = ['-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=60']

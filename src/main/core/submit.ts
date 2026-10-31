@@ -8,6 +8,7 @@ import { errorDetail, explainGitError, GitError, UserError } from './errors'
 import type { GitResult } from './gitRunner'
 import { appendIgnoreLine, MAX_FILE_SIZE, normalizeRepoPath, notifyRepoChanged, requireRepoCourse, resolveInRepo, ROOT_GITIGNORE, unionMergeRules } from './files'
 import { isOsJunk } from './localFolder'
+import { manualFolders } from './manualAssignments'
 import { countCommits, courseRepoProblem, hasMergeHead, identityArgs, ownEntries, resolvedMerges, revParse, statusEntries, unmergedPaths, unpushedRange } from './repo'
 import { mergeIncoming, withFetchLock } from './sync'
 
@@ -66,9 +67,11 @@ export async function localChanges(ctx: AppContext, course: Course): Promise<Loc
   ])
   // 合并冲突中：合并带进来的老师的文件不是我改的（和课程卡片上的数字一样不算）；.DS_Store 这类系统放的文件也不算
   const entries = ownEntries(cwd, status).filter((e) => !isOsJunk(e))
-  // 能在作业工作区打开的文件夹 = 课程库里的顶层文件夹（和 scanCourse 一样；没有课程库时看 HEAD）
+  // 能在作业工作区打开的文件夹 = 课程库里的顶层文件夹 + 建好了的手动作业的文件夹（和 scanCourse 一样；没有课程库时看 HEAD）。
+  // 老师的在前：没推送的提交没改到作业时打开第一个作业文件夹，有老师的作业就打开老师的
   const tree = await ctx.git.run(['ls-tree', '-d', '--name-only', '-z', upstreamSha ? upstream : 'HEAD'], { cwd })
   const dirs = tree.exitCode === 0 ? tree.stdout.split('\0').filter((d) => d && !d.startsWith('.')) : []
+  if (tree.exitCode === 0) for (const d of manualFolders(ctx, course.id).keys()) if (!dirs.includes(d)) dirs.push(d)
   const dirOf = (path: string): string | null => {
     const slash = path.indexOf('/')
     return slash > 0 && dirs.includes(path.slice(0, slash)) ? path.slice(0, slash) : null
