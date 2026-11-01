@@ -114,6 +114,18 @@
   border-top: 1px solid var(--ss-divider);
 }
 
+/* 自动排序时正在滑到新位置的行（useReorderMotion 加的 data-moving）：铺上卡片的底色，滑过别的行时字和勾不叠在一起；打勾、取消勾的那一行（data-moving="top"）盖在上面 */
+.row[data-moving],
+.newLine[data-moving] {
+  position: relative;
+  border-radius: var(--ss-radius-control);
+  background: var(--ss-surface);
+}
+.row[data-moving='top'],
+.newLine[data-moving='top'] {
+  z-index: 1;
+}
+
 /* 拖着图片经过的那一行：松手就加到它 */
 .dropInto {
   border-radius: var(--ss-radius-control);

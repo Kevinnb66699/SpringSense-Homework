@@ -12,7 +12,7 @@ interface Props {
   onDelete(): void
 }
 
-/** 点了缩略图看大图：整张图片（按窗口缩小），下面写着是哪条备忘的第几张，可以删掉这张 */
+/** 点了缩略图看大图：整张图片（按窗口缩小），下面写着是哪条备忘的第几张，可以删掉这张；点图片旁边的空白处也关上 */
 export default function MemoImagePreview({ image, onClose, onDelete }: Props): React.JSX.Element {
   // 关的动画放完之前还显示刚才那张
   const last = useRef(image)
@@ -22,7 +22,7 @@ export default function MemoImagePreview({ image, onClose, onDelete }: Props): R
   return (
     <Modal open={!!image} onCancel={onClose} footer={null} width="min(960px, calc(100vw - 64px))" centered destroyOnHidden title={null}>
       {shown && (
-        <div className={styles.preview} role="group" aria-label={label}>
+        <div className={styles.preview} role="group" aria-label={label} onClick={(e) => e.target === e.currentTarget && onClose()}>
           <img className={styles.previewImg} src={shown.url} alt={label} draggable={false} />
           <div className={styles.previewFoot}>
             <span className={styles.previewLabel}>{label}</span>

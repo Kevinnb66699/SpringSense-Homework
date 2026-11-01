@@ -115,10 +115,16 @@ test('备忘录的图片：粘贴、拖进来、「添加图片」选文件；�
     // 纯文字、复制文字时顺带的一张图（Excel、Word）：照常粘贴成字，应用不接
     expect(await paste(title, [], '周五前')).toBe(false)
     expect(await paste(title, [shot], '第 3 题 12.5')).toBe(false)
+    // 不是图片的文件（PDF 等）：照常粘贴，应用不接
+    expect(await paste(title, [{ b64: btoa('%PDF-1.7'), name: '实验报告.pdf', type: 'application/pdf' }])).toBe(false)
     await expect(row.getByRole('group', { name: '图片' })).toHaveCount(0)
-    // 在新建的那一行粘贴图片：还没有这条，提示先记下
+    // 在新建的那一行粘贴图片、拖进来：还没有这条，提示先记下
     expect(await paste(newLine, [shot])).toBe(true)
     await expect(page.getByText('先写下这条备忘、按回车，再把图片粘贴到那一行')).toBeVisible()
+    await dragOver(newLine, [shot])
+    await drop(newLine)
+    await expect(page.getByText('先写下这条备忘、按回车，再把图片拖到那一行')).toBeVisible()
+    await expect(row.getByRole('group', { name: '图片' })).toHaveCount(0)
 
     // 粘贴截图：加到这一条，标题不变
     await title.click()
@@ -190,6 +196,18 @@ test('备忘录的图片：粘贴、拖进来、「添加图片」选文件；�
     await expect(preview).toBeVisible()
     await page.waitForTimeout(300)
     await page.mouse.click(8, 400)
+    await expect(preview).toBeHidden()
+    // 点大图旁边的空白处（还在弹窗里）：也关上；点图片不关
+    await thumbs(row).nth(1).click()
+    await expect(preview).toBeVisible()
+    await page.waitForTimeout(300)
+    const img = (await preview.locator('img').boundingBox())!
+    const panel = (await preview.boundingBox())!
+    expect(img.x - panel.x).toBeGreaterThan(40)
+    await page.mouse.click(img.x + img.width / 2, img.y + img.height / 2)
+    await page.waitForTimeout(300)
+    await expect(preview).toBeVisible()
+    await page.mouse.click(panel.x + 20, img.y + img.height / 2)
     await expect(preview).toBeHidden()
 
     // 大图里删除这张：不用确认，提示里可以撤销（放回原来的位置）

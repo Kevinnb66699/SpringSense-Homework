@@ -11,6 +11,8 @@ interface NewLineProps {
   onBlur(): void
   /** 粘贴（粘贴图片时提示先记下这条） */
   onPaste(e: React.ClipboardEvent<HTMLTextAreaElement>): void
+  /** 这一行上的拖放（拖着文件松手时提示先记下这条） */
+  dropHandlers?: Pick<React.HTMLAttributes<HTMLElement>, 'onDragEnter' | 'onDragOver' | 'onDrop'>
 }
 
 interface Props {
@@ -32,7 +34,8 @@ export default function MemoChecklist({ label, children, newLine, after }: Props
         {children}
       </div>
       {newLine && (
-        <div className={styles.newLine}>
+        // data-motion-key：上面的备忘挪到下面去时，这一行跟着一起滑（见 useReorderMotion）
+        <div className={styles.newLine} data-motion-key="new" {...newLine.dropHandlers}>
           <span className={styles.check} aria-hidden="true" />
           <div className={styles.body}>
             <textarea

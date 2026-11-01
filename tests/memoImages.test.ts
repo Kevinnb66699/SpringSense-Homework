@@ -182,6 +182,32 @@ describe('备忘录的图片', () => {
     await expect(api.pickImages('gone')).rejects.toThrow('找不到这条备忘')
   })
 
+  it('「添加图片」选了好几张：一张一张地读、存好就记进去；读的时候这条被删掉了，已经加上的跟着这条（撤销时回来），后面的不读也不留文件', async () => {
+    const api = createMemosApi(ctx)
+    const m = await api.create({ title: '一组照片', content: '', remindAt: null })
+    const dir = join(root, 'pick')
+    mkdirSync(dir)
+    const picks = ['1.png', '2.jpg', '3.gif'].map((name, i) => {
+      writeFileSync(join(dir, name), [PNG, JPG, GIF][i])
+      return join(dir, name)
+    })
+    ctx.shell.pickFiles = async () => picks
+    // 加好第一张（记进 memos.json、通知界面）之后，用户在别处删掉了这条
+    const emit = ctx.emit
+    let deleting: Promise<void> | undefined
+    ctx.emit = (e) => {
+      emit(e)
+      if (!deleting && e.type === 'memos-changed' && memoFile().items[0]?.images) deleting = api.delete(m.id)
+    }
+    await expect(api.pickImages(m.id)).rejects.toThrow('找不到这条备忘')
+    await deleting
+    expect(memoFile().items).toEqual([])
+    expect(files(m.id)).toHaveLength(1)
+    expect(files(m.id)[0]).toMatch(/\.png$/)
+    ctx.emit = emit
+    expect((await api.restore(m.id, {})).images).toEqual(files(m.id))
+  })
+
   it('删掉一张：马上不列着、不显示，文件留一会儿，这之间可以撤销（放回原来的位置）；过了就真的删掉，撤销说找不回来', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const api = createMemosApi(ctx)
@@ -386,6 +412,50 @@ describe('启动时清理没人用的图片', () => {
     ctx = restart()
     cleanupMemoImages(ctx)
     expect(files(m.id)).toHaveLength(1)
+  })
+
+  it('坏了另存成 .bak 以后又存了新的 memos.json：以后的启动也不删 .bak 里列着的图片（把 .bak 改回来时还在），别的照常清理；.bak 读不出来时不清理', async () => {
+    let api = createMemosApi(ctx)
+    const m = await api.create({ title: '坏掉之前记的', content: '', remindAt: null })
+    const [name] = (await api.addImage(m.id, 'x', bytes(PNG))).images!
+    // 写到一半的（.bak 里也没有）
+    writeFileSync(join(imagesDir(m.id), '0000000000000000.png'), PNG)
+    const json = readFileSync(join(userData(), 'memos.json'), 'utf8')
+    // 同步软件冲突等：memos.json 只剩前面一截
+    writeFileSync(join(userData(), 'memos.json'), json.slice(0, -3))
+    ctx = restart()
+    api = createMemosApi(ctx)
+    expect(await api.list()).toEqual([])
+    cleanupMemoImages(ctx)
+    // 这次启动里又记了一条：存了新的 memos.json
+    await api.create({ title: '坏了以后记的', content: '', remindAt: null })
+    mkdirSync(imagesDir('orphan'))
+
+    // 下次启动：新的 memos.json 好好地读出来了
+    ctx = restart()
+    await createMemosApi(ctx).list()
+    cleanupMemoImages(ctx)
+    expect(files(m.id)).toEqual([name])
+    expect(existsSync(imagesDir('orphan'))).toBe(false)
+    // 再下次也一样
+    ctx = restart()
+    await createMemosApi(ctx).list()
+    cleanupMemoImages(ctx)
+    expect(files(m.id)).toEqual([name])
+
+    // .bak 读不出来（这里用一个同名的文件夹）：这次不清理
+    mkdirSync(join(userData(), 'memos.json.1.bak'))
+    mkdirSync(imagesDir('orphan'))
+    ctx = restart()
+    await createMemosApi(ctx).list()
+    cleanupMemoImages(ctx)
+    expect(existsSync(imagesDir('orphan'))).toBe(true)
+
+    // 把 .bak 改回 memos.json 找回来：图片照样显示
+    writeFileSync(join(userData(), 'memos.json'), json)
+    ctx = restart()
+    expect((await createMemosApi(ctx).list()).map((x) => x.images)).toEqual([[name]])
+    expect((await get(`hwfile://memo/${m.id}/${name}`)).status).toBe(200)
   })
 })
 

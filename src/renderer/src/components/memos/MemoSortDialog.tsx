@@ -36,7 +36,8 @@ export default function MemoSortDialog(p: Props): React.JSX.Element {
           <p className={styles.askHint}>以后可以用备忘录顶上的「完成的自动排到最下面」开关改。</p>
           <div className={styles.askActions}>
             <Btn onClick={() => p.onChoose(false)}>不排序</Btn>
-            <Btn variant="primary" onClick={() => p.onChoose(true)}>
+            {/* 打开时光标在「自动排序」上（不在 × 上：按回车、空格就是选了，不是没选就关了） */}
+            <Btn variant="primary" autoFocus onClick={() => p.onChoose(true)}>
               自动排序
             </Btn>
           </div>

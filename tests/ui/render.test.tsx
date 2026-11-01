@@ -409,6 +409,8 @@ describe('备忘录：MemoChecklist / MemoRow / MemoDetails', () => {
     )
     expect(out).toMatch(/role="list" aria-label="备忘"[^>]*><span>一条<\/span><\/div>/)
     expect(out).toMatch(/<textarea[^>]*aria-label="新建备忘"[^>]*placeholder="新建备忘…"/)
+    // 上面的备忘挪到下面去时，新建那一行跟着滑
+    expect(out).toContain('data-motion-key="new"')
     expect(out).not.toContain('已完成的备忘')
     expect(html(<MemoChecklist label="已完成的备忘">{null}</MemoChecklist>)).not.toContain('新建备忘')
     const sorted = html(

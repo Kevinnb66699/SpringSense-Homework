@@ -92,7 +92,8 @@ export default function MemosPage(): React.JSX.Element {
               onChange: list.editNew,
               onKeyDown: (e) => list.keyDown(NEW_LINE, e),
               onBlur: () => void list.commitNew(),
-              onPaste: list.pasteNew
+              onPaste: list.pasteNew,
+              dropHandlers: list.dropNewHandlers
             }}
             after={tail.length ? { label: '已完成的备忘', children: tail.map(row) } : undefined}
           >

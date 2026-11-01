@@ -2115,6 +2115,8 @@ describe('备忘录：store（useMemos）和备忘录页（useMemoChecklist）',
       h.rerender()
       expect(api.memos.setAutoSort).toHaveBeenCalledWith(true)
       expect(beforeReorder).toHaveBeenCalledTimes(1)
+      // 挪的是引出弹窗的那条（动画里它盖在别的行上面）
+      expect(beforeReorder).toHaveBeenLastCalledWith('b')
       expect(h.current.sortAskOpen).toBe(false)
       expect(h.current.autoSort).toBe(true)
       expect(ids(h.current.rows)).toEqual(['a', 'c'])
@@ -2133,6 +2135,7 @@ describe('备忘录：store（useMemos）和备忘录页（useMemoChecklist）',
       expect(ids(h.current.rows)).toEqual(['c'])
       expect(ids(h.current.tail)).toEqual(['a', 'b'])
       expect(beforeReorder).toHaveBeenCalledTimes(2)
+      expect(beforeReorder).toHaveBeenLastCalledWith('a')
       expect(checks.a.focus).toHaveBeenCalledWith({ preventScroll: true })
       // 焦点在别处（别的输入框）：不抢
       doc.activeElement = {}
@@ -2207,6 +2210,8 @@ describe('备忘录：store（useMemos）和备忘录页（useMemoChecklist）',
       await h.current.setAutoSort(true)
       h.rerender()
       expect(beforeReorder).toHaveBeenCalledTimes(2)
+      // 顶上的开关：好几条一起挪
+      expect(beforeReorder).toHaveBeenLastCalledWith(undefined)
       expect(ids(h.current.rows)).toEqual(['a'])
       expect(ids(h.current.tail)).toEqual(['c', 'b', 'z'])
       expect(h.current.done).toEqual([])
@@ -2219,6 +2224,64 @@ describe('备忘录：store（useMemos）和备忘录页（useMemoChecklist）',
       api.memos.setAutoSort.mockRejectedValueOnce(new FakeApiError('设置没能保存'))
       await h.current.setAutoSort(true)
       expect(feedback.error).toHaveBeenCalledWith(expect.any(FakeApiError), '没能保存这个设置')
+    })
+
+    it('自动排序时用键盘打勾、取消勾：挪的动画放完把挪过去的勾滚动到看得见（弹窗里选了也是）；鼠标点的不滚', async () => {
+      state.items = [memo('a', { createdAt: at(0) }), memo('b', { createdAt: at(1) }), memo('c', { createdAt: at(2) })]
+      api.memos.update.mockImplementation(async (id: string, patch: object) => ({ ...byId(id), ...patch }))
+      const h = await checklist()
+      /** 勾：所在的那一行正在放挪的动画（放完才滚动） */
+      const box = () => {
+        let finish!: () => void
+        const anim = { finished: new Promise<void>((r) => (finish = r)) }
+        const getAnimations = vi.fn(() => [anim])
+        return { focus: vi.fn(), scrollIntoView: vi.fn(), closest: vi.fn(() => ({ getAnimations })), finish: () => finish() }
+      }
+      const checks = { a: box(), b: box(), c: box() }
+      for (const [id, el] of Object.entries(checks)) h.current.bindCheck(id)(el)
+      /** 焦点在勾上的时候打勾（键盘打的有 :focus-visible）；勾掉以后这一行挪了地方（原来的勾没了），焦点落到 body（这里是 null） */
+      const tick = async (id: string, keyboard: boolean): Promise<void> => {
+        doc.activeElement = { matches: (q: string) => q === ':focus-visible' && keyboard }
+        const ticking = h.current.toggleDone(byId(id))
+        doc.activeElement = null
+        await ticking
+        h.rerender()
+      }
+
+      // 第一次：弹窗里选「自动排序」，关的动画放完光标到挪过去的勾上，那一行挪完了滚动过去
+      await tick('a', true)
+      h.current.chooseSort(true)
+      await flush()
+      h.rerender()
+      h.current.sortAskGone()
+      await flush()
+      expect(checks.a.focus).toHaveBeenCalledWith({ preventScroll: true })
+      expect(checks.a.closest).toHaveBeenCalledWith('[data-motion-key]')
+      expect(checks.a.scrollIntoView).not.toHaveBeenCalled()
+      doc.activeElement = checks.a
+      checks.a.finish()
+      await flush()
+      expect(checks.a.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' })
+
+      // 键盘打勾：挪下去，动画放完滚动过去；之间焦点到了别处就不滚了
+      await tick('b', true)
+      await flush()
+      expect(ids(h.current.tail)).toEqual(['b', 'a'])
+      expect(checks.b.focus).toHaveBeenCalledWith({ preventScroll: true })
+      doc.activeElement = {}
+      checks.b.finish()
+      await flush()
+      expect(checks.b.scrollIntoView).not.toHaveBeenCalled()
+
+      // 鼠标点的（没有 :focus-visible）：光标照样跟过去，不滚动
+      await tick('c', false)
+      await flush()
+      expect(checks.c.focus).toHaveBeenCalledWith({ preventScroll: true })
+      expect(checks.c.closest).not.toHaveBeenCalled()
+      checks.c.finish()
+      await flush()
+      expect(checks.c.scrollIntoView).not.toHaveBeenCalled()
+      doc.activeElement = null
     })
 
     const clip = (files: File[], text = '') => ({
@@ -2236,6 +2299,15 @@ describe('备忘录：store（useMemos）和备忘录页（useMemoChecklist）',
       expect(mod.pastedImages(clip([finder], '图.jpg').clipboardData)).toEqual([finder])
       // Excel、Word 里复制文字：剪贴板里还有一张图，没有本地路径
       expect(mod.pastedImages(clip([shot], '第 3 题\t12').clipboardData)).toBeNull()
+      // Finder 里复制的不是图片的文件（PDF、文件夹）：照常粘贴成文件名
+      const pdf = fakeFile('实验报告.pdf', { path: '/Users/me/实验报告.pdf', type: 'application/pdf' })
+      expect(mod.pastedImages(clip([pdf], '实验报告.pdf').clipboardData)).toBeNull()
+      expect(mod.pastedImages(clip([fakeFile('第三周', { path: '/Users/me/第三周' })], '第三周').clipboardData)).toBeNull()
+      expect(mod.pastedImages(clip([fakeFile('a.bin', { type: 'application/octet-stream' })]).clipboardData)).toBeNull()
+      // 和图片一起复制的、iPhone 的 HEIC：交给主进程（加的时候说为什么没加上）
+      expect(mod.pastedImages(clip([pdf, finder], '实验报告.pdf\n图.jpg').clipboardData)).toEqual([pdf, finder])
+      const heic = fakeFile('IMG_0001.HEIC', { path: '/Users/me/IMG_0001.HEIC' })
+      expect(mod.pastedImages(clip([heic], 'IMG_0001.HEIC').clipboardData)).toEqual([heic])
 
       state.items = [memo('a')]
       api.memos.addImage.mockImplementation(async (id: string, name: string) => ({ ...byId(id), images: [...((byId(id).images as string[]) ?? []), name] }))
@@ -2258,6 +2330,11 @@ describe('备忘录：store（useMemos）和备忘录页（useMemoChecklist）',
       h.current.pasteTitle('a', clip([finder], '图.jpg'))
       await flush()
       expect(byId('a').images).toEqual(['image.png', '图.jpg'])
+      const report = clip([pdf], '实验报告.pdf')
+      h.current.pasteTitle('a', report)
+      await flush()
+      expect(report.preventDefault).not.toHaveBeenCalled()
+      expect(api.memos.addImage).toHaveBeenCalledTimes(2)
       expect(feedback.warning).not.toHaveBeenCalled()
 
       // 新建的那一行：还没有这条备忘
@@ -2341,6 +2418,21 @@ describe('备忘录：store（useMemos）和备忘录页（useMemoChecklist）',
       h.current.dropHandlers('a').onDragEnter(drag(['Files']))
       h.current.dropHandlers('a').onDragLeave(drag(['Files']))
       await flush()
+      expect(h.current.dropId).toBeNull()
+
+      // 拖到新建的那一行上：还没有这条备忘，松手时说先记下这条；拖的是字不管
+      const toNew = drag(['Files'], [fakeFile('图.png')])
+      h.current.dropNewHandlers.onDragEnter(toNew)
+      h.current.dropNewHandlers.onDragOver(toNew)
+      h.current.dropNewHandlers.onDrop(toNew)
+      expect(toNew.preventDefault).toHaveBeenCalledTimes(3)
+      expect(feedback.warning).toHaveBeenCalledWith('先写下这条备忘、按回车，再把图片拖到那一行')
+      const wordsToNew = drag(['text/plain'])
+      h.current.dropNewHandlers.onDragOver(wordsToNew)
+      h.current.dropNewHandlers.onDrop(wordsToNew)
+      expect(wordsToNew.preventDefault).not.toHaveBeenCalled()
+      expect(feedback.warning).toHaveBeenCalledTimes(1)
+      expect(api.memos.addImage).toHaveBeenCalledTimes(1)
       expect(h.current.dropId).toBeNull()
     })
 

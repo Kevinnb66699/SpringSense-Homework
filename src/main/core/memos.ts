@@ -4,7 +4,8 @@
 // 每条可以加图片（文件在 userData/memo-images，见 memoImages.ts）：删掉备忘、删掉图片后先留着文件一会儿，这之间可以撤销。
 // 热更新退回的 0.2.15–0.2.19 读写 memos.json 时把不认识的字段（images、doneAt）原样留着；它们删备忘时不删图片，下次启动时清理
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { readFile, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { fromMemoImageUrl } from '@shared/fileUrl'
 import { MEMO_CONTENT_MAX, MEMO_IMAGE_MAX_BYTES, MEMO_IMAGES_MAX, MEMO_TITLE_MAX, memoImageLabel, memoImagesFull, memoImageTooBig, sortMemos } from '@shared/memos'
@@ -415,7 +416,10 @@ export async function addMemoImage(ctx: AppContext, id: string, fileName: string
   return attachImages(ctx, store, cur, [{ type: check.type, data }])
 }
 
-/** 「添加图片」：弹出选文件的对话框（只能选图片），选好的加到这条；不收的（类型不对、太大、满了）各说一句原因。取消返回 null */
+/**
+ * 「添加图片」：弹出选文件的对话框（只能选图片），选好的一张一张加到这条；不收的（类型不对、太大、满了）各说一句原因。取消返回 null。
+ * 一张一张地读（不卡住主进程，选了很多张大图也不会一起读进内存），读好一张就存好、记进 memos.json
+ */
 export async function pickMemoImages(ctx: AppContext, id: string): Promise<MemoImagesResult | null> {
   await ensureMemosMigrated(ctx)
   imageMemo(load(ctx), id)
@@ -426,37 +430,41 @@ export async function pickMemoImages(ctx: AppContext, id: string): Promise<MemoI
     extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'heic', 'heif']
   })
   if (!paths.length) return null
-  // 选文件的时候这条可能被删掉、加了图片：按现在的算
-  const store = load(ctx)
-  const cur = imageMemo(store, id)
   const rejected: string[] = []
-  const ok: { type: MemoImageType; data: Uint8Array }[] = []
   let full = 0
+  // 选文件、读文件的时候这条可能被删掉、加了图片：每一张都按现在的算
+  const isFull = (memo: Memo): boolean => (memo.images?.length ?? 0) >= MEMO_IMAGES_MAX
   for (const path of paths) {
     const name = basename(path)
-    if ((cur.images?.length ?? 0) + ok.length >= MEMO_IMAGES_MAX) {
+    if (isFull(imageMemo(load(ctx), id))) {
       full++
       continue
     }
     let buf: Buffer
     try {
       // 太大的不读进内存
-      const size = statSync(path).size
+      const size = (await stat(path)).size
       if (size > MEMO_IMAGE_MAX_BYTES) {
         rejected.push(memoImageTooBig(name, size))
         continue
       }
-      buf = readFileSync(path)
+      buf = await readFile(path)
     } catch {
       rejected.push(`${memoImageLabel(name)}读不出来，没有加上`)
       continue
     }
     const check = checkMemoImage(name, buf)
-    if ('problem' in check) rejected.push(check.problem)
-    else ok.push({ type: check.type, data: buf })
+    if ('problem' in check) {
+      rejected.push(check.problem)
+      continue
+    }
+    const store = load(ctx)
+    const cur = imageMemo(store, id)
+    if (isFull(cur)) full++
+    else attachImages(ctx, store, cur, [{ type: check.type, data: buf }])
   }
   if (full) rejected.push(memoImagesFull(full))
-  return { memo: ok.length ? attachImages(ctx, store, cur, ok) : cur, rejected }
+  return { memo: imageMemo(load(ctx), id), rejected }
 }
 
 /** 删掉一张图片（已经删掉了也算成功）：文件先留着，MEMO_UNDO_HOLD_MS 之内可以 restoreMemoImage */
@@ -505,9 +513,24 @@ export async function restoreMemoImage(ctx: AppContext, id: string, name: string
   return next
 }
 
+/** 坏了另存的 memos.json（.bak，见 setAside）里写着的 id 和图片的文件名（不管还能不能读成 JSON）；.bak 读不出来返回 null */
+function setAsideNames(ctx: AppContext): Set<string> | null {
+  const names = new Set<string>()
+  try {
+    for (const file of readdirSync(ctx.paths.userData)) {
+      if (!/^memos\.json(\.\d+)?\.bak$/.test(file)) continue
+      for (const word of readFileSync(join(ctx.paths.userData, file), 'utf8').match(/[\w-]+(\.(png|jpg|gif|webp))?/g) ?? []) names.add(word)
+    }
+  } catch {
+    return null
+  }
+  return names
+}
+
 /**
  * 启动时清理：删掉没有备忘在用的图片（删掉的备忘、旧版本删备忘时留下的、写到一半没记进 memos.json 的）。
- * 只在 memos.json 好好地读出来时做：文件不在、坏了另存成 .bak（图片可能是 .bak 里那些备忘的）、一时读不出来时都不删
+ * 只在 memos.json 好好地读出来时做：文件不在、坏了另存成 .bak（图片可能是 .bak 里那些备忘的）、一时读不出来时都不删。
+ * 以前坏了另存的 .bak 里列着的图片一直留着（之后又存了新的 memos.json 也是）：把 .bak 改回来找回那些备忘时图片还在；.bak 读不出来时这次不清理
  */
 export function cleanupMemoImages(ctx: AppContext): void {
   let data: MemoData
@@ -517,12 +540,14 @@ export function cleanupMemoImages(ctx: AppContext): void {
     return
   }
   if (!readFromFile.has(ctx)) return
+  const bak = setAsideNames(ctx)
+  if (!bak) return
   const live = new Map(data.items.map((m) => [m.id, new Set(m.images ?? [])]))
   const h = holds(ctx)
   sweepMemoImages(ctx, (id, name) => {
     const held = h.memos.get(id)
-    if (name === undefined) return live.has(id) || !!held
-    return !!live.get(id)?.has(name) || !!held?.memo.images?.includes(name) || h.images.has(`${id}/${name}`)
+    if (name === undefined) return live.has(id) || !!held || bak.has(id)
+    return !!live.get(id)?.has(name) || !!held?.memo.images?.includes(name) || h.images.has(`${id}/${name}`) || bak.has(name)
   })
 }
 

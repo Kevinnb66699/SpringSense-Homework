@@ -50,14 +50,19 @@ export function memoKey(e: React.KeyboardEvent<HTMLTextAreaElement>): MemoKey | 
 const created = (m: Memo): number => Date.parse(m.createdAt) || 0
 const oneLine = (text: string): string => text.replace(/[\r\n]+/g, ' ')
 const hasFiles = (e: React.DragEvent): boolean => Array.from(e.dataTransfer?.types ?? []).includes('Files')
+/** 看起来是图片的文件（按类型或扩展名；HEIC 也算，加的时候说清楚为什么不行） */
+const looksLikeImage = (f: File): boolean => f.type.startsWith('image/') || /\.(png|jpe?g|gif|webp|heic|heif)$/i.test(f.name)
+/** 这一下是用键盘做的：焦点所在的元素有 :focus-visible（鼠标点的没有） */
+const byKeyboard = (): boolean => !!(document.activeElement as HTMLElement | null)?.matches?.(':focus-visible')
 
 /**
- * 粘贴进标题的是不是图片：剪贴板里有文件，并且不是「复制文字时顺带的一张图」（在 Excel、Word 里复制文字时会附带一张图，那时照常粘贴文字）。
- * Finder 里复制的图片文件有本地路径；截图、网页上「拷贝图像」没有文字。是图片返回这些文件，不是返回 null（照常粘贴）
+ * 粘贴进标题的是不是图片：剪贴板里有图片文件，并且不是「复制文字时顺带的一张图」（在 Excel、Word 里复制文字时会附带一张图，那时照常粘贴文字）。
+ * Finder 里复制的图片文件有本地路径；截图、网页上「拷贝图像」没有文字。Finder 里复制的不是图片的文件（PDF、文档、文件夹）照常粘贴（粘贴成文件名）。
+ * 是图片返回这些文件（和图片一起复制的别的文件也在里面，加的时候说一句为什么没加上），不是返回 null（照常粘贴）
  */
 export function pastedImages(data: DataTransfer | null): File[] | null {
   const files = Array.from(data?.files ?? [])
-  if (!files.length) return null
+  if (!files.some(looksLikeImage)) return null
   if (files.some((f) => pathForFile(f)) || !data!.getData('text/plain').trim()) return files
   return null
 }
@@ -73,9 +78,9 @@ export function pastedImages(data: DataTransfer | null): File[] | null {
  * - 删除不用确认，提示里可以「撤销」（同一条放回原处，图片也在）；回车、删除、上下键在行之间移动光标
  * - 地址带 ?memo=<id>（点了备忘提醒）时定位到这条备忘（在已完成里的先展开），highlight.key 每次打开都不同，页面据此滚动过去
  * - 离开页面、关闭窗口前把还没存的都存好（useUnsavedGuard）
- * beforeReorder：行要换位置之前调用（页面据此做挪动的动画，见 useReorderMotion）
+ * beforeReorder：行要换位置之前调用（页面据此做挪动的动画，见 useReorderMotion）；id = 挪的是哪一条（打勾、取消勾的那条），不传 = 好几条一起挪
  */
-export function useMemoChecklist(opts: { beforeReorder?: () => void } = {}) {
+export function useMemoChecklist(opts: { beforeReorder?: (id?: string) => void } = {}) {
   const navigate = useNavigate()
   const location = useLocation()
   const fb = useFeedback()
@@ -89,8 +94,11 @@ export function useMemoChecklist(opts: { beforeReorder?: () => void } = {}) {
   const [drafts, setDrafts] = useState<Drafts>({ title: {}, content: {} })
   /** 打开了 ⓘ 弹层的那条 */
   const [detailsId, setDetailsId] = useState<string | null>(null)
-  /** 问「要不要自动排序」的弹窗：id = 勾了哪条引出来的（关上之后光标回到它的勾上），open = 还开着（关的动画放完才去掉） */
-  const [sortAsk, setSortAsk] = useState<{ id: string; open: boolean } | null>(null)
+  /**
+   * 问「要不要自动排序」的弹窗：id = 勾了哪条引出来的（关上之后光标回到它的勾上），open = 还开着（关的动画放完才去掉），
+   * reveal = 那一下是用键盘打的勾（挪了地方要滚动到看得见）
+   */
+  const [sortAsk, setSortAsk] = useState<{ id: string; open: boolean; reveal: boolean } | null>(null)
   /** 正在看大图的那张 */
   const [preview, setPreview] = useState<{ id: string; name: string } | null>(null)
   /** 正拖着文件经过的那一行 */
@@ -115,8 +123,8 @@ export function useMemoChecklist(opts: { beforeReorder?: () => void } = {}) {
   /** 每一行的勾：自动排序时打了勾的那一行挪了地方（重新挂上），光标跟过去 */
   const checks = useRef(new Map<string, HTMLButtonElement>())
   const checkBinders = useRef(new Map<string, (el: HTMLButtonElement | null) => void>())
-  /** 挪了地方的那一行：渲染完把光标放回它的勾上（焦点没在别处时） */
-  const refocus = useRef<string | null>(null)
+  /** 挪了地方的那一行：渲染完把光标放回它的勾上（焦点没在别处时）；reveal = 用键盘打的勾 */
+  const refocus = useRef<{ id: string; reveal: boolean } | null>(null)
   /** 拖着文件进出子元素时先收到子元素的 dragenter，再收到外面的 dragleave：计数到 0 才算拖出去了 */
   const dragDepth = useRef(0)
   const optsRef = useRef(opts)
@@ -136,14 +144,30 @@ export function useMemoChecklist(opts: { beforeReorder?: () => void } = {}) {
     if (loaded && !target) inputs.current.get(NEW_LINE)?.focus({ preventScroll: true })
   }, [loaded])
 
-  // 挪了地方的那一行（自动排序时打勾、取消勾）重新挂上了：光标回到它的勾上。焦点在别处（弹窗里、别的输入框）时不抢
-  useEffect(() => {
-    const id = refocus.current
-    const el = id ? checks.current.get(id) : undefined
-    if (!el) return
-    refocus.current = null
+  /**
+   * 光标放到挪了地方的那一行的勾上（不滚动）；焦点在别处（弹窗里、别的输入框）时不抢。返回这一行挂上了没有。
+   * 用键盘打的勾（reveal）：挪的动画放完滚动到看得见（长的列表里挪到下面去了，看不到光标在哪）；鼠标点的不滚，页面不从鼠标下面挪走
+   */
+  const focusMoved = (id: string, reveal: boolean): boolean => {
+    const el = checks.current.get(id)
+    if (!el) return false
     const active = document.activeElement
-    if (!active || active === document.body) el.focus({ preventScroll: true })
+    if (active && active !== document.body) return true
+    el.focus({ preventScroll: true })
+    if (reveal) {
+      // 动画放着的时候量到的还是原来的位置
+      const moving = el.closest?.<HTMLElement>('[data-motion-key]')?.getAnimations?.() ?? []
+      void Promise.allSettled(moving.map((a) => a.finished)).then(() => {
+        if (document.activeElement === el) el.scrollIntoView({ block: 'nearest' })
+      })
+    }
+    return true
+  }
+
+  // 挪了地方的那一行（自动排序时打勾、取消勾）重新挂上了：光标回到它的勾上
+  useEffect(() => {
+    const r = refocus.current
+    if (r && focusMoved(r.id, r.reveal)) refocus.current = null
   })
 
   const auto = autoSort === true
@@ -417,9 +441,9 @@ export function useMemoChecklist(opts: { beforeReorder?: () => void } = {}) {
     }
   }
 
-  /** 改「完成的自动排到最下面」：已完成的跟着挪（先告诉页面做动画） */
-  const changeAutoSort = async (on: boolean): Promise<void> => {
-    optsRef.current.beforeReorder?.()
+  /** 改「完成的自动排到最下面」：已完成的跟着挪（先告诉页面做动画；id = 弹窗里选的：挪的就是引出弹窗的那条） */
+  const changeAutoSort = async (on: boolean, id?: string): Promise<void> => {
+    optsRef.current.beforeReorder?.(id)
     try {
       await setAutoSort(on)
     } catch (err) {
@@ -477,6 +501,20 @@ export function useMemoChecklist(opts: { beforeReorder?: () => void } = {}) {
       if (!pastedImages(e.clipboardData)) return
       e.preventDefault()
       fb.warning('先写下这条备忘、按回车，再把图片粘贴到那一行')
+    },
+    /** 把文件拖到最下面一行上：还没有这条备忘，松手时说一下怎么加（拖的是字不管） */
+    dropNewHandlers: {
+      onDragEnter(e: React.DragEvent<HTMLElement>) {
+        if (hasFiles(e)) e.preventDefault()
+      },
+      onDragOver(e: React.DragEvent<HTMLElement>) {
+        if (hasFiles(e)) e.preventDefault()
+      },
+      onDrop(e: React.DragEvent<HTMLElement>) {
+        if (!hasFiles(e)) return
+        e.preventDefault()
+        fb.warning('先写下这条备忘、按回车，再把图片拖到那一行')
+      }
     },
     /** 在一条的标题里粘贴：是图片就加到这条（不粘贴成字），是文字照常粘贴 */
     pasteTitle(id: string, e: React.ClipboardEvent<HTMLTextAreaElement>): void {
@@ -550,24 +588,22 @@ export function useMemoChecklist(opts: { beforeReorder?: () => void } = {}) {
     },
     /** 完成的自动排到最下面（null 也是不排，还没选过） */
     autoSort: auto,
-    setAutoSort: changeAutoSort,
+    setAutoSort: (on: boolean) => changeAutoSort(on),
     /** 问「要不要自动排序」的弹窗开着 */
     sortAskOpen: !!sortAsk?.open,
     /** 弹窗里选了（null = 没选就关了：这次照不排序，下次打勾再问） */
     chooseSort(on: boolean | null): void {
       setSortAsk((s) => s && { ...s, open: false })
-      if (on !== null) void changeAutoSort(on)
+      if (on !== null) void changeAutoSort(on, sortAsk?.id)
     },
     /**
      * 弹窗关的动画放完：光标回到引出弹窗的那条的勾上。弹窗自己会把焦点还给打开前的那个勾，
      * 但自动排序时那一行挪到下面重新挂上了，原来的勾已经不在页面上（焦点落到了 body）：这时放到挪过去的那个勾上
      */
     sortAskGone(): void {
-      const id = sortAsk?.id
+      const s = sortAsk
       setSortAsk(null)
-      const el = id ? checks.current.get(id) : undefined
-      const active = document.activeElement
-      if (!active || active === document.body) el?.focus({ preventScroll: true })
+      if (s) focusMoved(s.id, s.reveal)
     },
     /** 最下面一行失去焦点：写了字的记下来；切到别的程序不算离开这一行 */
     commitNew: (): Promise<void> => (stillHere(NEW_LINE) ? queue.current : commitNew()),
@@ -590,11 +626,12 @@ export function useMemoChecklist(opts: { beforeReorder?: () => void } = {}) {
      */
     async toggleDone(m: Memo): Promise<void> {
       const value = !m.done
+      const reveal = byKeyboard()
       if (value) setJustDone((s) => new Set(s).add(m.id))
-      if (value && autoSort === null) setSortAsk({ id: m.id, open: true })
+      if (value && autoSort === null) setSortAsk({ id: m.id, open: true, reveal })
       if (auto) {
-        optsRef.current.beforeReorder?.()
-        refocus.current = m.id
+        optsRef.current.beforeReorder?.(m.id)
+        refocus.current = { id: m.id, reveal }
       }
       const optimistic: Memo = { ...m, done: value }
       if (value) optimistic.doneAt = new Date().toISOString()
