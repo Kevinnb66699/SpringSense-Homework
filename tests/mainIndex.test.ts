@@ -263,6 +263,27 @@ describe('hwfile:// 协议', () => {
     expect((await get('hwfile://classmate/me__hw/alice/a1/page.html')).status).toBe(415)
     expect(e.net.fetch).not.toHaveBeenCalled()
   })
+
+  it('hwfile://memo/ 交给备忘录的图片：只给 memos.json 里列着的，走不出 memo-images', async () => {
+    const at = '2026-10-31T09:00:00.000Z'
+    const name = '0123456789abcdef.png'
+    mkdirSync(join(userData, 'memo-images', 'm1'), { recursive: true })
+    writeFileSync(join(userData, 'memo-images', 'm1', name), Buffer.from('89504e470d0a1a0a', 'hex'))
+    writeFileSync(join(userData, 'config.json'), JSON.stringify({ version: 1, courses: [] }))
+    writeFileSync(
+      join(userData, 'memos.json'),
+      JSON.stringify({ version: 1, items: [{ id: 'm1', title: '图', content: '', done: false, createdAt: at, updatedAt: at, remindAt: null, images: [name] }] })
+    )
+    const e = await loadMain()
+    const handle = e.protocolHandlers.get('hwfile')!
+    const get = (url: string): Promise<Response> => handle({ url, headers: new Headers() })
+    const ok = await get(`hwfile://memo/m1/${name}`)
+    expect(ok.status).toBe(200)
+    expect(ok.headers.get('content-type')).toBe('image/png')
+    expect((await get('hwfile://memo/m1/..%2F..%2Fconfig.json')).status).toBe(404)
+    expect((await get('hwfile://memo/m1')).status).toBe(400)
+    expect(e.net.fetch).not.toHaveBeenCalled()
+  })
 })
 
 describe('权限', () => {

@@ -25,6 +25,18 @@
   line-height: 18px;
   color: var(--ss-text-3);
 }
+/* 「完成的自动排到最下面」开关：靠右 */
+.sortSwitch {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-2);
+  cursor: pointer;
+  user-select: none;
+}
 
 .hint {
   margin: 0;
@@ -85,9 +97,9 @@
 .row {
   scroll-margin: 24px;
 }
-/* 右边空出 ⓘ 的位置（8 + 12 + 28）：行之间的线和上面的一样长 */
+/* 右边空出「添加图片」和 ⓘ 的位置（8 + 12 + 28 + 2 + 28）：行之间的线和上面的一样长 */
 .newLine {
-  padding-right: 48px;
+  padding-right: 78px;
 }
 
 /* 线画在字的下面，不穿过左边的勾 */
@@ -97,8 +109,29 @@
   padding: 9px 0;
 }
 .row + .row .body,
-.list:not(:empty) + .newLine .body {
+.list:not(:empty) + .newLine .body,
+.newLine + .list > .row:first-child .body {
   border-top: 1px solid var(--ss-divider);
+}
+
+/* 自动排序时正在滑到新位置的行（useReorderMotion 加的 data-moving）：铺上卡片的底色，滑过别的行时字和勾不叠在一起；打勾、取消勾的那一行（data-moving="top"）盖在上面 */
+.row[data-moving],
+.newLine[data-moving] {
+  position: relative;
+  border-radius: var(--ss-radius-control);
+  background: var(--ss-surface);
+}
+.row[data-moving='top'],
+.newLine[data-moving='top'] {
+  z-index: 1;
+}
+
+/* 拖着图片经过的那一行：松手就加到它 */
+.dropInto {
+  border-radius: var(--ss-radius-control);
+  outline: 1.5px dashed var(--ss-primary);
+  outline-offset: -2px;
+  background: var(--ss-primary-soft);
 }
 
 /* 圆形的勾：完成了是实心的黄色 */
@@ -203,7 +236,49 @@ button.check:hover {
   color: var(--ss-text-3);
 }
 
-/* ⓘ：鼠标移上来、光标在这一行、弹层开着时才显示 */
+/* 标题下面一排图片的缩略图：点了看大图；已完成的和字一样淡一些 */
+.thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.thumb {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 1px solid var(--ss-border);
+  border-radius: var(--ss-radius-tag);
+  background: var(--ss-surface-sunken);
+  overflow: hidden;
+  cursor: zoom-in;
+}
+.thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.thumb:hover {
+  border-color: var(--ss-border-hover);
+}
+.thumb:focus-visible {
+  outline: none;
+  box-shadow: var(--ss-focus-ring);
+}
+.done .thumb img {
+  opacity: 0.5;
+}
+
+/* 右边的「添加图片」和 ⓘ */
+.tools {
+  flex: none;
+  display: flex;
+  gap: 2px;
+}
+
+/* 「添加图片」和 ⓘ：鼠标移上来、光标在这一行、弹层开着时才显示 */
 .info {
   flex: none;
   width: 28px;
@@ -282,4 +357,94 @@ button.check:hover {
   display: flex;
   justify-content: center;
   padding: 80px 0;
+}
+
+/* ---- 第一次打勾时问要不要自动排序 ---- */
+
+.ask {
+  display: flex;
+  gap: 14px;
+  color: var(--ss-text);
+  font-family: var(--ss-font);
+}
+/* 和备忘录里打了勾的样子一样 */
+.askIcon {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  margin-top: 2px;
+  border-radius: 50%;
+  background: var(--ss-memo-check);
+  color: var(--ss-memo-check-mark);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.askMain {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.askTitle {
+  margin: 6px 0 0;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+.askList {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 21px;
+  color: var(--ss-text-2);
+}
+.askList b {
+  color: var(--ss-text);
+  font-weight: 600;
+}
+.askHint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+}
+.askActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* ---- 看大图 ---- */
+
+.preview {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-family: var(--ss-font);
+}
+.previewImg {
+  display: block;
+  max-width: 100%;
+  max-height: calc(100vh - 200px);
+  margin: 0 auto;
+  object-fit: contain;
+  border-radius: var(--ss-radius-control);
+  background: var(--ss-surface-sunken);
+}
+.previewFoot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.previewLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ss-text-2);
 }

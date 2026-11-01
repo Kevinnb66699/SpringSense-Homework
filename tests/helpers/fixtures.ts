@@ -53,6 +53,7 @@ export function testContext(
       openExternal: async () => {},
       pickFolder: async () => null,
       pickFolders: async () => [],
+      pickFiles: async () => [],
       notify: (n) => {
         notifications.push(n)
         return true

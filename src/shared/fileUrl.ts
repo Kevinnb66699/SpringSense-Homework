@@ -49,6 +49,24 @@ export function fromClassmateFileUrl(url: string): { courseId: string; login: st
   }
 }
 
+/** 备忘录里的图片（只存在这台电脑上）：hwfile://memo/<备忘的 id>/<文件名>，由主进程从 userData/memo-images 里读 */
+export function toMemoImageUrl(memoId: string, name: string): string {
+  return `${FILE_SCHEME}://memo/${encodeURIComponent(memoId)}/${encodeURIComponent(name)}`
+}
+
+/** 把备忘图片的地址解析回备忘的 id 和文件名；不合法（少了、多了一段）返回 null。名字对不对由主进程再查 */
+export function fromMemoImageUrl(url: string): { memoId: string; name: string } | null {
+  const prefix = `${FILE_SCHEME}://memo/`
+  if (!url.startsWith(prefix)) return null
+  const segs = url.slice(prefix.length).split(/[?#]/)[0].split('/')
+  if (segs.length !== 2 || !segs[0] || !segs[1]) return null
+  try {
+    return { memoId: decodeURIComponent(segs[0]), name: decodeURIComponent(segs[1]) }
+  } catch {
+    return null
+  }
+}
+
 /** 作业文件夹（顶层目录）：assignment-03/sub/a.md → assignment-03 */
 export function topDirOf(path: string): string {
   return path.split('/').filter(Boolean)[0] ?? ''

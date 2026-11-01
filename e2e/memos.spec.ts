@@ -112,10 +112,12 @@ test('备忘录：直接打字、回车新建，就地改、自动保存，打�
     await expect(memoRow(page, '买草稿纸')).toBeVisible()
     await expect.poll(() => titles(userData)).toEqual(['问助教要实验数据', '交物理作业（周日）', '买草稿纸'])
 
-    // 打勾：实心的勾，留在原地，不弹提示
+    // 打勾：实心的勾，留在原地，不弹提示；第一次打勾问要不要自动排序（见 memo-sort.spec.ts），这里选「不排序」
     const homework = memoRow(page, '交物理作业（周日）')
     await homework.getByRole('checkbox', { name: '完成' }).click()
     await expect(homework.getByRole('checkbox', { name: '完成' })).toHaveAttribute('aria-checked', 'true')
+    await page.getByRole('dialog').getByRole('button', { name: '不排序' }).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
     await expect.poll(() => memoFile(userData).items[1].done).toBe(true)
     expect(await listTitles(page, '备忘')).toEqual(['问助教要实验数据', '交物理作业（周日）', '买草稿纸'])
     await expect(page.getByText('已标记完成')).toHaveCount(0)
@@ -170,7 +172,8 @@ test('备忘录：直接打字、回车新建，就地改、自动保存，打�
     await expect(homework).toHaveCount(0)
     await page.screenshot({ path: 'test-results/memo-page.png', animations: 'disabled' })
 
-    // 存在 memos.json，不进 config.json；没有空标题，也没有 0.2.15 不认识的字段
+    // 存在 memos.json，不进 config.json；没有空标题。0.2.15 不认识的只有 doneAt（打勾的时间）和 images：
+    // 0.2.15–0.2.19 读写时原样留着（readItem、updateMemo 都带着不认识的字段，用那两版的 memos.ts 实际读写过）
     const file = memoFile(userData)
     expect(file.version).toBe(1)
     expect(file.items.map((m) => [m.title, m.done])).toEqual([
@@ -180,7 +183,8 @@ test('备忘录：直接打字、回车新建，就地改、自动保存，打�
     ])
     expect(file.items[0]).toMatchObject({ id, content: '第 3 题的数据\n周五之前' })
     expect(file.items[0].remindedFor).toBe(file.items[0].remindAt)
-    const known = ['id', 'title', 'content', 'done', 'createdAt', 'updatedAt', 'remindAt', 'remindedFor', 'remindSkipped', 'assignmentKey']
+    expect(file.items[1].doneAt).toBeTruthy()
+    const known = ['id', 'title', 'content', 'done', 'createdAt', 'updatedAt', 'remindAt', 'remindedFor', 'remindSkipped', 'assignmentKey', 'doneAt']
     for (const m of file.items) expect(Object.keys(m).filter((k) => !known.includes(k))).toEqual([])
     expect(readFileSync(join(userData, 'config.json'), 'utf8')).not.toContain('问助教')
   } finally {

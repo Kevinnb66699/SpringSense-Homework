@@ -1,17 +1,22 @@
-import { useEffect } from 'react'
-import { Alert, Button, Spin } from 'antd'
+import { useEffect, useRef } from 'react'
+import { Alert, Button, Spin, Switch } from 'antd'
 import type { Memo } from '@shared/types'
 import MemoChecklist from '../components/memos/MemoChecklist'
+import MemoImagePreview from '../components/memos/MemoImagePreview'
 import MemoRow, { memoDomId } from '../components/memos/MemoRow'
+import MemoSortDialog from '../components/memos/MemoSortDialog'
 import { NEW_LINE, useMemoChecklist } from '../hooks/useMemoChecklist'
+import { useReorderMotion } from '../hooks/useReorderMotion'
 import { IconChevronDown, IconChevronRight } from '../ui/icons'
 import { useNow } from '../ui/useNow'
 import styles from '../components/memos/Memos.module.css'
 
 export default function MemosPage(): React.JSX.Element {
-  const list = useMemoChecklist()
+  const pageRef = useRef<HTMLDivElement>(null)
+  const motion = useReorderMotion(pageRef)
+  const list = useMemoChecklist({ beforeReorder: motion.capture })
   const now = useNow()
-  const { rows, done, highlight } = list
+  const { rows, tail, done, highlight, preview } = list
 
   // 点了备忘提醒：滚动到那条（在已完成里的和展开同时生效）
   useEffect(() => {
@@ -31,11 +36,18 @@ export default function MemosPage(): React.JSX.Element {
         now={now}
         highlighted={lit}
         detailsOpen={list.detailsId === m.id}
+        images={list.imagesOf(m)}
+        dropping={list.dropId === m.id}
+        dropHandlers={list.dropHandlers(m.id)}
         inputRef={list.bindInput(m.id)}
+        checkRef={list.bindCheck(m.id)}
         onTitleChange={(text) => list.editTitle(m.id, text)}
         onTitleKeyDown={(e) => list.keyDown(m.id, e)}
         onTitleBlur={() => void list.commitTitle(m.id)}
+        onTitlePaste={(e) => list.pasteTitle(m.id, e)}
         onToggleDone={() => void list.toggleDone(m)}
+        onOpenImage={(name) => list.openImage(m.id, name)}
+        onAddImage={() => void list.pickImages(m.id)}
         onDetailsOpenChange={(open) => list.openDetails(open ? m.id : null)}
         onDetailsClose={() => list.closeDetails(m.id)}
         onNotesChange={(text) => list.editNotes(m.id, text)}
@@ -46,10 +58,10 @@ export default function MemosPage(): React.JSX.Element {
     )
   }
 
-  const empty = rows.length + done.length === 0
+  const empty = rows.length + tail.length + done.length === 0
 
   return (
-    <div className={styles.page}>
+    <div ref={pageRef} className={styles.page}>
       {list.error && (
         <Alert
           type="error"
@@ -67,6 +79,10 @@ export default function MemosPage(): React.JSX.Element {
           <div className={styles.count}>
             <span className={styles.countMain}>{list.openCount ? `${list.openCount} 条备忘` : empty ? '还没有备忘' : '都完成了'}</span>
             <span className={styles.countSub}>只存在这台电脑上，不会提交到作业库</span>
+            <label className={styles.sortSwitch} htmlFor="memo-auto-sort">
+              <Switch id="memo-auto-sort" size="small" checked={list.autoSort} onChange={(on) => void list.setAutoSort(on)} />
+              完成的自动排到最下面
+            </label>
           </div>
           <MemoChecklist
             label="备忘"
@@ -75,12 +91,19 @@ export default function MemosPage(): React.JSX.Element {
               inputRef: list.bindInput(NEW_LINE),
               onChange: list.editNew,
               onKeyDown: (e) => list.keyDown(NEW_LINE, e),
-              onBlur: () => void list.commitNew()
+              onBlur: () => void list.commitNew(),
+              onPaste: list.pasteNew,
+              dropHandlers: list.dropNewHandlers
             }}
+            after={tail.length ? { label: '已完成的备忘', children: tail.map(row) } : undefined}
           >
             {rows.map(row)}
           </MemoChecklist>
-          {empty && <p className={styles.hint}>直接打字，按回车记下一条，比如「周五前问助教实验数据」。点一条右边的 ⓘ 可以写备注、设个时间到点提醒你。</p>}
+          {empty && (
+            <p className={styles.hint}>
+              直接打字，按回车记下一条，比如「周五前问助教实验数据」。点一条右边的 ⓘ 可以写备注、设个时间到点提醒你；图片可以直接粘贴到标题里，或者拖到那一条上。
+            </p>
+          )}
           {done.length > 0 && (
             <>
               <button type="button" className={styles.doneToggle} aria-expanded={list.showDone} onClick={list.toggleShowDone}>
@@ -92,6 +115,12 @@ export default function MemosPage(): React.JSX.Element {
           )}
         </>
       )}
+      <MemoSortDialog open={list.sortAskOpen} onChoose={list.chooseSort} onDismiss={() => list.chooseSort(null)} afterClose={list.sortAskGone} />
+      <MemoImagePreview
+        image={preview && { url: preview.url, title: preview.memo.title, index: preview.index, count: preview.count }}
+        onClose={list.closeImage}
+        onDelete={() => preview && void list.deleteImage(preview.memo.id, preview.name)}
+      />
     </div>
   )
 }
