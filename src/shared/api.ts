@@ -22,7 +22,9 @@ import type {
   LocalChanges,
   LocalFolderPlan,
   Memo,
+  MemoImagesResult,
   MemoInput,
+  MemoPrefs,
   OpenTabs,
   FileContent,
   FileNode,
@@ -171,8 +173,24 @@ export interface Api {
     create(input: MemoInput): Promise<Memo>
     /** 只改传了的项；改了提醒时间就按新的时间重新提醒 */
     update(id: string, patch: Partial<MemoInput> & { done?: boolean }): Promise<Memo>
-    /** 已经删掉了也算成功 */
+    /** 已经删掉了也算成功；删掉后一会儿之内可以 restore（撤销） */
     delete(id: string): Promise<void>
+    /**
+     * 撤销删除：放回删掉的那一条（同一个 id，原来的位置，图片、提醒、作业都在）；patch = 删的时候正在写、还没存的标题和备注。
+     * 删掉一会儿之后就找不回来了（报错）
+     */
+    restore(id: string, patch: { title?: string; content?: string }): Promise<Memo>
+    /** 加一张图片（粘贴、拖进来的）：只收 PNG / JPG / GIF / WebP，每张最多 20MB，每条最多 20 张；不收的报错说明原因 */
+    addImage(id: string, fileName: string, data: Uint8Array): Promise<Memo>
+    /** 「添加图片」：弹出选文件的对话框（只能选图片，可以选几张），选好的加到这条；取消返回 null */
+    pickImages(id: string): Promise<MemoImagesResult | null>
+    /** 删掉一张图片（已经删掉了也算成功）；一会儿之内可以 restoreImage（撤销） */
+    deleteImage(id: string, name: string): Promise<Memo>
+    /** 撤销删掉的图片：放回原来的位置；删掉一会儿之后就找不回来了（报错） */
+    restoreImage(id: string, name: string): Promise<Memo>
+    /** 备忘录的偏好（完成的要不要自动排到最下面） */
+    prefs(): Promise<MemoPrefs>
+    setAutoSort(on: boolean): Promise<MemoPrefs>
   }
   /** 手动添加的作业（存在这台电脑上的 manual-assignments.json；每次有变化发 manual-assignments-changed）。每一期的卡片由界面按当前时间算 */
   manual: {

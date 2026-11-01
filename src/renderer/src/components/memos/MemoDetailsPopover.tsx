@@ -6,6 +6,7 @@ import type { Memo } from '@shared/types'
 import { IconArrowRight } from '../../ui/icons'
 import Btn from '../courses/Btn'
 import { IconTrash } from '../courses/icons'
+import { IconImagePlus } from '../workspace/icons'
 import styles from './Memos.module.css'
 
 interface DetailsProps {
@@ -17,6 +18,8 @@ interface DetailsProps {
   onNotesChange(text: string): void
   /** 选好就保存；null = 不提醒 */
   onRemindChange(remindAt: string | null): void
+  /** 「添加图片」：选文件 */
+  onAddImage(): void
   /** 搬自作业备忘、那个作业还在：显示「打开作业」 */
   onOpenAssignment?: () => void
   onDelete(): void
@@ -24,8 +27,8 @@ interface DetailsProps {
   onClose(): void
 }
 
-/** ⓘ 弹层里的内容：备注、提醒时间、打开作业、删除。没有保存按钮，改了就存 */
-export function MemoDetails({ memo, notes, now, onNotesChange, onRemindChange, onOpenAssignment, onDelete, onClose }: DetailsProps): React.JSX.Element {
+/** ⓘ 弹层里的内容：备注、提醒时间、添加图片、打开作业、删除。没有保存按钮，改了就存 */
+export function MemoDetails({ memo, notes, now, onNotesChange, onRemindChange, onAddImage, onOpenAssignment, onDelete, onClose }: DetailsProps): React.JSX.Element {
   // 日期面板开着时的 Esc 是关上日期面板（选择框自己管），不关弹层。面板开关由这里控制（open）：antd 晚一帧才通知「关上了」，
   // 机器忙时紧接着按的第二下 Esc 会被当成面板还开着、关不上弹层，所以按下 Esc 时这里马上记为关上（见 onKeyDownCapture）
   const [pickerOpen, setPickerOpen] = useState(false)
@@ -75,6 +78,9 @@ export function MemoDetails({ memo, notes, now, onNotesChange, onRemindChange, o
         {passed ? '这个时间已经过了，马上提醒。' : '到了提醒时间会发一条系统通知，点通知回到这里。应用没开着时过了的，下次打开时补一条；已完成的不提醒。'}
       </p>
       <div className={styles.detailsFoot}>
+        <Btn size="sm" variant="link" icon={<IconImagePlus size={13} />} onClick={onAddImage}>
+          添加图片
+        </Btn>
         {onOpenAssignment && (
           <Btn size="sm" variant="link" icon={<IconArrowRight size={13} />} onClick={onOpenAssignment}>
             打开作业

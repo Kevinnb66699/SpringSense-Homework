@@ -413,6 +413,13 @@ export interface Memo {
   remindSkipped?: boolean
   /** 从旧版本的作业备忘搬过来的：那个作业（`${courseId}/${dir}`），备忘上有「打开作业」 */
   assignmentKey?: string
+  /** 什么时候打的勾（ISO；没完成时没有）：已完成的按它排，最近完成的在前。旧版本（0.2.15–0.2.19）不认识，读写时原样留着 */
+  doneAt?: string
+  /**
+   * 加在这条上的图片（文件名，按加的先后）：文件只存在这台电脑上（userData/memo-images/<id>/），不进作业库；
+   * 界面用 hwfile://memo/<id>/<文件名> 显示。没有图片时没有这一项。旧版本不认识，读写时原样留着
+   */
+  images?: string[]
 }
 
 /** 新建备忘时填的内容；修改时只传改了的项（另外可以改 done） */
@@ -420,6 +427,18 @@ export interface MemoInput {
   title: string
   content: string
   remindAt: string | null
+}
+
+/** 「添加图片」选好之后：加好后的这条备忘，和没加上的图片各自的原因（给用户看的一句话） */
+export interface MemoImagesResult {
+  memo: Memo
+  rejected: string[]
+}
+
+/** 备忘录的偏好（存在 config.json） */
+export interface MemoPrefs {
+  /** 打了勾的马上排到最下面、照样看得到（不收进「已完成」）；null = 还没选过（第一次打勾时问） */
+  autoSort: boolean | null
 }
 
 /** 截止提醒：enabled = 总开关；leadMinutes = 截止前多少分钟提醒（可以选几个，从大到小） */

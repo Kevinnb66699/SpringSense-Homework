@@ -57,6 +57,8 @@ export interface AppConfig {
   memos?: Record<string, string>
   /** 同意过把作业文件发送给哪些 AI 供应商（AI 检查，见 aiCheck.ts 的 consentId）；旧版本不认识，原样保留 */
   aiCheckConsent?: string[]
+  /** 备忘录：打了勾的马上排到最下面（true）还是留在原处、离开页面后收进「已完成」（false）；没有 = 还没选过，第一次打勾时问。旧版本不认识，原样保留 */
+  memoAutoSort?: boolean
 }
 
 export function defaultConfig(): AppConfig {

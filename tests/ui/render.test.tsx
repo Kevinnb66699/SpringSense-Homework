@@ -377,11 +377,17 @@ describe('备忘录：MemoChecklist / MemoRow / MemoDetails', () => {
           notes={m.content}
           now={NOW}
           detailsOpen={false}
+          images={[]}
+          dropHandlers={{}}
           inputRef={noop}
+          checkRef={noop}
           onTitleChange={noop}
           onTitleKeyDown={noop}
           onTitleBlur={noop}
+          onTitlePaste={noop}
           onToggleDone={noop}
+          onOpenImage={noop}
+          onAddImage={noop}
           onDetailsOpenChange={noop}
           onDetailsClose={noop}
           onNotesChange={noop}
@@ -392,10 +398,10 @@ describe('备忘录：MemoChecklist / MemoRow / MemoDetails', () => {
       )
     )
   const details = (m: Memo, extra: Partial<React.ComponentProps<typeof MemoDetails>> = {}): string =>
-    plain(html(<MemoDetails memo={m} notes={m.content} now={NOW} onNotesChange={noop} onRemindChange={noop} onDelete={noop} onClose={noop} {...extra} />))
+    plain(html(<MemoDetails memo={m} notes={m.content} now={NOW} onNotesChange={noop} onRemindChange={noop} onAddImage={noop} onDelete={noop} onClose={noop} {...extra} />))
 
-  it('一组：一行一条，最下面一行直接打字新建；「已完成」那一组没有新建的一行', () => {
-    const line = { value: '', inputRef: noop, onChange: noop, onKeyDown: noop, onBlur: noop }
+  it('一组：一行一条，最下面一行直接打字新建；「已完成」那一组没有新建的一行；自动排序时已完成的在新建那一行下面', () => {
+    const line = { value: '', inputRef: noop, onChange: noop, onKeyDown: noop, onBlur: noop, onPaste: noop }
     const out = html(
       <MemoChecklist label="备忘" newLine={line}>
         <span>一条</span>
@@ -403,7 +409,30 @@ describe('备忘录：MemoChecklist / MemoRow / MemoDetails', () => {
     )
     expect(out).toMatch(/role="list" aria-label="备忘"[^>]*><span>一条<\/span><\/div>/)
     expect(out).toMatch(/<textarea[^>]*aria-label="新建备忘"[^>]*placeholder="新建备忘…"/)
+    expect(out).not.toContain('已完成的备忘')
     expect(html(<MemoChecklist label="已完成的备忘">{null}</MemoChecklist>)).not.toContain('新建备忘')
+    const sorted = html(
+      <MemoChecklist label="备忘" newLine={line} after={{ label: '已完成的备忘', children: <span>完成的一条</span> }}>
+        <span>一条</span>
+      </MemoChecklist>
+    )
+    expect(sorted).toMatch(/aria-label="备忘"[^>]*><span>一条<\/span>[\s\S]*aria-label="新建备忘"[\s\S]*role="list" aria-label="已完成的备忘"[^>]*><span>完成的一条<\/span>/)
+  })
+
+  it('图片：标题下面一排缩略图（按加的先后，点了看大图），已完成的也有；右边「添加图片」；拖着文件经过时这一行有标记', () => {
+    const images = [
+      { name: 'a.png', url: 'hwfile://memo/m1/a.png' },
+      { name: 'b.jpg', url: 'hwfile://memo/m1/b.jpg' }
+    ]
+    const out = row(memo, { images })
+    expect(out).toMatch(/role="group" aria-label="图片"/)
+    expect(out).toMatch(/aria-label="图片 1"[^>]*><img src="hwfile:\/\/memo\/m1\/a.png"[^>]*><\/button><button[^>]*aria-label="图片 2"[^>]*><img src="hwfile:\/\/memo\/m1\/b.jpg"/)
+    expect(out).toContain('aria-label="添加图片"')
+    expect(row({ ...memo, done: true }, { images })).toContain('aria-label="图片 2"')
+    expect(row(memo)).not.toContain('aria-label="图片"')
+    expect(row(memo, { dropping: true })).toMatch(/class="[^"]*dropInto/)
+    expect(row(memo)).not.toMatch(/dropInto/)
+    expect(row(memo)).toContain('data-motion-key="m1"')
   })
 
   it('一条：圆形的勾、直接能改的标题、提醒时间的小标签、备注的第一行、ⓘ；没被提醒打开不高亮', () => {
@@ -437,10 +466,11 @@ describe('备忘录：MemoChecklist / MemoRow / MemoDetails', () => {
     expect(row(memo, { highlighted: true })).toContain('data-highlighted="true"')
   })
 
-  it('ⓘ 弹层：备注、提醒时间、删除，搬自作业备忘的才有「打开作业」；选了已经过了的时间说马上提醒', () => {
+  it('ⓘ 弹层：备注、提醒时间、添加图片、删除，搬自作业备忘的才有「打开作业」；选了已经过了的时间说马上提醒', () => {
     const out = details(memo)
     expect(out).toMatch(/<textarea[^>]*aria-label="备注"[^>]*>第 3 题的数据\n周五之前<\/textarea>/)
     expect(out).toContain('value="2026-10-17 20:00"')
+    expect(out).toContain('添加图片')
     expect(out).toContain('删除')
     expect(out).toContain('到了提醒时间会发一条系统通知')
     expect(out).not.toContain('打开作业')

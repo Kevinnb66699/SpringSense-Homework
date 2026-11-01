@@ -20,6 +20,8 @@ export interface ShellOps {
   pickFolder(opts: { title: string; defaultPath?: string }): Promise<string | null>
   /** 可以一次选几个文件夹的对话框；取消返回 [] */
   pickFolders(opts: { title: string; defaultPath?: string }): Promise<string[]>
+  /** 可以一次选几个文件的对话框，只能选 extensions 里的类型（不带点）；取消返回 [] */
+  pickFiles(opts: { title: string; filterName: string; extensions: string[] }): Promise<string[]>
   /**
    * 系统通知（主进程的 Electron Notification，不经过渲染进程，所以不受网页通知权限的限制；macOS 第一次发时会问用户要不要允许）。
    * 点了通知回到应用，带 open 的同时打开这个作业（截止提醒），带 openMemo 的打开备忘录、定位到这条备忘（备忘提醒），

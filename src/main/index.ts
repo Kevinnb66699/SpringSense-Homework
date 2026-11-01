@@ -20,7 +20,7 @@ import { serveClassmateFile } from './core/classmates'
 import { createContext, type AppContext, type SecretCodec, type ShellOps } from './core/context'
 import { importPaths } from './core/files'
 import { createMemoReminderScheduler, type MemoReminderScheduler } from './core/memoReminders'
-import { ensureMemosMigrated } from './core/memos'
+import { cleanupMemoImages, ensureMemosMigrated, serveMemoImage } from './core/memos'
 import { createReminderScheduler, type ReminderScheduler } from './core/reminders'
 import { createTerminalManager, type TerminalManager } from './core/terminal'
 import { createUpdater, updateBaseFromEnv } from './core/updater'
@@ -134,6 +134,8 @@ function registerFileProtocol(ctx: AppContext): void {
   protocol.handle(FILE_SCHEME, async (req) => {
     // 同学作业库里的图片 / PDF（只读预览）：主进程从 GitHub 读取
     if (req.url.startsWith(`${FILE_SCHEME}://classmate/`)) return serveClassmateFile(ctx, req.url)
+    // 备忘录里的图片：只读 userData/memo-images 里还在的备忘列着的
+    if (req.url.startsWith(`${FILE_SCHEME}://memo/`)) return serveMemoImage(ctx, req.url)
     const parsed = fromFileUrl(req.url)
     if (!parsed) return new Response('bad request', { status: 400 })
     const course = ctx.config.course(parsed.courseId)
@@ -490,6 +492,11 @@ async function start(): Promise<void> {
         const r = mainWindow && !mainWindow.isDestroyed() ? await dialog.showOpenDialog(mainWindow, opts) : await dialog.showOpenDialog(opts)
         return r.canceled ? [] : r.filePaths
       },
+      async pickFiles({ title, filterName, extensions }) {
+        const opts: Electron.OpenDialogOptions = { title, message: title, buttonLabel: '添加', properties: ['openFile', 'multiSelections'], filters: [{ name: filterName, extensions }] }
+        const r = mainWindow && !mainWindow.isDestroyed() ? await dialog.showOpenDialog(mainWindow, opts) : await dialog.showOpenDialog(opts)
+        return r.canceled ? [] : r.filePaths
+      },
       // 通知只会在下面建好 api 之后才发出（定时器在那之后才开始）
       notify: (n) => showNotification(n, () => openFromNotification(api, n)),
       idleMs: () => powerMonitor.getSystemIdleTime() * 1000
@@ -524,8 +531,8 @@ async function start(): Promise<void> {
   registerFileImport((courseId, destDir, paths) => importPaths(ctx, courseId, destDir, paths))
   reminders = createReminderScheduler(ctx)
   memoReminders = createMemoReminderScheduler(ctx)
-  // 旧版本的作业备忘搬进备忘录（只搬没搬过的；备忘录的接口也会先等它）
-  void ensureMemosMigrated(ctx)
+  // 旧版本的作业备忘搬进备忘录（只搬没搬过的；备忘录的接口也会先等它）；之后删掉没有备忘在用的图片（旧版本删备忘时留下的等）
+  void ensureMemosMigrated(ctx).then(() => cleanupMemoImages(ctx))
   createWindow(api)
   updater.start()
   startAutoRefresh(ctx)
