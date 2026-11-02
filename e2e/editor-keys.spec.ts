@@ -1,6 +1,7 @@
 // 编辑器的按键（离线，#16）：Tab 在列表项里哪都能缩进、⇧Tab 减少缩进；段落里的 Tab 不把光标带出编辑器、不改内容；代码块里的 Tab 是 4 个空格，选中了代码时不删代码；
 // 三击选中一段（标题、任务也是）再 ⌘B 只加粗这一段的文字（下一段不被并进来）；全选、选了两整段再 ⌘B 不改内容、给提示；⇧⌘Z 重做；⌥⌘7 不切出即时渲染模式；
-// ⇧↵ 在段落、列表项、引用里换行不分段（存成行尾两个空格），代码块里是普通的换行，输入法输入时不管，可以撤销，文件里原有的硬换行、软换行改了别的段落后不变。每一项都看保存后的文件
+// ⇧↵ 在段落、列表项、引用里换行不分段（存成行尾两个空格），代码块里是普通的换行，输入法输入时不管，可以撤销，文件里原有的硬换行、软换行改了别的段落后不变；
+// 光标在加粗等开头的标记里换在它前面，挨着软换行时把它变成硬换行，新的一行开头没有空格，连按两次马上分段，离开时不留空行，加粗不跨换行。每一项都看保存后的文件
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
@@ -34,7 +35,13 @@ const FILES = {
   'br-heading.md': '## Title here\n\nbody\n',
   'br-table.md': '| a | b |\n| - | - |\n| x | y |\n',
   // 行尾两个空格、反斜杠的硬换行，软换行
-  'br-keep.md': 'x  \ny\n\nc\\\nd\n\ne\nf\n\nlast\n'
+  'br-keep.md': 'x  \ny\n\nc\\\nd\n\ne\nf\n\nlast\n',
+  'br-marker.md': 'aa **bold text** zz\n\nbb [link](https://example.com) yy\n\ncc `code` xx\n\ndd **more** ww\n\n**lead** rest\n',
+  'br-across.md': '第一行第二行\n',
+  'br-soft.md': 'a line\nb line\n\nc line\nd line\n',
+  'br-edge.md': 'aa **bold** zz\n\nbb *it* yy\n',
+  'br-space.md': 'bbb ccc\n',
+  'br-away.md': 'first line\n\nnext para\n'
 }
 
 const root = makeTempDir('editor-keys-')
@@ -299,7 +306,7 @@ test('一段最后按 ⇧↵：马上多出新的一行，接着打的字在新�
   await saved('br-end.md', 'first line  \nsecond\n\nnext para\n')
 })
 
-test('一段里换几次行；连按两次 ⇧↵ 中间是空行（Markdown 的段落里不能有空行），就是分段', async () => {
+test('一段里换几次行；连按两次 ⇧↵ 中间是空行（Markdown 的段落里不能有空行），马上分成两段', async () => {
   await open('br-twice.md')
   await caret(editor().locator('p').first(), 'aaa', 3)
   await page.keyboard.press('Shift+Enter')
@@ -311,8 +318,19 @@ test('一段里换几次行；连按两次 ⇧↵ 中间是空行（Markdown 的
   await caret(editor().locator('p').filter({ hasText: 'bbb ccc' }), 'bbb ccc', 3)
   await page.keyboard.press('Shift+Enter')
   await page.keyboard.press('Shift+Enter')
+  // 第二次按下去就是两段了（不是先显示一个段落里的空行，打字时再跳成两段）
+  await expect(editor().locator('p')).toHaveText(['aaab1b2', 'bbb', 'ccc'])
   await page.keyboard.type('Z')
-  await saved('br-twice.md', 'aaa  \nb1  \nb2\n\nbbb\n\nZ ccc\n')
+  await expect(editor().locator('p')).toHaveText(['aaab1b2', 'bbb', 'Zccc'])
+  await saved('br-twice.md', 'aaa  \nb1  \nb2\n\nbbb\n\nZccc\n')
+
+  // 一段最后连按两次：新的一段，光标在那里
+  await caret(editor().locator('p').filter({ hasText: 'Zccc' }), 'ccc', 3)
+  await page.keyboard.press('Shift+Enter')
+  await page.keyboard.press('Shift+Enter')
+  await page.keyboard.type('W')
+  await expect(editor().locator('p')).toHaveText(['aaab1b2', 'bbb', 'Zccc', 'W'])
+  await saved('br-twice.md', 'aaa  \nb1  \nb2\n\nbbb\n\nZccc\n\nW\n')
 })
 
 test('列表项、引用里按 ⇧↵：换行不分段（不会多出一个列表项）', async () => {
@@ -345,7 +363,7 @@ test('⇧↵ 在加粗中间就在那里换行；在行内代码里换到它后�
   await caret(p, 'code', 2)
   await page.keyboard.press('Shift+Enter')
   await page.keyboard.type('W')
-  await saved('br-inline.md', 'Saa **bold  \nQtext** `code`  \nW zz\n')
+  await saved('br-inline.md', 'Saa **bold  \nQtext** `code`  \nWzz\n')
 })
 
 test('代码块里按 ⇧↵ 是普通的换行；标题里什么都不做；表格的格子里照旧（Vditor 插入 <br>）', async () => {
@@ -355,11 +373,25 @@ test('代码块里按 ⇧↵ 是普通的换行；标题里什么都不做；表
   await saved('br-code.md', '```js\nlet a\n = 1\n```\n')
 
   await open('br-heading.md')
+  const tip = page.locator('.vditor-tip').filter({ visible: true })
   await caret(editor().locator('h2'), 'Title here', 5)
   await page.keyboard.press('Shift+Enter')
   await expect(editor().locator('h2 br')).toHaveCount(0)
+  await expect(tip).toContainText('标题只能有一行')
   await page.keyboard.type('Z')
   await saved('br-heading.md', '## TitleZ here\n\nbody\n')
+  // 选区跨了几段：什么都不做，给提示
+  await editor().evaluate((el) => {
+    const range = document.createRange()
+    range.setStart(el.querySelector('h2 .vditor-ir__marker--heading')!.nextSibling!, 2)
+    range.setEnd(el.querySelector('p')!.firstChild!, 2)
+    getSelection()?.removeAllRanges()
+    getSelection()?.addRange(range)
+  })
+  await page.keyboard.press('Shift+Enter')
+  await expect(tip).toContainText('选中的文字跨了几段')
+  await expect(editor().locator('h2')).toHaveText(/TitleZ here$/)
+  await expect(editor().locator('p')).toHaveText('body')
 
   await open('br-table.md')
   await caret(editor().locator('td').first(), 'x', 1)
@@ -423,4 +455,128 @@ test('文件里原有的硬换行（两个空格、反斜杠）、软换行显�
   await page.keyboard.type('Z')
   await expect(paras.nth(0).locator('br')).toHaveCount(1)
   await saved('br-keep.md', 'x  \nyZ\n\nc\\\nd\n\ne\nf\n\nlastQ\n')
+})
+
+test('光标在加粗、链接、行内代码开头的标记里（点在第一个字左边）按 ⇧↵：换在它们前面；一段开头的加粗前面什么都不做', async () => {
+  await open('br-marker.md')
+  const para = (text: string): Locator => editor().locator('p').filter({ hasText: text })
+  /** 点在 text 第一个字的左边 */
+  const clickBefore = async (scope: Locator, text: string): Promise<void> => {
+    const box = await textBox(scope, text)
+    await page.mouse.click(box.left + 1, box.top + box.height / 2)
+  }
+  await clickBefore(para('bold text'), 'bold')
+  await page.keyboard.press('Shift+Enter')
+  await page.keyboard.type('Q')
+  // 浏览器给的光标在开头的 ** 的最后（[、` 也一样）：直接放到那里
+  await caret(para('link').locator('.vditor-ir__marker').first(), '[', 1)
+  await page.keyboard.press('Shift+Enter')
+  await page.keyboard.type('R')
+  await caret(para('code').locator('.vditor-ir__marker').first(), '`', 1)
+  await page.keyboard.press('Shift+Enter')
+  await page.keyboard.type('S')
+  await caret(para('more').locator('.vditor-ir__marker').first(), '**', 2)
+  await page.keyboard.press('Shift+Enter')
+  await page.keyboard.type('T')
+  await caret(para('lead').locator('.vditor-ir__marker').first(), '**', 2)
+  await page.keyboard.press('Shift+Enter')
+  await expect(para('lead').locator('br')).toHaveCount(0)
+  await saved('br-marker.md', 'aa  \nQ**bold text** zz\n\nbb  \nR[link](https://example.com) yy\n\ncc  \nS`code` xx\n\ndd  \nT**more** ww\n\n**lead** rest\n')
+})
+
+test('选中跨了 ⇧↵ 换行的字再 ⌘B（或点「加粗」）：不改内容（换行不会被删掉），给提示', async () => {
+  await open('br-across.md')
+  const p = editor().locator('p').first()
+  const tip = page.locator('.vditor-tip').filter({ visible: true })
+  await caret(p, '第一行第二行', 3)
+  await page.keyboard.press('Shift+Enter')
+  await saved('br-across.md', '第一行  \n第二行\n')
+  // 选中「一行⏎第二」（字可能分在几个文本节点里）
+  const select = (): Promise<void> =>
+    p.evaluate((el) => {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+      const range = document.createRange()
+      let seen = 0
+      for (let n = walker.nextNode() as Text | null; n; n = walker.nextNode() as Text | null) {
+        if (seen <= 1 && 1 <= seen + n.length) range.setStart(n, 1 - seen)
+        if (seen < 5 && 5 <= seen + n.length) range.setEnd(n, 5 - seen)
+        seen += n.length
+      }
+      getSelection()?.removeAllRanges()
+      getSelection()?.addRange(range)
+    })
+  await select()
+  await page.keyboard.press('Meta+B')
+  await expect(tip).toContainText('不能跨过 ⇧↵ 的换行')
+  await expect(tip).toHaveCount(0, { timeout: 6000 })
+  await select()
+  await page.getByRole('toolbar', { name: '格式' }).filter({ visible: true }).getByRole('button', { name: '加粗' }).click()
+  await expect(tip).toContainText('不能跨过 ⇧↵ 的换行')
+  await expect(p.locator('[data-type="strong"]')).toHaveCount(0)
+  await expect(p.locator('br')).toHaveCount(1)
+  await saved('br-across.md', '第一行  \n第二行\n')
+  // 同一行里的照常加粗
+  await caret(p, '第二行', 0, 2)
+  await page.keyboard.press('Meta+B')
+  await saved('br-across.md', '第一行  \n**第二**行\n')
+})
+
+test('光标挨着文件里的软换行按 ⇧↵：软换行变成硬换行，不多出一行', async () => {
+  await open('br-soft.md')
+  const [ab, cd] = [editor().locator('p').first(), editor().locator('p').nth(1)]
+  // 「a line」后面（软换行前面）
+  await caret(ab, 'a line', 6)
+  await page.keyboard.press('Shift+Enter')
+  await expect(ab.locator('br')).toHaveCount(1)
+  await nextLine(ab, 'a line', 'b line')
+  await saved('br-soft.md', 'a line  \nb line\n\nc line\nd line\n')
+  // 「d line」前面（软换行后面）
+  await caret(cd, 'd line', 0)
+  await page.keyboard.press('Shift+Enter')
+  await expect(cd.locator('br')).toHaveCount(1)
+  await nextLine(cd, 'c line', 'd line')
+  await saved('br-soft.md', 'a line  \nb line\n\nc line  \nd line\n')
+})
+
+test('⇧↵ 后删掉加粗里一边的字：换行挪到加粗外面，存下来不会多出星号', async () => {
+  await open('br-edge.md')
+  await caret(editor().locator('strong'), 'bold', 2)
+  await page.keyboard.press('Shift+Enter')
+  await page.keyboard.press('Delete')
+  await page.keyboard.press('Delete')
+  await caret(editor().locator('em'), 'it', 1)
+  await page.keyboard.press('Shift+Enter')
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('Backspace')
+  await expect(editor().locator('strong')).toHaveText('bo')
+  await expect(editor().locator('em')).toHaveText(/^​?t$/)
+  await saved('br-edge.md', 'aa **bo**  \nzz\n\nbb  \n*t* yy\n')
+})
+
+test('光标在空格前面按 ⇧↵：新的一行开头没有空格，打字时字不往左跳', async () => {
+  await open('br-space.md')
+  const p = editor().locator('p').first()
+  await caret(p, 'bbb ccc', 3)
+  await page.keyboard.press('Shift+Enter')
+  const first = await textBox(p, 'bbb')
+  const second = await textBox(p, 'ccc')
+  expect(Math.abs(second.left - first.left)).toBeLessThan(1)
+  await saved('br-space.md', 'bbb  \nccc\n')
+  await page.keyboard.type('Q')
+  expect(Math.abs((await textBox(p, 'Q')).left - first.left)).toBeLessThan(1)
+  await saved('br-space.md', 'bbb  \nQccc\n')
+})
+
+test('一段最后按 ⇧↵ 后没打字就离开这一段：多出来的空行去掉', async () => {
+  await open('br-away.md')
+  const p = editor().locator('p').first()
+  await caret(p, 'first line', 'first line'.length)
+  const one = await p.evaluate((el) => el.getBoundingClientRect().height)
+  await page.keyboard.press('Shift+Enter')
+  await expect.poll(() => p.evaluate((el) => el.getBoundingClientRect().height)).toBeGreaterThan(one * 1.5)
+  await caret(editor().locator('p').nth(1), 'next para', 5)
+  await expect(p.locator('br')).toHaveCount(0)
+  expect(await p.evaluate((el) => el.getBoundingClientRect().height)).toBeLessThan(one * 1.2)
+  await page.keyboard.type('Q')
+  await saved('br-away.md', 'first line\n\nnext Qpara\n')
 })

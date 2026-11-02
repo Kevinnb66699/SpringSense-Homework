@@ -5,7 +5,7 @@ import { useDarkMode } from '../../hooks/useDarkMode'
 import { useFeedback } from '../../lib/feedback'
 import { cx } from '../../ui/format'
 import { IconCheckCircle, IconChevronDown, IconTable } from '../../ui/icons'
-import { clampToLine, handleEditorKey, isMod, MULTI_LINE_TIP } from './editorKeys'
+import { caretLine, clampToLine, dropTrailingBreak, handleEditorKey, isMod, type LineBreak } from './editorKeys'
 import { IconBold, IconHeading, IconImagePlus, IconList, IconSigma } from './icons'
 import { keepHardBreaks } from './markdownBreaks'
 import { linkRefDest, resolveLink } from './markdownLinks'
@@ -182,15 +182,26 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
     }
     for (const type of ['input', 'keydown', 'paste', 'drop', 'cut']) el.addEventListener(type, onRaw, true)
     // editorKeys.ts 直接改了内容（⇧↵）：改之前替 Vditor 记下撤销用的光标（它在自己的 keydown 里记，这个键没交给它）；
-    // 改了之后让它记一步撤销、报告新内容。preventInput：这次不重画这一段（重画会去掉一行最后占位的 <br>，光标回到上一行）
-    const edit = (e: KeyboardEvent, change: () => boolean): void => {
+    // 改了之后让它记一步撤销、报告新内容。preventInput：插入换行时不重画这一段（重画会去掉一行最后占位的 <br>，光标回到上一行）；
+    // 连按两次 ⇧↵ 要分段时让它重画，马上分成两段
+    const edit = (e: KeyboardEvent, change: () => LineBreak): void => {
       const v = vditor.vditor
       v.undo?.recordFirstPosition(v, e)
-      if (!change() || !v.ir) return
-      v.ir.preventInput = true
+      const done = change()
+      if (!done || !v.ir) return
+      v.ir.preventInput = done === 'break'
       v.ir.element.dispatchEvent(new Event('input', { bubbles: true }))
     }
     el.addEventListener('keydown', (e) => isReady && !disposed && handleEditorKey(e, el, (text) => vditor.tip(text, 3000), (change) => edit(e, change)), true)
+    // ⇧↵ 在一行最后多出来的空行：光标离开这一段时还没打字就去掉（editorKeys.ts 的 dropTrailingBreak）
+    let lastLine: Element | null = null
+    const onSelection = (): void => {
+      if (!isReady || disposed) return
+      const line = caretLine(el)
+      if (lastLine && lastLine !== line && lastLine.isConnected) dropTrailingBreak(lastLine)
+      lastLine = line
+    }
+    document.addEventListener('selectionchange', onSelection)
 
     // 表格：每次变化后给单元格做标记（tableCells.ts）。宽表格在自己里面横向滚动，但 Vditor 每次输入（打字、退格、输入法上屏、粘贴）
     // 都把整个 <table> 换成新的、从最左边开始：按键、输入法、粘贴、滚动时记下每个表格滚到哪，换掉之后还原（之后浏览器再把光标滚进来）
@@ -247,6 +258,7 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
 
     return () => {
       disposed = true
+      document.removeEventListener('selectionchange', onSelection)
       tableObserver.disconnect()
       clearTimeout(timer)
       clearTimeout(savedTimer.current)
@@ -306,10 +318,10 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
     if (btn?.classList.contains('vditor-menu--current')) native('[data-type="headings"]')
     setMenu(null)
   }
-  // 选区跨了几段时不加粗，给个提示（见 clampToLine）
+  // 选区跨了几段、跨了换行时不加粗，给个提示（见 clampToLine）
   const bold = (): void => {
-    const host = hostRef.current
-    if (host && !clampToLine(host)) return vditorRef.current?.tip(MULTI_LINE_TIP, 3000)
+    const why = hostRef.current ? clampToLine(hostRef.current) : null
+    if (why) return vditorRef.current?.tip(why, 3000)
     native('[data-type="bold"]')
   }
   const insertMath = (): void => vditorRef.current?.insertMD('$$\n\n$$')

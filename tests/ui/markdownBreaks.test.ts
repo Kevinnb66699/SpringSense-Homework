@@ -109,14 +109,18 @@ describe('改了别的段落：硬换行、软换行那几行一个字节都不�
 })
 
 describe('改了有硬换行的这一段（Vditor 重画这一段）', () => {
-  it('重画后还是硬换行（<br>），转回 Markdown：没改的那一行照原样，改了的那一行写两个空格', () => {
+  it('重画后还是硬换行（<br>），转回 Markdown：这一行、下一行都没改的照原样，改了的写两个空格', () => {
     const { lute, ir } = open(MIXED)
     // 在「反斜杠」那一段的第二行打字：Vditor 把这一段（光标处有 <wbr>）交给 SpinVditorIRDOM
     const para = '<p data-block="0">反斜杠<br>下一行改了<wbr></p>'
     const spun = lute.SpinVditorIRDOM(para)
     expect(spun).toBe('<p data-block="0">反斜杠<br />下一行改了<wbr></p>')
     const doc = ir.replace('<p data-block="0">反斜杠<br>下一行</p>', spun.replace('<wbr>', ''))
-    expect(lute.VditorIRDOM2Md(doc)).toBe(MIXED.replace('反斜杠\\\n下一行', '反斜杠\\\n下一行改了'))
+    // 下一行改了：认不出是原来的那一处（也可能是新的换行），写两个空格
+    expect(lute.VditorIRDOM2Md(doc)).toBe(MIXED.replace('反斜杠\\\n下一行', '反斜杠  \n下一行改了'))
+    // 别的行没改：照原样
+    const more = lute.SpinVditorIRDOM('<p data-block="0">第一行<br>第二行<br>多一行<wbr></p>').replace('<wbr>', '')
+    expect(lute.VditorIRDOM2Md(ir.replace('<p data-block="0">第一行<br>第二行</p>', more))).toBe(MIXED.replace('第一行  \n第二行', '第一行  \n第二行  \n多一行'))
     // 改的是有硬换行的那一行
     const first = lute.SpinVditorIRDOM('<p data-block="0">反斜杠改了<wbr><br>下一行</p>').replace('<wbr>', '')
     expect(lute.VditorIRDOM2Md(ir.replace('<p data-block="0">反斜杠<br>下一行</p>', first))).toBe(MIXED.replace('反斜杠\\\n', '反斜杠改了  \n'))
@@ -182,6 +186,81 @@ describe('⇧↵ 插入的 <br>（editorKeys.ts 的 insertLineBreak）存成行�
     expect(save('abc\n', '<p data-block="0">a<br>b<br>c</p>')).toBe('a  \nb  \nc\n')
     expect(save('ab\n', '<p data-block="0">a<br><br>b</p>')).toBe('a\n\nb\n')
     expect(save('ab\n', '<p data-block="0">a<br><br><br></p>')).toBe('a\n')
+  })
+})
+
+describe('原文的记号按「这一行 + 下一行」找：几段里有同样的字时不跑到别的段落、新的换行上', () => {
+  it('删掉了前面一段：后面那段（没改）的反斜杠还是反斜杠', () => {
+    const md = '答：  \n第一题\n\n答：\\\n第二题\n\nend\n'
+    const { lute, ir } = open(md)
+    expect(lute.VditorIRDOM2Md(ir.replace('<p data-block="0">答：<br>第一题</p>', ''))).toBe('答：\\\n第二题\n\nend\n')
+  })
+
+  it('新的换行和原来的某一行字一样：新的写两个空格，原来的照原样', () => {
+    // 软换行变成硬换行
+    const soft = 'Note\nbar\n\nNote\\\nfoo\n'
+    const a = open(soft)
+    expect(a.lute.VditorIRDOM2Md(a.ir.replace('Note\nbar', 'Note<br>bar2'))).toBe('Note  \nbar2\n\nNote\\\nfoo\n')
+    // 原来是一行
+    const one = 'foo bar\n\nfoo\\\nbaz\n'
+    const b = open(one)
+    expect(b.lute.VditorIRDOM2Md(b.ir.replace('foo bar', 'foo<br>bar'))).toBe('foo  \nbar\n\nfoo\\\nbaz\n')
+  })
+
+  it('换行前的全角空格、不换行空格是字，不去掉', () => {
+    for (const space of ['　', ' ']) {
+      const { lute } = open(`第一行${space}第二行\n`)
+      expect(lute.VditorIRDOM2Md(`<p data-block="0">第一行${space}<br>第二行</p>`)).toBe(`第一行${space}  \n第二行\n`)
+    }
+    // 原文里的也照原样
+    const md = '第一行　\\\n第二行\n'
+    const { lute, ir } = open(md)
+    expect(lute.VditorIRDOM2Md(ir)).toBe(md)
+  })
+})
+
+describe('加粗、斜体、链接文字最前面 / 最后面的 <br>（⇧↵ 后删掉了一边的字）挪到外面，不写成「**字  \\n**」', () => {
+  const S = (inner: string, type = 'strong', marker = '**'): string =>
+    `<span data-type="${type}" class="vditor-ir__node"><span class="vditor-ir__marker vditor-ir__marker--bi">${marker}</span><${type} data-newline="1">${inner}</${type}><span class="vditor-ir__marker vditor-ir__marker--bi">${marker}</span></span>`
+  const save = (html: string): string => {
+    const lute = newLute()
+    keepHardBreaks(lute, '')
+    return lute.VditorIRDOM2Md(html)
+  }
+  const spin = (html: string): string => {
+    const lute = newLute()
+    keepHardBreaks(lute, '')
+    return lute.SpinVditorIRDOM(html)
+  }
+
+  it('最后面的挪到后面（新的一行开头的空格去掉），最前面的挪到前面', () => {
+    expect(save(`<p data-block="0">aa ${S('bo<br>')} zz</p>`)).toBe('aa **bo**  \nzz\n')
+    expect(save(`<p data-block="0">aa ${S('​<br>t', 'em', '*')} zz</p>`)).toBe('aa  \n*t* zz\n')
+    expect(save(`<p data-block="0">aa ${S('<br>ld', 's', '~~')} zz</p>`)).toBe('aa  \n~~ld~~ zz\n')
+    // 链接文字（Lute 把链接里的硬换行画在两段链接文字中间）
+    const link = (text: string): string =>
+      `<span data-type="a" class="vditor-ir__node"><span class="vditor-ir__marker vditor-ir__marker--bracket">[</span>${text}<span class="vditor-ir__marker vditor-ir__marker--bracket">]</span><span class="vditor-ir__marker vditor-ir__marker--paren">(</span><span class="vditor-ir__marker vditor-ir__marker--link">https://x.com</span><span class="vditor-ir__marker vditor-ir__marker--paren">)</span></span>`
+    expect(save(`<p data-block="0">aa ${link('<span class="vditor-ir__link">li<br></span>')} zz</p>`)).toBe('aa [li](https://x.com)  \nzz\n')
+    expect(save(`<p data-block="0">aa ${link('<span class="vditor-ir__link">li</span><br><span class="vditor-ir__link"></span>')} zz</p>`)).toBe('aa [li](https://x.com)  \nzz\n')
+    // 中间的不动
+    expect(save(`<p data-block="0">aa ${S('bo<br>ld')} zz</p>`)).toBe('aa **bo  \nld** zz\n')
+  })
+
+  it('套着的一层一层往外挪；挪到了一行的最前面、最后面的去掉', () => {
+    expect(save(`<p data-block="0">aa ${S(`x ${S('i<br>', 'em', '*')}`)} zz</p>`)).toBe('aa **x *i***  \nzz\n')
+    expect(save(`<p data-block="0">${S('<br>t')} zz</p>`)).toBe('**t** zz\n')
+    expect(save(`<p data-block="0">aa ${S('bo<br>')}</p>`)).toBe('aa **bo**\n')
+  })
+
+  it('重画（SpinVditorIRDOM）也一样，光标（<wbr>）跟着 <br> 走', () => {
+    const out = spin(`<p data-block="0">aa ${S('bo<br><wbr>')} zz</p>`)
+    expect(out).toMatch(/<\/span><\/span><br \/><wbr>zz<\/p>$/)
+    expect(out).toContain('<strong data-newline="1">bo</strong>')
+    expect(spin(`<p data-block="0">aa ${S('​<wbr><br>t', 'em', '*')} zz</p>`)).toMatch(/^<p data-block="0">aa <wbr><br \/><span data-type="em"/)
+  })
+
+  it('表格格子、代码里的不动', () => {
+    expect(markBreaks(`<table><tbody><tr><td>${S('a<br>')}</td></tr></tbody></table>`)).toBe(`<table><tbody><tr><td>${S('a<br>')}</td></tr></tbody></table>`)
   })
 })
 
