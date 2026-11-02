@@ -48,6 +48,8 @@ const FILES = {
   'top.md': '# 第一题 banana\n\n正文\n',
   'replace.md': 'apple one\n\nhard  \nbreak line\n\n**apple** two\n\napple three\n',
   'ime.md': 'ime apple apple\n',
+  // 全部替换 + 只重写改了的块（markdownBlocks）：替换到的几段都写进去，别的块（对不齐的表格、指向中文文件名的链接、硬换行）一个字节不变
+  'blocks.md': '# 题目\n\napple 第一段\n\n|列|值|\n|-|-|\n|a|1|\n\n见 [链式法则](链式法则.md)\n\n第二段 apple\n\n硬换行  \n下一行\n\n- 列表 apple\n',
   'main.py': 'x = 1\nprint(x)\n'
 }
 
@@ -435,6 +437,18 @@ test('刚从文件树、标签打开文件（焦点在文件树、标签上）�
   expect(await focused(panel.locator('input[name="search"]'))).toBe(true)
   await page.keyboard.press('Escape')
   await expect(panel).toHaveCount(0)
+})
+
+test('全部替换后保存：替换到的几段都写进文件，没替换的块（对不齐的表格、中文链接、硬换行）一个字节不变', async () => {
+  await open('blocks.md')
+  await caret(editor(), '第一段', 0)
+  await page.keyboard.press('Meta+Alt+F')
+  await search('apple', /^\d\/3$/)
+  await replaceInput().fill('pear')
+  await bar().getByRole('button', { name: '全部替换' }).click()
+  await expect(status()).toHaveText('已替换 3 处')
+  await page.keyboard.press('Escape')
+  await saved('blocks.md', '# 题目\n\npear 第一段\n\n|列|值|\n|-|-|\n|a|1|\n\n见 [链式法则](链式法则.md)\n\n第二段 pear\n\n硬换行  \n下一行\n\n- 列表 pear\n')
 })
 
 test('窄窗口：查找栏盖住第一行时当前匹配滚到查找栏下面；查找框、替换框一样宽', async () => {
