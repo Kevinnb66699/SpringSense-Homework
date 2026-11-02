@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import CodeMirror, { type ViewUpdate } from '@uiw/react-codemirror'
 import type { Extension } from '@codemirror/state'
+import { scrollPastEnd } from '@codemirror/view'
 import { codeTheme } from './codeTheme'
 import { languageFor } from './codeLanguage'
 
@@ -24,7 +25,8 @@ interface Props {
 
 /** 代码/文本编辑器（CodeMirror），填满父容器；配色跟随深浅色 */
 export default function CodeEditor({ path, value, onChange, readOnly, extensions, onCursor }: Props): React.JSX.Element {
-  const exts = useMemo(() => [...languageFor(path), ...(extensions ?? [])], [path, extensions])
+  // 能编辑时可以滚过末尾（和 Cursor、VS Code 一样：滚到底时最后一行停在上面，下面是空白）；只读的查看（版本历史、同学的作业）不用
+  const exts = useMemo(() => [...languageFor(path), ...(readOnly ? [] : [scrollPastEnd()]), ...(extensions ?? [])], [path, extensions, readOnly])
   const onUpdate = onCursor
     ? (u: ViewUpdate): void => {
         if (!u.selectionSet && !u.docChanged) return
