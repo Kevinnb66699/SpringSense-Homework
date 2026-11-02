@@ -906,3 +906,14 @@ UI 接入时各区域 agent 报告的四个小遗留，每项都有单元测试�
 - **独立评审**（另开一个代理读代码、对 40 种写法随机改了约 7.5 万次，和整篇 Lute 保存的比字）：没找到会丢内容、丢修改的情况；找到的 3 个都是「退回以前的样子」，已修：有脚注的文件（脚注 `[^1]` 单独画没有内容、编号，把文件里的脚注定义也垫在后面）、预览被 Lute 过滤过的 HTML 块（`onclick` 去掉、`open` 写成 `open=""`，用全局的 `Lute.Sanitize` 再比一次）、`\r\n` 文件没对上的结尾少了 `\r`。
 - **测试**：`tests/ui/markdownBlocks.test.ts` 30 个（打包的 lute 跑：表格、中文链接、嵌套列表和列表里的代码、任务列表、公式、硬换行、YAML 头、HTML 块、引用式链接、脚注、\r\n、退回整篇的情况）；`e2e/markdown-blocks.spec.ts` 4 个（真编辑器里打字 / 改表格一格 / 打了又删，看保存的文件）。单元测试共 1125 个；E2E 156 个（另 20 个要真 GitHub 的跳过），并行跑约 1.2 分钟全过。安装包指纹不变（b039f553ede75315），可以热更新（下一个版本 ≥ 0.2.22，还没发）。
 - 依赖 Vditor 内部的 `vditor.vditor.ir.element`（IR 模式下 `getValue()` 转的就是它的 innerHTML）和 Lute 的 IR DOM 结构（`data-block="0"` 的顶层块、HTML 块的 `vditor-ir__preview`），升级 Vditor 时要重跑 `tests/ui/markdownBlocks.test.ts`。
+
+---
+
+## 2026-11-02 · Markdown 编辑器查找和替换
+
+- **用法**（照 VS Code）：⌘F 在编辑区右上角打开查找栏（选中一行里的字会预填），⌥⌘F 连替换一起打开，左边的箭头展开 / 收起替换；输入就找（80ms），显示「3/12」「无结果」；Enter / ⇧Enter 下一个 / 上一个（到头绕回），也有 ↑↓ 按钮；Aa 区分大小写、.* 正则（写错了显示「正则表达式有误」，`$1`、`$&`、`$<名字>` 分组替换）；输入法选字时的回车不管；Esc 关上、焦点回编辑区并选中当前那处。「替换」换当前这处并跳到下一处，「全部替换」显示「已替换 n 处」；**一次 ⌘Z 撤回一次替换或整个全部替换**。最多 9999 处。
+- **找哪些字**：看得到、能改的字——段落、标题、列表、引用、表格，代码块 / 公式块 / HTML 块的源码、行内公式；不找藏起来的标记（`**`、`#`、链接网址、```）和渲染出来的预览（KaTeX、HTML 预览）。可以跨行内格式（「普通**粗体**」里找「通粗」），不跨块（Shift+Enter 的换行也算块的边界）；跨格式替换时新字放在开头，标记保留，某个粗体 / 链接里的字全被换掉时整个去掉，不留空的 `****`。
+- **怎么做的**：高亮用 CSS Custom Highlight API（`CSS.highlights`，不碰编辑区的 DOM、不进撤销）；替换时直接改匹配到的字，再让 Vditor 把这些块按打字后的方式重画一次（`insertValue('', true)`），记一步撤销。用到 Vditor 内部的 `ir.preventInput`、`ir.processTimeoutId`、`undo.addToUndoStack`、`undo.ir.undoStack`（vditor 固定在 3.11.3，升级时要重新核对）。文件：`findReplace.ts`（纯逻辑）、`vditorFind.ts`（驱动 Vditor）、`hooks/useFindReplace.ts`、`FindBar.tsx`；MarkdownEditor.tsx 只加了 5 行。
+- **代码编辑器**：CodeMirror 自带的查找面板改成中文（`codeSearch.ts`，EditorState.phrases），放在上面，深色下能看清；⌘F 每次都选中查找框，⌥⌘F 焦点进替换框。
+- **和「只重写改了的块」（另一个会话同时做的 markdownBlocks.ts）合在一起验证过**：全部替换跨三段后保存，三段都写进文件，对不齐的表格、指向中文文件名的链接、硬换行一个字节不变（`e2e/find-replace.spec.ts` 里加了这一条）。
+- 单元测试 1161 个；E2E 170 个（另 20 个要真 GitHub 的跳过），并行连跑两遍都通过；find-replace 12 个 worker 压测 156 次全过。安装包指纹不变（b039f553ede75315）。
