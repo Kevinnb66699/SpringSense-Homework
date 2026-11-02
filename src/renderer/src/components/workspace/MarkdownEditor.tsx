@@ -7,6 +7,7 @@ import { cx } from '../../ui/format'
 import { IconCheckCircle, IconChevronDown, IconTable } from '../../ui/icons'
 import { caretLine, clampToLine, dropTrailingBreak, handleEditorKey, isMod, type LineBreak } from './editorKeys'
 import { IconBold, IconHeading, IconImagePlus, IconList, IconSigma } from './icons'
+import { keepSourceBlocks } from './markdownBlocks'
 import { keepHardBreaks } from './markdownBreaks'
 import { linkRefDest, resolveLink } from './markdownLinks'
 import { mathOptions } from './markdownMath'
@@ -88,16 +89,14 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
     const el = document.createElement('div')
     host.appendChild(el)
     const initial = latest.current.value
-    let baseline: string | null = null // 打开时 Vditor 规范化后的内容
+    // 打开后才有：取内容时只重写改了的块，别的块照原文；内容回到打开时的样子时就是原文，Vditor 的格式规范化不会被当成修改（markdownBlocks.ts）
+    let save: ((html: string, md?: string) => string) | null = null
     let disposed = false
     let isReady = false
     let timer: ReturnType<typeof setTimeout> | undefined
 
-    // 内容回到打开时的样子 → 报告原始文本，避免 Vditor 的格式规范化被当成修改
-    const current = (): string => {
-      const v = vditor.getValue()
-      return v === baseline ? initial : v
-    }
+    const irHtml = (): string => vditor.vditor.ir?.element.innerHTML ?? ''
+    const current = (): string => save?.(irHtml()) ?? vditor.getValue()
 
     const vditor: Vditor = new Vditor(el, {
       mode: 'ir',
@@ -155,7 +154,8 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
           return null
         }
       },
-      input: (v) => latest.current.onChange(v === baseline ? initial : v),
+      // v 是 Vditor 刚从编辑区转出的整篇，传进去省一次转换
+      input: (v) => latest.current.onChange(save?.(irHtml(), v) ?? v),
       after: () => {
         if (disposed) {
           vditor.destroy()
@@ -164,10 +164,10 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
         markTableCells(el)
         // 段落里的硬换行（⇧↵ 插入的、文件里原有的）保存时不变成软换行（markdownBreaks.ts）
         keepHardBreaks(vditor.vditor.lute, initial)
+        save = keepSourceBlocks(vditor.vditor.lute, initial, irHtml())
         isReady = true
         vditorRef.current = vditor
         setReady(true)
-        baseline = vditor.getValue()
         latest.current.registerGetter(current)
       }
     })
