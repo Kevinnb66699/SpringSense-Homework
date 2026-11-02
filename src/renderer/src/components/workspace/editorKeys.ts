@@ -1,5 +1,5 @@
 // Markdown 编辑器（Vditor 即时渲染）的按键，在 Vditor 之前处理（#16）：
-// Tab 缩进列表、加粗等不跨段、⇧⌘Z 重做、⌥⌘7/8/9 不切换编辑模式
+// Tab 缩进列表、加粗等不跨段、⇧⌘Z 重做、⌥⌘7/8/9 不切换编辑模式、⇧↵ 换行不分段
 
 const IS_MAC = navigator.userAgent.includes('Mac')
 
@@ -16,6 +16,12 @@ const FORMAT_KEYS = new Set(['b', 'i', 'd', 'g', 'k'])
 const LINE = 'p, li, h1, h2, h3, h4, h5, h6, td, th'
 /** 这些地方的 Tab 交给 Vditor：代码、公式、HTML 块里插入 4 个空格（选项 tab，没选中文字时），表格里跳到下一格 */
 const VDITOR_TAB = '[data-type="code-block"], [data-type="math-block"], [data-type="html-block"], td, th'
+/** 这些地方的 ⇧↵ 交给 Vditor（和回车一样）：代码、公式、HTML 块里是普通的换行，表格的格子里插入 <br>（存成 <br />，GitHub 上格子里也换行） */
+const VDITOR_BREAK = VDITOR_TAB
+/** 行内元素里能换行的地方：加粗、斜体、删除线、链接文字（行内代码、公式、** 等标记里不能） */
+const BREAK_INSIDE = 'strong, em, s, .vditor-ir__link'
+/** 列表项里的子列表等：⇧↵ 时光标后面先遇到它们，说明这一行后面没有字了 */
+const BLOCK_TAGS = new Set(['UL', 'OL', 'P', 'BLOCKQUOTE', 'DIV', 'PRE', 'TABLE'])
 
 const elementOf = (n: Node): Element | null => (n instanceof Element ? n : n.parentElement)
 const lineOf = (n: Node): Element | null => {
@@ -65,6 +71,78 @@ export function clampToLine(root: Element): boolean {
   return true
 }
 
+/** el 开头到光标有几个字 */
+function offsetIn(el: Element, r: Range): number {
+  const before = document.createRange()
+  before.setStart(el, 0)
+  before.setEnd(r.startContainer, r.startOffset)
+  return before.toString().length
+}
+
+/** 光标在行内代码、公式、** 等标记里（那里不能换行）时，挪到这个行内元素的前面（光标在它最前面时）或后面 */
+function outOfInline(r: Range, line: Element): void {
+  let node: Element | null = null
+  for (let n = elementOf(r.startContainer)?.closest('.vditor-ir__node'); n && n !== line && line.contains(n); n = n.parentElement?.closest('.vditor-ir__node'))
+    node = n
+  if (!node) return
+  const holder = elementOf(r.startContainer)?.closest(`${BREAK_INSIDE}, .vditor-ir__marker, code`) ?? null
+  const at = offsetIn(holder ?? node, r)
+  if (holder?.matches(BREAK_INSIDE) && at > 0 && at < (holder.textContent?.length ?? 0)) return
+  if (at === 0) r.setStartBefore(node)
+  else r.setStartAfter(node)
+  r.collapse(true)
+}
+
+/** 光标后面这一行还有没有东西（字、图片、别的 <br>）：没有时换行后要放一个占位的 <br> */
+function lineEndsAt(r: Range, line: Element): boolean {
+  const rest = document.createRange()
+  rest.setStart(r.endContainer, r.endOffset)
+  rest.setEnd(line, line.childNodes.length)
+  const walker = document.createTreeWalker(rest.cloneContents(), NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT)
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (n instanceof Text) {
+      if (/[^\s​]/.test(n.data)) return false
+    } else if (n instanceof Element) {
+      if (n.tagName === 'BR' || n.tagName === 'IMG') return false
+      if (BLOCK_TAGS.has(n.tagName)) return true
+    }
+  }
+  return true
+}
+
+/**
+ * ⇧↵：在 line（段落、列表项的这一段）里光标处换行，不分段。插入 <br>（Vditor 画硬换行也用 <br>），保存成行尾两个空格（见 markdownBreaks.ts）。
+ * 选中了这一段里的字时换掉它们；选区跨了几段时什么都不做。光标在这一段最前面时只删掉选中的字：Markdown 的段落不能以换行开头。
+ * 行内代码、公式、** 等标记里不能换行，换到这个行内元素的前面或后面（加粗、链接文字的中间可以，见 outOfInline）。
+ * 这一行后面没有字了时再放一个 <br> 占位：结尾的 <br> 浏览器不显示成新的一行，光标会留在上一行（转 Markdown 时占位的去掉）。
+ * 返回有没有改内容
+ */
+export function insertLineBreak(line: Element): boolean {
+  const sel = getSelection()
+  if (!sel?.rangeCount) return false
+  const r = sel.getRangeAt(0).cloneRange()
+  if (!line.contains(r.startContainer) || !line.contains(r.endContainer) || lineOf(r.startContainer) !== lineOf(r.endContainer)) return false
+  const deleted = !r.collapsed
+  if (deleted) r.deleteContents()
+  outOfInline(r, line)
+  const before = document.createRange()
+  before.setStart(line, 0)
+  before.setEnd(r.startContainer, r.startOffset)
+  if (before.toString().replace(/[\s​]/g, '')) {
+    const br = document.createElement('br')
+    r.insertNode(br)
+    r.setStartAfter(br)
+    r.collapse(true)
+    if (lineEndsAt(r, line)) {
+      r.insertNode(document.createElement('br'))
+      r.collapse(true)
+    }
+  } else if (!deleted) return false
+  sel.removeAllRanges()
+  sel.addRange(r)
+  return true
+}
+
 /** 点隐藏的原生工具条按钮；force：去掉「不可用」（缩进按钮在光标进了列表约 200ms 后 Vditor 才把它设为可用） */
 function clickTool(host: Element, type: string, force = false): void {
   const btn = host.querySelector(`.vditor-toolbar [data-type="${type}"]`)
@@ -72,8 +150,11 @@ function clickTool(host: Element, type: string, force = false): void {
   btn?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
 }
 
-/** 编辑器的 keydown（捕获阶段，先于 Vditor）。host：Vditor 挂载的元素；tip：Vditor 的小提示 */
-export function handleEditorKey(e: KeyboardEvent, host: Element, tip: (text: string) => void): void {
+/**
+ * 编辑器的 keydown（捕获阶段，先于 Vditor）。host：Vditor 挂载的元素；tip：Vditor 的小提示；
+ * edit：这里直接改内容（⇧↵）时用它包着 change（返回有没有改），让 Vditor 记撤销、报告新内容
+ */
+export function handleEditorKey(e: KeyboardEvent, host: Element, tip: (text: string) => void, edit: (change: () => boolean) => void): void {
   // 输入法正在输入时（拼音还没上屏）的按键不管
   if (e.isComposing) return
   const sel = getSelection()
@@ -97,6 +178,17 @@ export function handleEditorKey(e: KeyboardEvent, host: Element, tip: (text: str
       stop()
       tip(MULTI_LINE_TIP)
     }
+    return
+  }
+  // ⇧↵：段落、列表项、引用里换行不分段（insertLineBreak）。Vditor 的回车都不管 ⇧↵，交给浏览器时插入的换行存成软换行（GitHub 上两行连成一行），
+  // 在一段最后按还看不见（光标留在这一行，接着打的字也在这一行）。代码、公式、HTML 块和表格的格子照旧交给 Vditor；
+  // 标题只能有一行（# 标题的下一行就是正文了），什么都不做。输入法正在输入（keyCode 229）时不管
+  if (e.key === 'Enter' && e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {
+    if (e.keyCode === 229 || at.closest(VDITOR_BREAK)) return
+    const line = at.closest('p, li, h1, h2, h3, h4, h5, h6')
+    if (!line) return
+    stop()
+    if (!/^H\d$/.test(line.tagName)) edit(() => insertLineBreak(line))
     return
   }
   if (e.key !== 'Tab' || e.metaKey || e.ctrlKey || e.altKey) return

@@ -7,6 +7,7 @@ import { cx } from '../../ui/format'
 import { IconCheckCircle, IconChevronDown, IconTable } from '../../ui/icons'
 import { clampToLine, handleEditorKey, isMod, MULTI_LINE_TIP } from './editorKeys'
 import { IconBold, IconHeading, IconImagePlus, IconList, IconSigma } from './icons'
+import { keepHardBreaks } from './markdownBreaks'
 import { linkRefDest, resolveLink } from './markdownLinks'
 import { mathOptions } from './markdownMath'
 import { followLink } from './openLink'
@@ -161,6 +162,8 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
           return
         }
         markTableCells(el)
+        // 段落里的硬换行（⇧↵ 插入的、文件里原有的）保存时不变成软换行（markdownBreaks.ts）
+        keepHardBreaks(vditor.vditor.lute, initial)
         isReady = true
         vditorRef.current = vditor
         setReady(true)
@@ -178,7 +181,16 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
       timer = setTimeout(() => !disposed && latest.current.onChange(current()), 1000)
     }
     for (const type of ['input', 'keydown', 'paste', 'drop', 'cut']) el.addEventListener(type, onRaw, true)
-    el.addEventListener('keydown', (e) => isReady && !disposed && handleEditorKey(e, el, (text) => vditor.tip(text, 3000)), true)
+    // editorKeys.ts 直接改了内容（⇧↵）：改之前替 Vditor 记下撤销用的光标（它在自己的 keydown 里记，这个键没交给它）；
+    // 改了之后让它记一步撤销、报告新内容。preventInput：这次不重画这一段（重画会去掉一行最后占位的 <br>，光标回到上一行）
+    const edit = (e: KeyboardEvent, change: () => boolean): void => {
+      const v = vditor.vditor
+      v.undo?.recordFirstPosition(v, e)
+      if (!change() || !v.ir) return
+      v.ir.preventInput = true
+      v.ir.element.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    el.addEventListener('keydown', (e) => isReady && !disposed && handleEditorKey(e, el, (text) => vditor.tip(text, 3000), (change) => edit(e, change)), true)
 
     // 表格：每次变化后给单元格做标记（tableCells.ts）。宽表格在自己里面横向滚动，但 Vditor 每次输入（打字、退格、输入法上屏、粘贴）
     // 都把整个 <table> 换成新的、从最左边开始：按键、输入法、粘贴、滚动时记下每个表格滚到哪，换掉之后还原（之后浏览器再把光标滚进来）
