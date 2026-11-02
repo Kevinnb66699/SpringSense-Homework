@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import Vditor from 'vditor'
 import 'vditor/dist/index.css'
 import { useDarkMode } from '../../hooks/useDarkMode'
+import { useFindReplace } from '../../hooks/useFindReplace'
 import { useFeedback } from '../../lib/feedback'
 import { cx } from '../../ui/format'
 import { IconCheckCircle, IconChevronDown, IconTable } from '../../ui/icons'
 import { caretLine, clampToLine, dropTrailingBreak, handleEditorKey, isMod, type LineBreak } from './editorKeys'
+import FindBar from './FindBar'
 import { IconBold, IconHeading, IconImagePlus, IconList, IconSigma } from './icons'
 import { keepHardBreaks } from './markdownBreaks'
 import { linkRefDest, resolveLink } from './markdownLinks'
@@ -80,6 +82,8 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
   const dragDepth = useRef(0)
   const [saved, setSaved] = useState<string | null>(null)
   const savedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  // 查找、替换（⌘F / ⌥⌘F，见 useFindReplace）
+  const find = useFindReplace(hostRef, ready ? vditorRef.current : null, props.docPath)
 
   useEffect(() => {
     const host = hostRef.current
@@ -426,6 +430,7 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
         <span className={styles.hint}>粘贴或拖入的图片会存到 assets/</span>
       </div>
 
+      <FindBar find={find} />
       <div ref={hostRef} className={cx(styles.host, md.typo, linkKeys && styles.linkKeys)} />
 
       {dragging && (
