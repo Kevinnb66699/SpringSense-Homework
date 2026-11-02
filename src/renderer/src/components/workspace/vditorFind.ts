@@ -1,7 +1,7 @@
 // Markdown 编辑器（Vditor 即时渲染）里查找、替换的编辑器操作：收集能查找的字（规则见 findReplace.ts）、高亮、滚动、经过 Vditor 替换和撤销。
 // 高亮用 CSS Custom Highlight API（CSS.highlights + ::highlight，样式在 FindBar.module.css）：不改编辑区的 DOM，也就不进 Vditor 的撤销记录
 import type Vditor from 'vditor'
-import { collectBlocks, emptiedInline, findMatches, piecesOf, planReplace, replacementFor, textOf, type Match, type Pos, type Segment } from './findReplace'
+import { applyReplace, collectBlocks, findMatches, piecesOf, replacementFor, textOf, type Match, type Pos, type Segment } from './findReplace'
 
 type Seg = Segment<Text, HTMLElement>
 
@@ -10,6 +10,8 @@ const HIGHLIGHT_ALL = 'ss-md-find'
 const HIGHLIGHT_CURRENT = 'ss-md-find-current'
 /** Vditor 展开一个节点（显示 ** 等标记、公式的源码）用的 class */
 const EXPAND = 'vditor-ir__node--expand'
+/** 替换时要重画的块多于这么多：整篇重画一次（一块一块重画时每次都要排版整篇，块多了全部替换要卡好几秒） */
+const WHOLE_DOC = 20
 
 /** 高亮是整个窗口共用的：最后画的那个编辑器才能清掉它（切走的标签不会清掉现在这个的） */
 let owner: object | null = null
@@ -22,6 +24,8 @@ export interface FindEngine {
   paint(matches: readonly Match[], current: number, reveal: boolean): void
   /** 去掉高亮和展开 */
   clear(): void
+  /** 编辑区上面多留出 px 高（查找栏开着时它挡住的高度；0 是不留），内容不跟着动 */
+  space(px: number): void
   /** 光标（选区开头）在第几段第几个字；记下这个光标，focusEditor 没有匹配时放回去。光标不在编辑区里时是 null */
   caret(): Pos | null
   /** 选中的字（同一段里、没有换行时），给查找框预填；没选中是 null */
@@ -78,10 +82,13 @@ export function createVditorFind(host: HTMLElement, vditor: Vditor, inset: () =>
     r.setEnd(b.node, b.offset + pieces[pieces.length - 1].to)
     return r
   }
-  const firstSeg = (m: Match): Seg | undefined => {
+  /** 匹配开头所在的片段，和在它的文本节点里的位置 */
+  const startOf = (m: Match): { seg: Seg; offset: number } | null => {
     const { pieces, segs } = segsOf(m)
-    return pieces.length ? segs[pieces[0].seg] : undefined
+    const p = pieces[0]
+    return p ? { seg: segs[p.seg], offset: segs[p.seg].offset + p.from } : null
   }
+  const firstSeg = (m: Match): Seg | undefined => startOf(m)?.seg
 
   const unexpand = (): void => {
     expanded?.classList.remove(EXPAND)
@@ -94,6 +101,17 @@ export function createVditorFind(host: HTMLElement, vditor: Vditor, inset: () =>
       node.classList.add(EXPAND)
       expanded = node
     }
+  }
+
+  /** space() 留出的高度 */
+  let spaced = 0
+  const space = (px: number): void => {
+    if (px === spaced) return
+    if (px) host.style.setProperty('--ss-find-space', `${px}px`)
+    else host.style.removeProperty('--ss-find-space')
+    // 内容不跟着动（在最上面时也是：第一行里的当前匹配由 scrollTo 滚到查找栏下面）
+    root().scrollTop += px - spaced
+    spaced = px
   }
 
   const removeHighlights = (): void => {
@@ -186,6 +204,7 @@ export function createVditorFind(host: HTMLElement, vditor: Vditor, inset: () =>
       )
     },
     paint,
+    space,
     clear() {
       painted = null
       unexpand()
@@ -213,7 +232,14 @@ export function createVditorFind(host: HTMLElement, vditor: Vditor, inset: () =>
       el.focus({ preventScroll: true })
       const r = match ? rangeOf(match) : saved?.startContainer.isConnected && el.contains(saved.startContainer) ? saved : null
       if (!r) return
-      if (match) expand(match)
+      if (match) {
+        expand(match)
+        // 跨过加粗、链接等的匹配：选区里有藏着的 ** 等标记。展开这些节点让标记看得见（Vditor 光标进去时也是这样），
+        // 不然接着打字会连看不见的标记一起删掉，加粗就坏了
+        const { pieces, segs } = segsOf(match)
+        for (const p of pieces.length > 1 ? pieces : [])
+          for (const node of segs[p.seg].inline) if (!node.contains(r.startContainer) || !node.contains(r.endContainer)) node.classList.add(EXPAND)
+      }
       const sel = getSelection()
       sel?.removeAllRanges()
       sel?.addRange(r)
@@ -221,7 +247,9 @@ export function createVditorFind(host: HTMLElement, vditor: Vditor, inset: () =>
       expanded = null
     },
     replace(matches, template, regex) {
-      if (!matches.length || !v.ir || !v.undo) return null
+      const first = matches[0]
+      const start = first && startOf(first)
+      if (!start || !v.ir || !v.undo) return null
       const el = root()
       const back = document.activeElement instanceof HTMLElement ? document.activeElement : null
       unexpand()
@@ -229,32 +257,52 @@ export function createVditorFind(host: HTMLElement, vditor: Vditor, inset: () =>
       if (undoEmpty(v)) v.undo.addToUndoStack(v)
       // 每个要重画的块（编辑区最外面一层）记下一个位置：改字、去掉空了的行内元素之后 Range 还在这个块里
       const spots = new Map<HTMLElement | null, Range>()
-      const touched: Seg[] = []
       for (const m of matches) {
-        const { pieces, segs } = segsOf(m)
-        pieces.forEach((p) => touched.push(segs[p.seg]))
-        const p = pieces[0]
-        const s = p && segs[p.seg]
-        if (!s || spots.has(s.top)) continue
+        const at = startOf(m)
+        if (!at || spots.has(at.seg.top)) continue
         const r = document.createRange()
-        r.setStart(s.node, s.offset + p.from)
-        spots.set(s.top, r)
+        r.setStart(at.seg.node, at.offset)
+        spots.set(at.seg.top, r)
       }
-      for (const e of planReplace(blocks, matches, template, regex)) {
-        const s = blocks[e.block][e.seg]
-        s.node.replaceData(s.offset + e.from, e.to - e.from, e.text)
+      const emptied = applyReplace(blocks, matches, template, regex)
+      // 第一处替换成的字后面（第一处是最后改的，改别处挪不动它）：重画前在这里放一个 <wbr>，Vditor 重画后把光标放在那里。
+      // 重画完从光标算出接着往后找的位置：替换成的字里有 ** 等标记、行内公式整个去掉了时，重画后的字和段都和替换前算的不一样
+      const len = replacementFor(first, template, regex).length
+      const after = document.createRange()
+      after.setStart(start.seg.node, start.offset + len)
+      for (const node of emptied) node.remove()
+      let marked = false
+      const mark = (): void => {
+        after.insertNode(document.createElement('wbr'))
+        marked = true
       }
-      for (const node of emptiedInline(touched)) node.remove()
-      // 一块一块让 Vditor 重画，从后往前（和打字之后一样：新写的 Markdown 标记、公式交给 Lute，硬换行由 markdownBreaks 保留）。
-      // insertValue('') 不插入东西，只是让 Vditor 按光标所在的块重画（列表、引用、链接引用它自己会扩大范围）
       const sel = getSelection()
-      for (const r of [...spots.values()].reverse()) {
-        // 和后面的列表合在一起重画过了
-        if (!r.startContainer.isConnected || r.startContainer === el) continue
+      const select = (r: Range): void => {
         sel?.removeAllRanges()
         sel?.addRange(r)
-        vditor.insertValue('', true)
       }
+      // 让 Vditor 重画改过的块（和打字之后一样：新写的 Markdown 标记、公式交给 Lute，硬换行由 markdownBreaks 保留）。
+      // insertValue('') 不插入东西，只是让 Vditor 按光标所在的块重画（列表、引用、链接引用它自己会扩大范围）；光标在编辑区本身上时重画整篇
+      if (spots.size > WHOLE_DOC) {
+        mark()
+        const r = document.createRange()
+        r.setStart(el, 0)
+        select(r)
+        vditor.insertValue('', true)
+      } else {
+        // 一块一块从后往前；最后一个是第一处所在的块，这时才放 <wbr>（Vditor 重画后找的是编辑区里第一个 <wbr>）
+        const list = [...spots.values()].reverse()
+        list.forEach((r, i) => {
+          // 和后面的列表合在一起重画过了
+          if (!r.startContainer.isConnected || r.startContainer === el) return
+          if (i === list.length - 1) mark()
+          select(r)
+          vditor.insertValue('', true)
+        })
+      }
+      const caret = marked && sel?.rangeCount ? sel.getRangeAt(0) : null
+      collect()
+      const pos = caret && el.contains(caret.startContainer) ? posAt(caret.startContainer, caret.startOffset) : { block: first.block, offset: first.start + len }
       // 和 MarkdownEditor 的 edit 一样：preventInput 时 Vditor 只报告内容、记撤销，MarkdownEditor 据此马上标成未保存
       v.ir.preventInput = true
       el.dispatchEvent(new Event('input', { bubbles: true }))
@@ -264,8 +312,7 @@ export function createVditorFind(host: HTMLElement, vditor: Vditor, inset: () =>
       clearTimeout(v.ir.processTimeoutId)
       v.options.input?.(vditor.getValue())
       v.undo.addToUndoStack(v)
-      const first = matches[0]
-      return { block: first.block, offset: first.start + replacementFor(first, template, regex).length }
+      return pos
     },
     undo(redo) {
       if (!v.undo) return
@@ -292,6 +339,7 @@ export function createVditorFind(host: HTMLElement, vditor: Vditor, inset: () =>
       painted = null
       unexpand()
       removeHighlights()
+      space(0)
     }
   }
 }

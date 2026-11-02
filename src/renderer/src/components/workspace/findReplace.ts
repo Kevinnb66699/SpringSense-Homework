@@ -4,7 +4,8 @@
 // 找的是屏幕上看得到、能改的字：段落、标题、列表、引用、表格的格子，代码块、公式块的源码（公式块的源码平时藏着，当前匹配在里面时展开）；
 // 不找光标不在时藏起来的 Vditor 标记（**、#、链接地址…）和渲染出来的东西（KaTeX 公式、HTML 预览、emoji）。
 // 匹配可以跨过加粗、斜体、链接等行内格式（字分在几个文本节点里），不跨段：段落、列表项、标题、表格的一格、代码块，
-// 还有段落里 ⇧↵ 的换行，都是一段的边界。
+// 还有段落里 ⇧↵ 的换行，都是一段的边界；图片、HTML 实体、emoji 这些看得见的东西也把字隔开（不然替换会删掉它另一边的字）。
+// 脚注、链接引用的定义开头的 [^1]: / [r]: 不找：正文里引用它的地方是藏着的，只替换了定义这边，引用就断了。
 
 /** 查找选项 */
 export interface FindOptions {
@@ -20,7 +21,8 @@ export type CompiledQuery = RegExp | { error: string } | null
 /** 最多找这么多处（再多高亮、计数都没有意义了） */
 export const MAX_MATCHES = 9999
 
-const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+/** 正则里的特殊字符按字面找 */
+export const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /** 查找框里的字 → 正则。先按 Unicode 模式编译（\p{Han} 这类能用），不行再按普通模式（\- 这类老写法也能用） */
 export function compileQuery(query: string, opts: FindOptions): CompiledQuery {
@@ -182,15 +184,20 @@ export interface Segment<T extends TextLike = TextLike, E extends ElementLike = 
 }
 
 /** 不换段的元素（别的都是块：进出都算一段的边界） */
-const INLINE = new Set(['SPAN', 'STRONG', 'EM', 'S', 'DEL', 'INS', 'CODE', 'A', 'B', 'I', 'U', 'SUP', 'SUB', 'MARK', 'SMALL', 'KBD', 'ABBR', 'Q', 'CITE', 'LABEL', 'IMG', 'INPUT', 'WBR'])
-const ZWSP = '​'
+const INLINE = new Set(['SPAN', 'STRONG', 'EM', 'S', 'DEL', 'INS', 'CODE', 'A', 'B', 'I', 'U', 'SUP', 'SUB', 'MARK', 'SMALL', 'KBD', 'ABBR', 'Q', 'CITE', 'LABEL', 'WBR'])
+/** 不算字、但把两边的字隔开的元素：换行、图片、勾选框 */
+const SEPARATOR = new Set(['BR', 'IMG', 'INPUT'])
+/** 定义开头是标签（[^1]: 、[r]: ）的块：脚注的定义、链接引用的定义 */
+const DEFS = new Set(['footnotes-def', 'link-ref-defs-block'])
+const DEF_LABEL = /^ {0,3}\[[^\]\n]*\]:[ \t]*/gm
 
 const hasClass = (el: ElementLike, name: string): boolean => ` ${el.getAttribute('class') ?? ''} `.includes(` ${name} `)
 
 /**
  * 编辑区 root（Vditor 的 pre.vditor-reset）里能查找的字，按段分好：每段是几个片段，连起来就是这一段的字。
  * 不算的：预览（.vditor-ir__preview、data-render 的渲染结果）、藏起来的标记（.vditor-ir__marker，代码块等的开头结尾标记）、
- * HTML 实体的源码；算的：代码块、公式块、HTML 块、行内公式的源码（.vditor-ir__marker--pre，自己算一段）
+ * HTML 实体的源码、脚注和链接引用定义开头的标签；算的：代码块、公式块、HTML 块、行内公式的源码（.vditor-ir__marker--pre，自己算一段）。
+ * 看得见的预览（emoji、HTML 实体、脚注的角标）、图片和换行一样把两边的字分成两段
  */
 export function collectBlocks<T extends TextLike, E extends ElementLike>(root: E): Segment<T, E>[][] {
   const blocks: Segment<T, E>[][] = []
@@ -202,25 +209,30 @@ export function collectBlocks<T extends TextLike, E extends ElementLike>(root: E
     for (const child of Array.from(el.childNodes) as (T | E)[]) {
       if (child.nodeType === 3) {
         const data = (child as T).data
-        let offset = 0
-        for (const text of data.split(ZWSP)) {
-          if (text) {
+        // 定义开头的标签换成 \0：和别的字断开、不算；零宽空格只是不算
+        const masked = DEFS.has(el.getAttribute('data-type') ?? '') ? data.replace(DEF_LABEL, (label) => '\0'.repeat(label.length)) : data
+        for (const m of masked.matchAll(/\0+|[^\0\u200b]+/g)) {
+          if (m[0][0] === '\0') cut()
+          else {
             if (!run) blocks.push((run = []))
-            run.push({ node: child as T, offset, text, top, inline, hidden })
+            run.push({ node: child as T, offset: m.index, text: m[0], top, inline, hidden })
           }
-          offset += text.length + 1
         }
         continue
       }
       if (child.nodeType !== 1) continue
       const c = child as E
       const tag = c.tagName.toUpperCase()
-      if (tag === 'BR') {
+      if (SEPARATOR.has(tag)) {
         cut()
         continue
       }
       const type = c.getAttribute('data-type') ?? ''
-      if (hasClass(c, 'vditor-ir__preview') || c.getAttribute('data-render') !== null || type.endsWith('-marker') || type === 'html-entity') continue
+      if (type.endsWith('-marker')) continue
+      if (hasClass(c, 'vditor-ir__preview') || c.getAttribute('data-render') !== null || type === 'html-entity') {
+        cut()
+        continue
+      }
       const source = hasClass(c, 'vditor-ir__marker--pre')
       const marker = hasClass(c, 'vditor-ir__marker')
       if (marker && !source) continue
@@ -259,3 +271,57 @@ export function emptiedInline<E extends ElementLike>(touched: readonly Segment<T
     }
   return out
 }
+
+/** applyReplace 改的文本节点（浏览器的 Text；单元测试里是假的） */
+export interface EditableText extends TextLike {
+  replaceData(offset: number, count: number, data: string): void
+}
+
+/** 片段在反斜杠转义（\*）里时，转义的 \ 那个文本节点 */
+function escapeMarker(s: Segment): TextLike | undefined {
+  const esc = s.inline.find((el) => el.getAttribute('data-type') === 'backslash')
+  const marker = esc && (Array.from(esc.childNodes) as ElementLike[]).find((c) => c.nodeType === 1 && hasClass(c, 'vditor-ir__marker'))
+  return marker ? (Array.from(marker.childNodes) as TextLike[]).find((c) => c.nodeType === 3) : undefined
+}
+
+/**
+ * 替换这些匹配：按 planReplace 改文本节点。替换成的字放进了反斜杠转义（\*）里时，转义的 \ 也去掉：
+ * 不然它转义的是替换成的第一个字，或者留下一个看得见的反斜杠（\* 换成 × 存成 \×）。
+ * 返回改完后里面一个能查找的字都不剩的行内元素（emptiedInline），调用的去掉它们
+ */
+export function applyReplace<T extends EditableText, E extends ElementLike>(blocks: readonly (readonly Segment<T, E>[])[], matches: readonly Match[], template: string, regex: boolean): E[] {
+  const touched: Segment<T, E>[] = []
+  for (const m of matches) {
+    const segs = blocks[m.block]
+    piecesOf(
+      segs.map((s) => s.text.length),
+      m.start,
+      m.end
+    ).forEach((p) => touched.push(segs[p.seg]))
+  }
+  for (const e of planReplace(blocks, matches, template, regex)) {
+    const s = blocks[e.block][e.seg]
+    s.node.replaceData(s.offset + e.from, e.to - e.from, e.text)
+    const marker = e.text ? escapeMarker(s) : undefined
+    if (marker) marker.data = ''
+  }
+  return emptiedInline(touched)
+}
+
+// ---- ⌘F 由谁管 ----
+
+/** 按键的目标、编辑器（浏览器的 Element；单元测试里是假的） */
+export interface KeyTarget {
+  readonly isContentEditable?: boolean
+  readonly tagName?: string
+  closest?(selectors: string): unknown
+}
+
+const dialogOf = (el: KeyTarget): unknown => el.closest?.('[role="dialog"], .ant-modal-wrap') ?? null
+
+/**
+ * 焦点不在编辑器里时按 ⌘F：焦点在文件树、标签、按钮上（或者 body）时看得见的编辑器管（刚从文件树、标签打开文件时焦点就在那里）；
+ * 在能打字的地方（输入框、终端、别的编辑区）时交给那里。在弹窗里时只管同一个弹窗里的编辑器
+ */
+export const ownsFindKey = (target: KeyTarget, editor: KeyTarget): boolean =>
+  !target.isContentEditable && !/^(INPUT|TEXTAREA|SELECT)$/i.test(target.tagName ?? '') && dialogOf(target) === dialogOf(editor)

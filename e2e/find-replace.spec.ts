@@ -1,7 +1,9 @@
 // Markdown 编辑器的查找、替换（离线，useFindReplace / vditorFind.ts）：⌘F 打开查找栏、选中的字预填，计数「n/m」，↵ / ⇧↵ 到头了接着另一头，
 // 高亮用 CSS.highlights、Esc 关闭后去掉、焦点回到编辑区选中当前匹配；藏起来的 **、#、链接地址不算，跨过加粗的字算，公式源码里的匹配展开公式；
 // 正则写错了不出错，$1 分组替换；替换、全部替换之后 ⌘Z 一步撤回（查找栏里、编辑区里都行），保存的文件对，别处的硬换行一个字节都不变；
-// 输入法正在输入时的回车不跳；切到别的标签去掉高亮；代码编辑器的查找面板是中文的。截图：只有查找、连替换，浅色、深色
+// 输入法正在输入时的回车不跳；切到别的标签去掉高亮；代码编辑器的查找面板是中文的。截图：只有查找、连替换，浅色、深色。
+// 刚从文件树、标签打开文件时 ⌘F 也管；全部替换很多处时整篇重画一次（不卡）；替换后接着找替换成的字后面那一处；反斜杠转义换掉后不留 \；
+// 查找栏盖住第一行时当前匹配滚到它下面，窄窗口里两个输入框一样宽
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
@@ -34,10 +36,16 @@ const FIND_MD = [
   ''
 ].join('\n')
 
+/** 600 段（每 10 段一个公式块）、1140 处 apple，开头一个硬换行 */
+const BIG_MD = 'x  \ny\n\n' + Array.from({ length: 600 }, (_, i) => (i % 10 === 9 ? `$$\napple^${i}\n$$\n` : `第 ${i} 段 apple 文字 apple\n`)).join('\n')
+
 const FILES = {
   'find.md': FIND_MD,
   'all.md': FIND_MD,
-  'regex.md': '第 3-5 题，第 7-9 题\n\nx  \ny\n',
+  'regex.md': '第 3-5 题，第 7-9 题\n\nf(x) 和 fx\n\nx  \ny\n',
+  'big.md': BIG_MD,
+  'next.md': 'x apple y apple\n\nz apple\n\n2\\*3 = 6\n',
+  'top.md': '# 第一题 banana\n\n正文\n',
   'replace.md': 'apple one\n\nhard  \nbreak line\n\n**apple** two\n\napple three\n',
   'ime.md': 'ime apple apple\n',
   'main.py': 'x = 1\nprint(x)\n'
@@ -210,6 +218,9 @@ test('不找藏起来的标记（**、#、链接地址、代码块的 ```），�
   expect(await findInput().evaluate((el: HTMLInputElement) => [el.selectionStart, el.selectionEnd])).toEqual([0, 3])
   await page.keyboard.press('Escape')
   await expect(bar()).toHaveCount(0)
+  // 选中的当前匹配跨过加粗的结尾：加粗展开，选区里的 ** 看得见（接着打字时不会不知不觉删掉它）
+  await expect(editor().locator('p').filter({ hasText: '普通' }).locator('[data-type="strong"]')).toHaveClass(/vditor-ir__node--expand/)
+  expect(await page.evaluate(() => getSelection()?.toString())).toBe('体**文字')
 })
 
 test('正则：写错了显示「正则表达式有误」、不出错；$1 分组全部替换，保存的文件对，别处的硬换行不变', async () => {
@@ -227,7 +238,14 @@ test('正则：写错了显示「正则表达式有误」、不出错；$1 分�
   await bar().getByRole('button', { name: '全部替换' }).click()
   await expect(status()).toHaveText('已替换 2 处')
   await expect(editor().locator('p').first()).toHaveText('第 5–3 题，第 9–7 题')
-  await saved('regex.md', '第 5–3 题，第 9–7 题\n\nx  \ny\n')
+  await saved('regex.md', '第 5–3 题，第 9–7 题\n\nf(x) 和 fx\n\nx  \ny\n')
+  // 正则模式下 Esc 选中当前匹配、再按 ⌘F：选中的字转义后预填（按字面找，不变成分组）
+  await search('f\\((x)\\)', '1/1')
+  await page.keyboard.press('Escape')
+  await expect(bar()).toHaveCount(0)
+  await page.keyboard.press('Meta+F')
+  await expect(findInput()).toHaveValue('f\\(x\\)')
+  await expect(status()).toHaveText('1/1')
   await setRegex(false)
   await page.keyboard.press('Escape')
   expect(errors).toEqual([])
@@ -267,8 +285,10 @@ test('替换当前这处后跳到下一处，查找栏里 ⌘Z 撤销；全部�
   await page.keyboard.press('Shift+Meta+Z')
   await expect(paras).toHaveText(['pear one', 'hardbreak line', '**pear** two', 'pear three'])
   await saved('replace.md', 'pear one\n\nhard  \nbreak line\n\n**pear** two\n\npear three\n')
-  // 再换回来，Esc 回到编辑区，在编辑区里 ⌘Z
-  await search('pear', '1/3')
+  // 再换回来，Esc 回到编辑区，在编辑区里 ⌘Z。打字找的时候从上一次替换的那一处（第一段）往后找：当前是第二处，⇧↵ 回到第一处
+  await search('pear', '2/3')
+  await findInput().press('Shift+Enter')
+  await expect(status()).toHaveText('1/3')
   await replaceInput().fill('apple')
   // 替换框里 ↵ = 替换当前这处
   await replaceInput().press('Enter')
@@ -352,6 +372,98 @@ test('全部替换：标题、加粗旁边、行内代码、列表、表格、�
   expect(errors).toEqual([])
 })
 
+test('全部替换很多处（要重画的块多时整篇重画一次）：不卡；公式重新渲染，保存的文件对，开头的硬换行不变；一次 ⌘Z 全部撤回', async () => {
+  await open('big.md')
+  await caret(editor().locator('p').first(), 'x', 0)
+  await page.keyboard.press('Meta+Alt+F')
+  await search('apple', '1/1140')
+  await replaceInput().fill('pear')
+  const started = Date.now()
+  await bar().getByRole('button', { name: '全部替换' }).click()
+  await expect(status()).toHaveText('已替换 1140 处')
+  // 一块一块重画时要 3.6 秒（每块都排版整篇），整篇重画一次 0.3 秒
+  expect(Date.now() - started).toBeLessThan(2500)
+  await expect(editor().locator('.vditor-ir__preview .katex').first()).toContainText('pear')
+  await saved('big.md', BIG_MD.replace(/apple/g, 'pear'))
+  await page.keyboard.press('Meta+Z')
+  await expect(status()).toHaveText(/\/1140$/)
+  await expect(editor().locator('p').filter({ hasText: 'pear' })).toHaveCount(0)
+  await saved('big.md', BIG_MD)
+  await page.keyboard.press('Escape')
+  expect(errors).toEqual([])
+})
+
+test('替换后接着找替换成的字后面那一处（替换成的字重画后变了样也一样）；反斜杠转义的字换掉后不留下反斜杠', async () => {
+  await open('next.md')
+  await caret(editor().locator('p').first(), 'x', 0)
+  await page.keyboard.press('Meta+Alt+F')
+  await search('apple', '1/3')
+  // 替换成加粗：重画后看得见的字是「x b y apple」，比替换前算的短
+  await replaceInput().fill('**b**')
+  await replaceInput().press('Enter')
+  await expect(editor().locator('p').first().locator('strong')).toHaveText('b')
+  await expect(status()).toHaveText('1/2')
+  // 下一处是同一段里的第二个 apple（不是跳过它到下一段）
+  expect(await currentHighlight()).toEqual({ text: 'apple', start: expect.stringContaining('y apple'), end: expect.stringContaining('y apple') })
+  // 2\*3：藏着的 \ 转义的 *
+  await search('*', '1/1')
+  await replaceInput().fill('×')
+  await bar().getByRole('button', { name: '全部替换' }).click()
+  await expect(status()).toHaveText('已替换 1 处')
+  await saved('next.md', 'x **b** y apple\n\nz apple\n\n2×3 = 6\n')
+  await page.keyboard.press('Escape')
+  expect(errors).toEqual([])
+})
+
+test('刚从文件树、标签打开文件（焦点在文件树、标签上）时按 ⌘F：Markdown 编辑器打开查找栏，代码编辑器打开查找面板', async () => {
+  await open('ime.md')
+  expect(await page.evaluate(() => !!document.activeElement?.closest('[role="tree"]'))).toBe(true)
+  await page.keyboard.press('Meta+F')
+  await expect(bar()).toBeVisible()
+  expect(await focused(findInput())).toBe(true)
+  await page.keyboard.press('Escape')
+  await expect(bar()).toHaveCount(0)
+  await page.getByRole('tab', { name: 'ime.md', exact: true }).click()
+  await page.keyboard.press('Meta+Alt+F')
+  await expect(replaceInput()).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(bar()).toHaveCount(0)
+  await openTab('main.py')
+  await page.keyboard.press('Meta+F')
+  const panel = page.locator('.cm-search').filter({ visible: true })
+  await expect(panel).toBeVisible()
+  expect(await focused(panel.locator('input[name="search"]'))).toBe(true)
+  await page.keyboard.press('Escape')
+  await expect(panel).toHaveCount(0)
+})
+
+test('窄窗口：查找栏盖住第一行时当前匹配滚到查找栏下面；查找框、替换框一样宽', async () => {
+  const before = await launched.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize())
+  await launched.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 820))
+  try {
+    await open('top.md')
+    await caret(editor().locator('h1'), '第一题', 0)
+    await page.keyboard.press('Meta+Alt+F')
+    await search('banana', '1/1')
+    const box = (await bar().boundingBox())!
+    const hit = await page.evaluate(() => {
+      const [r] = [...(CSS.highlights.get('ss-md-find-current') ?? [])] as Range[]
+      const b = r.getBoundingClientRect()
+      return { left: b.left, right: b.right, top: b.top }
+    })
+    // 查找栏横着盖住了第一行（窄窗口里它和编辑区差不多宽），当前匹配在它下面
+    expect(hit.left < box.x + box.width && hit.right > box.x).toBe(true)
+    expect(hit.top).toBeGreaterThanOrEqual(box.y + box.height)
+    const width = (l: Locator): Promise<number> => l.evaluate((el) => el.parentElement!.getBoundingClientRect().width)
+    expect(await width(findInput())).toBeLessThan(236)
+    expect(await width(replaceInput())).toBe(await width(findInput()))
+    await page.keyboard.press('Escape')
+    await expect(bar()).toHaveCount(0)
+  } finally {
+    await launched.app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setSize(w, h), before)
+  }
+})
+
 test('代码编辑器：⌘F 打开中文的查找面板，选中的字预填；⌥⌘F 焦点进替换框', async () => {
   await openTab('main.py')
   const content = page.locator('.cm-content').filter({ visible: true }).first()
@@ -401,9 +513,37 @@ test('截图：查找栏（只有查找、连替换），浅色、深色', async
     await page.keyboard.press('Meta+Alt+F')
     await replaceInput().fill('pear')
     await shoot(`find-replace-bar-${scheme}`)
+    // 收起时焦点在替换框里：回到查找框，Esc 照样关掉
     await bar().getByRole('button', { name: '切换替换' }).click()
     await expect(replaceInput()).toHaveCount(0)
+    expect(await focused(findInput())).toBe(true)
     await page.keyboard.press('Escape')
+    await expect(bar()).toHaveCount(0)
+  }
+  // 代码编辑器的查找面板：输入框、按钮用编辑器的配色（深色下不是白底浅字）
+  await openTab('main.py')
+  const content = page.locator('.cm-content').filter({ visible: true }).first()
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme })
+    await expect(page.locator('html')).toHaveAttribute('data-theme', scheme)
+    await content.getByText('print(x)').click()
+    await page.keyboard.press('Meta+Alt+F')
+    const panel = page.locator('.cm-search').filter({ visible: true })
+    await panel.locator('input[name="search"]').fill('x')
+    const look = await panel.evaluate((el) => {
+      const editorBg = getComputedStyle(el.closest('.cm-editor')!).backgroundColor
+      const field = getComputedStyle(el.querySelector('input[name="search"]')!)
+      const button = getComputedStyle(el.querySelector('button[name="next"]')!)
+      return { editorBg, fieldBg: field.backgroundColor, fieldColor: field.color, buttonImage: button.backgroundImage, buttonBg: button.backgroundColor }
+    })
+    expect(look.fieldBg).toBe(look.editorBg)
+    expect(look.buttonBg).toBe(look.editorBg)
+    expect(look.buttonImage).toBe('none')
+    expect(look.fieldColor).not.toBe(look.fieldBg)
+    const box = (await panel.boundingBox())!
+    await page.screenshot({ path: info.outputPath(`code-search-${scheme}.png`), clip: { x: box.x, y: box.y, width: box.width, height: box.height + 60 } })
+    await page.keyboard.press('Escape')
+    await expect(panel).toHaveCount(0)
   }
   await page.emulateMedia({ colorScheme: 'light' })
 })

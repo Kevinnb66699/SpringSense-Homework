@@ -41,25 +41,27 @@
   color: var(--ss-text);
 }
 
+/* 两行的输入框一样宽：第一列是输入框（最宽 236px，窄的时候两个一起变窄），第二列是后面的计数、按钮 */
 .rows {
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  display: grid;
+  grid-template-columns: minmax(112px, 236px) auto;
+  align-items: center;
+  gap: 4px 2px;
 }
 
 .row {
-  min-width: 0;
+  display: contents;
+}
+
+.tail {
   display: flex;
   align-items: center;
   gap: 2px;
 }
 
-/* 两行的输入框一样宽（用 width 而不是 flex-basis：查找栏的宽度按内容算，flex-basis 不算进去） */
 .field {
-  flex: 0 1 auto;
-  width: 236px;
-  min-width: 112px;
+  min-width: 0;
   height: 26px;
   box-sizing: border-box;
   display: flex;
@@ -173,4 +175,9 @@
 }
 ::highlight(ss-md-find-current) {
   background-color: color-mix(in srgb, var(--ss-warning-icon) 55%, transparent);
+}
+/* 深色下当前这处用实的橙色、深色的字（半透明的橙色叠在别的匹配上，和浅色的字对比不够）。codeSearch.ts 的代码编辑器一样 */
+:global([data-theme='dark']) ::highlight(ss-md-find-current) {
+  background-color: var(--ss-warning-icon);
+  color: var(--ss-surface);
 }

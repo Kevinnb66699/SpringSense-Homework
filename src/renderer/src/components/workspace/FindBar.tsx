@@ -54,18 +54,20 @@ export default function FindBar({ find }: { find: FindReplace }): React.JSX.Elem
                 .*
               </button>
             </div>
-            <span role="status" className={cx(styles.status, (find.error || none) && styles.statusBad)}>
-              {status}
-            </span>
-            <IconButton label="上一个（⇧↵）" disabled={!find.total} onClick={find.prev}>
-              <IconArrowUp size={15} />
-            </IconButton>
-            <IconButton label="下一个（↵）" disabled={!find.total} onClick={find.next}>
-              <IconArrowDown size={15} />
-            </IconButton>
-            <IconButton label="关闭（Esc）" onClick={find.close}>
-              <IconX size={14} />
-            </IconButton>
+            <div className={styles.tail}>
+              <span role="status" className={cx(styles.status, (find.error || none) && styles.statusBad)}>
+                {status}
+              </span>
+              <IconButton label="上一个（⇧↵）" disabled={!find.total} onClick={find.prev}>
+                <IconArrowUp size={15} />
+              </IconButton>
+              <IconButton label="下一个（↵）" disabled={!find.total} onClick={find.next}>
+                <IconArrowDown size={15} />
+              </IconButton>
+              <IconButton label="关闭（Esc）" onClick={find.close}>
+                <IconX size={14} />
+              </IconButton>
+            </div>
           </div>
           {find.replaceOpen && (
             <div className={styles.row}>
@@ -80,12 +82,14 @@ export default function FindBar({ find }: { find: FindReplace }): React.JSX.Elem
                   onChange={(e) => find.setReplacement(e.target.value)}
                 />
               </div>
-              <button type="button" className={styles.action} disabled={!find.total} title="替换当前这处（↵）" onClick={find.replace}>
-                替换
-              </button>
-              <button type="button" className={styles.action} disabled={!find.total} onClick={find.replaceAll}>
-                全部替换
-              </button>
+              <div className={styles.tail}>
+                <button type="button" className={styles.action} disabled={!find.total} title="替换当前这处（↵）" onClick={find.replace}>
+                  替换
+                </button>
+                <button type="button" className={styles.action} disabled={!find.total} onClick={find.replaceAll}>
+                  全部替换
+                </button>
+              </div>
             </div>
           )}
         </div>

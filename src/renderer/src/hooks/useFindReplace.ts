@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type Vditor from 'vditor'
 import { isMod } from '../components/workspace/editorKeys'
-import { compileQuery, indexAtOrAfter, type Match, type Pos } from '../components/workspace/findReplace'
+import { compileQuery, escapeRe, indexAtOrAfter, ownsFindKey, type Match, type Pos } from '../components/workspace/findReplace'
 import { createVditorFind, type FindEngine } from '../components/workspace/vditorFind'
 
 /** 查找栏的状态和操作（FindBar 显示它） */
@@ -47,8 +47,8 @@ const handoff = new Map<string, { replaceOpen: boolean }>()
 
 /**
  * Markdown 编辑器的查找、替换（VS Code 的习惯）：⌘F（Windows 上 Ctrl+F）打开查找栏，选中的一行字预填进去；⌥⌘F 连替换一起打开；
- * 打字时就找，↵ / ⇧↵ 下一个 / 上一个（到头了从另一头接着）；替换输入框里 ↵ 替换当前这处；Esc 关闭，焦点回到编辑区并选中当前匹配。
- * 替换后在查找栏里按 ⌘Z 撤销的是替换（在输入框里打了字之后是撤销输入框里的字）。
+ * 打字时就找（从光标、或者上一次跳到 / 替换的那一处往后），↵ / ⇧↵ 下一个 / 上一个（到头了从另一头接着）；替换输入框里 ↵ 替换当前这处；
+ * Esc 关闭，焦点回到编辑区并选中当前匹配。替换后在查找栏里按 ⌘Z 撤销的是替换（在输入框里打了字、重新打开之后是撤销输入框里的字）。
  * host：Vditor 挂在里面的元素；vditor：初始化好的 Vditor（还没好是 null）；docPath：这个 md 的路径（重新载入时接上查找栏）
  */
 export function useFindReplace(host: React.RefObject<HTMLElement | null>, vditor: Vditor | null, docPath: string): FindReplace {
@@ -72,7 +72,7 @@ export function useFindReplace(host: React.RefObject<HTMLElement | null>, vditor
   const engine = useRef<FindEngine | null>(null)
   const matches = useRef<Match[]>([])
   const index = useRef(-1)
-  /** 打开查找栏时编辑器里的光标：打字找的时候从这里往后找第一处 */
+  /** 打开查找栏时编辑器里的光标，跳到 / 替换了一处之后是那里：打字找、换选项的时候从这里往后找第一处 */
   const anchor = useRef<Pos | null>(null)
   /** 当前匹配的位置：编辑区的字变了之后还找它 */
   const curPos = useRef<Pos | null>(null)
@@ -146,11 +146,19 @@ export function useFindReplace(host: React.RefObject<HTMLElement | null>, vditor
     const fresh = fromEditor || !o.open
     if (fresh) {
       anchor.current = eng.caret()
+      // 上一次查找的字和选项（在别的 Markdown 编辑器里找的也是）
+      Object.assign(o, last)
+      setQueryState(last.query)
+      setReplacementState(last.replacement)
+      setCaseSensitive(last.caseSensitive)
+      setRegex(last.regex)
       const seed = fromEditor ? eng.selectedText() : null
       if (seed) {
-        o.query = last.query = seed
-        setQueryState(seed)
+        // 正则模式下选中的字按字面找（和 VS Code 一样）
+        o.query = last.query = o.regex ? escapeRe(seed) : seed
+        setQueryState(o.query)
       }
+      replaced.current = false
     }
     if (withReplace) {
       o.replaceOpen = true
@@ -168,11 +176,14 @@ export function useFindReplace(host: React.RefObject<HTMLElement | null>, vditor
 
   const close = (toEditor: boolean): void => {
     if (!opts.current.open) return
+    // 刚打完字马上 Esc：先按打的字找（选中的是它的匹配，不是上一次的）
+    if (toEditor) flush()
     clearTimeout(timer.current)
     pending.current = null
     opts.current.open = false
     setOpen(false)
     setNotice(null)
+    replaced.current = false
     const m = matches.current[index.current]
     matches.current = []
     engine.current?.clear()
@@ -185,6 +196,7 @@ export function useFindReplace(host: React.RefObject<HTMLElement | null>, vditor
     if (!n) return
     setNotice(null)
     show(index.current < 0 ? (d > 0 ? 0 : n - 1) : (index.current + d + n) % n, true)
+    anchor.current = curPos.current
   }
 
   const replaceOne = (): void => {
@@ -195,6 +207,7 @@ export function useFindReplace(host: React.RefObject<HTMLElement | null>, vditor
     setNotice(null)
     const pos = eng.replace([m], opts.current.replacement, opts.current.regex)
     replaced.current = true
+    if (pos) anchor.current = pos
     refresh(pos, true)
   }
 
@@ -236,25 +249,41 @@ export function useFindReplace(host: React.RefObject<HTMLElement | null>, vditor
     }
   }, [docPath])
 
+  /** 编辑区上面被查找栏挡住多高 */
+  const inset = (): number => {
+    const bar = barRef.current
+    const h = host.current
+    return bar && h ? Math.max(0, bar.getBoundingClientRect().bottom - h.getBoundingClientRect().top) : 0
+  }
+
   // 编辑器好了（或重建了）：接上查找；查找栏开着（重新载入时接过来的）就在新的内容里重新找。编辑区的字变了，停顿后重新找，当前匹配尽量不变
   useEffect(() => {
     const h = host.current
     if (!vditor || !h) return
-    const eng = createVditorFind(h, vditor, () => {
-      const bar = barRef.current
-      return bar ? Math.max(0, bar.getBoundingClientRect().bottom - h.getBoundingClientRect().top) : 0
-    })
+    const eng = createVditorFind(h, vditor, inset)
     engine.current = eng
     const off = eng.onChange(() => {
       if (opts.current.open && pending.current?.kind !== 'query') later('doc', CHANGE_DELAY, () => refresh(curPos.current, false))
     })
-    if (opts.current.open) refresh(anchor.current, false)
+    if (opts.current.open) {
+      eng.space(inset())
+      refresh(anchor.current, false)
+    }
     return () => {
       off()
       eng.destroy()
       engine.current = null
     }
   }, [vditor, host])
+
+  // 查找栏开着时编辑区上面多留出它挡住的高度（VS Code 的 addExtraSpaceOnTop）：第一行里的匹配也能滚到查找栏下面（重新载入时在上面接上编辑器时留）。
+  // 刚打开（第一次找时查找栏还没画出来）、展开 / 收起替换（栏的高度变了）之后，当前匹配重新滚进来
+  useEffect(() => {
+    const eng = engine.current
+    if (!eng) return
+    eng.space(open ? inset() : 0)
+    if (open) eng.paint(matches.current, index.current, true)
+  }, [open, replaceOpen])
 
   // 打开后把焦点放进输入框，选中里面的字
   useEffect(() => {
@@ -275,8 +304,8 @@ export function useFindReplace(host: React.RefObject<HTMLElement | null>, vditor
       if (!h || !eng || !t) return
       const inBar = !!barRef.current?.contains(t)
       const inEditor = h.contains(t)
-      // 焦点不在哪个输入框里（在 body 上）时，看得见的那个编辑器管
-      if (!inBar && !inEditor && !(t === h.ownerDocument?.body && eng.visible())) return
+      // 焦点在别处：在文件树、标签、按钮上（或者 body）时看得见的那个编辑器管，在输入框、终端里时不管（见 ownsFindKey）
+      if (!inBar && !inEditor && !(eng.visible() && ownsFindKey(t as HTMLElement, h))) return
       const stop = (): void => {
         e.preventDefault()
         e.stopPropagation()
@@ -289,9 +318,10 @@ export function useFindReplace(host: React.RefObject<HTMLElement | null>, vditor
       }
       if (!opts.current.open) return
       if (e.key === 'Escape' && !mod && !e.shiftKey && !e.altKey) {
-        // 在编辑区里按 Esc 也关掉查找栏，焦点、光标不动（Esc 照样交给 Vditor）
+        // 在编辑区里按 Esc 也关掉查找栏，焦点、光标不动（Esc 照样交给 Vditor）；焦点掉到了 body 上（点了查找栏的空白处）时也关掉，回到编辑区
+        const atBody = t === h.ownerDocument?.body
         if (inBar) stop()
-        if (inBar || inEditor) act.current.close(inBar)
+        if (inBar || inEditor || atBody) act.current.close(inBar || atBody)
         return
       }
       if (!inBar) return
@@ -339,6 +369,9 @@ export function useFindReplace(host: React.RefObject<HTMLElement | null>, vditor
     toggleReplace: () => {
       opts.current.replaceOpen = !opts.current.replaceOpen
       setReplaceOpen(opts.current.replaceOpen)
+      // 收起时焦点在替换框里：放到查找框（不然替换框没了，焦点掉到 body 上）
+      const r = replaceRef.current
+      if (!opts.current.replaceOpen && r && r.ownerDocument.activeElement === r) setFocusReq({ field: 'find' })
     },
     next: () => step(1),
     prev: () => step(-1),

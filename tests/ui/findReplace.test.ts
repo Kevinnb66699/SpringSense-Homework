@@ -3,14 +3,16 @@
 // 替换后再交给 Lute 转回 Markdown，看 ** 等标记、公式、硬换行没被破坏
 import { beforeAll, describe, expect, it } from 'vitest'
 import {
+  applyReplace,
   collectBlocks,
   compileQuery,
   countLabel,
-  emptiedInline,
+  escapeRe,
   expandReplacement,
   findMatches,
   indexAtOrAfter,
   MAX_MATCHES,
+  ownsFindKey,
   piecesOf,
   planReplace,
   textOf,
@@ -116,26 +118,13 @@ function open(md: string): { lute: LuteEngine; root: FakeEl; blocks: Seg[][]; te
   return { lute, root, blocks, texts: blocks.map((b) => textOf(b)) }
 }
 
-/** 和 vditorFind.ts 的 replace 一样改假的 DOM（不经过 Vditor 重画），再用 Lute 转回 Markdown */
+/** 和 vditorFind.ts 的 replace 一样改假的 DOM（applyReplace，不经过 Vditor 重画），再用 Lute 转回 Markdown */
 function replaceIn(md: string, query: string, template: string, opts = { caseSensitive: false, regex: false }, which?: number): string {
   const { lute, root, blocks, texts } = open(md)
   const re = compileQuery(query, opts) as RegExp
   const all = findMatches(texts, re)
   const matches = which === undefined ? all : [all[which]]
-  const touched: Seg[] = []
-  for (const m of matches) {
-    const segs = blocks[m.block]
-    piecesOf(
-      segs.map((s) => s.text.length),
-      m.start,
-      m.end
-    ).forEach((p) => touched.push(segs[p.seg]))
-  }
-  for (const e of planReplace(blocks, matches, template, opts.regex)) {
-    const s = blocks[e.block][e.seg]
-    s.node.replaceData(s.offset + e.from, e.to - e.from, e.text)
-  }
-  for (const el of emptiedInline(touched)) el.remove()
+  for (const el of applyReplace(blocks, matches, template, opts.regex)) el.remove()
   return lute.VditorIRDOM2Md(root.childNodes.map(serialize).join(''))
 }
 
@@ -233,6 +222,25 @@ describe('替换成什么、改哪几个片段', () => {
   })
 })
 
+describe('选中的字预填、⌘F 由谁管', () => {
+  it('escapeRe：正则模式下预填选中的字时按字面找', () => {
+    const re = compileQuery(escapeRe('f(x) = a.b*'), { caseSensitive: false, regex: true }) as RegExp
+    expect(findMatches(['g f(x) = a.b* fx'], re).map((m) => m.exec[0])).toEqual(['f(x) = a.b*'])
+  })
+
+  it('ownsFindKey：焦点在文件树、标签、按钮、body 上时编辑器管；在输入框、终端、可编辑的地方时不管；弹窗里的只管同一个弹窗里的编辑器', () => {
+    const editor = { closest: () => null }
+    for (const tagName of ['BUTTON', 'BODY', 'DIV']) expect(ownsFindKey({ tagName, isContentEditable: false, closest: () => null }, editor)).toBe(true)
+    for (const tagName of ['INPUT', 'TEXTAREA', 'select']) expect(ownsFindKey({ tagName, closest: () => null }, editor)).toBe(false)
+    expect(ownsFindKey({ tagName: 'DIV', isContentEditable: true }, editor)).toBe(false)
+    const dialog = { name: 'modal' }
+    const inDialog = { tagName: 'BUTTON', closest: () => dialog }
+    expect(ownsFindKey(inDialog, editor)).toBe(false)
+    expect(ownsFindKey(inDialog, { closest: () => dialog })).toBe(true)
+    expect(ownsFindKey({ tagName: 'BUTTON', closest: () => null }, { closest: () => dialog })).toBe(false)
+  })
+})
+
 describe('collectBlocks：编辑区里哪些字算（Lute 画出来的即时渲染 HTML）', () => {
   const MD = [
     '# 标题 **粗**',
@@ -268,7 +276,9 @@ describe('collectBlocks：编辑区里哪些字算（Lute 画出来的即时渲�
       '标题 粗',
       '普通粗体文字 链接 code ',
       'x^2',
-      ' ab ',
+      // HTML 实体（©）把两边的字隔开
+      ' a',
+      'b ',
       '项一',
       '项二',
       '子项',
@@ -306,6 +316,24 @@ describe('collectBlocks：编辑区里哪些字算（Lute 画出来的即时渲�
     expect(blocks.find((b) => textOf(b) === '子项')?.[0].top?.tagName).toBe('UL')
   })
 
+  it('图片、HTML 实体、emoji、脚注的角标这些看得见的东西把两边的字隔开：匹配不跨过它们（替换时不会删掉另一边的字）', () => {
+    expect(open('a![i](x.png)b\n').texts).toEqual(['a', 'b'])
+    expect(open('a&copy;b\n').texts).toEqual(['a', 'b'])
+    expect(open('a :smile: b\n').texts).toEqual(['a ', ' b'])
+    expect(open('a&amp;b\n').texts).toEqual(['a', 'b'])
+    for (const md of ['a![i](x.png)b\n', 'a&copy;b\n', 'a :smile: b\n']) expect(replaceIn(md, 'ab', 'X')).toBe(md)
+    expect(replaceIn('a![i](x.png)b\n', 'b', 'X')).toBe('a![i](x.png)X\n')
+  })
+
+  it('脚注、链接引用的定义开头的 [^1]: / [r]: 不算（正文里引用的标签藏着，只换了定义这边引用就断了）；定义的内容、地址算，每个定义各是一段', () => {
+    const footnote = '脚注[^1]后\n\n[^1]: 内容 1\n'
+    expect(open(footnote).texts).toEqual(['脚注', '后', '内容 1'])
+    expect(replaceIn(footnote, '1', '2')).toBe('脚注[^1]后\n\n[^1]: 内容 2\n')
+    const refs = '[t][r] [u][s]\n\n[r]: https://e.com\n[s]: https://r.com\n'
+    expect(open(refs).texts).toEqual(['t u', 'https://e.com\n', 'https://r.com\n'])
+    expect(replaceIn(refs, 'r', 'x')).toBe('[t][r] [u][s]\n\n[r]: https://e.com\n[s]: https://x.com\n')
+  })
+
   it('零宽空格把一个文本节点分成几个片段（位置还是在这个节点里的）', () => {
     const root = parse('<p data-block="0">ab​cd</p>')
     const blocks = collectBlocks<FakeText, FakeEl>(root)
@@ -329,6 +357,17 @@ describe('替换后转回 Markdown：标记、公式、代码块、硬换行都�
     expect(replaceIn('a $x$ b\n', 'x', '')).toBe('a  b\n')
     expect(replaceIn('普通**粗体**文字\n', '通粗体文', '-')).toBe('普-字\n')
     expect(replaceIn('**图![](a.png)**\n', '图', '')).toBe('**![](a.png)**\n')
+  })
+
+  it('反斜杠转义（\\*）里的字换成别的：\\ 一起去掉，不留下反斜杠、不转义替换成的字；换成空的整个去掉', () => {
+    expect(replaceIn('2\\*3\n', '*', '×')).toBe('2×3\n')
+    expect(replaceIn('2\\*3 = 6 and a\\_b\n', '[*_]', 'x', { caseSensitive: false, regex: true })).toBe('2x3 = 6 and axb\n')
+    expect(replaceIn('2\\*3\n', '*3', 'Y')).toBe('2Y\n')
+    expect(replaceIn('2\\*3\n', '2*', 'X')).toBe('X3\n')
+    expect(replaceIn('2\\*3\n', '*', '')).toBe('23\n')
+    // 替换成的字自己写了转义：照样是转义
+    expect(replaceIn('2\\*3\n', '*', '\\*')).toBe('2\\*3\n')
+    expect(replaceIn('**2\\*3**\n', '*', '+')).toBe('**2+3**\n')
   })
 
   it('代码块、公式块的源码可以替换', () => {
