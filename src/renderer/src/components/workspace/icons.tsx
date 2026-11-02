@@ -176,3 +176,19 @@ export const IconTerminal = make(
 
 /** 结束（方块） */
 export const IconStopSquare = make(<rect width="12" height="12" x="6" y="6" rx="1.5" />)
+
+/** 上一个、下一个（Lucide arrow-up / arrow-down），查找栏用 */
+export const IconArrowUp = make(
+  <>
+    <path d="m5 12 7-7 7 7" />
+    <path d="M12 19V5" />
+  </>,
+  2
+)
+export const IconArrowDown = make(
+  <>
+    <path d="M12 5v14" />
+    <path d="m19 12-7 7-7-7" />
+  </>,
+  2
+)

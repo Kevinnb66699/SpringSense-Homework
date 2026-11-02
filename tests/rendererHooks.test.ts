@@ -2930,3 +2930,472 @@ describe('老师的评语', () => {
     })
   })
 })
+
+describe('Markdown 编辑器的查找、替换（useFindReplace）：编辑器那一边换成假的（vditorFind.ts 的 FindEngine）', () => {
+  interface Pos {
+    block: number
+    offset: number
+  }
+  interface FakeKey {
+    key: string
+    code?: string
+    metaKey?: boolean
+    ctrlKey?: boolean
+    shiftKey?: boolean
+    altKey?: boolean
+    isComposing?: boolean
+    keyCode?: number
+  }
+
+  const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+  /** 等打字后的停顿（80ms）、字变了之后的停顿（150ms）过去 */
+  const settle = async (): Promise<void> => {
+    await sleep(200)
+    await flush()
+  }
+
+  afterEach(() => vi.doUnmock(R + 'components/workspace/vditorFind'))
+
+  /** 假的编辑器：每段的字（texts）；替换直接改这些字 */
+  async function fakeEngine(texts: string[]) {
+    const { findMatches, replacementFor } = await load('components/workspace/findReplace')
+    const listeners = new Set<() => void>()
+    const eng = {
+      doc: [...texts],
+      caretPos: null as Pos | null,
+      selected: null as string | null,
+      search: vi.fn((re: RegExp) => findMatches(eng.doc, re)),
+      paint: vi.fn(),
+      clear: vi.fn(),
+      space: vi.fn(),
+      caret: vi.fn(() => eng.caretPos),
+      selectedText: vi.fn(() => eng.selected),
+      focusEditor: vi.fn(),
+      replace: vi.fn((ms: { block: number; start: number; end: number }[], template: string, regex: boolean): Pos => {
+        for (const m of [...ms].reverse()) {
+          const s = eng.doc[m.block]
+          eng.doc[m.block] = s.slice(0, m.start) + replacementFor(m, template, regex) + s.slice(m.end)
+        }
+        return { block: ms[0].block, offset: ms[0].start + replacementFor(ms[0], template, regex).length }
+      }),
+      undo: vi.fn(),
+      onChange: (cb: () => void) => {
+        listeners.add(cb)
+        return () => listeners.delete(cb)
+      },
+      visible: vi.fn(() => true),
+      destroy: vi.fn(),
+      /** 编辑区里的字变了（打字、撤销…） */
+      edit(doc: string[]) {
+        eng.doc = doc
+        listeners.forEach((cb) => cb())
+      }
+    }
+    vi.doMock(R + 'components/workspace/vditorFind', () => ({ createVditorFind: vi.fn(() => eng) }))
+    return eng
+  }
+
+  async function setup(texts: string[], docPath = 'a1/answer.md') {
+    vi.stubGlobal('navigator', { userAgent: 'Macintosh' })
+    const eng = await fakeEngine(texts)
+    const { useFindReplace } = await load('hooks/useFindReplace')
+    const body = { name: 'body' }
+    const inEditor = { name: 'editor text' }
+    const findInput = { focus: vi.fn(), select: vi.fn() }
+    const replaceInput = { focus: vi.fn(), select: vi.fn() }
+    const button = { name: 'bar button' }
+    const host = { current: { contains: (t: unknown) => t === inEditor, ownerDocument: { body }, getBoundingClientRect: () => ({ top: 0 }) } }
+    const bar = { contains: (t: unknown) => [findInput, replaceInput, button].includes(t as never), getBoundingClientRect: () => ({ bottom: 40 }) }
+    // 初始化好的 Vditor（同一个对象，和 MarkdownEditor 里一样不会每次渲染都变）
+    const vditor = {}
+    const h = rt.mount(() => useFindReplace(host, vditor, docPath))
+    // React 挂上 ref（查找栏开着时才有输入框）
+    h.current.barRef.current = bar
+    h.current.findRef.current = findInput
+    h.current.replaceRef.current = replaceInput
+    await flush()
+    // 假的 window（beforeEach 里换上的）上登记的 keydown
+    const win = (globalThis as unknown as { window: { addEventListener: ReturnType<typeof vi.fn> } }).window
+    const listener = win.addEventListener.mock.calls.filter((c) => c[0] === 'keydown').at(-1)![1] as (e: unknown) => void
+    /** 在 target 上按键（窗口捕获阶段收到），返回事件（看有没有被拦下） */
+    const press = (target: unknown, k: FakeKey) => {
+      const e = { code: '', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, isComposing: false, keyCode: 0, ...k, target, preventDefault: vi.fn(), stopPropagation: vi.fn() }
+      listener(e)
+      return e
+    }
+    return { h, eng, press, body, inEditor, findInput, replaceInput, button }
+  }
+
+  const CMD_F = { key: 'f', code: 'KeyF', metaKey: true }
+
+  it('编辑区里按 ⌘F：选中的一行字预填，从光标往后找第一处，焦点进查找框；⌘F 不交给 Vditor', async () => {
+    const { h, eng, press, inEditor, findInput } = await setup(['apple x', 'apple apple', 'y apple'])
+    eng.caretPos = { block: 1, offset: 3 }
+    eng.selected = 'apple'
+    const e = press(inEditor, CMD_F)
+    expect(e.preventDefault).toHaveBeenCalled()
+    expect(e.stopPropagation).toHaveBeenCalled()
+    await flush()
+    expect(h.current.open).toBe(true)
+    expect(h.current.replaceOpen).toBe(false)
+    expect(h.current.query).toBe('apple')
+    expect(h.current.total).toBe(4)
+    expect(h.current.current).toBe(2)
+    expect(eng.paint).toHaveBeenLastCalledWith(expect.any(Array), 2, true)
+    expect(findInput.focus).toHaveBeenCalled()
+    expect(findInput.select).toHaveBeenCalled()
+  })
+
+  it('↵ / ⇧↵ 下一个 / 上一个，到头了从另一头接着；输入法正在输入时的回车不管', async () => {
+    const { h, press, inEditor, findInput } = await setup(['apple x', 'apple apple', 'y apple'])
+    press(inEditor, CMD_F)
+    h.current.setQuery('apple')
+    await settle()
+    expect(h.current.current).toBe(0)
+    const order: number[] = []
+    for (const shiftKey of [false, false, false, false, true, true]) {
+      expect(press(findInput, { key: 'Enter', shiftKey }).preventDefault).toHaveBeenCalled()
+      await flush()
+      order.push(h.current.current)
+    }
+    expect(order).toEqual([1, 2, 3, 0, 3, 2])
+    // 拼音还没上屏时按回车（isComposing、keyCode 229）：不跳，也不拦（交给输入法）
+    for (const ime of [{ isComposing: true }, { keyCode: 229 }]) {
+      const e = press(findInput, { key: 'Enter', ...ime })
+      expect(e.preventDefault).not.toHaveBeenCalled()
+    }
+    await flush()
+    expect(h.current.current).toBe(2)
+  })
+
+  it('打字时停顿一下再找；正则写错了显示说明、没有匹配；区分大小写', async () => {
+    const { h, eng, press, inEditor } = await setup(['Apple apple', 'APPLE'])
+    press(inEditor, CMD_F)
+    h.current.setQuery('apple')
+    expect(eng.search).not.toHaveBeenCalled()
+    await settle()
+    expect(h.current.total).toBe(3)
+    h.current.toggleCase()
+    await flush()
+    expect(h.current.caseSensitive).toBe(true)
+    expect(h.current.total).toBe(1)
+    h.current.toggleRegex()
+    h.current.setQuery('(app')
+    await settle()
+    expect(h.current.error).toBe('正则表达式有误')
+    expect(h.current.total).toBe(0)
+    expect(h.current.current).toBe(-1)
+    h.current.setQuery('(app)le')
+    await settle()
+    expect(h.current.error).toBeNull()
+    expect(h.current.total).toBe(1)
+  })
+
+  it('Esc：在查找栏里按，关闭并让焦点回到编辑区、选中当前匹配；在编辑区里按只关闭（Esc 照样交给 Vditor）；关着时 Esc 不管', async () => {
+    const { h, eng, press, inEditor, findInput } = await setup(['a b a'])
+    press(inEditor, CMD_F)
+    h.current.setQuery('a')
+    await settle()
+    press(findInput, { key: 'Enter' })
+    await flush()
+    const e = press(findInput, { key: 'Escape' })
+    expect(e.preventDefault).toHaveBeenCalled()
+    await flush()
+    expect(h.current.open).toBe(false)
+    expect(eng.clear).toHaveBeenCalled()
+    expect(eng.focusEditor).toHaveBeenLastCalledWith(expect.objectContaining({ block: 0, start: 4 }))
+
+    press(inEditor, CMD_F)
+    await flush()
+    expect(h.current.open).toBe(true)
+    const inside = press(inEditor, { key: 'Escape' })
+    expect(inside.preventDefault).not.toHaveBeenCalled()
+    await flush()
+    expect(h.current.open).toBe(false)
+    expect(eng.focusEditor).toHaveBeenCalledTimes(1)
+    expect(press(inEditor, { key: 'Escape' }).preventDefault).not.toHaveBeenCalled()
+  })
+
+  it('⌥⌘F 连替换一起打开（查找框有字时焦点进替换框）；替换当前这处后跳到下一处；全部替换后提示替换了几处', async () => {
+    const { h, eng, press, inEditor, replaceInput } = await setup(['aXa', 'a'])
+    h.current.setQuery('a')
+    const e = press(inEditor, { ...CMD_F, key: 'ƒ', altKey: true })
+    expect(e.preventDefault).toHaveBeenCalled()
+    await flush()
+    expect(h.current.replaceOpen).toBe(true)
+    expect(replaceInput.focus).toHaveBeenCalled()
+    h.current.setReplacement('bb')
+    expect(h.current.current).toBe(0)
+    // 替换框里按 ↵ = 替换当前这处
+    press(replaceInput, { key: 'Enter' })
+    await flush()
+    expect(eng.replace).toHaveBeenLastCalledWith([expect.objectContaining({ block: 0, start: 0 })], 'bb', false)
+    expect(eng.doc).toEqual(['bbXa', 'a'])
+    expect(h.current.total).toBe(2)
+    expect(h.current.current).toBe(0)
+    expect(eng.paint).toHaveBeenLastCalledWith([expect.objectContaining({ block: 0, start: 3 }), expect.anything()], 0, true)
+    h.current.replaceAll()
+    await flush()
+    expect(eng.doc).toEqual(['bbXbb', 'bb'])
+    expect(h.current.total).toBe(0)
+    expect(h.current.notice).toBe('已替换 2 处')
+  })
+
+  it('正则替换：$1 交给 FindEngine.replace 展开', async () => {
+    const { h, eng, press, inEditor } = await setup(['第 3-5 题'])
+    press(inEditor, CMD_F)
+    h.current.toggleRegex()
+    h.current.setQuery('(\\d)-(\\d)')
+    h.current.setReplacement('$2–$1')
+    await settle()
+    h.current.replace()
+    await flush()
+    expect(eng.doc).toEqual(['第 5–3 题'])
+  })
+
+  it('替换后在查找栏里按 ⌘Z / ⇧⌘Z：撤销 / 重做编辑器里的替换；在输入框里打过字之后是输入框自己的撤销', async () => {
+    const { h, eng, press, inEditor, findInput, replaceInput, button } = await setup(['a a'])
+    press(inEditor, CMD_F)
+    h.current.setQuery('a')
+    await settle()
+    // 还没替换：输入框自己的撤销，不拦
+    expect(press(findInput, { key: 'z', code: 'KeyZ', metaKey: true }).preventDefault).not.toHaveBeenCalled()
+    h.current.replace()
+    await flush()
+    for (const [target, shiftKey] of [
+      [replaceInput, false],
+      [findInput, true],
+      [button, false]
+    ] as const) {
+      const e = press(target, { key: 'z', code: 'KeyZ', metaKey: true, shiftKey })
+      expect(e.preventDefault).toHaveBeenCalled()
+      expect(eng.undo).toHaveBeenLastCalledWith(shiftKey)
+    }
+    expect(eng.undo).toHaveBeenCalledTimes(3)
+    h.current.setReplacement('c')
+    expect(press(replaceInput, { key: 'z', code: 'KeyZ', metaKey: true }).preventDefault).not.toHaveBeenCalled()
+    // 按钮没有自己的撤销：一直是编辑器的
+    expect(press(button, { key: 'z', code: 'KeyZ', metaKey: true }).preventDefault).toHaveBeenCalled()
+    expect(eng.undo).toHaveBeenCalledTimes(4)
+  })
+
+  it('编辑区的字变了：停顿后重新找，当前匹配还是原来那一处', async () => {
+    const { h, eng, press, inEditor, findInput } = await setup(['x a', 'a', 'a'])
+    press(inEditor, CMD_F)
+    h.current.setQuery('a')
+    await settle()
+    press(findInput, { key: 'Enter' })
+    await flush()
+    expect(h.current.current).toBe(1)
+    // 第一段里多了一处：当前的还是第二段的那个
+    eng.edit(['a x a', 'a', 'a'])
+    await settle()
+    expect(h.current.total).toBe(4)
+    expect(h.current.current).toBe(2)
+    expect(eng.paint).toHaveBeenLastCalledWith(expect.any(Array), 2, false)
+  })
+
+  it('焦点在文件树、标签、按钮上（或者 body）时看得见的编辑器管 ⌘F；在输入框、终端里、弹窗里时不管；Esc 只在 body 上时关掉', async () => {
+    const { h, eng, press, body } = await setup(['a'])
+    for (const t of [{ tagName: 'TEXTAREA' }, { tagName: 'INPUT' }, { tagName: 'DIV', isContentEditable: true }, { tagName: 'BUTTON', closest: () => ({ name: 'modal' }) }]) {
+      expect(press(t, CMD_F).preventDefault).not.toHaveBeenCalled()
+      await flush()
+      expect(h.current.open).toBe(false)
+    }
+    eng.visible.mockReturnValue(false)
+    press(body, CMD_F)
+    await flush()
+    expect(h.current.open).toBe(false)
+    eng.visible.mockReturnValue(true)
+    // 刚从文件树打开文件：焦点在文件树的那一行上
+    const row = { tagName: 'BUTTON', closest: () => null }
+    expect(press(row, CMD_F).preventDefault).toHaveBeenCalled()
+    await flush()
+    expect(h.current.open).toBe(true)
+    // 文件树上的 Esc 不管（查找栏还开着）；焦点掉到 body 上时 Esc 关掉、回到编辑区
+    expect(press(row, { key: 'Escape' }).preventDefault).not.toHaveBeenCalled()
+    await flush()
+    expect(h.current.open).toBe(true)
+    press(body, { key: 'Escape' })
+    await flush()
+    expect(h.current.open).toBe(false)
+    expect(eng.focusEditor).toHaveBeenCalledTimes(1)
+    expect(press(body, CMD_F).preventDefault).toHaveBeenCalled()
+    await flush()
+    expect(h.current.open).toBe(true)
+  })
+
+  it('跳到第 k 处后接着打字、换选项：从第 k 处往后找（不回到打开时的光标）；替换后从替换的那一处往后', async () => {
+    const { h, press, inEditor, findInput } = await setup(['apple apples applesauce', 'apple b', 'apple c', 'apple d'])
+    press(inEditor, CMD_F)
+    h.current.setQuery('apple')
+    await settle()
+    expect(h.current.current).toBe(0)
+    for (let i = 0; i < 4; i++) press(findInput, { key: 'Enter' })
+    await flush()
+    expect([h.current.current, h.current.total]).toEqual([4, 6])
+    h.current.setQuery('apple ')
+    await settle()
+    // 「apple c」还是当前这处
+    expect([h.current.current, h.current.total]).toEqual([2, 4])
+    h.current.toggleCase()
+    await flush()
+    expect(h.current.current).toBe(2)
+    press(findInput, { key: 'Enter' })
+    h.current.setReplacement('pear ')
+    h.current.replace()
+    await flush()
+    // 「apple d」换掉了，下一处从头接着：第一段的那个
+    expect([h.current.current, h.current.total]).toEqual([0, 3])
+    h.current.setQuery('apple')
+    await settle()
+    expect([h.current.current, h.current.total]).toEqual([0, 5])
+  })
+
+  it('查找栏开着时编辑区上面留出它挡住的高度，关掉时去掉；刚打开、展开替换后当前匹配重新滚进来', async () => {
+    const { h, eng, press, inEditor, findInput } = await setup(['a b a'])
+    press(inEditor, CMD_F)
+    await flush()
+    // 查找栏底边离编辑区顶上 40px（假的 getBoundingClientRect）
+    expect(eng.space).toHaveBeenLastCalledWith(40)
+    h.current.setQuery('a')
+    await settle()
+    eng.paint.mockClear()
+    h.current.toggleReplace()
+    await flush()
+    expect(eng.paint).toHaveBeenLastCalledWith(expect.any(Array), 0, true)
+    press(findInput, { key: 'Escape' })
+    await flush()
+    expect(eng.space).toHaveBeenLastCalledWith(0)
+  })
+
+  it('替换后关掉、再打开查找栏：查找框里的 ⌘Z 是输入框自己的撤销（不再撤销编辑器里后来打的字）', async () => {
+    const { h, eng, press, inEditor, findInput } = await setup(['a a'])
+    press(inEditor, CMD_F)
+    h.current.setQuery('a')
+    await settle()
+    h.current.replace()
+    await flush()
+    expect(press(findInput, { key: 'z', code: 'KeyZ', metaKey: true }).preventDefault).toHaveBeenCalled()
+    for (const reopen of [() => press(findInput, { key: 'Escape' }), () => h.current.close()]) {
+      h.current.replace()
+      await flush()
+      reopen()
+      await flush()
+      // 选中编辑器里的字按 ⌘F（预填的字不经过 setQuery）
+      eng.selected = 'a'
+      press(inEditor, CMD_F)
+      await flush()
+      expect(press(findInput, { key: 'z', code: 'KeyZ', metaKey: true }).preventDefault).not.toHaveBeenCalled()
+    }
+    expect(eng.undo).toHaveBeenCalledTimes(1)
+  })
+
+  it('收起替换时焦点在替换框里：焦点回到查找框', async () => {
+    const { h, press, inEditor, findInput, replaceInput } = await setup(['a'])
+    press(inEditor, { ...CMD_F, altKey: true })
+    await flush()
+    const doc = { activeElement: null as unknown }
+    Object.assign(replaceInput, { ownerDocument: doc })
+    // 替换框没有焦点时收起不动焦点
+    const before = findInput.focus.mock.calls.length
+    h.current.toggleReplace()
+    await flush()
+    expect(findInput.focus.mock.calls.length).toBe(before)
+    h.current.toggleReplace()
+    await flush()
+    doc.activeElement = replaceInput
+    h.current.toggleReplace()
+    await flush()
+    expect(h.current.replaceOpen).toBe(false)
+    expect(findInput.focus.mock.calls.length).toBe(before + 1)
+    expect(findInput.select).toHaveBeenCalled()
+  })
+
+  it('正则模式下选中的字预填进去时按字面找（转义）', async () => {
+    const { h, eng, press, inEditor } = await setup(['f(x) = 1', 'fx'])
+    press(inEditor, CMD_F)
+    h.current.toggleRegex()
+    press({ tagName: 'INPUT' }, { key: 'Escape' })
+    h.current.close()
+    eng.selected = 'f(x)'
+    press(inEditor, CMD_F)
+    await flush()
+    expect(h.current.regex).toBe(true)
+    expect(h.current.query).toBe('f\\(x\\)')
+    expect([h.current.current, h.current.total]).toEqual([0, 1])
+  })
+
+  it('上一次找的字和选项所有 Markdown 编辑器共用：开着的另一个编辑器（另一个标签）里按 ⌘F 也接着用', async () => {
+    vi.stubGlobal('navigator', { userAgent: 'Macintosh' })
+    const { findMatches } = await load('components/workspace/findReplace')
+    const engines = new Map<unknown, { search: ReturnType<typeof vi.fn> } & Record<string, unknown>>()
+    const fake = (doc: string[]) => ({
+      search: vi.fn((re: RegExp) => findMatches(doc, re)),
+      paint: vi.fn(),
+      clear: vi.fn(),
+      space: vi.fn(),
+      caret: vi.fn(() => null),
+      selectedText: vi.fn(() => null),
+      focusEditor: vi.fn(),
+      replace: vi.fn(),
+      undo: vi.fn(),
+      onChange: () => () => {},
+      visible: vi.fn(() => true),
+      destroy: vi.fn()
+    })
+    vi.doMock(R + 'components/workspace/vditorFind', () => ({ createVditorFind: vi.fn((host: unknown) => engines.get(host)) }))
+    const { useFindReplace } = await load('hooks/useFindReplace')
+    const editorA = { name: 'A text' }
+    const editorB = { name: 'B text' }
+    const hostOf = (inside: unknown) => ({ current: { contains: (t: unknown) => t === inside, ownerDocument: { body: {} }, getBoundingClientRect: () => ({ top: 0 }) } })
+    const hostA = hostOf(editorA)
+    const hostB = hostOf(editorB)
+    engines.set(hostA.current, fake(['foo']))
+    engines.set(hostB.current, fake(['foo bar', 'Foo']))
+    const vditor = {}
+    // 两个标签的编辑器都挂着（同一个组件里调两次，和两个 MarkdownEditor 一样各管各的）
+    const h = rt.mount(() => [useFindReplace(hostA, vditor, 'a1/a.md'), useFindReplace(hostB, vditor, 'a1/b.md')])
+    await flush()
+    const win = (globalThis as unknown as { window: { addEventListener: ReturnType<typeof vi.fn> } }).window
+    const listeners = win.addEventListener.mock.calls.filter((c) => c[0] === 'keydown').map((c) => c[1] as (e: unknown) => void)
+    const press = (target: unknown) => {
+      const e = { ...CMD_F, ctrlKey: false, shiftKey: false, altKey: false, isComposing: false, keyCode: 0, target, preventDefault: vi.fn(), stopPropagation: vi.fn() }
+      listeners.forEach((l) => l(e))
+    }
+    press(editorA)
+    h.current[0].setQuery('foo')
+    h.current[0].toggleCase()
+    await settle()
+    expect(h.current[0].total).toBe(1)
+    press(editorB)
+    await flush()
+    expect(h.current[1].query).toBe('foo')
+    expect(h.current[1].caseSensitive).toBe(true)
+    expect(h.current[1].total).toBe(1)
+  })
+
+  it('文件重新载入（编辑器换了 key 重建）：开着的查找栏交给新的编辑器，在新内容里重新找；关着的不打开', async () => {
+    const { h, press, inEditor } = await setup(['a'], 'a1/same.md')
+    press(inEditor, CMD_F)
+    h.current.setQuery('a')
+    await settle()
+    h.current.toggleReplace()
+    // 先拿到 hook（await 之间旧编辑器交出的查找栏会过期）：卸载后马上挂上同一个文件的新编辑器（同一次渲染里）
+    const { useFindReplace } = await load('hooks/useFindReplace')
+    h.unmount()
+    const host = { current: { contains: () => false, ownerDocument: { body: {} }, getBoundingClientRect: () => ({ top: 0 }) } }
+    const vditor = {}
+    const next = rt.mount(() => useFindReplace(host, vditor, 'a1/same.md'))
+    await flush()
+    expect(next.current.open).toBe(true)
+    expect(next.current.replaceOpen).toBe(true)
+    expect(next.current.query).toBe('a')
+    expect(next.current.total).toBe(1)
+    next.unmount()
+    await sleep(10)
+    const later = rt.mount(() => useFindReplace(host, vditor, 'a1/same.md'))
+    await flush()
+    expect(later.current.open).toBe(false)
+  })
+})

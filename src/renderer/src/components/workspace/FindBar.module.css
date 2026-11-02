@@ -1,0 +1,183 @@
+/* 查找栏：格式工具条下面一个不占高度的锚点，查找栏挂在它的右边、盖在编辑区上面（和 VS Code 一样）。
+   z-index 比工具条（3）低：工具条的下拉菜单盖在查找栏上面 */
+.anchor {
+  position: relative;
+  z-index: 2;
+  flex: none;
+  height: 0;
+}
+
+.bar {
+  position: absolute;
+  top: 8px;
+  right: 18px;
+  max-width: calc(100% - 36px);
+  box-sizing: border-box;
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  padding: 5px 6px 5px 4px;
+  border: 1px solid var(--ss-border);
+  border-radius: 8px;
+  background: var(--ss-surface);
+  box-shadow: var(--ss-shadow-pop);
+}
+
+.toggle {
+  flex: none;
+  width: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ss-text-3);
+  cursor: pointer;
+}
+.toggle:hover {
+  background: var(--ss-hover);
+  color: var(--ss-text);
+}
+
+/* 两行的输入框一样宽：第一列是输入框（最宽 236px，窄的时候两个一起变窄），第二列是后面的计数、按钮 */
+.rows {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(112px, 236px) auto;
+  align-items: center;
+  gap: 4px 2px;
+}
+
+.row {
+  display: contents;
+}
+
+.tail {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.field {
+  min-width: 0;
+  height: 26px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 0 3px 0 8px;
+  border: 1px solid var(--ss-border-strong);
+  border-radius: 6px;
+  background: var(--ss-surface);
+}
+.field:focus-within {
+  border-color: var(--ss-primary);
+  box-shadow: var(--ss-focus-halo);
+}
+.invalid,
+.invalid:focus-within {
+  border-color: var(--ss-danger-icon);
+}
+
+.input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ss-text);
+  font-family: inherit;
+  font-size: 13px;
+}
+.input::placeholder {
+  color: var(--ss-text-4);
+}
+
+/* 区分大小写（Aa）、正则（.*） */
+.option {
+  flex: none;
+  min-width: 22px;
+  height: 20px;
+  box-sizing: border-box;
+  padding: 0 3px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ss-text-3);
+  font-family: var(--ss-font-mono);
+  font-size: 11px;
+  line-height: 18px;
+  cursor: pointer;
+}
+.option:hover {
+  background: var(--ss-hover);
+  color: var(--ss-text);
+}
+.option[aria-pressed='true'] {
+  border-color: var(--ss-primary-tint);
+  background: var(--ss-primary-soft);
+  color: var(--ss-primary-text);
+}
+
+/* 3/12、无结果、正则有误、已替换 n 处 */
+.status {
+  flex: none;
+  min-width: 58px;
+  padding: 0 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ss-text-3);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.statusBad {
+  color: var(--ss-danger);
+}
+
+/* 替换、全部替换 */
+.action {
+  flex: none;
+  height: 26px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border: 1px solid var(--ss-border-strong);
+  border-radius: 6px;
+  background: var(--ss-surface);
+  color: var(--ss-text-2);
+  font-family: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.action:hover:not(:disabled) {
+  background: var(--ss-hover);
+  color: var(--ss-text);
+}
+.action:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.toggle:focus-visible,
+.option:focus-visible,
+.action:focus-visible {
+  outline: none;
+  box-shadow: var(--ss-focus-ring);
+}
+
+/* 编辑区里匹配到的字（vditorFind.ts 的 HIGHLIGHT_ALL / HIGHLIGHT_CURRENT，CSS Custom Highlight API）：所有匹配一个颜色，当前这处深一些 */
+::highlight(ss-md-find) {
+  background-color: var(--ss-warning-border);
+}
+::highlight(ss-md-find-current) {
+  background-color: color-mix(in srgb, var(--ss-warning-icon) 55%, transparent);
+}
+/* 深色下当前这处用实的橙色、深色的字（半透明的橙色叠在别的匹配上，和浅色的字对比不够）。codeSearch.ts 的代码编辑器一样 */
+:global([data-theme='dark']) ::highlight(ss-md-find-current) {
+  background-color: var(--ss-warning-icon);
+  color: var(--ss-surface);
+}

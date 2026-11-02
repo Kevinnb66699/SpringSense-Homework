@@ -200,7 +200,8 @@
 }
 
 .host :global(.vditor-ir pre.vditor-reset) {
-  padding-top: 28px !important;
+  /* 查找栏开着时上面多留出它挡住的高度（vditorFind.ts 的 space），第一行的匹配也能滚到查找栏下面 */
+  padding-top: calc(28px + var(--ss-find-space, 0px)) !important;
   /* 滚过末尾（和 Cursor、VS Code 一样）：滚到底时最后一行停在上面，下面是空白，不再一直被内容占满 */
   padding-bottom: max(56px, calc(100cqh - 96px)) !important;
   /* 正文最宽 580px 居中（Vditor 只在窗口大小变化时重算左右留白，收起左右栏时靠这里跟上） */
