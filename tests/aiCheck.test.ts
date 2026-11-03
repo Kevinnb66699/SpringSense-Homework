@@ -18,6 +18,7 @@ import {
   TOTAL_MAX_CHARS
 } from '../src/main/core/aiCheck'
 import type { AppContext } from '../src/main/core/context'
+import { syncCourse } from '../src/main/core/sync'
 import { cloneFixtureCourse, createCourseFixture, git, makeTempDir, removeDir, testContext, writeLocal } from './helpers/fixtures'
 
 const ID = 'student__2026-TEST'
@@ -129,6 +130,27 @@ describe('要发送的文件', () => {
     await fx.teacherCommit({ 'assignment-01/hint.md': '提示' }, 'hint')
     await git(course.localPath, ['fetch', 'upstream'])
     writeLocal(course, { 'assignment-01/answer.md': 'a' })
+    expect(await changedAssignmentFiles(ctx, course, 'assignment-01', 'assignment-01/README.md')).toEqual(['assignment-01/answer.md'])
+  })
+
+  it('老师推到作业库里的评语文件（刷新时合并到了本地）不是你写的，不发；老师批注过的你的答案照样发', async () => {
+    root = makeTempDir('ai-check-')
+    const fx = await createCourseFixture(root, COURSE_FILES)
+    const ctx = testContext(root)
+    const course = await cloneFixtureCourse(ctx, fx, ID)
+    writeLocal(course, { 'assignment-01/answer.md': '我的答案\n' })
+    await git(course.localPath, ['add', '-A'])
+    await git(course.localPath, ['commit', '-m', 'answer'], STUDENT)
+    await git(course.localPath, ['push', 'origin', 'HEAD:main'])
+    // 老师批改：写了评语文件，也在你的答案里批注了一句，直接推到你的作业库
+    const grader = join(root, 'grader')
+    await git(root, ['clone', fx.originBare, grader])
+    writeFileSync(join(grader, 'assignment-01/REVIEW.md'), '批改意见\n')
+    writeFileSync(join(grader, 'assignment-01/answer.md'), '我的答案\n> 老师：再想想\n')
+    await git(grader, ['add', '-A'])
+    await git(grader, ['commit', '-m', 'assignment-01 review'])
+    await git(grader, ['push', 'origin', 'HEAD:main'])
+    expect(await syncCourse(ctx, course.id)).toMatchObject({ ok: true, originCommits: 1 })
     expect(await changedAssignmentFiles(ctx, course, 'assignment-01', 'assignment-01/README.md')).toEqual(['assignment-01/answer.md'])
   })
 

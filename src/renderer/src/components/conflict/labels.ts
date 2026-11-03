@@ -91,7 +91,7 @@ export function conflictLabels(state: Pick<ConflictState, 'kind' | 'source'>): C
     mine: '我的版本',
     incoming: `${from}的版本`,
     mineCaption: upstream ? '你作业库里的内容' : '这台电脑上的内容',
-    incomingCaption: upstream ? '老师更新后的内容' : '在别的地方提交过的内容',
+    incomingCaption: upstream ? '老师更新后的内容' : '作业库上的内容（比如老师的批注）',
     from,
     keepMine: '保留我的',
     takeIncoming: `采用${from}的`,
@@ -118,7 +118,7 @@ export function conflictLabels(state: Pick<ConflictState, 'kind' | 'source'>): C
     abortWhat: upstream ? '合并课程库的更新' : '合并远端作业库的提交',
     abortConsequence: upstream
       ? '文件会回到拉取课程更新之前的样子，已经选好的处理结果也会丢掉。老师的这次更新先不合进来，下次刷新时还会提示你。'
-      : '文件会回到合并之前的样子，已经选好的处理结果也会丢掉。你的提交还在这台电脑上，下次推送时会再合并远端作业库。'
+      : '文件会回到合并之前的样子，已经选好的处理结果也会丢掉。你的提交还在这台电脑上，下次刷新或推送时会再合并远端作业库。'
   }
 }
 
@@ -131,7 +131,7 @@ export function conflictIntro(state: ConflictState, code: string): { lead: strin
     return { lead: '', strong: '恢复你之前未提交的修改时出现冲突', tail: `：有 ${n} 个文件和${what}改到了同一处。${tail}` }
   }
   if (state.source === 'origin')
-    return { lead: '合并 ', strong: code, tail: ` 远端作业库里的提交（例如在别的电脑上提交过）时，有 ${n} 个文件和你的修改冲突。${tail}` }
+    return { lead: '合并 ', strong: code, tail: ` 远端作业库里的提交（例如老师在作业库里写的评语、批注，或你在别的电脑上提交过）时，有 ${n} 个文件和你的修改冲突。${tail}` }
   return { lead: '拉取 ', strong: code, tail: ` 课程库更新时，有 ${n} 个文件和你的修改冲突。${tail}` }
 }
 

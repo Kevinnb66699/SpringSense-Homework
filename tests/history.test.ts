@@ -93,14 +93,22 @@ describe('history', () => {
     await expect(log(ctx, course.id, { path: '../x' })).rejects.toThrow('非法路径')
   })
 
-  it('log: without an upstream remote every commit counts as mine', async () => {
+  it('log: without an upstream remote every commit counts as mine, except ones by others already on the homework repo', async () => {
     await setup()
     ctx.config.update((c) => {
       c.courses[0].upstreamUrl = null
     })
+    const mine = await commitFile('assignment-01/answer.md', 'a', '交作业')
+    writeLocal(course, { 'assignment-01/draft.md': 'd' })
+    await git(course.localPath, ['add', '-A'])
+    await git(course.localPath, ['commit', '-m', '草稿'], { GIT_AUTHOR_NAME: 'Someone Else', GIT_AUTHOR_EMAIL: 'else@example.com' })
+    const local = await head(course.localPath)
     const list = await log(ctx, course.id, {})
-    expect(list).toHaveLength(1)
-    expect(list[0]).toMatchObject({ isMine: true, pushed: true })
+    expect(list).toHaveLength(3)
+    // 还没推送的都是你在这台电脑上提交的；推送过的看作者：作业库里原来的内容（fork 来的，老师写的）不是你的
+    expect(bySha(list, local)).toMatchObject({ isMine: true, pushed: false })
+    expect(bySha(list, mine)).toMatchObject({ isMine: true, pushed: true })
+    expect(list[2]).toMatchObject({ isMine: false, pushed: true, authorName: 'Teacher' })
   })
 
   it('revertCommit: creates a reverse commit and pushes it, keeping unrelated local changes', async () => {

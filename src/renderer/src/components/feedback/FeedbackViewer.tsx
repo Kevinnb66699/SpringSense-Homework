@@ -133,7 +133,7 @@ export default function FeedbackViewer({ v }: { v: FeedbackViewerState }): React
         <div className={styles.foot}>
           <span className={styles.hint}>
             <IconInfo size={14} className={styles.hintIcon} />
-            只读：这里显示的是作业库{hasWeb ? '（GitHub 上）' : ''}里的版本，查看不会改动你电脑上的文件；下次提交时它会随作业库的更新合并到你的文件夹。
+            只读：这里显示的是作业库{hasWeb ? '（GitHub 上）' : ''}里的版本，查看不会改动你电脑上的文件；刷新时作业库的更新会合并到你的作业文件夹，合并后在文件栏里也能找到它。
           </span>
           {f && hasWeb && (
             <Button icon={<IconExternal size={14} />} onClick={() => v.openWeb(f.path)}>

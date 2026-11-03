@@ -5,7 +5,7 @@ import { createGithubApi } from '../src/main/api/github'
 import { createSettingsApi } from '../src/main/api/settings'
 import { getDeepseekKey, getGithubToken } from '../src/main/core/context'
 import { explainGitError, GitError, UserError } from '../src/main/core/errors'
-import { detectSystemGit, findExecutable, settingsView } from '../src/main/core/settings'
+import { detectSystemGit, findExecutable, settingsView, systemGitHasConfig } from '../src/main/core/settings'
 import { makeTempDir, removeDir, testContext } from './helpers/fixtures'
 
 const posixOnly = process.platform !== 'win32'
@@ -244,6 +244,25 @@ describe.runIf(posixOnly)('findExecutable', () => {
   it.runIf(process.platform === 'darwin')('falls back to well-known dirs when PATH is minimal', async () => {
     process.env.PATH = join(root, 'empty')
     expect(await findExecutable('ssh-keygen')).toBe('/usr/bin/ssh-keygen')
+  })
+})
+
+describe.runIf(posixOnly)('systemGitHasConfig', () => {
+  it('问的是电脑上装的 git（它的系统配置内置的 git 读不到）：设过为 true，没设过、没装 git 为 false', async () => {
+    const bin = join(root, 'bin')
+    // 假的「电脑上的 git」：它的配置里设了 pull.rebase
+    writeScript(bin, 'git', 'case "$*" in "--version") echo "git version 2.99.0" ;; "config --get pull.rebase") echo true ;; *) exit 1 ;; esac')
+    process.env.PATH = `${bin}${delimiter}${originalPath}`
+    try {
+      expect((await detectSystemGit(true)).path).toBe(join(bin, 'git'))
+      expect(await systemGitHasConfig(root, 'pull.rebase')).toBe(true)
+      expect(await systemGitHasConfig(root, 'pull.ff')).toBe(false)
+      process.env.PATH = join(root, 'empty')
+      if (!(await detectSystemGit(true)).path) expect(await systemGitHasConfig(root, 'pull.rebase')).toBe(false)
+    } finally {
+      process.env.PATH = originalPath
+      await detectSystemGit(true)
+    }
   })
 })
 

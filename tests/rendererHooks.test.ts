@@ -424,6 +424,22 @@ describe('notice 补充说明（文件被改名另存等）', () => {
     expect(feedback.success).toHaveBeenCalledWith('已撤回，并推送到你的作业库', undefined)
   })
 
+  it('课程同步完成：说清楚合并了课程库的还是作业库的新提交', async () => {
+    const { useSyncCourse } = await load('components/courses/useSyncCourse')
+    store.sync.mockResolvedValueOnce({ courseId: 'c1', ok: true, newCommits: 2 })
+    await useSyncCourse()('c1')
+    expect(feedback.success).toHaveBeenLastCalledWith('同步完成，合并了课程库的 2 个新提交')
+    store.sync.mockResolvedValueOnce({ courseId: 'c1', ok: true, newCommits: 1, originCommits: 1 })
+    await useSyncCourse()('c1')
+    expect(feedback.success).toHaveBeenLastCalledWith('同步完成，合并了作业库的 1 个新提交')
+    store.sync.mockResolvedValueOnce({ courseId: 'c1', ok: true, newCommits: 3, originCommits: 1 })
+    await useSyncCourse()('c1')
+    expect(feedback.success).toHaveBeenLastCalledWith('同步完成，合并了课程库的 2 个、作业库的 1 个新提交')
+    store.sync.mockResolvedValueOnce({ courseId: 'c1', ok: true, newCommits: 0 })
+    await useSyncCourse()('c1')
+    expect(feedback.success).toHaveBeenLastCalledWith('同步完成，已是最新')
+  })
+
   it('课程同步出现冲突时也显示 notice', async () => {
     const { useSyncCourse } = await load('components/courses/useSyncCourse')
     store.sync.mockResolvedValueOnce({ courseId: 'c1', ok: false, newCommits: 1, conflict: conflictState, notice: 'answer.md 已改名为 answer（我的）.md' })

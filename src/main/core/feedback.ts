@@ -1,7 +1,7 @@
 // 老师的评语：老师批改后直接推到学生作业库（origin）里的评语文件（如 assignment-1/REVIEW.md、assignment-02/feedback.md）。
-// 它们不经过课程库，而同步只合并课程库，所以一般不在本地的文件夹里（要等下次推送合并作业库时才下来）。
+// 它们不经过课程库；同步时先合并作业库，评语就到了本地的文件夹里（定时刷新怕打扰你时先不合并，等手动刷新）。
 // 每次获取更新（fetch origin + upstream）之后看看 origin/<分支> 上有没有新的评语（detect），界面上弹出提示、卡片上标「新评语」；
-// 内容只从 origin/<分支> 读（git cat-file），不合并、不改动本地仓库。
+// 内容只从 origin/<分支> 读（git cat-file），这里不合并、不改动本地仓库。
 // 看过、提示过哪个版本（文件的 blob）单独存在 userData/feedback.json（写法同备忘录的 memos.json）：热更新退回的旧版本完全不碰这个文件。
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
@@ -178,7 +178,7 @@ function save(ctx: AppContext, data: FeedbackData): void {
   stores.set(ctx, data)
 }
 
-interface Me {
+export interface Me {
   names: Set<string>
   emails: Set<string>
   logins: Set<string>
@@ -188,9 +188,10 @@ const norm = (s: string | null | undefined): string => (s ?? '').trim().toLowerC
 
 /**
  * 你自己是谁（你的提交不是评语）：设置里的提交身份、这个仓库里提交实际用的身份（没设置时 git 用电脑上的配置），
- * 连接 GitHub 的账号（Token 或测通的 SSH 密钥），以及作业库的主人（fork 在你自己的账号下）
+ * 连接 GitHub 的账号（Token 或测通的 SSH 密钥），以及作业库的主人（fork 在你自己的账号下）。
+ * 提交历史也用它认出作业库上老师的提交（不算你的、不能撤回，见 history.ts）
  */
-async function whoAmI(ctx: AppContext, course: Course): Promise<Me> {
+export async function whoAmI(ctx: AppContext, course: Course): Promise<Me> {
   const c = ctx.config.get()
   const me: Me = { names: new Set(), emails: new Set(), logins: new Set() }
   const add = (set: Set<string>, v: string | null | undefined): void => {
@@ -210,7 +211,7 @@ async function whoAmI(ctx: AppContext, course: Course): Promise<Me> {
 }
 
 /** 提交的作者是不是你：邮箱或名字和你的提交身份一样，或者名字、邮箱 @ 前面（含 GitHub 的 <id>+<用户名>@users.noreply.github.com）是你的 GitHub 用户名 */
-function isMe(me: Me, name: string, email: string): boolean {
+export function isMe(me: Me, name: string, email: string): boolean {
   const n = norm(name)
   const e = norm(email)
   if ((e && me.emails.has(e)) || (n && me.names.has(n))) return true
@@ -410,6 +411,15 @@ async function checkCourse(ctx: AppContext, courseId: string, quiet: boolean): P
     if (changed && !quiet) ctx.emit({ type: 'feedback-changed' })
     return found.map((f) => toItem(course, rec, f))
   })
+}
+
+/**
+ * 作业库上老师写的评语文件（文件名是评语的，见 NAME_RE；老师只是批注了你的文件、在说明里提到评语的不算）：刷新时合并到了本地，
+ * 但不是你写的，AI 检查不当成你的文件发出去。不能检查时为空
+ */
+export async function teacherFeedbackFiles(ctx: AppContext, course: Course): Promise<Set<string>> {
+  const found = isRepo(course.localPath) ? await scan(ctx, course).catch(() => null) : null
+  return new Set((found ?? []).filter((f) => NAME_RE.test(stemOf(f.path))).map((f) => f.path))
 }
 
 /** 获取更新之后（同步、添加课程）检查这门课的评语：有变化发 feedback-changed。只读 git，出错只记日志，不影响同步 */

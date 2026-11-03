@@ -4,7 +4,7 @@
 //      → 「查看」打开只读的评语窗口（公式、表格渲染出来，图片换成说明）→ 卡片从「新评语」变成「评语」→ 再刷新不再弹；
 //      → 放在仓库根目录的评语（不在任何卡片上）：看板上的「老师的评语」里列着、能看；
 //      → 又来一份，弹出后不看直接「知道了」→ 再刷新不再弹，但卡片上还是「新评语」→ 点卡片上的「新评语」看（同一个作业的几份评语可以切换）、「打开作业」进工作区；
-//      本地的文件夹一直没动（评语不下载到本地、git status 干净）。
+//      刷新时评语也合并到了本地的文件夹（快进，git status 干净），合并之后照样认得出、看得了。
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
@@ -170,12 +170,10 @@ test('弹出后没看就关掉：再刷新不再弹，卡片上还是「新评�
   await expect(page.getByTitle('作业 2（assignment-02）')).toBeVisible()
 })
 
-test('本地的文件夹一直没动：评语不下载到本地，git status 干净', async () => {
-  expect(existsSync(join(course.localPath, 'assignment-01/feedback.md'))).toBe(false)
-  expect(existsSync(join(course.localPath, 'assignment-02/feedback.md'))).toBe(false)
-  expect(existsSync(join(course.localPath, 'feedback.md'))).toBe(false)
+test('刷新时评语也合并到了本地的文件夹：快进到作业库的分支，git status 干净', async () => {
+  expect(readFileSync(join(course.localPath, 'assignment-01/feedback.md'), 'utf8')).toBe(FEEDBACK)
+  expect(existsSync(join(course.localPath, 'assignment-02/feedback.md'))).toBe(true)
+  expect(existsSync(join(course.localPath, 'feedback.md'))).toBe(true)
   expect((await git(course.localPath, ['status', '--porcelain', '--untracked-files=all'])).trim()).toBe('')
-  // 作业库上有，本地的分支上没有
-  expect((await git(course.localPath, ['ls-tree', '-r', '--name-only', 'origin/main'])).split('\n')).toContain('assignment-01/feedback.md')
-  expect((await git(course.localPath, ['ls-tree', '-r', '--name-only', 'HEAD'])).split('\n')).not.toContain('assignment-01/feedback.md')
+  expect((await git(course.localPath, ['rev-parse', 'HEAD'])).trim()).toBe((await git(course.localPath, ['rev-parse', 'origin/main'])).trim())
 })

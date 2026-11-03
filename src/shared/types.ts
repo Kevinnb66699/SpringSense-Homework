@@ -105,6 +105,8 @@ export interface CourseStatus {
   /** 其中学生自己的：课程库里也没有的非合并提交（合并进来的老师的提交、合并课程库更新产生的合并提交不算）。界面上「老师还看不到」说的是这些 */
   myUnpushedCommits: number
   behindUpstream: number // 课程库中尚未合并的提交数（以上次 fetch 为准）
+  /** 作业库（origin）上本地还没有的提交数（老师推上来的评语等，以上次 fetch 为准）：定时刷新怕打扰你没合并时卡片上提示 */
+  behindOrigin: number
   dirtyFiles: number // 未提交修改的文件数
   stashPending: boolean // 有被应用自动暂存、尚未恢复的修改
 }
@@ -112,7 +114,9 @@ export interface CourseStatus {
 export interface SyncResult {
   courseId: string
   ok: boolean
-  newCommits: number // 本次从课程库合并进来的提交数
+  newCommits: number // 本次合并进来的提交数（课程库和作业库的加在一起）
+  /** 其中来自作业库（origin）的提交数（老师直接推到作业库里的评语、你在别的电脑上推送的）；没有时不写 */
+  originCommits?: number
   conflict?: ConflictState
   error?: string
   detail?: string // git 原始输出，供"查看详情"
@@ -311,7 +315,7 @@ export interface CommitInfo {
   authorEmail: string
   date: string // ISO
   isMerge: boolean
-  isMine: boolean // 不在课程库历史中 = 我的提交
+  isMine: boolean // 不在课程库历史中、也不是作业库上别人（老师）的提交 = 我的提交
   pushed: boolean // 已存在于 origin
   files: { path: string; status: FileGitStatus }[]
 }

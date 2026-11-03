@@ -48,7 +48,7 @@ function SyncStatus({ status, syncing, onSync, onResolveConflict, onShowError }:
   }
   if (state.kind === 'busy' || syncing) {
     return (
-      <span className={cx(styles.status, styles.statusBusy)} role="status">
+      <span key="busy" className={cx(styles.status, styles.statusBusy)} role="status">
         <IconSpinner size={15} className={styles.spin} />
         {state.kind === 'busy' ? state.message : '正在同步…'}
         {state.kind === 'busy' && state.percent !== undefined && !/%$/.test(state.message) && ` ${state.percent}%`}
@@ -90,25 +90,35 @@ function SyncStatus({ status, syncing, onSync, onResolveConflict, onShowError }:
       )
     case 'not_cloned':
       return (
-        <span className={cx(styles.status, styles.statusWarn)}>
+        <span key="not_cloned" className={cx(styles.status, styles.statusWarn)}>
           <IconAlertTriangle size={15} className={styles.warnIcon} />
           {state.moved ? '找不到本地文件夹' : '尚未下载到本地'}
         </span>
       )
-    case 'ok':
-      if (status.behindUpstream > 0)
+    case 'ok': {
+      // 定时刷新怕打扰你、先没合并的：课程库的新作业，作业库里老师推上来的评语等（刷新时合并）
+      const waiting = [
+        ...(status.behindUpstream > 0 ? [`课程库有 ${status.behindUpstream} 个`] : []),
+        ...(status.behindOrigin > 0 ? [`作业库有 ${status.behindOrigin} 个`] : [])
+      ]
+      if (waiting.length)
         return (
-          <span className={cx(styles.status, styles.statusBehind)}>
+          <span
+            key="behind"
+            className={cx(styles.status, styles.statusBehind)}
+            title={status.behindOrigin > 0 ? '作业库里有新的提交（比如老师的评语），刷新时合并' : undefined}
+          >
             <span className={styles.dot} aria-hidden="true" />
-            课程库有 {status.behindUpstream} 个新提交
+            {waiting.join('、')}新提交
           </span>
         )
       return (
-        <span className={cx(styles.status, styles.statusOk)}>
+        <span key="ok" className={cx(styles.status, styles.statusOk)}>
           <IconCheckCircle size={16} className={styles.okIcon} />
           {status.lastSyncAt ? `已同步 · ${formatShortTime(status.lastSyncAt)}` : '已下载到本地'}
         </span>
       )
+    }
   }
   return null
 }
@@ -153,8 +163,8 @@ export default function CourseCard({
 
   const syncBlocked = state.kind === 'conflict' || cloning
   const syncTitle =
-    state.kind === 'conflict' ? '先解决冲突，才能继续同步' : cloning ? '正在下载，完成后会自动同步' : '从课程库拉取最新内容'
-  const behind = state.kind === 'ok' && status.behindUpstream > 0 && !busy
+    state.kind === 'conflict' ? '先解决冲突，才能继续同步' : cloning ? '正在下载，完成后会自动同步' : '从作业库和课程库拉取最新内容'
+  const behind = state.kind === 'ok' && (status.behindUpstream > 0 || status.behindOrigin > 0) && !busy
 
   const originWeb = repoWebUrl(course.originUrl)
   const upstreamWeb = repoWebUrl(course.upstreamUrl)

@@ -499,7 +499,13 @@ async function start(): Promise<void> {
       },
       // 通知只会在下面建好 api 之后才发出（定时器在那之后才开始）
       notify: (n) => showNotification(n, () => openFromNotification(api, n)),
-      idleMs: () => powerMonitor.getSystemIdleTime() * 1000
+      idleMs: () => powerMonitor.getSystemIdleTime() * 1000,
+      // 刷新时合并作业库之前：编辑器里有没保存的修改就请它全部保存（同关闭窗口前）
+      async saveEdits() {
+        const wc = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null
+        if (!wc || !unsavedContents.has(wc.id)) return true
+        return (await requestSaveAll(wc)) === 'ok'
+      }
     }
   })
   denyPermissions()

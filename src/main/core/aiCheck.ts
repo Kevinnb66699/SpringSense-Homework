@@ -10,6 +10,7 @@ import { findScanned, README_NAME, type ScannedAssignment } from './assignments'
 import type { AppContext } from './context'
 import { UserError } from './errors'
 import { AI_CANCELLED, AiHttpError, chat, parseContent, providerOptions } from './extractor'
+import { teacherFeedbackFiles } from './feedback'
 import { isBinary, requireRepoCourse, resolveInRepo } from './files'
 import { revParse } from './repo'
 
@@ -112,7 +113,7 @@ async function readmeRef(ctx: AppContext, course: Course): Promise<string> {
 /**
  * 你在这份作业里改过、新建的文件：和课程库版本（两边的共同祖先）比有差异的文件 + 没被 .gitignore 忽略的新文件。
  * 没有课程库、或和课程库没有共同历史时没法比较，取作业文件夹里的全部文件；作为作业要求发送的 README（readmePath）
- * 和它读自的版本一样时不再重复发送，你改过的照样发。按路径排序
+ * 和它读自的版本一样时不再重复发送，你改过的照样发。老师推到作业库里的评语文件（刷新时合并到了本地）不是你写的，不发。按路径排序
  */
 export async function changedAssignmentFiles(ctx: AppContext, course: Course, dir: string, readmePath: string | null): Promise<string[]> {
   const cwd = course.localPath
@@ -135,8 +136,9 @@ export async function changedAssignmentFiles(ctx: AppContext, course: Course, di
     ])
     paths = all.split('\0').filter((p) => !(readmeSame && p === readmePath))
   }
+  const feedback = await teacherFeedbackFiles(ctx, course)
   return [...new Set(paths)]
-    .filter((p) => p.startsWith(`${dir}/`) && !SKIP_NAMES.has(posix.basename(p)))
+    .filter((p) => p.startsWith(`${dir}/`) && !SKIP_NAMES.has(posix.basename(p)) && !feedback.has(p))
     .sort((a, b) => a.localeCompare(b, 'zh-CN', { numeric: true }))
 }
 

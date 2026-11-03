@@ -139,7 +139,8 @@ export default function HistoryTimeline({
             <div className={styles.card}>
               <div className={styles.meta}>
                 <span className={styles[`kind_${kind}`]} style={kind === 'course' && course ? { color: course.text } : undefined}>
-                  {KIND_LABEL[kind]}
+                  {/* 合并的是作业库（刷新时合并老师推上来的评语等、推送前合并）：应用写的说明是「合并远端作业库的提交（…）」 */}
+                  {kind === 'merge' && /^合并远端作业库的提交/.test(c.subject) ? '合并作业库的提交' : KIND_LABEL[kind]}
                 </span>
                 <span aria-hidden="true">·</span>
                 <span className={styles.time}>{formatShortTime(c.date, t)}</span>

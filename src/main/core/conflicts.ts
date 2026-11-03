@@ -197,15 +197,15 @@ export async function markConflictResolved(ctx: AppContext, course: Course, path
   )
 }
 
-/** 全部解决后完成：merge → 提交合并并恢复暂存（来自远端作业库时再推送）；stash → 改动留作未提交修改并删除暂存 */
+/** 全部解决后完成：merge → 提交合并并恢复暂存（推送前合并远端作业库出的冲突再推送）；stash → 改动留作未提交修改并删除暂存 */
 export async function completeConflict(ctx: AppContext, course: Course): Promise<SyncResult> {
   return ctx.withCourseLock(course.id, async () => {
     const c = requireCourse(ctx, course.id)
     try {
-      const { result, source } = await withWorktreeLock(ctx, c.id, () => completeLocally(ctx, c))
+      const { result, source, refresh } = await withWorktreeLock(ctx, c.id, () => completeLocally(ctx, c))
       // 推送前合并远端作业库引起的冲突：用户点的是"提交并推送"，解决完接着推送（推送不在工作区锁内）；
-      // 恢复暂存时又冲突的，解决那次冲突后再推送
-      return source === 'origin' && !result.conflict ? await pushMerged(ctx, c, result) : result
+      // 恢复暂存时又冲突的，解决那次冲突后再推送。刷新时合并作业库出的冲突不推送（用户没点推送）
+      return source === 'origin' && !refresh && !result.conflict ? await pushMerged(ctx, c, result) : result
     } finally {
       await emitCourseStatus(ctx, c.id)
       ctx.emit({ type: 'assignments-changed' })
@@ -213,13 +213,14 @@ export async function completeConflict(ctx: AppContext, course: Course): Promise
   })
 }
 
-/** completeConflict 的本地部分（提交合并、恢复或删除暂存）。调用方须持有 course lock 与工作区锁 */
-async function completeLocally(ctx: AppContext, c: Course): Promise<{ result: SyncResult; source: 'upstream' | 'origin' }> {
+/** completeConflict 的本地部分（提交合并、恢复或删除暂存）。调用方须持有 course lock 与工作区锁。refresh：刷新时合并作业库出的冲突（见 mergeIncoming） */
+async function completeLocally(ctx: AppContext, c: Course): Promise<{ result: SyncResult; source: 'upstream' | 'origin'; refresh: boolean }> {
   const cwd = c.localPath
   const ok: SyncResult = { courseId: c.id, ok: true, newCommits: 0 }
   const state = await requireConflict(ctx, c)
   const pending = state.files.filter((f) => !f.resolved).length
   if (pending) throw new UserError(`还有 ${pending} 个文件没有处理`)
+  const refresh = !!courseState(ctx, c.id).conflict?.refresh
 
   if (state.kind === 'stash') {
     await ctx.git.runOk(['reset', '-q'], { cwd })
@@ -227,9 +228,10 @@ async function completeLocally(ctx: AppContext, c: Course): Promise<{ result: Sy
     const notice = ref ? await dropAutostash(ctx, cwd, ref) : undefined
     updateCourseState(ctx, c.id, (s) => {
       delete s.stashPending
+      delete s.stashSource
       delete s.conflict
     })
-    return { result: notice ? { ...ok, notice } : ok, source: state.source }
+    return { result: notice ? { ...ok, notice } : ok, source: state.source, refresh }
   }
 
   // 提交前读：提交后 MERGE_HEAD 消失，别处的 getConflictState 会清掉这份记录
@@ -241,10 +243,10 @@ async function completeLocally(ctx: AppContext, c: Course): Promise<{ result: Sy
     delete s.conflict
     delete s.movedAside
   })
-  const restored = await restoreStash(ctx, c, state.source)
+  const restored = await restoreStash(ctx, c, state.source, refresh)
   // 合并前改名挪开的文件（冲突时已在 notice 里说明）：原位置空出来的改回原名
   await moveBack(cwd, moved)
-  return { result: restored, source: state.source }
+  return { result: restored, source: state.source, refresh }
 }
 
 /** 合并的是远端作业库（推送被拒后）：完成后接着推送；推送失败写在 error 里（合并本身已完成） */
@@ -266,13 +268,13 @@ export async function abortConflict(ctx: AppContext, course: Course): Promise<Sy
         const state = await requireConflict(ctx, c)
         if (state.kind !== 'merge') throw new UserError('这类冲突不能放弃，请为每个文件选择要保留的版本')
         // 放弃前读：放弃后 MERGE_HEAD 消失，别处的 getConflictState 会清掉这份记录
-        const moved = courseState(ctx, c.id).movedAside ?? []
+        const { movedAside: moved = [], conflict } = courseState(ctx, c.id)
         await ctx.git.runOk(['merge', '--abort'], { cwd: c.localPath })
         updateCourseState(ctx, c.id, (s) => {
           delete s.conflict
           delete s.movedAside
         })
-        const restored = await restoreStash(ctx, c, state.source)
+        const restored = await restoreStash(ctx, c, state.source, conflict?.refresh)
         const left = await moveBack(c.localPath, moved)
         if (!left.length) return restored
         const notice = `这些文件的原位置已被占用，没能改回原名：${left.map(([a, b]) => `${b}（原名 ${a}）`).join('、')}`

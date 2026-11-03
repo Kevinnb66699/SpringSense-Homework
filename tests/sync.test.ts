@@ -189,7 +189,7 @@ describe('syncCourse', () => {
     expect(ctx.config.get().courseState[course.id].lastError).toBeUndefined()
   })
 
-  it('only fetches origin when there is no course repo', async () => {
+  it('only fetches and merges origin when there is no course repo', async () => {
     ctx.config.update((c) => {
       c.courses[0].upstreamUrl = null
     })
@@ -197,8 +197,9 @@ describe('syncCourse', () => {
     await fx.teacherCommit({ 'assignment-03/README.md': '# 作业 3' }, 'Publish 03')
     await fx.remoteStudentCommit({ 'assignment-01/answer.md': 'from another computer' }, 'answer')
     const r = await syncCourse(ctx, course.id)
-    expect(r).toEqual({ courseId: course.id, ok: true, newCommits: 0 })
+    expect(r).toEqual({ courseId: course.id, ok: true, newCommits: 1, originCommits: 1 })
     expect(existsSync(join(course.localPath, 'assignment-03'))).toBe(false)
+    expect(read('assignment-01/answer.md')).toBe('from another computer')
     expect((await git(course.localPath, ['rev-parse', 'origin/main'])).trim()).toBe((await git(fx.originBare, ['rev-parse', 'main'])).trim())
   })
 
