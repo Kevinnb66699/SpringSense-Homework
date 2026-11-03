@@ -1,6 +1,7 @@
 // 每个文件读到哪了（离线）：应用开着期间记住滚到哪、光标在哪——切到别的文件再回来、关了标签再打开、回看板再进来、
 // 重新加载页面、关了窗口再打开（macOS）都回到原来的地方（Markdown 编辑器、代码编辑器、作业说明预览、图片的缩放）；
-// 回来时不抢焦点（光标等焦点不是点进来的时候再放回去）；文件在别处改短了也不出错（滚动按比例、光标放到最后）；退出应用再打开就从头开始
+// 回来时不抢焦点（光标等焦点不是点进来的时候再放回去）；文件在别处改短了也不出错（滚动按比例、光标放到最后）；退出应用再打开就从头开始。
+// 没点编辑器就用工具条、查找时用的是记着的光标；⇧↵ 之后的光标、只打了字没滚动时的位置也记得准
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
@@ -41,6 +42,8 @@ const md = (): Locator => page.locator('.vditor-ir pre.vditor-reset').filter({ v
 const code = (): Locator => page.locator('.cm-scroller').filter({ visible: true }).first()
 const readme = (): Locator => editArea().locator('[class*="_scroll_"]').filter({ visible: true }).first()
 const status = (): Locator => editArea().getByText(/^第 \d+ 行，第 \d+ 列$/)
+/** 光标移到这一行末尾 */
+const END = process.platform === 'darwin' ? 'Meta+ArrowRight' : 'End'
 
 function watch(p: Page): void {
   p.on('pageerror', (e) => errors.push(e.message))
@@ -103,6 +106,8 @@ test.beforeAll(async () => {
     'assignment-01/long.md': longMd(200),
     'assignment-01/assets/tall.svg': TALL_SVG,
     'assignment-01/other.md': '# 另一个文件\n\n很短。\n',
+    // 要在里面打字的（不动 long.md）
+    'assignment-01/edit.md': longMd(200),
     'assignment-01/main.py': CODE,
     'assignment-01/big.svg': BIG_SVG
   })
@@ -202,6 +207,18 @@ test('自己动了就不再跟着还原：刚开始滚回去就转了一下滚�
   mdTop = await mine
   await page.waitForTimeout(600)
   await expectTop(md(), mdTop)
+
+  // 焦点不是点进来的（光标放回去，浏览器把光标滚进来后再滚回原处）那一下马上自己滚：停在自己滚到的地方，不被滚回去
+  const [mineNow, after] = await md().evaluate(async (el) => {
+    el.focus()
+    el.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 300 }))
+    el.scrollTop += 300
+    const t = el.scrollTop
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+    return [t, el.scrollTop]
+  })
+  expect(after).toBe(mineNow)
+  mdTop = mineNow
 })
 
 test('代码：滚到第 300 行附近、光标放在那里；关了标签再打开、回看板再进来，都回到原来的地方（状态栏的行列也是），不抢焦点', async () => {
@@ -333,6 +350,116 @@ test('文件在别处改短了：回来时不出错，滚动不超出内容，�
   await md().focus()
   const caret = await caretIn(md())
   expect(caret?.text).toContain('第 30 段')
+})
+
+/** 保存当前文件，等标签上的「未保存」点消失 */
+async function saveNow(name: string): Promise<void> {
+  await page.keyboard.press('ControlOrMeta+s')
+  await expect(tab(name).getByRole('img', { name: '未保存' })).toHaveCount(0)
+}
+
+test('没点编辑器就用记着的光标：⌘F 找不到再 Esc 回到那里，点「公式」插在那一段后面（打开时上面的公式还没画好也一样）', async () => {
+  await openInTree('edit.md')
+  await expect(md().locator('.katex').first()).toBeVisible()
+  await scrollToText(md(), '第 150 段')
+  await md().getByText('第 150 段', { exact: false }).click()
+  await page.keyboard.press(END)
+  await frames()
+  const caret = await caretIn(md())
+  expect(caret?.text).toContain('第 150 段')
+  expect(caret?.offset).toBe(caret?.text.length)
+  // 关了再从文件树打开：编辑器重建，焦点在文件树里
+  const reopen = async (): Promise<void> => {
+    await page.getByRole('button', { name: '关闭 edit.md' }).click()
+    await expect(tab('edit.md')).toHaveCount(0)
+    await openInTree('edit.md')
+    await expect(md().locator('.katex').first()).toBeVisible()
+    await expect(md()).not.toBeFocused()
+  }
+  await reopen()
+  await page.keyboard.press('ControlOrMeta+f')
+  const find = page.getByRole('search', { name: '查找和替换' }).getByRole('textbox', { name: '查找' })
+  await expect(find).toBeFocused()
+  await find.fill('没有这个词')
+  await page.keyboard.press('Escape')
+  await expect(md()).toBeFocused()
+  expect(await caretIn(md())).toEqual(caret)
+
+  await reopen()
+  await page.getByRole('button', { name: '公式', exact: true }).click()
+  // 新的（空的）公式块紧跟在第 150 段后面
+  await expect
+    .poll(() =>
+      md().evaluate((el) => {
+        const blocks = [...el.children]
+        const i = blocks.findIndex((b) => b.getAttribute('data-type') === 'math-block' && !b.textContent?.includes('int'))
+        return i < 0 ? null : (blocks[i - 1]?.textContent ?? '')
+      })
+    )
+    .toContain('第 150 段')
+  await saveNow('edit.md')
+})
+
+test('⇧↵ 换行后光标在新一行开头：焦点出去再回来、关了标签再打开，都还在新一行开头；切到别的窗口再回来选区一点不动', async () => {
+  await md().getByText('第 110 段', { exact: false }).click()
+  await page.keyboard.press(END)
+  await page.keyboard.press('Shift+Enter')
+  await page.keyboard.type('XYZ')
+  await page.keyboard.press('ArrowLeft', { delay: 10 })
+  await page.keyboard.press('ArrowLeft', { delay: 10 })
+  await page.keyboard.press('ArrowLeft', { delay: 10 })
+  await frames()
+  const lineStart = { text: 'XYZ', offset: 0 }
+  expect(await caretIn(md())).toEqual(lineStart)
+  // 焦点出去再回来（没点进来，Tab 键等）：光标不动
+  await md().evaluate((el) => {
+    el.dispatchEvent(new FocusEvent('blur'))
+    el.dispatchEvent(new FocusEvent('focus'))
+  })
+  await frames()
+  expect(await caretIn(md())).toEqual(lineStart)
+
+  await saveNow('edit.md')
+  await page.getByRole('button', { name: '关闭 edit.md' }).click()
+  await openInTree('edit.md')
+  await expect(md()).toContainText('XYZ')
+  await md().focus()
+  // 放回新一行开头，不是上一行末尾
+  const c = await caretIn(md())
+  expect(c?.text.slice(c.offset)).toMatch(/^XYZ/)
+
+  // 切到别的窗口再回来：失去焦点时窗口已经不在前面了（document.hasFocus() 是 false），回来时浏览器原样还回选区，不再放一次。
+  // 选区放在按「第几个字」放回去会换一个节点的地方（这一行末尾，按段落里第几个子节点算），看它动没动
+  expect(
+    await md().evaluate(async (el) => {
+      const p = [...el.querySelectorAll('p')].find((x) => x.textContent?.includes('第 110 段'))!
+      const s = getSelection()!
+      s.collapse(p, 1)
+      document.hasFocus = () => false
+      el.dispatchEvent(new FocusEvent('blur'))
+      Reflect.deleteProperty(document, 'hasFocus')
+      el.dispatchEvent(new FocusEvent('focus'))
+      await new Promise((r) => requestAnimationFrame(r))
+      return s.anchorNode === p && s.anchorOffset === 1
+    })
+  ).toBe(true)
+})
+
+test('没滚动、只是打了几段字：回看板再进来还是原来的地方', async () => {
+  await scrollToText(md(), '第 98 段')
+  await md().getByText('第 104 段', { exact: false }).click()
+  await page.keyboard.press(END)
+  for (const w of ['aa', 'bb', 'cc']) {
+    await page.keyboard.press('Enter')
+    await page.keyboard.type(w)
+  }
+  await frames()
+  const top = await md().evaluate((el) => el.scrollTop)
+  await back()
+  await enter()
+  await expect(activeTab()).toHaveText('edit.md')
+  await expect(md()).toContainText('第 104 段')
+  await expectTop(md(), top)
 })
 
 test('退出应用再打开：不再记着，从头开始', async () => {

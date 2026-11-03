@@ -15,7 +15,7 @@ import { keepHardBreaks } from './markdownBreaks'
 import { linkRefDest, resolveLink } from './markdownLinks'
 import { mathOptions } from './markdownMath'
 import { followLink } from './openLink'
-import { caretOf, caretRange, followScroll, selectCaret } from './readingPosition'
+import { caretOf, caretRange, followScroll, selectCaret, watchInput } from './readingPosition'
 import { markTableCells } from './tableCells'
 import md from './markdown.module.css'
 import styles from './MarkdownEditor.module.css'
@@ -203,7 +203,10 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
           ir.range = caretRange(ir.element, saved.caret)
         }
         ir.element.addEventListener('scroll', () => (lastTop = ir.element.scrollTop), { passive: true })
-        ir.element.addEventListener('blur', () => (pending = caretOf(ir.element, window.getSelection()) ?? lastCaret))
+        // 切到别的窗口（窗口不在前面了，焦点还在编辑区里）不记：回来时浏览器原样还回焦点和选区，不用再放
+        ir.element.addEventListener('blur', () => {
+          if (document.hasFocus()) pending = caretOf(ir.element, window.getSelection()) ?? lastCaret
+        })
         ir.element.addEventListener('focus', () => {
           if (!pending) return
           const keep = lastTop
@@ -211,9 +214,11 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
           pending = null
           const placed = caretOf(ir.element, window.getSelection())
           ir.element.scrollTop = keep
-          // 浏览器放好焦点后可能还会把光标滚进来；这期间光标被别处换了（程序又放了一次）就不管
+          // 浏览器放好焦点后可能还会把光标滚进来；这期间光标被别处换了（程序又放了一次）、用户自己滚了（点了、按了键）就不管
+          const moved = watchInput()
           requestAnimationFrame(() => {
-            const now = disposed ? null : caretOf(ir.element, window.getSelection())
+            const byUser = moved()
+            const now = disposed || byUser ? null : caretOf(ir.element, window.getSelection())
             if (now && now.anchor === placed?.anchor && now.head === placed.head) ir.element.scrollTop = keep
           })
         })

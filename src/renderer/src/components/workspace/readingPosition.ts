@@ -51,6 +51,19 @@ export function anchorOf(scroller: Element, blocks: ArrayLike<Element>): { block
   return { block: lo, offset: top - (blocks[lo].getBoundingClientRect().top - base) }
 }
 
+/** 从现在起用户自己动了没有（滚、点、按键）：返回的函数停止监听，给出动没动 */
+export function watchInput(): () => boolean {
+  let moved = false
+  const mark = (): void => {
+    moved = true
+  }
+  for (const t of USER_INPUTS) window.addEventListener(t, mark, true)
+  return () => {
+    for (const t of USER_INPUTS) window.removeEventListener(t, mark, true)
+    return moved
+  }
+}
+
 /** 等 el 看得见（切到它的标签，从 display: none 变成有大小）时调用 fn 一次；返回取消函数 */
 export function whenShown(el: Element, fn: () => void): () => void {
   const ro = new ResizeObserver(() => {
@@ -116,7 +129,7 @@ export function settleScroll(scroller: HTMLElement, target: () => number, done?:
 }
 
 /**
- * Markdown 编辑器、作业说明预览：内容画好之后调用。记着位置的话滚回去（见 settleScroll），之后每次滚动都记下读到哪（还原期间不记）。
+ * Markdown 编辑器、作业说明预览：内容画好之后调用。记着位置的话滚回去（见 settleScroll），之后每次滚动、内容变了都记下读到哪（还原期间不记）。
  * blocks：内容的块（段落、标题、公式…）所在的元素。返回停止函数
  */
 export function followScroll(
@@ -134,6 +147,13 @@ export function followScroll(
     save({ view, top: scroller.scrollTop, height: scroller.scrollHeight, count: blocks.children.length, ...a })
   }
   scroller.addEventListener('scroll', onScroll, { passive: true })
+  // 内容变了（打字、回车、粘贴、删掉几段）不一定会滚动：块数、顶上是哪一块也跟着记，一帧最多一次
+  let frame = 0
+  const changed = new MutationObserver(() => {
+    cancelAnimationFrame(frame)
+    frame = requestAnimationFrame(onScroll)
+  })
+  changed.observe(blocks, { childList: true, subtree: true, characterData: true })
   let cancel = (): void => {}
   if (saved?.top) {
     restoring = true
@@ -154,6 +174,8 @@ export function followScroll(
   }
   return () => {
     cancel()
+    changed.disconnect()
+    cancelAnimationFrame(frame)
     scroller.removeEventListener('scroll', onScroll)
   }
 }
@@ -161,14 +183,28 @@ export function followScroll(
 /** 块（段落、标题、列表项、表格的格子…）：每块开头多算一个字（像换行），上一段末尾和下一段开头数出来才不一样 */
 const BLOCKS = new Set(['P', 'LI', 'UL', 'OL', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'BLOCKQUOTE', 'PRE', 'DIV', 'TABLE', 'THEAD', 'TBODY', 'TR', 'TD', 'TH', 'HR'])
 const isBlock = (n: Node): boolean => n.nodeType === ELEMENT && BLOCKS.has((n as Element).tagName)
+/** <br>（⇧↵ 的换行）算一个字：这一行末尾和下一行开头数出来才不一样 */
+const isBreak = (n: Node): boolean => n.nodeType === ELEMENT && (n as Element).tagName === 'BR'
+/**
+ * Vditor 画出来的预览（公式、代码高亮、HTML）不数：只是显示，光标放不进去；公式是打开之后才画好的（KaTeX），
+ * 画好前后里面的字不一样多，数了的话记下时、放回去时数出来的位置会差好几段
+ */
+const isPreview = (n: Node): boolean => n.nodeType === ELEMENT && (n as Element).classList.contains('vditor-ir__preview')
 
-/** root 里 (node, offset) 这个位置前面一共有几个字（按文档顺序数文字节点里的字，每块开头多算一个；注释等不算） */
+/** root 里 (node, offset) 这个位置前面一共有几个字（按文档顺序数文字节点里的字，每块开头、每个 <br> 多算一个；注释、预览里的不算） */
 export function textOffset(root: Node, node: Node, offset: number): number {
   let count = 0
   const visit = (n: Node): boolean => {
     if (n.nodeType === TEXT) {
       count += n === node ? offset : (n as Text).data.length
       return n === node
+    }
+    // 位置在预览里（不该有）：算在它开头
+    if (isPreview(n)) return n.contains(node)
+    if (isBreak(n)) {
+      if (n === node) return true
+      count++
+      return false
     }
     if (n !== root && isBlock(n)) count++
     let i = 0
@@ -193,6 +229,17 @@ export function textPoint(root: Node, offset: number): { node: Node; offset: num
       left -= len
       last = { node: n, offset: len }
       return null
+    }
+    if (isPreview(n)) return null
+    if (isBreak(n) && n.parentNode) {
+      let i = 0
+      for (let s = n.previousSibling; s; s = s.previousSibling) i++
+      // 正好在 <br> 前面（这一行是从它开始的），不然放到它后面：下一行的开头，不是这一行的末尾（后面是字时放到字的开头，和浏览器自己放的一样）
+      if (!left) return { node: n.parentNode, offset: i }
+      left--
+      last = { node: n.parentNode, offset: i + 1 }
+      if (left) return null
+      return n.nextSibling?.nodeType === TEXT ? { node: n.nextSibling, offset: 0 } : last
     }
     if (n !== root && isBlock(n)) {
       if (left > 0) left--

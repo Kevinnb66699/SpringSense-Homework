@@ -1,6 +1,7 @@
 // 编辑区里一个文件读到哪了（components/workspace/readingPosition.ts）里不碰真浏览器的部分：
 // 还原到哪（同一种视图、块数没变时按原来那一块 / 原来的 px，不然按比例）、量出顶上是哪一块、
-// 光标第几个字 ↔ 文字节点里的位置（每块开头多算一个字，上一段末尾和下一段开头不混；超出了放到最后）
+// 光标第几个字 ↔ 文字节点里的位置（每块开头、每个 <br> 多算一个字，上一段末尾和下一段开头、⇧↵ 前后两行不混；
+// 公式等的预览不数，画没画好都一样；超出了放到最后）
 import { describe, expect, it } from 'vitest'
 import { anchorOf, blockTop, caretOf, restoreTop, textOffset, textPoint } from '../../src/renderer/src/components/workspace/readingPosition'
 
@@ -15,14 +16,16 @@ interface FakeNode {
   nextSibling: FakeNode | null
   previousSibling: FakeNode | null
   textContent: string
+  classList: { contains(c: string): boolean }
   contains(n: FakeNode | null): boolean
 }
 
-function node(nodeType: number, data?: string, children: FakeNode[] = [], tagName?: string): FakeNode {
+function node(nodeType: number, data?: string, children: FakeNode[] = [], tagName?: string, className = ''): FakeNode {
   const n: FakeNode = {
     nodeType,
     tagName,
     data,
+    classList: { contains: (c) => className.split(' ').includes(c) },
     parentNode: null,
     firstChild: children[0] ?? null,
     lastChild: children[children.length - 1] ?? null,
@@ -45,6 +48,8 @@ function node(nodeType: number, data?: string, children: FakeNode[] = [], tagNam
 }
 const t = (s: string): FakeNode => node(3, s)
 const el = (tag: string, ...children: FakeNode[]): FakeNode => node(1, undefined, children, tag)
+/** 带 class 的元素 */
+const elc = (tag: string, className: string, ...children: FakeNode[]): FakeNode => node(1, undefined, children, tag, className)
 const comment = (s: string): FakeNode => node(8, s)
 const N = (n: FakeNode): Node => n as unknown as Node
 
@@ -153,5 +158,50 @@ describe('光标第几个字', () => {
     expect(caretOf(N(root), sel(t('别处'), 0, t('别处'), 0))).toBeNull()
     expect(caretOf(N(root), sel(null, 0, null, 0))).toBeNull()
     expect(caretOf(N(root), null)).toBeNull()
+  })
+
+  it('⇧↵ 的 <br> 算一个字：这一行末尾、下一行开头、后面空着的新一行各是各的，来回一样', () => {
+    // <pre><p>ab<br>cd</p><p>ef<br><br></p><p><br>gh</p></pre>：第二段是 ⇧↵ 之后还没打字（后面一个是占位的），第三段以换行开头
+    const ab = t('ab')
+    const cd = t('cd')
+    const ef = t('ef')
+    const gh = t('gh')
+    const p1 = el('P', ab, el('BR'), cd)
+    const p2 = el('P', ef, el('BR'), el('BR'))
+    const p3 = el('P', el('BR'), gh)
+    const root = el('PRE', p1, p2, p3)
+    expect(textOffset(N(root), N(ab), 2)).toBe(3)
+    expect(textOffset(N(root), N(cd), 0)).toBe(4)
+    expect(textOffset(N(root), N(p1), 2)).toBe(4)
+    expect(textOffset(N(root), N(p2), 2)).toBe(10)
+    expect(textOffset(N(root), N(p3), 0)).toBe(12)
+    expect(textOffset(N(root), N(gh), 0)).toBe(13)
+    expect(textPoint(N(root), 3)).toEqual({ node: ab, offset: 2 })
+    // 下一行开头：<br> 后面（后面是字时放到字的开头），不是上一行末尾
+    expect(textPoint(N(root), 4)).toEqual({ node: cd, offset: 0 })
+    expect(textPoint(N(root), 10)).toEqual({ node: p2, offset: 2 })
+    expect(textPoint(N(root), 12)).toEqual({ node: p3, offset: 0 })
+    expect(textPoint(N(root), 13)).toEqual({ node: gh, offset: 0 })
+    for (let i = 1; i <= 15; i++) {
+      const p = textPoint(N(root), i)
+      expect(textOffset(N(root), p.node, p.offset)).toBe(i)
+    }
+    expect(caretOf(N(root), { anchorNode: cd, anchorOffset: 0, focusNode: cd, focusOffset: 0 } as unknown as Selection)).toEqual({ anchor: 4, head: 4 })
+  })
+
+  it('公式等的预览不数：画好前（原来的 TeX）、画好后（KaTeX）数出来一样；位置在预览里时算在它开头', () => {
+    const doc = (preview: FakeNode[]) => {
+      const after = t('后面的字')
+      const pre = elc('PRE', 'vditor-ir__preview', ...preview)
+      const math = elc('DIV', 'vditor-ir__node', t('$$'), elc('PRE', 'vditor-ir__marker--pre vditor-ir__marker', el('CODE', t('x^2'))), t('$$'), pre)
+      return { root: el('PRE', el('P', t('前面')), math, el('P', after)), after, pre }
+    }
+    const raw = doc([el('CODE', t('x^2'))])
+    const drawn = doc([el('SPAN', t('x'), el('SPAN', t('2')), elc('SPAN', 'katex-mathml', t('x^2 很多别的字')))])
+    const at = textOffset(N(raw.root), N(raw.after), 1)
+    expect(textOffset(N(drawn.root), N(drawn.after), 1)).toBe(at)
+    expect(textPoint(N(raw.root), at)).toEqual({ node: raw.after, offset: 1 })
+    expect(textPoint(N(drawn.root), at)).toEqual({ node: drawn.after, offset: 1 })
+    expect(textOffset(N(drawn.root), N(drawn.pre.firstChild!.firstChild!), 1)).toBe(textOffset(N(drawn.root), N(drawn.pre.parentNode!), 4))
   })
 })
