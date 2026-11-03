@@ -120,6 +120,7 @@ let api: {
   courses: Record<'list', ReturnType<typeof vi.fn>>
   files: Record<'read' | 'write' | 'tree' | 'importData', ReturnType<typeof vi.fn>>
   tabs: Record<'get' | 'set', ReturnType<typeof vi.fn>>
+  positions: Record<'get' | 'set' | 'rename' | 'forget', ReturnType<typeof vi.fn>>
   git: Record<'changes' | 'localChanges' | 'submit' | 'push' | 'log' | 'revertCommit', ReturnType<typeof vi.fn>>
   memos: Record<
     'list' | 'create' | 'update' | 'delete' | 'restore' | 'addImage' | 'pickImages' | 'deleteImage' | 'restoreImage' | 'prefs' | 'setAutoSort',
@@ -157,6 +158,7 @@ beforeEach(() => {
     courses: { list: vi.fn(async () => []) },
     files: { read: vi.fn(), write: vi.fn(async () => {}), tree: vi.fn(async () => ({ name: 'a1', path: 'a1', type: 'dir', children: [] })), importData: vi.fn() },
     tabs: { get: vi.fn(async () => null), set: vi.fn(async () => {}) },
+    positions: { get: vi.fn(async () => ({})), set: vi.fn(async () => {}), rename: vi.fn(async () => {}), forget: vi.fn(async () => {}) },
     git: { changes: vi.fn(async () => []), localChanges: vi.fn(), submit: vi.fn(), push: vi.fn(), log: vi.fn(async () => []), revertCommit: vi.fn() },
     memos: {
       list: vi.fn(async () => []),
@@ -927,6 +929,141 @@ describe('编辑区标签：拖动换顺序、记住打开的标签（这次运�
     expect(api.tabs.get).not.toHaveBeenCalled()
     expect(api.tabs.set).not.toHaveBeenCalled()
     h.unmount()
+  })
+})
+
+describe('每个文件读到哪（这次运行期间，记在主进程里）：先取好再恢复标签，攒一会儿一起交，改名跟着走，删掉了不再记', () => {
+  const KEY = 'c1/hw1'
+  /** 主进程那边用真的 api/positions.ts（只在内存里）；磁盘、记着的标签是假的 */
+  async function setup(files: Record<string, string>, tabs?: { paths: string[]; active: string | null }) {
+    const { createPositionsApi } = await import('../src/main/api/positions')
+    const main = createPositionsApi()
+    for (const k of ['get', 'set', 'rename', 'forget'] as const)
+      api.positions[k].mockImplementation((...a: unknown[]) => (main[k] as (...x: unknown[]) => Promise<unknown>)(...a))
+    const disk = new Map(Object.entries(files))
+    api.files.read.mockImplementation(async (_c: string, p: string) => {
+      if (!disk.has(p)) throw new FakeApiError('文件不存在或已被删除')
+      return text(disk.get(p)!)
+    })
+    api.tabs.get.mockImplementation(async () => tabs ?? null)
+    return { main, disk }
+  }
+  async function mountTabs() {
+    const { useEditorTabs } = await load('hooks/useEditorTabs')
+    const h = rt.mount(() => useEditorTabs('c1', { memoryKey: KEY }))
+    await flush()
+    return h
+  }
+  const pagehide = (): (() => void) => {
+    const add = (globalThis as unknown as { window: { addEventListener: ReturnType<typeof vi.fn> } }).window.addEventListener
+    return add.mock.calls.filter(([t]) => t === 'pagehide').at(-1)![1]
+  }
+
+  it('进来时等记着的位置取好了才恢复标签（编辑器一打开就能滚回去）；取的时候已经记下的新位置不被盖掉', async () => {
+    const { main } = await setup({ 'hw1/a.md': 'a', 'hw1/b.py': 'b' }, { paths: ['hw1/a.md', 'hw1/b.py'], active: 'hw1/a.md' })
+    await main.set('c1', { 'hw1/a.md': { view: 'edit', top: 900, height: 9000, count: 40, block: 12, offset: 3 }, 'hw1/b.py': { view: 'code', top: 5 } })
+    let open!: () => void
+    const gate = new Promise<void>((r) => (open = r))
+    api.positions.get.mockImplementation(async (c: string) => {
+      await gate
+      return main.get(c)
+    })
+    const h = await mountTabs()
+    expect(h.current.restored).toBe(false)
+    expect(h.current.tabs).toEqual([])
+    // 还没取到时就滚了 b.py：留着这次的
+    h.current.savePosition('hw1/b.py', { view: 'code', top: 77 })
+    open()
+    await flush()
+    expect(h.current.restored).toBe(true)
+    expect(h.current.tabs.map((t: { path: string }) => t.path)).toEqual(['hw1/a.md', 'hw1/b.py'])
+    expect(h.current.positionOf('hw1/a.md')).toEqual({ view: 'edit', top: 900, height: 9000, count: 40, block: 12, offset: 3 })
+    expect(h.current.positionOf('hw1/b.py')).toEqual({ view: 'code', top: 77 })
+    expect(h.current.positionOf('hw1/none.md')).toBeNull()
+    expect(api.positions.get).toHaveBeenCalledTimes(1)
+    expect(api.positions.get).toHaveBeenCalledWith('c1')
+    h.unmount()
+  })
+
+  it('报告的位置和记着的合在一起（只报了滚动的，光标照旧）；攒 400 毫秒一起交一次；离开工作区、重新加载页面（pagehide）时马上交', async () => {
+    const { main } = await setup({ 'hw1/a.md': 'a' })
+    const h = await mountTabs()
+    h.current.savePosition('hw1/a.md', { view: 'edit', top: 100, height: 5000, count: 30, block: 2, offset: 0 })
+    h.current.savePosition('hw1/a.md', { caret: { anchor: 7, head: 9 } })
+    h.current.savePosition('hw1/a.md', { view: 'edit', top: 300, height: 5000, count: 30, block: 6, offset: 4 })
+    h.current.savePosition('hw1/pic.png', { view: 'image', zoom: 2 })
+    expect(h.current.positionOf('hw1/a.md')).toEqual({ view: 'edit', top: 300, height: 5000, count: 30, block: 6, offset: 4, caret: { anchor: 7, head: 9 } })
+    expect(api.positions.set).not.toHaveBeenCalled()
+    await new Promise((r) => setTimeout(r, 450))
+    expect(api.positions.set).toHaveBeenCalledTimes(1)
+    expect(await main.get('c1')).toEqual({
+      'hw1/a.md': { view: 'edit', top: 300, height: 5000, count: 30, block: 6, offset: 4, caret: { anchor: 7, head: 9 } },
+      'hw1/pic.png': { view: 'image', zoom: 2 }
+    })
+    // 没有新的就不再交
+    await new Promise((r) => setTimeout(r, 450))
+    expect(api.positions.set).toHaveBeenCalledTimes(1)
+
+    h.current.savePosition('hw1/a.md', { top: 10 })
+    pagehide()()
+    expect(api.positions.set).toHaveBeenCalledTimes(2)
+    expect((await main.get('c1'))['hw1/a.md']).toMatchObject({ top: 10, caret: { anchor: 7, head: 9 } })
+    h.current.savePosition('hw1/a.md', { top: 20 })
+    h.unmount()
+    expect(api.positions.set).toHaveBeenCalledTimes(3)
+    expect((await main.get('c1'))['hw1/a.md']).toMatchObject({ top: 20 })
+    // 回来：从主进程取到的就是离开时的
+    const again = await mountTabs()
+    expect(again.current.positionOf('hw1/a.md')).toMatchObject({ top: 20, caret: { anchor: 7, head: 9 } })
+    again.unmount()
+  })
+
+  it('改名（文件、文件夹）：位置跟过去，攒着还没交的先交了再挪', async () => {
+    const { main } = await setup({ 'hw1/a.md': 'a', 'hw1/sub/x.md': 'x', 'hw1/sub2/y.md': 'y' })
+    const h = await mountTabs()
+    h.current.savePosition('hw1/a.md', { top: 1 })
+    h.current.savePosition('hw1/sub/x.md', { top: 2 })
+    h.current.savePosition('hw1/sub2/y.md', { top: 3 })
+    h.current.renamePath('hw1/a.md', 'hw1/答案.md')
+    h.current.renamePath('hw1/sub', 'hw1/notes')
+    expect(h.current.positionOf('hw1/a.md')).toBeNull()
+    expect(h.current.positionOf('hw1/答案.md')).toEqual({ top: 1 })
+    expect(h.current.positionOf('hw1/notes/x.md')).toEqual({ top: 2 })
+    expect(h.current.positionOf('hw1/sub2/y.md')).toEqual({ top: 3 })
+    await flush()
+    expect(await main.get('c1')).toEqual({ 'hw1/答案.md': { top: 1 }, 'hw1/notes/x.md': { top: 2 }, 'hw1/sub2/y.md': { top: 3 } })
+    h.unmount()
+  })
+
+  it('删掉了（文件树里删、回来时不在了、窗口回到前台重新读时不在了）：它和它下面的都不再记，攒着的也不交；别的原因读不了的照旧记着', async () => {
+    const { main, disk } = await setup(
+      { 'hw1/a.md': 'a', 'hw1/sub/x.md': 'x', 'hw1/b.md': 'b', 'hw1/c.md': 'c' },
+      { paths: ['hw1/a.md', 'hw1/gone.md'], active: 'hw1/a.md' }
+    )
+    await main.set('c1', { 'hw1/gone.md': { top: 9 }, 'hw1/b.md': { top: 8 }, 'hw1/c.md': { top: 7 } })
+    const h = await mountTabs()
+    expect(h.current.positionOf('hw1/gone.md')).toBeNull()
+    expect(api.positions.forget).toHaveBeenCalledWith('c1', 'hw1/gone.md')
+
+    h.current.savePosition('hw1/sub/x.md', { top: 2 })
+    h.current.closeUnder('hw1/sub')
+    expect(h.current.positionOf('hw1/sub/x.md')).toBeNull()
+
+    await h.current.open('hw1/b.md')
+    await h.current.open('hw1/c.md')
+    await flush()
+    disk.delete('hw1/b.md')
+    const read = api.files.read.getMockImplementation() as (c: string, p: string) => Promise<unknown>
+    api.files.read.mockImplementation(async (c: string, p: string) => {
+      if (p === 'hw1/c.md') throw new FakeApiError('EIO: i/o error, read')
+      return read(c, p)
+    })
+    await h.current.reloadFromDisk(null, false)
+    await flush()
+    expect(h.current.positionOf('hw1/b.md')).toBeNull()
+    expect(h.current.positionOf('hw1/c.md')).toEqual({ top: 7 })
+    h.unmount()
+    expect(await main.get('c1')).toEqual({ 'hw1/c.md': { top: 7 } })
   })
 })
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Spin } from 'antd'
-import type { AssignmentInfo } from '@shared/types'
+import type { AssignmentInfo, ReadingPosition } from '@shared/types'
 import { toFileUrl } from '@shared/fileUrl'
 import { baseName, extOf, formatSize, parentDir } from '../../hooks/fileKind'
 import { isDirty, isTextTab, type EditorTab, type ValueGetter } from '../../hooks/useEditorTabs'
@@ -38,6 +38,10 @@ interface Props {
   uploadImage(mdPath: string, file: File): Promise<string | null>
   /** 文件大小（来自文件树），状态栏用 */
   sizeOf(path: string): number | undefined
+  /** 这个文件上次读到哪（这次运行期间记着的）：打开时滚回去 */
+  positionOf(path: string): ReadingPosition | null
+  /** 滚动、移动光标、缩放图片、播放视频之后报告读到哪 */
+  onPosition(path: string, p: ReadingPosition): void
 }
 
 type TabMeta = PreviewMeta & { cursor?: CursorInfo }
@@ -209,6 +213,7 @@ export default function EditorTabs(props: Props): React.JSX.Element {
   const current = tabs.find((t) => t.path === active)
 
   const body = (t: EditorTab): React.ReactNode => {
+    const reading = { position: props.positionOf(t.path), onPosition: (p: ReadingPosition) => props.onPosition(t.path, p) }
     if (t.error)
       return (
         <div className={styles.center}>
@@ -237,6 +242,7 @@ export default function EditorTabs(props: Props): React.JSX.Element {
               deadlineText={info.deadlineText}
               recognized={info.deadlineSource === 'ai' || info.deadlineSource === 'regex'}
               onEdit={() => setEditing((s) => new Set(s).add(t.path))}
+              {...reading}
             />
           )
         return (
@@ -251,6 +257,7 @@ export default function EditorTabs(props: Props): React.JSX.Element {
             onEdited={() => props.onEdited(t.path)}
             uploadImage={(file) => props.uploadImage(t.path, file)}
             registerGetter={(g) => props.registerGetter(t.path, g)}
+            {...reading}
           />
         )
       case 'text':
@@ -261,6 +268,7 @@ export default function EditorTabs(props: Props): React.JSX.Element {
             value={t.text}
             onChange={(v) => props.onChange(t.path, v)}
             onCursor={(cursor) => patchMeta(t.path, { cursor })}
+            {...reading}
           />
         )
       default:
@@ -273,6 +281,7 @@ export default function EditorTabs(props: Props): React.JSX.Element {
             onOpenExternal={() => props.onOpenExternal(t.path)}
             onReveal={() => props.onReveal(t.path)}
             onMeta={(m) => patchMeta(t.path, m)}
+            {...reading}
           />
         )
     }

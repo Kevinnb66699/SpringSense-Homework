@@ -3,6 +3,7 @@ import type { FileContent } from '@shared/types'
 import { api } from '../lib/api'
 import { useFeedback } from '../lib/feedback'
 import { baseName, errorText, isMarkdownPath, isUnder, previewKindOf, type TabKind } from './fileKind'
+import { useReadingPositions } from './useReadingPositions'
 import { autosaved, trackAutosave, useUnsavedGuard } from './useUnsavedGuard'
 
 export interface EditorTab {
@@ -60,7 +61,7 @@ interface Options {
   memoryKey?: string
 }
 
-/** 多标签编辑：打开/关闭/保存（⌘S）、外部变化时从磁盘重新载入、拖动换顺序、记住打开的标签 */
+/** 多标签编辑：打开/关闭/保存（⌘S）、外部变化时从磁盘重新载入、拖动换顺序、记住打开的标签和每个文件读到哪 */
 export function useEditorTabs(courseId: string, opts: Options = {}) {
   const feedback = useFeedback()
   const optsRef = useRef(opts)
@@ -79,6 +80,8 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
   const edits = useRef(new Map<string, number>())
   // 同一文件的保存依次进行
   const saves = useRef(new Map<string, Promise<boolean>>())
+  // 每个文件读到哪（这次运行期间）：改名跟着走，删掉了就不记
+  const positions = useReadingPositions(courseId)
 
   const patch = (path: string, p: Partial<EditorTab>): void =>
     setTabs((ts) => ts.map((t) => (t.path === path ? { ...t, ...p } : t)))
@@ -199,8 +202,9 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
           const c = await api.files.read(courseId, t.path)
           if (c.kind !== 'text') return
           content = c.content
-        } catch {
+        } catch (err) {
           removeTabs((p) => p === t.path)
+          if (errorText(err) === GONE) positions.forget(t.path)
           return
         }
         // 读取期间可能又有了输入：按最新内容再判断一次
@@ -265,13 +269,13 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
     [courseId]
   )
 
-  // 进来时恢复这个作业上次打开的标签：按原来的顺序，内容从磁盘重新读（离开时已经保存过了）；文件已经不在了（删掉了、在别处改了名）的不再打开。
-  // 恢复好之前已经打开了别的文件的话，记着的标签排在它们前面、当前标签不变
+  // 进来时恢复这个作业上次打开的标签：按原来的顺序，内容从磁盘重新读（离开时已经保存过了）；文件已经不在了（删掉了、在别处改了名）的不再打开、也不再记它读到哪。
+  // 恢复好之前已经打开了别的文件的话，记着的标签排在它们前面、当前标签不变。每个文件读到哪也一起取好，编辑器一打开就能滚回去
   useEffect(() => {
     if (!memoryKey) return
     let alive = true
     void (async () => {
-      const saved = await api.tabs.get(memoryKey).catch(() => null)
+      const [saved] = await Promise.all([api.tabs.get(memoryKey).catch(() => null), positions.load()])
       const paths = saved?.paths ?? []
       // 刚离开这个作业时的自动保存可能还没写完
       if (paths.length) await autosaved()
@@ -285,7 +289,9 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
             return preview ? { ...base, kind: preview } : { ...base, ...contentOf(path, c) }
           } catch (err) {
             // 别的原因读不了（课程文件夹暂时访问不了等）：照样打开，标签里说为什么（和打开失败的标签一样，在文件树里再点一下重新读）
-            return errorText(err) === GONE ? null : { ...base, kind: preview, error: errorText(err) }
+            if (errorText(err) !== GONE) return { ...base, kind: preview, error: errorText(err) }
+            positions.forget(path)
+            return null
           }
         })
       )
@@ -346,15 +352,23 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
       if (getter) getters.current.set(path, getter)
       else getters.current.delete(path)
     },
-    /** 文件或文件夹被重命名后，更新已打开标签的路径 */
+    /** 这个文件上次读到哪（这次运行期间） */
+    positionOf: positions.get,
+    /** 编辑器报告读到哪了 */
+    savePosition: positions.set,
+    /** 文件或文件夹被重命名后，更新已打开标签的路径（读到哪也跟过去） */
     renamePath(from: string, to: string) {
+      positions.rename(from, to)
       const map = (p: string): string => (isUnder(p, from) ? to + p.slice(from.length) : p)
       setTabs((ts) => ts.map((t) => ({ ...t, path: map(t.path) })))
       setActive((cur) => (cur ? map(cur) : cur))
       for (const p of [...getters.current.keys()]) if (isUnder(p, from)) getters.current.delete(p)
     },
-    /** 文件或文件夹被删除后，关闭其下的标签 */
-    closeUnder: (path: string) => removeTabs((p) => isUnder(p, path)),
+    /** 文件或文件夹被删除后，关闭其下的标签，不再记它们读到哪 */
+    closeUnder: (path: string) => {
+      removeTabs((p) => isUnder(p, path))
+      positions.forget(path)
+    },
     reloadFromDisk,
     uploadImage
   }
