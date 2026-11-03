@@ -13,6 +13,7 @@ import { createGitApi } from './git'
 import { createGithubApi } from './github'
 import { createManualApi } from './manualAssignments'
 import { createMemosApi } from './memos'
+import { createPositionsApi } from './positions'
 import { createSettingsApi } from './settings'
 import { createSshApi } from './ssh'
 import { createTabsApi } from './tabs'
@@ -33,6 +34,7 @@ export function createApi(ctx: AppContext, updater: Updater, wallpaper: Api['wal
     manual: createManualApi(ctx),
     terminal: createTerminalApi(ctx, terminals),
     tabs: createTabsApi(),
+    positions: createPositionsApi(),
     files: createFilesApi(ctx),
     git: createGitApi(ctx),
     conflicts: createConflictsApi(ctx)

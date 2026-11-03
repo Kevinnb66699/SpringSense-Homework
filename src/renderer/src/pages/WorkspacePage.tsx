@@ -415,6 +415,8 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
                 registerGetter={tabs.registerGetter}
                 uploadImage={tabs.uploadImage}
                 sizeOf={(p) => findNode(tree.root, p)?.size}
+                positionOf={tabs.positionOf}
+                onPosition={tabs.savePosition}
               />
             </div>
             {termMotion.shown && (

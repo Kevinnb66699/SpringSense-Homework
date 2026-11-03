@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import Vditor from 'vditor'
 import 'vditor/dist/index.css'
+import type { ReadingPosition } from '@shared/types'
 import { useDarkMode } from '../../hooks/useDarkMode'
 import { useFindReplace } from '../../hooks/useFindReplace'
 import { useFeedback } from '../../lib/feedback'
@@ -14,6 +15,7 @@ import { keepHardBreaks } from './markdownBreaks'
 import { linkRefDest, resolveLink } from './markdownLinks'
 import { mathOptions } from './markdownMath'
 import { followLink } from './openLink'
+import { caretOf, caretRange, followScroll, selectCaret, watchInput } from './readingPosition'
 import { markTableCells } from './tableCells'
 import md from './markdown.module.css'
 import styles from './MarkdownEditor.module.css'
@@ -36,6 +38,10 @@ interface Props {
   uploadImage(file: File): Promise<string | null>
   /** 注册取值函数，保存/判断未保存时立即取到最新内容 */
   registerGetter(getter: (() => string) | null): void
+  /** 上次读到哪（这次运行期间记着的）：打开时滚回去；光标等焦点进来时再放回去（见下面的 pending），不抢焦点 */
+  position?: ReadingPosition | null
+  /** 滚动、移动光标之后报告读到哪 */
+  onPosition?(p: ReadingPosition): void
 }
 
 /** 会修改内容的按键（方向键、单独的修饰键、⌘C 等不算） */
@@ -64,6 +70,7 @@ const LISTS = [
  * 链接和 Typora、VS Code 一样：点一下是把光标放进去改它，⌘ + 点击（Windows 上 Ctrl + 点击）才打开。
  */
 export default function MarkdownEditor(props: Props): React.JSX.Element {
+  const wrapRef = useRef<HTMLDivElement>(null)
   const hostRef = useRef<HTMLDivElement>(null)
   const vditorRef = useRef<Vditor | null>(null)
   const latest = useRef(props)
@@ -98,6 +105,19 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
     let disposed = false
     let isReady = false
     let timer: ReturnType<typeof setTimeout> | undefined
+    // 读到哪（readingPosition.ts）：滚动跟着记。光标：打开时记着的、离开编辑区时的光标先不放（放进编辑区就会抢走焦点），
+    // 等焦点不是点进来的时候（Tab 键、焦点放回来等）再放，滚动不动——在编辑器里点了、按了键、拖了东西进来就不放了，以那一下为准
+    let stopFollow: (() => void) | null = null
+    let pending: ReadingPosition['caret'] | null = null
+    let lastCaret: ReadingPosition['caret'] | null = null
+    const dropPending = (): void => {
+      pending = null
+    }
+    const wrap = wrapRef.current
+    for (const type of ['pointerdown', 'keydown', 'dragenter']) wrap?.addEventListener(type, dropPending, true)
+    /** 最近滚到哪：焦点进来时浏览器先把光标（编辑区开头）滚进来，放好光标后滚回这里 */
+    let lastTop = 0
+    let caretFrame = 0
 
     const irHtml = (): string => vditor.vditor.ir?.element.innerHTML ?? ''
     const current = (): string => save?.(irHtml()) ?? vditor.getValue()
@@ -173,6 +193,35 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
         vditorRef.current = vditor
         setReady(true)
         latest.current.registerGetter(current)
+        const ir = vditor.vditor.ir
+        if (!ir) return
+        const saved = latest.current.position ?? null
+        stopFollow = followScroll(ir.element, ir.element, 'edit', saved, (p) => latest.current.onPosition?.(p))
+        if (saved?.caret) {
+          pending = saved.caret
+          // 没放光标就点工具条（公式、表格、图片…）时插在记着的光标那里，不是开头
+          ir.range = caretRange(ir.element, saved.caret)
+        }
+        ir.element.addEventListener('scroll', () => (lastTop = ir.element.scrollTop), { passive: true })
+        // 切到别的窗口（窗口不在前面了，焦点还在编辑区里）不记：回来时浏览器原样还回焦点和选区，不用再放
+        ir.element.addEventListener('blur', () => {
+          if (document.hasFocus()) pending = caretOf(ir.element, window.getSelection()) ?? lastCaret
+        })
+        ir.element.addEventListener('focus', () => {
+          if (!pending) return
+          const keep = lastTop
+          selectCaret(ir.element, pending)
+          pending = null
+          const placed = caretOf(ir.element, window.getSelection())
+          ir.element.scrollTop = keep
+          // 浏览器放好焦点后可能还会把光标滚进来；这期间光标被别处换了（程序又放了一次）、用户自己滚了（点了、按了键）就不管
+          const moved = watchInput()
+          requestAnimationFrame(() => {
+            const byUser = moved()
+            const now = disposed || byUser ? null : caretOf(ir.element, window.getSelection())
+            if (now && now.anchor === placed?.anchor && now.head === placed.head) ir.element.scrollTop = keep
+          })
+        })
       }
     })
 
@@ -204,6 +253,16 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
       const line = caretLine(el)
       if (lastLine && lastLine !== line && lastLine.isConnected) dropTrailingBreak(lastLine)
       lastLine = line
+      // 光标在这个编辑器里（有焦点）时记下它在哪，一帧最多一次
+      const root = vditor.vditor.ir?.element
+      if (!root || document.activeElement !== root || !root.contains(window.getSelection()?.anchorNode ?? null)) return
+      cancelAnimationFrame(caretFrame)
+      caretFrame = requestAnimationFrame(() => {
+        const caret = disposed ? null : caretOf(root, window.getSelection())
+        if (!caret) return
+        lastCaret = caret
+        latest.current.onPosition?.({ caret })
+      })
     }
     document.addEventListener('selectionchange', onSelection)
 
@@ -262,6 +321,9 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
 
     return () => {
       disposed = true
+      stopFollow?.()
+      cancelAnimationFrame(caretFrame)
+      for (const type of ['pointerdown', 'keydown', 'dragenter']) wrap?.removeEventListener(type, dropPending, true)
       document.removeEventListener('selectionchange', onSelection)
       tableObserver.disconnect()
       clearTimeout(timer)
@@ -336,6 +398,7 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
 
   return (
     <div
+      ref={wrapRef}
       className={styles.wrap}
       onDragEnter={(e) => {
         if (!hasFiles(e)) return

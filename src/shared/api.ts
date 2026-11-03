@@ -26,6 +26,7 @@ import type {
   MemoInput,
   MemoPrefs,
   OpenTabs,
+  ReadingPosition,
   FileContent,
   FileNode,
   FolderScan,
@@ -247,6 +248,20 @@ export interface Api {
     get(key: string): Promise<OpenTabs | null>
     /** 记下这个作业现在打开的标签；paths 为空 = 不再记（下次进来打开作业 README） */
     set(key: string, tabs: OpenTabs): Promise<void>
+  }
+  /**
+   * 作业工作区里每个文件读到哪了（每门课一份，按文件在仓库里的路径）：和 tabs 一样只记在主进程的内存里，
+   * 切标签、关了标签再打开、回到作业、关了窗口再打开（macOS）、重新加载页面都还在；退出应用就忘了，不写到磁盘
+   */
+  positions: {
+    /** 这门课记着的所有文件（路径 → 位置） */
+    get(courseId: string): Promise<Record<string, ReadingPosition>>
+    /** 记下这几个文件现在的位置（null = 不再记）；每门课只留最近记的 200 个 */
+    set(courseId: string, changes: Record<string, ReadingPosition | null>): Promise<void>
+    /** 文件或文件夹改了名、挪了地方：记着的位置跟过去 */
+    rename(courseId: string, from: string, to: string): Promise<void>
+    /** 文件或文件夹删掉了：它和它下面的文件都不再记 */
+    forget(courseId: string, path: string): Promise<void>
   }
   files: {
     tree(courseId: string, dir: string): Promise<FileNode>

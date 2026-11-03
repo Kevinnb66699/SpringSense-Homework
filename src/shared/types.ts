@@ -275,6 +275,29 @@ export interface OpenTabs {
   active: string | null
 }
 
+/**
+ * 作业工作区里一个文件读到哪了：在哪种视图里、滚到哪、光标在哪；图片的缩放、视频播到哪。
+ * edit = Markdown 编辑器，read = 只读预览（作业说明），code = 代码 / 文本编辑器，image = 图片，media = 视频 / 音频
+ */
+export interface ReadingPosition {
+  view?: 'edit' | 'read' | 'code' | 'image' | 'media'
+  /** 滚到的位置、那时内容的总高度（px）：内容变了时按比例换算 */
+  top?: number
+  height?: number
+  /** 那时一共几块（Markdown 的段落、标题等 / 代码的行数）：同一种视图里块数没变才按原来的位置还原 */
+  count?: number
+  /** Markdown：滚动区顶上是第几块、往下滚进去多少 px（图片、公式晚一点才撑开时照样停在这一块） */
+  block?: number
+  offset?: number
+  /** 光标 / 选区：从头数第几个字（Markdown 按编辑区里的字，代码按文档里的位置） */
+  caret?: { anchor: number; head: number }
+  /** 图片：缩放比例（null = 适应窗口）、横向滚到的位置 */
+  zoom?: number | null
+  left?: number
+  /** 视频、音频：播放到第几秒 */
+  time?: number
+}
+
 /** 二进制文件：git.fileAt / conflicts.versions 对 ≤10MB 的文件附带 data（用于图片对比预览）；files.read 不附带（用 hwfile:// URL 预览） */
 export type FileContent = { kind: 'text'; content: string } | { kind: 'binary'; size: number; data?: Uint8Array }
 

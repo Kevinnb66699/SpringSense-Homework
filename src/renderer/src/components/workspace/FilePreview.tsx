@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from 'antd'
+import type { ReadingPosition } from '@shared/types'
 import { extOf, formatSize, type TabKind } from '../../hooks/fileKind'
 import { IconExternal, IconFolder } from '../../ui/icons'
 import { IconFileEmpty, IconMinus, IconPlus } from './icons'
+import { whenShown } from './readingPosition'
 import styles from './FilePreview.module.css'
 
 /** 预览时才知道的信息（状态栏用） */
@@ -24,17 +26,46 @@ interface Props {
   onMeta?(meta: PreviewMeta): void
   /** 「用系统程序打开」按钮的文字（同学的文件是「在 GitHub 上查看」） */
   externalLabel?: string
+  /** 上次看到哪（这次运行期间记着的）：图片的缩放和滚动、视频 / 音频播到第几秒。PDF 记不了（看到第几页在 Chromium 自带的阅读器里，这边拿不到） */
+  position?: ReadingPosition | null
+  /** 缩放、滚动图片，视频 / 音频播放、拖动进度之后报告看到哪 */
+  onPosition?(p: ReadingPosition): void
 }
 
 const ZOOMS = [0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4]
 
-/** 图片：居中显示，可缩放；默认适应窗口 */
-function ImageView({ url, name, onOpenExternal, onMeta, externalLabel }: Pick<Props, 'url' | 'name' | 'onOpenExternal' | 'onMeta' | 'externalLabel'>): React.JSX.Element {
+/** 图片：居中显示，可缩放；默认适应窗口（上次放大看过的照原来的比例，载入后滚回原来的地方） */
+function ImageView({
+  url,
+  name,
+  onOpenExternal,
+  onMeta,
+  externalLabel,
+  position,
+  onPosition
+}: Pick<Props, 'url' | 'name' | 'onOpenExternal' | 'onMeta' | 'externalLabel' | 'position' | 'onPosition'>): React.JSX.Element {
+  const saved = useRef(position?.view === 'image' ? position : null).current
   // null = 适应窗口
-  const [scale, setScale] = useState<number | null>(null)
+  const [scale, setScaleState] = useState<number | null>(saved?.zoom ?? null)
+  const setScale = (s: number | null): void => {
+    setScaleState(s)
+    onPosition?.({ view: 'image', zoom: s })
+  }
   const [fit, setFit] = useState(1)
   const [natural, setNatural] = useState<{ w: number; h: number } | null>(null)
   const imgRef = useRef<HTMLImageElement>(null)
+  const boxRef = useRef<HTMLDivElement>(null)
+  // 载入后（放大了的图片有了大小）滚回去；藏着（标签没切过来）的等看得见时
+  useLayoutEffect(() => {
+    const box = boxRef.current
+    if (!natural || !box || (!saved?.top && !saved?.left)) return
+    const apply = (): void => {
+      box.scrollTop = saved.top ?? 0
+      box.scrollLeft = saved.left ?? 0
+    }
+    if (box.clientHeight) return apply()
+    return whenShown(box, apply)
+  }, [natural, saved])
 
   // 适应窗口时实际的缩放比例
   useEffect(() => {
@@ -75,7 +106,14 @@ function ImageView({ url, name, onOpenExternal, onMeta, externalLabel }: Pick<Pr
           {externalLabel}
         </button>
       </div>
-      <div className={styles.checker}>
+      <div
+        ref={boxRef}
+        className={styles.checker}
+        onScroll={(e) => {
+          const box = e.currentTarget
+          if (box.clientHeight) onPosition?.({ view: 'image', top: box.scrollTop, left: box.scrollLeft })
+        }}
+      >
         <img
           ref={imgRef}
           src={url}
@@ -94,11 +132,38 @@ function ImageView({ url, name, onOpenExternal, onMeta, externalLabel }: Pick<Pr
 }
 
 /** 图片 / PDF / 视频 / 音频预览；其它文件显示信息和打开方式 */
-export default function FilePreview({ kind, url, name, size, onOpenExternal, onReveal, onMeta, externalLabel = '用系统程序打开' }: Props): React.JSX.Element {
+export default function FilePreview({
+  kind,
+  url,
+  name,
+  size,
+  onOpenExternal,
+  onReveal,
+  onMeta,
+  externalLabel = '用系统程序打开',
+  position,
+  onPosition
+}: Props): React.JSX.Element {
   const ext = extOf(name).toUpperCase()
+  // 视频、音频：载入后跳到上次播到的地方（不自动播放）；播放、拖动进度时记下
+  const resume = (el: HTMLMediaElement): void => {
+    const t = position?.view === 'media' ? position.time : undefined
+    if (t) el.currentTime = Number.isFinite(el.duration) ? Math.min(t, el.duration) : t
+  }
+  const track = (e: React.SyntheticEvent<HTMLMediaElement>): void => onPosition?.({ view: 'media', time: e.currentTarget.currentTime })
   switch (kind) {
     case 'image':
-      return <ImageView url={url} name={name} onOpenExternal={onOpenExternal} onMeta={onMeta} externalLabel={externalLabel} />
+      return (
+        <ImageView
+          url={url}
+          name={name}
+          onOpenExternal={onOpenExternal}
+          onMeta={onMeta}
+          externalLabel={externalLabel}
+          position={position}
+          onPosition={onPosition}
+        />
+      )
     case 'pdf':
       return (
         <>
@@ -120,7 +185,11 @@ export default function FilePreview({ kind, url, name, size, onOpenExternal, onR
           <video
             src={url}
             controls
-            onLoadedMetadata={(e) => onMeta?.({ width: e.currentTarget.videoWidth, height: e.currentTarget.videoHeight, duration: e.currentTarget.duration })}
+            onLoadedMetadata={(e) => {
+              onMeta?.({ width: e.currentTarget.videoWidth, height: e.currentTarget.videoHeight, duration: e.currentTarget.duration })
+              resume(e.currentTarget)
+            }}
+            onTimeUpdate={track}
           />
         </div>
       )
@@ -133,7 +202,15 @@ export default function FilePreview({ kind, url, name, size, onOpenExternal, onR
               <span className={styles.badge}>{ext || '音频'}</span>
             </span>
             <span className={styles.fileName}>{name}</span>
-            <audio src={url} controls onLoadedMetadata={(e) => onMeta?.({ duration: e.currentTarget.duration })} />
+            <audio
+              src={url}
+              controls
+              onLoadedMetadata={(e) => {
+                onMeta?.({ duration: e.currentTarget.duration })
+                resume(e.currentTarget)
+              }}
+              onTimeUpdate={track}
+            />
           </div>
         </div>
       )

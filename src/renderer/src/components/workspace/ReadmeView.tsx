@@ -1,8 +1,11 @@
+import { useEffect, useRef } from 'react'
 import dayjs from 'dayjs'
+import type { ReadingPosition } from '@shared/types'
 import { formatDeadline } from '../../lib/time'
 import { IconPencil } from '../../ui/icons'
 import { IconBookOpen } from './icons'
 import MarkdownPreview from './MarkdownPreview'
+import { followScroll } from './readingPosition'
 import styles from './ReadmeView.module.css'
 
 interface Props {
@@ -20,6 +23,10 @@ interface Props {
   /** 截止时间是 AI / 规则从 README 里识别出来的（手动设置的不标） */
   recognized: boolean
   onEdit(): void
+  /** 上次读到哪（这次运行期间记着的）：画好后滚回去 */
+  position?: ReadingPosition | null
+  /** 滚动之后报告读到哪 */
+  onPosition?(p: ReadingPosition): void
 }
 
 const SPARKLE =
@@ -72,6 +79,12 @@ function markDeadline(root: HTMLElement, snippet: string, hint: string): void {
 export default function ReadmeView(props: Props): React.JSX.Element {
   const { deadline, deadlineText, recognized } = props
   const published = props.publishedAt ? dayjs(props.publishedAt).format('M月D日') : null
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const latest = useRef(props)
+  latest.current = props
+  // 第一次画好后开始跟着记读到哪（之后内容重画时块还在同一个元素里）
+  const stopFollow = useRef<(() => void) | null>(null)
+  useEffect(() => () => stopFollow.current?.(), [])
   return (
     <>
       <div className={styles.bar}>
@@ -83,17 +96,17 @@ export default function ReadmeView(props: Props): React.JSX.Element {
           编辑
         </button>
       </div>
-      <div className={styles.scroll}>
+      <div ref={scrollRef} className={styles.scroll}>
         <MarkdownPreview
           markdown={props.markdown}
           linkBase={props.linkBase}
           docPath={props.docPath}
           onOpenFile={props.onOpenFile}
-          onRendered={
-            deadline && deadlineText && recognized
-              ? (el) => markDeadline(el, deadlineText, `这句被识别为截止时间：${formatDeadline(deadline)}`)
-              : undefined
-          }
+          onRendered={(el) => {
+            if (deadline && deadlineText && recognized) markDeadline(el, deadlineText, `这句被识别为截止时间：${formatDeadline(deadline)}`)
+            if (!stopFollow.current && scrollRef.current)
+              stopFollow.current = followScroll(scrollRef.current, el, 'read', latest.current.position ?? null, (p) => latest.current.onPosition?.(p))
+          }}
         />
       </div>
     </>
