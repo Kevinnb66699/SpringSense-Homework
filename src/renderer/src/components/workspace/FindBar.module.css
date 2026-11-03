@@ -208,15 +208,6 @@
 .statusBad {
   color: var(--ss-danger);
 }
-/* 「已替换 n 处」淡入 */
-.notice {
-  animation: findNoticeIn var(--ss-motion-fast) var(--ss-ease);
-}
-@keyframes findNoticeIn {
-  from {
-    opacity: 0;
-  }
-}
 
 /* 替换、全部替换 */
 .action {

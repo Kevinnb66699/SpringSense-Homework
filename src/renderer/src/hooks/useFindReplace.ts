@@ -21,6 +21,8 @@ export interface FindReplace {
   current: number
   /** 刚全部替换完：「已替换 3 处」 */
   notice: string | null
+  /** 第几次全部替换（每次都重新显示「已替换 n 处」，处数一样也是） */
+  noticeId: number
   /** 查找栏打开 / 关上的动画（关上时放完才拿掉；样子在 FindBar.module.css） */
   barMotion: OpenMotion
   /** 替换那一行展开 / 收起的动画（收起时放完才拿掉） */
@@ -67,12 +69,21 @@ export function useFindReplace(host: React.RefObject<HTMLElement | null>, vditor
   const [total, setTotal] = useState(0)
   const [current, setCurrent] = useState(-1)
   const [notice, setNotice] = useState<string | null>(null)
+  const [noticeId, setNoticeId] = useState(0)
   const [focusReq, setFocusReq] = useState<{ field: 'find' | 'replace' } | null>(null)
   const barRef = useRef<HTMLDivElement>(null)
   const findRef = useRef<HTMLInputElement>(null)
   const replaceRef = useRef<HTMLInputElement>(null)
-  const barMotion = useOpenMotion(open)
-  const replaceMotion = useOpenMotion(replaceOpen)
+  /**
+   * 下一次 open / replaceOpen 变了不放动画（用过一次就清掉）：bar——重新载入时接过来的查找栏直接开着（编辑器整个重建了，不重放打开的动画）；
+   * row——⌥⌘F 连替换一起打开时替换那一行跟着查找栏出来，不再单独展开
+   */
+  const [still, setStill] = useState({ bar: false, row: false })
+  const barMotion = useOpenMotion(open, still.bar)
+  const replaceMotion = useOpenMotion(replaceOpen, still.row)
+  useEffect(() => {
+    if (still.bar || still.row) setStill({ bar: false, row: false })
+  }, [still])
 
   // 按键、定时器里用的最新值（设置时马上改，不等重新渲染）
   const opts = useRef({ open: false, replaceOpen: false, query: last.query, replacement: last.replacement, caseSensitive: last.caseSensitive, regex: last.regex })
@@ -168,6 +179,7 @@ export function useFindReplace(host: React.RefObject<HTMLElement | null>, vditor
       replaced.current = false
     }
     if (withReplace) {
+      if (!o.open) setStill({ bar: false, row: true })
       o.replaceOpen = true
       setReplaceOpen(true)
     }
@@ -229,6 +241,7 @@ export function useFindReplace(host: React.RefObject<HTMLElement | null>, vditor
     replaced.current = true
     refresh(anchor.current, false)
     setNotice(`已替换 ${list.length} 处`)
+    setNoticeId((n) => n + 1)
   }
 
   const undo = (redo: boolean): void => {
@@ -248,6 +261,7 @@ export function useFindReplace(host: React.RefObject<HTMLElement | null>, vditor
       handoff.delete(docPath)
       opts.current.open = true
       opts.current.replaceOpen = h.replaceOpen
+      setStill({ bar: true, row: true })
       setOpen(true)
       setReplaceOpen(h.replaceOpen)
     }
@@ -370,6 +384,7 @@ export function useFindReplace(host: React.RefObject<HTMLElement | null>, vditor
     total,
     current,
     notice,
+    noticeId,
     barMotion,
     replaceMotion,
     barRef,

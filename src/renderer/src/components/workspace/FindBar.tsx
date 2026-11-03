@@ -1,4 +1,5 @@
 import type { FindReplace } from '../../hooks/useFindReplace'
+import { motionEase, motionMs } from '../../hooks/useOpenMotion'
 import { cx } from '../../ui/format'
 import { IconChevronRight, IconX } from '../../ui/icons'
 import { countLabel } from './findReplace'
@@ -13,6 +14,12 @@ const keepFocus = (e: React.MouseEvent): void => {
   if (e.target instanceof Element && e.target.closest('button')) e.preventDefault()
 }
 
+/** 「已替换 n 处」淡入（每次全部替换都放一次）：用 Element.animate，CSS 的 animation 在切到别的标签再切回来时会重放 */
+const fadeIn = (el: HTMLElement | null): void => {
+  const ms = motionMs('--ss-motion-fast')
+  if (el && ms > 0) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ms, easing: motionEase() })
+}
+
 /**
  * Markdown 编辑器右上角浮着的查找栏（VS Code 的样子），状态和操作都在 useFindReplace 里：
  * 第一行查找（区分大小写、正则、计数、上一个 / 下一个、关闭），第二行替换（左边的箭头展开 / 收起）。
@@ -21,8 +28,6 @@ const keepFocus = (e: React.MouseEvent): void => {
 export default function FindBar({ find }: { find: FindReplace }): React.JSX.Element | null {
   const { barMotion, replaceMotion } = find
   if (!barMotion.shown) return null
-  // 查找栏正在打开时（⌥⌘F 连替换一起打开）替换那一行跟着栏一起出来，不再单独展开
-  const rowMoving = replaceMotion.moving && !barMotion.moving
   const none = !find.error && !find.notice && !!find.query && !find.total
   const status = find.error ?? find.notice ?? (find.query ? countLabel(find.current, find.total) : '')
   return (
@@ -69,7 +74,7 @@ export default function FindBar({ find }: { find: FindReplace }): React.JSX.Elem
             <div className={styles.tail}>
               <span role="status" className={cx(styles.status, (find.error || none) && styles.statusBad)}>
                 {!find.error && find.notice ? (
-                  <span key={find.notice} className={styles.notice}>
+                  <span key={find.noticeId} ref={fadeIn}>
                     {find.notice}
                   </span>
                 ) : (
@@ -89,7 +94,7 @@ export default function FindBar({ find }: { find: FindReplace }): React.JSX.Elem
           </div>
           {replaceMotion.shown && (
             <div
-              className={cx(styles.replaceRow, rowMoving && styles.replaceMoving, !find.replaceOpen && styles.replaceClosing)}
+              className={cx(styles.replaceRow, replaceMotion.moving && styles.replaceMoving, !find.replaceOpen && styles.replaceClosing)}
               inert={!find.replaceOpen}
               onTransitionEnd={replaceMotion.onTransitionEnd}
             >

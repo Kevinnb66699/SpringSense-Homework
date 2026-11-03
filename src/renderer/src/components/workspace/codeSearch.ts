@@ -60,26 +60,29 @@ const findFromOutside = ViewPlugin.define((view) => {
 /** 每个编辑器开着的查找面板（关上后拿来放收回的动画），正在收回的那一份 */
 const panels = new WeakMap<EditorView, { panel: HTMLElement | null; ghost: HTMLElement | null }>()
 
+/** 面板现在露出来多少（0 收着，1 整个露出来）：slide 的动画还在放时是放到的透明度（露出来的高度跟着一起变），没在放时是 idle */
+const shownPart = (panel: Element, idle: number): number => (panel.getAnimations().length ? Number(getComputedStyle(panel).opacity) : idle)
+
 /**
  * 查找面板所在的那一条（.cm-panels-top）长出 / 缩回面板那么高（下面的代码跟着挪），面板贴着它的下边滑下来 / 收上去，同时淡入 / 淡出。
- * open：打开（不然是关上）。返回那一条高度的动画
+ * open：打开（不然是关上）；from：从露出来多少开始（打开、关上到一半又反过来时接着现在的样子，不跳回去重来；时长按剩下的路算）。返回那一条高度的动画
  */
-function slide(box: HTMLElement, panel: HTMLElement, open: boolean): Animation {
-  const opts = { duration: motionMs(), easing: motionEase() }
+function slide(box: HTMLElement, panel: HTMLElement, open: boolean, from = open ? 0 : 1): Animation {
+  const to = open ? 1 : 0
+  const opts = { duration: motionMs() * Math.abs(to - from), easing: motionEase() }
   const h = panel.offsetHeight
-  const full = box.offsetHeight
-  const shut = { height: `${full - h}px`, overflow: 'clip' }
-  const shown = { height: `${full}px`, overflow: 'clip' }
-  const hidden = { opacity: 0, transform: `translateY(${-h}px)` }
-  const seen = { opacity: 1, transform: 'none' }
-  panel.animate(open ? [hidden, seen] : [seen, hidden], opts)
-  return box.animate(open ? [shut, shown] : [shown, shut], opts)
+  const shut = box.offsetHeight - h
+  const strip = (t: number): Keyframe => ({ height: `${shut + t * h}px`, overflow: 'clip' })
+  const look = (t: number): Keyframe => ({ opacity: t, transform: `translateY(${(t - 1) * h}px)` })
+  panel.getAnimations().forEach((a) => a.cancel())
+  panel.animate([look(from), look(to)], opts)
+  return box.animate([strip(from), strip(to)], opts)
 }
 
 /**
  * 查找面板打开、关上的动画（和 Markdown 编辑器的查找栏一样，时长、缓动是 tokens.css 的 --ss-motion、--ss-ease；系统设置了「减少动态效果」时直接变）。
  * CodeMirror 关上时直接拿掉面板的 DOM（没有等动画的地方）：在它拿掉之后、画出来之前（updateListener 在 CodeMirror 改完 DOM 之后调用），
- * 把拿掉的面板放回原来的位置（inert，点不到），收回去之后再拿掉；放完之前又打开时马上拿掉它
+ * 把拿掉的面板放回原来的位置（inert，点不到），收回去之后再拿掉；放完之前又打开时马上拿掉它，新的面板从它收回到的样子接着打开
  */
 const panelMotion = EditorView.updateListener.of((u) => {
   const open = searchPanelOpen(u.state)
@@ -87,13 +90,14 @@ const panelMotion = EditorView.updateListener.of((u) => {
   const view = u.view
   const m = panels.get(view) ?? { panel: null, ghost: null }
   panels.set(view, m)
+  const left = m.ghost?.firstElementChild ? shownPart(m.ghost.firstElementChild, 0) : 0
   m.ghost?.remove()
   m.ghost = null
   const animate = motionMs() > 0
   if (open) {
     m.panel = view.dom.querySelector<HTMLElement>('.cm-search')
     const box = m.panel?.parentElement
-    if (animate && m.panel && box) slide(box, m.panel, true)
+    if (animate && m.panel && box) slide(box, m.panel, true, left)
     return
   }
   const panel = m.panel
@@ -106,7 +110,8 @@ const panelMotion = EditorView.updateListener.of((u) => {
   // 别的面板还开着时放在它们后面（面板原来的位置），不然放在最上面
   view.dom.insertBefore(ghost, view.dom.querySelector(':scope > .cm-panels-top')?.nextSibling ?? view.dom.firstChild)
   m.ghost = ghost
-  slide(ghost, panel, false).finished.then(
+  // 还在打开时关上：从打开到的样子接着收回（放回去之后面板上打开的动画还在）
+  slide(ghost, panel, false, shownPart(panel, 1)).finished.then(
     () => {
       ghost.remove()
       if (m.ghost === ghost) m.ghost = null

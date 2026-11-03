@@ -3403,4 +3403,63 @@ describe('Markdown 编辑器的查找、替换（useFindReplace）：编辑器�
     await flush()
     expect(later.current.open).toBe(false)
   })
+
+  /** 动画开着（没有「减少动态效果」）：useOpenMotion 读 tokens.css 的时长（假的样式都是 200ms） */
+  const motionOn = (): void => {
+    Object.assign((globalThis as unknown as { window: object }).window, { matchMedia: () => ({ matches: false }) })
+    vi.stubGlobal('document', { documentElement: {} })
+    vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '200ms' }))
+  }
+
+  it('动画：关着时 ⌥⌘F，查找栏滑进来、替换那一行跟着出来（自己不展开）；查找栏还在打开时 ⌥⌘F，替换那一行自己展开', async () => {
+    motionOn()
+    const fresh = await setup(['a'])
+    fresh.press(fresh.inEditor, { ...CMD_F, altKey: true })
+    await flush()
+    expect(fresh.h.current.barMotion).toMatchObject({ shown: true, moving: true })
+    expect(fresh.h.current.replaceMotion).toMatchObject({ shown: true, moving: false })
+    fresh.h.unmount()
+    // 另一个文件（同一个文件会接上刚卸载的那个开着的查找栏）
+    const { h, press, inEditor } = await setup(['a'], 'a1/other.md')
+    press(inEditor, CMD_F)
+    await flush()
+    expect(h.current.barMotion.moving).toBe(true)
+    press(inEditor, { ...CMD_F, altKey: true })
+    await flush()
+    expect(h.current.replaceMotion).toMatchObject({ shown: true, moving: true })
+  })
+
+  it('动画：文件重新载入时接过来的查找栏直接开着，不重放打开的动画；之后关上照样有动画', async () => {
+    motionOn()
+    const { h, press, inEditor } = await setup(['a'], 'a1/again.md')
+    press(inEditor, { ...CMD_F, altKey: true })
+    await flush()
+    const { useFindReplace } = await load('hooks/useFindReplace')
+    h.unmount()
+    const host = { current: { contains: () => false, ownerDocument: { body: {} }, getBoundingClientRect: () => ({ top: 0 }) } }
+    const next = rt.mount(() => useFindReplace(host, {}, 'a1/again.md'))
+    await flush()
+    expect(next.current.barMotion).toMatchObject({ shown: true, moving: false })
+    expect(next.current.replaceMotion).toMatchObject({ shown: true, moving: false })
+    next.current.close()
+    await flush()
+    expect(next.current.barMotion).toMatchObject({ shown: true, moving: true })
+    next.unmount()
+  })
+
+  it('每次全部替换都重新显示「已替换 n 处」：处数一样时 noticeId 也换一个（查找栏据此再淡入一次）', async () => {
+    const { h, press, inEditor } = await setup(['apple apple'])
+    press(inEditor, { ...CMD_F, altKey: true })
+    h.current.setQuery('apple')
+    await settle()
+    h.current.setReplacement('Apple')
+    h.current.replaceAll()
+    await flush()
+    const first = h.current.noticeId
+    // 不区分大小写：换成的 Apple 还是 2 处
+    h.current.replaceAll()
+    await flush()
+    expect(h.current.notice).toBe('已替换 2 处')
+    expect(h.current.noticeId).not.toBe(first)
+  })
 })
