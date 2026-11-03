@@ -96,6 +96,13 @@
 .statusBehind {
   gap: 7px;
   color: var(--ss-primary-strong);
+  /* 有新提交等着合并：淡入，不突然冒出来 */
+  animation: statusIn var(--ss-motion) var(--ss-ease);
+}
+@keyframes statusIn {
+  from {
+    opacity: 0;
+  }
 }
 .dot {
   flex: none;

@@ -389,6 +389,17 @@ async function setUpstreamRemote(ctx: AppContext, cwd: string, url: string | nul
   else if (has) await ctx.git.runOk(['remote', 'remove', 'upstream'], { cwd })
 }
 
+/**
+ * 终端里的 git pull 和应用一样用合并（不变基，不改写你的提交）：不然作业库上有老师新推的评语、本地又有你的提交时，git pull 会停下来问要合并还是变基。
+ * 只在哪儿都没设过 pull.rebase 时（这个仓库和电脑上的全局配置里都没有）写进这个仓库自己的配置；你设过的不动，全局配置也不动。
+ * 设过了就只读一次配置，每次同步都调用也很便宜。写不进去（如配置文件只读）不影响添加课程和同步
+ */
+export async function ensurePullMerges(ctx: AppContext, cwd: string): Promise<void> {
+  // 退出码 1 = 没有设过；0 = 设过了；其它（配置文件写坏了等）不动它
+  if ((await ctx.git.run(['config', '--get', 'pull.rebase'], { cwd })).exitCode !== 1) return
+  await ctx.git.run(['config', '--local', 'pull.rebase', 'false'], { cwd })
+}
+
 /** 远端（远端名或 URL）的默认分支 */
 export async function remoteHeadBranch(ctx: AppContext, cwd: string, remote: string): Promise<string | null> {
   const out = await ctx.git.runOk(['ls-remote', '--symref', remote, 'HEAD'], { cwd, network: true })
@@ -497,6 +508,7 @@ export async function cloneCourse(ctx: AppContext, course: Course): Promise<void
       await ctx.git.runOk(['config', 'user.name', name], { cwd })
       await ctx.git.runOk(['config', 'user.email', email], { cwd })
     }
+    await ensurePullMerges(ctx, cwd)
 
     ctx.config.update((c) => {
       const x = c.courses.find((x) => x.id === course.id)
@@ -520,6 +532,7 @@ export async function getCourseStatus(ctx: AppContext, courseId: string): Promis
     unpushedCommits: 0,
     myUnpushedCommits: 0,
     behindUpstream: 0,
+    behindOrigin: 0,
     dirtyFiles: 0,
     stashPending: !!st.stashPending
   }
@@ -530,10 +543,11 @@ export async function getCourseStatus(ctx: AppContext, courseId: string): Promis
     return status
   }
   try {
-    const [unpushed, mine, behind, entries, conflict, problem] = await Promise.all([
+    const [unpushed, mine, behind, behindOrigin, entries, conflict, problem] = await Promise.all([
       countCommits(ctx, cwd, `origin/${course.branch}..HEAD`),
       countMyUnpushed(ctx, course),
       course.upstreamUrl ? countCommits(ctx, cwd, `HEAD..upstream/${course.upstreamBranch}`) : Promise.resolve(0),
+      countCommits(ctx, cwd, `HEAD..origin/${course.branch}`),
       statusEntries(ctx, cwd),
       getConflictState(ctx, course),
       courseRepoProblem(ctx, course)
@@ -541,6 +555,7 @@ export async function getCourseStatus(ctx: AppContext, courseId: string): Promis
     status.unpushedCommits = unpushed
     status.myUnpushedCommits = mine
     status.behindUpstream = behind
+    status.behindOrigin = behindOrigin
     // 合并冲突中：合并带进来的老师的文件不算我改了还没提交的；.DS_Store 这类系统放的文件也不算
     status.dirtyFiles = ownEntries(cwd, entries).filter((e) => !isOsJunk(e)).length
     if (busy) status.state = { kind: 'busy', ...busy }

@@ -426,6 +426,8 @@ describe('submit / push', () => {
     await fx.remoteStudentCommit({ 'assignment-02/网页上传.md': 'web' }, 'upload from web')
     writeLocal(course, { 'assignment-01/README.md': 'uncommitted\n', 'assignment-01/a.md': 'a' })
     expect((await syncCourse(ctx, course.id)).ok).toBe(true)
+    // 同步已经合并了作业库上的那次提交；之后又来一次，推送才会被拒绝、再获取合并
+    await fx.remoteStudentCommit({ 'assignment-02/网页上传 2.md': 'web' }, 'upload from web again')
     expect(await submit(ctx, course.id, { paths: ['assignment-01/a.md'], message: 'mine' })).toMatchObject({ pushed: true })
     expect(seen.map(([cmd]) => cmd)).toEqual(['fetch', 'fetch', 'push', 'fetch', 'push'])
     expect(seen.every(([, free]) => free)).toBe(true)

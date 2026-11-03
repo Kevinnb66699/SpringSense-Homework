@@ -731,6 +731,7 @@ describe('课程卡片：本地还没交上去的改动', () => {
     unpushedCommits: 0,
     myUnpushedCommits: 0,
     behindUpstream: 0,
+    behindOrigin: 0,
     dirtyFiles: 0,
     stashPending: false,
     ...patch
@@ -766,6 +767,14 @@ describe('课程卡片：本地还没交上去的改动', () => {
     expect(out).not.toContain('未推送')
     expect(out).toMatch(/<button[^>]*aria-expanded="false"[^>]*>查看是哪些/)
     expect(out).not.toContain('展开的列表')
+  })
+  it('定时刷新没合并的新提交：课程库的、作业库的（老师的评语等）都说，作业库的说明刷新时合并', () => {
+    expect(card(status({ behindUpstream: 2 }))).toContain('课程库有 2 个新提交')
+    const origin = card(status({ behindOrigin: 1 }))
+    expect(origin).toContain('作业库有 1 个新提交')
+    expect(origin).toContain('title="作业库里有新的提交（比如老师的评语），刷新时合并"')
+    expect(card(status({ behindUpstream: 2, behindOrigin: 1 }))).toContain('课程库有 2 个、作业库有 1 个新提交')
+    expect(card(status())).not.toContain('新提交')
   })
   it('还有自动暂存的修改时，「查看是哪些」放在整句话（和恢复按钮）后面，不插在句子中间', () => {
     const out = card(status({ dirtyFiles: 2, stashPending: true }))

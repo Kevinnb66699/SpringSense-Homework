@@ -23,10 +23,18 @@ function useSyncAction(
   }
 }
 
+/** 合并了哪儿的几个新提交：课程库的、作业库的（老师推上来的评语等） */
+function mergedText(r: SyncResult): string {
+  const fromOrigin = r.originCommits ?? 0
+  const fromUpstream = r.newCommits - fromOrigin
+  if (!fromOrigin) return `课程库的 ${fromUpstream} 个新提交`
+  return fromUpstream > 0 ? `课程库的 ${fromUpstream} 个、作业库的 ${fromOrigin} 个新提交` : `作业库的 ${fromOrigin} 个新提交`
+}
+
 /** "立即同步 / 重试"（看板与课程页共用） */
 export function useSyncCourse(): (courseId: string) => Promise<void> {
   return useSyncAction((id) => useCourses.getState().sync(id), {
-    ok: (r) => (r.newCommits > 0 ? `同步完成，合并了课程库的 ${r.newCommits} 个新提交` : '同步完成，已是最新'),
+    ok: (r) => (r.newCommits > 0 ? `同步完成，合并了${mergedText(r)}` : '同步完成，已是最新'),
     conflict: '同步时有文件冲突，请先解决',
     failed: '同步失败'
   })

@@ -75,12 +75,12 @@ async function baseline(): Promise<void> {
 }
 
 describe('老师的评语：检查', () => {
-  it('老师推到作业库里的 feedback.md：同步后列出来（还没看过、没提示过），本地文件夹不动', async () => {
+  it('老师推到作业库里的 feedback.md：同步后列出来（还没看过、没提示过），也合并到了本地的文件夹', async () => {
     await baseline()
     const before = changedEvents()
     await pushToOrigin({ 'assignment-01/feedback.md': '# 评语\n\n做得不错\n' }, 'update')
     const r = await syncCourse(ctx, course.id)
-    expect(r).toEqual({ courseId: course.id, ok: true, newCommits: 0 })
+    expect(r).toEqual({ courseId: course.id, ok: true, newCommits: 1, originCommits: 1 })
     expect(changedEvents()).toBe(before + 1)
 
     const list = await listFeedback(ctx)
@@ -96,10 +96,11 @@ describe('老师的评语：检查', () => {
       notified: false
     })
     expect(list[0].blob).toBe((await git(fx.originBare, ['rev-parse', 'main:assignment-01/feedback.md'])).trim())
-    // 读的是作业库上的版本；本地仓库里没有这个文件，也没有任何改动
+    // 读的是作业库上的版本；同步快进合并了作业库，本地也有这个文件，没有别的改动
     const content = '# 评语\n\n做得不错\n'
     expect(await readFeedback(ctx, course.id, 'assignment-01/feedback.md')).toEqual({ kind: 'text', content, size: Buffer.byteLength(content), blob: list[0].blob })
-    expect(existsSync(join(course.localPath, 'assignment-01/feedback.md'))).toBe(false)
+    expect(readFileSync(join(course.localPath, 'assignment-01/feedback.md'), 'utf8')).toBe(content)
+    expect((await git(course.localPath, ['rev-parse', 'HEAD'])).trim()).toBe((await git(fx.originBare, ['rev-parse', 'main'])).trim())
     expect(await statusLines()).toEqual([])
 
     // 再同步一次：没有新的变化，不再发事件

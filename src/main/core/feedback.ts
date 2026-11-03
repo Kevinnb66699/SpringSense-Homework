@@ -1,7 +1,7 @@
 // 老师的评语：老师批改后直接推到学生作业库（origin）里的评语文件（如 assignment-1/REVIEW.md、assignment-02/feedback.md）。
-// 它们不经过课程库，而同步只合并课程库，所以一般不在本地的文件夹里（要等下次推送合并作业库时才下来）。
+// 它们不经过课程库；同步时先合并作业库，评语就到了本地的文件夹里（定时刷新怕打扰你时先不合并，等手动刷新）。
 // 每次获取更新（fetch origin + upstream）之后看看 origin/<分支> 上有没有新的评语（detect），界面上弹出提示、卡片上标「新评语」；
-// 内容只从 origin/<分支> 读（git cat-file），不合并、不改动本地仓库。
+// 内容只从 origin/<分支> 读（git cat-file），这里不合并、不改动本地仓库。
 // 看过、提示过哪个版本（文件的 blob）单独存在 userData/feedback.json（写法同备忘录的 memos.json）：热更新退回的旧版本完全不碰这个文件。
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
