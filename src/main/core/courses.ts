@@ -22,6 +22,7 @@ import { checkFeedback } from './feedback'
 import { getRepo, NETWORK_UNREACHABLE, TOKEN_INVALID } from './githubApi'
 import { enclosingRepo, isEmptyDir, isInside, isOsJunk, OS_JUNK, planLocalFolder, remoteUrl, resolveReusedUpstream, sameDir, sameRepo } from './localFolder'
 import { countCommits, countMyUnpushed, courseRepoProblem, currentBranch, isRepo, ownEntries, statusEntries } from './repo'
+import { systemGitHasConfig } from './settings'
 import { findAutostash, mergeIncoming, mergeWouldDisturb, withFetchLock } from './sync'
 
 /** Windows 上杀毒软件/索引服务会短暂占用刚写完的文件夹，改名偶尔 EPERM/EBUSY：重试几次 */
@@ -392,11 +393,13 @@ async function setUpstreamRemote(ctx: AppContext, cwd: string, url: string | nul
 /**
  * 终端里的 git pull 和应用一样用合并（不变基，不改写你的提交）：不然作业库上有老师新推的评语、本地又有你的提交时，git pull 会停下来问要合并还是变基。
  * 只在哪儿都没设过 pull.rebase 时（这个仓库和电脑上的全局配置里都没有）写进这个仓库自己的配置；你设过的不动，全局配置也不动。
+ * 应用用内置的 git 时也问一下电脑上装的 git：它的系统配置内置的 git 读不到（见 systemGitHasConfig）。
  * 设过了就只读一次配置，每次同步都调用也很便宜。写不进去（如配置文件只读）不影响添加课程和同步
  */
 export async function ensurePullMerges(ctx: AppContext, cwd: string): Promise<void> {
   // 退出码 1 = 没有设过；0 = 设过了；其它（配置文件写坏了等）不动它
   if ((await ctx.git.run(['config', '--get', 'pull.rebase'], { cwd })).exitCode !== 1) return
+  if (ctx.config.get().git.source === 'bundled' && (await systemGitHasConfig(cwd, 'pull.rebase'))) return
   await ctx.git.run(['config', '--local', 'pull.rebase', 'false'], { cwd })
 }
 

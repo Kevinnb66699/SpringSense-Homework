@@ -178,7 +178,7 @@ function save(ctx: AppContext, data: FeedbackData): void {
   stores.set(ctx, data)
 }
 
-interface Me {
+export interface Me {
   names: Set<string>
   emails: Set<string>
   logins: Set<string>
@@ -188,9 +188,10 @@ const norm = (s: string | null | undefined): string => (s ?? '').trim().toLowerC
 
 /**
  * 你自己是谁（你的提交不是评语）：设置里的提交身份、这个仓库里提交实际用的身份（没设置时 git 用电脑上的配置），
- * 连接 GitHub 的账号（Token 或测通的 SSH 密钥），以及作业库的主人（fork 在你自己的账号下）
+ * 连接 GitHub 的账号（Token 或测通的 SSH 密钥），以及作业库的主人（fork 在你自己的账号下）。
+ * 提交历史也用它认出作业库上老师的提交（不算你的、不能撤回，见 history.ts）
  */
-async function whoAmI(ctx: AppContext, course: Course): Promise<Me> {
+export async function whoAmI(ctx: AppContext, course: Course): Promise<Me> {
   const c = ctx.config.get()
   const me: Me = { names: new Set(), emails: new Set(), logins: new Set() }
   const add = (set: Set<string>, v: string | null | undefined): void => {
@@ -210,7 +211,7 @@ async function whoAmI(ctx: AppContext, course: Course): Promise<Me> {
 }
 
 /** 提交的作者是不是你：邮箱或名字和你的提交身份一样，或者名字、邮箱 @ 前面（含 GitHub 的 <id>+<用户名>@users.noreply.github.com）是你的 GitHub 用户名 */
-function isMe(me: Me, name: string, email: string): boolean {
+export function isMe(me: Me, name: string, email: string): boolean {
   const n = norm(name)
   const e = norm(email)
   if ((e && me.emails.has(e)) || (n && me.names.has(n))) return true
@@ -410,6 +411,15 @@ async function checkCourse(ctx: AppContext, courseId: string, quiet: boolean): P
     if (changed && !quiet) ctx.emit({ type: 'feedback-changed' })
     return found.map((f) => toItem(course, rec, f))
   })
+}
+
+/**
+ * 作业库上老师写的评语文件（文件名是评语的，见 NAME_RE；老师只是批注了你的文件、在说明里提到评语的不算）：刷新时合并到了本地，
+ * 但不是你写的，AI 检查不当成你的文件发出去。不能检查时为空
+ */
+export async function teacherFeedbackFiles(ctx: AppContext, course: Course): Promise<Set<string>> {
+  const found = isRepo(course.localPath) ? await scan(ctx, course).catch(() => null) : null
+  return new Set((found ?? []).filter((f) => NAME_RE.test(stemOf(f.path))).map((f) => f.path))
 }
 
 /** 获取更新之后（同步、添加课程）检查这门课的评语：有变化发 feedback-changed。只读 git，出错只记日志，不影响同步 */

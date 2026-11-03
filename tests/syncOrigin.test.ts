@@ -1,11 +1,12 @@
 // 同步也合并作业库（origin）：老师直接推到学生作业库里的评语、批注合并到本地，之后推送是快进；终端里 git pull 用合并（pull.rebase=false）
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Course } from '@shared/types'
 import { completeConflict, conflictVersions, resolveConflict } from '../src/main/core/conflicts'
 import { addCourse, getCourseStatus, relocateCourse } from '../src/main/core/courses'
 import { listFeedback, readFeedback } from '../src/main/core/feedback'
+import { log, revertCommit } from '../src/main/core/history'
 import { push } from '../src/main/core/submit'
 import { syncCourse } from '../src/main/core/sync'
 import {
@@ -21,6 +22,13 @@ import {
   type FileMap,
   type TestContext
 } from './helpers/fixtures'
+
+// 电脑上装的 git（终端里用的）的配置：默认哪儿都没设过，不受跑测试的这台电脑上的 git 影响；测试里可以改
+const systemGit = vi.hoisted(() => ({ config: new Set<string>() }))
+vi.mock('../src/main/core/settings', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/main/core/settings')>()),
+  systemGitHasConfig: async (_cwd: string, key: string) => systemGit.config.has(key)
+}))
 
 const NOW = new Date('2026-11-03T08:00:00.000Z')
 const GRADER = { name: 'Nanxi Kang', email: 'nanxi@school.example' }
@@ -41,6 +49,7 @@ const authorEnv = (a: { name: string; email: string }): Record<string, string> =
 })
 
 beforeEach(async () => {
+  systemGit.config.clear()
   root = makeTempDir('sync-origin-')
   fx = await createCourseFixture(root)
   // 电脑上的全局配置换成这里的（没有 pull.rebase）；https://github.com/student/<repo> 指到夹具里的裸库，不访问网络
@@ -360,6 +369,14 @@ describe('终端里的 git pull 用合并（pull.rebase=false）', () => {
     expect(readFileSync(gitconfig, 'utf8')).toContain('rebase = merges')
   })
 
+  it('电脑上装的 git 自己的系统配置里设过的（内置的 git 读不到，如 Windows 上安装 Git 时选了变基）也不改', async () => {
+    systemGit.config.add('pull.rebase')
+    expect((await syncCourse(ctx, course.id)).ok).toBe(true)
+    expect(await localPullRebase()).toBeNull()
+    const fresh = await addCourse(ctx, { originUrl: 'https://github.com/student/origin', upstreamUrl: 'https://github.com/student/upstream' })
+    expect(await localPullRebase(fresh.localPath)).toBeNull()
+  })
+
   it('添加课程时写上：新下载的、复用电脑上已有的仓库（你设过的不改）、换成已有的文件夹', async () => {
     const fresh = await addCourse(ctx, { originUrl: 'https://github.com/student/origin', upstreamUrl: 'https://github.com/student/upstream' })
     expect(await localPullRebase(fresh.localPath)).toBe('false')
@@ -429,5 +446,159 @@ describe('合并到本地之后，老师的评语照样认得出来', () => {
     expect(await push(ctx, course.id)).toMatchObject({ pushed: true })
     await syncCourse(ctx, course.id)
     expect(await listFeedback(ctx)).toMatchObject([{ path: 'assignment-01/REVIEW.md', author: GRADER.name, subject: 'assignment-01 review', seen: false }])
+  })
+})
+
+describe('合并进来的老师的提交不是你的', () => {
+  it('刷新合并了老师的评语：历史里不算你的提交（「最近一次提交」还是你的），也不能撤回（撤回会把评语从作业库删掉）', async () => {
+    await submitted()
+    const mine = await head()
+    const teacher = await teacherPushesToOrigin({ 'assignment-01/REVIEW.md': '批改意见\n' }, 'review assignment-01')
+    expect(await syncCourse(ctx, course.id)).toMatchObject({ ok: true, originCommits: 1 })
+    expect(await head()).toBe(teacher)
+
+    const commits = await log(ctx, course.id, { dir: 'assignment-01' })
+    expect(commits.find((c) => c.sha === teacher)).toMatchObject({ isMine: false, pushed: true, authorName: GRADER.name })
+    expect(commits.filter((c) => c.isMine && !c.isMerge)[0]?.sha).toBe(mine)
+    await expect(revertCommit(ctx, course.id, teacher)).rejects.toThrow('只能撤回你自己的提交')
+    expect(await head()).toBe(teacher)
+    expect(await originMain()).toBe(teacher)
+    expect(await listFeedback(ctx)).toMatchObject([{ path: 'assignment-01/REVIEW.md' }])
+    // 你自己的提交照样能撤回
+    expect(await revertCommit(ctx, course.id, mine)).toMatchObject({ committed: true, pushed: true })
+  })
+})
+
+describe('编辑器里没保存的修改', () => {
+  /** 编辑器里打开着 answer.md，有还没保存的内容：saveEdits（同关闭窗口前的「全部保存」）把它写进文件 */
+  function editorWithUnsaved(content: string): { save(): Promise<boolean>; calls: number } {
+    let buffer: string | null = content
+    const editor = {
+      calls: 0,
+      async save(): Promise<boolean> {
+        editor.calls++
+        if (buffer !== null) writeFileSync(join(cwd(), ANSWER), buffer)
+        buffer = null
+        return true
+      }
+    }
+    ctx.shell.saveEdits = editor.save
+    return editor
+  }
+
+  it('手动刷新先保存，再按没提交的修改暂存、合并、恢复：老师的批注和你的修改都在，之后再保存也盖不掉批注', async () => {
+    await submitted()
+    const editor = editorWithUnsaved(lines(6, { 5: '我补充的' }))
+    await teacherPushesToOrigin({ [ANSWER]: lines(6, { 1: '> 老师：这里不对' }) }, 'notes on line 2')
+    expect(await syncCourse(ctx, course.id)).toEqual({ courseId: course.id, ok: true, newCommits: 1, originCommits: 1 })
+    expect(editor.calls).toBe(1)
+    expect(await head()).toBe(await originMain())
+    // 之后按 ⌘S（或离开工作区时自动保存）：编辑器里的已经保存过了，不会再写回合并之前的内容
+    await editor.save()
+    expect(read(ANSWER)).toBe(lines(6, { 1: '> 老师：这里不对', 5: '我补充的' }))
+    expect(await statusLines()).toEqual([` M ${ANSWER}`])
+    expect(await stashSubjects()).toEqual([])
+  })
+
+  it('没能保存：这次不合并作业库（卡片上显示作业库有新提交），课程库照常合并；作业库上没有新提交时不用保存', async () => {
+    await submitted()
+    ctx.shell.saveEdits = async () => false
+    await teacherPushesToOrigin({ [ANSWER]: lines(6, { 1: '> 老师：这里不对' }) }, 'notes on line 2')
+    await fx.teacherCommit({ 'assignment-03/README.md': '# 作业 3' }, 'Publish 03')
+    const before = await head()
+    expect(await syncCourse(ctx, course.id)).toEqual({ courseId: course.id, ok: true, newCommits: 1 })
+    expect(await rev(cwd(), 'HEAD^1')).toBe(before)
+    expect(read(ANSWER)).toBe(lines(6))
+    expect(read('assignment-03/README.md')).toBe('# 作业 3')
+    expect(await getCourseStatus(ctx, course.id)).toMatchObject({ state: { kind: 'ok' }, behindOrigin: 1, behindUpstream: 0 })
+
+    let calls = 0
+    ctx.shell.saveEdits = async () => {
+      calls++
+      return true
+    }
+    expect((await syncCourse(ctx, course.id)).originCommits).toBe(1)
+    expect(calls).toBe(1)
+    expect((await syncCourse(ctx, course.id)).ok).toBe(true)
+    expect(calls).toBe(1)
+  })
+
+  it('定时刷新不替你保存（有没保存的修改时本来就先不合并）', async () => {
+    let calls = 0
+    ctx.shell.saveEdits = async () => {
+      calls++
+      return true
+    }
+    await teacherPushesToOrigin({ 'assignment-01/REVIEW.md': '批改意见\n' }, 'review')
+    expect(await syncCourse(ctx, course.id, { cautiousMerge: true, deferMerge: () => false })).toMatchObject({ ok: true, originCommits: 1 })
+    expect(calls).toBe(0)
+  })
+})
+
+describe('合并作业库之后课程库出错', () => {
+  it('作业库合并的结果和说明照样带上（你的文件改了名），失败也记下来', async () => {
+    writeLocal(course, { 'assignment-01/feedback.md': '我自己的笔记\n' })
+    await teacherPushesToOrigin({ 'assignment-01/feedback.md': '老师的评语\n' }, 'feedback')
+    await fx.teacherCommit({ 'assignment-03/README.md': '# 作业 3' }, 'Publish 03')
+    // 合并课程库时终端里的 git 正占着 index.lock
+    const run = ctx.git.run
+    ctx.git.run = async (args, opts) => {
+      if (args.includes('merge') && args.includes('upstream/main')) return { stdout: '', stderr: 'fatal: Unable to create index.lock: File exists', exitCode: 128 }
+      return run(args, opts)
+    }
+    const r = await syncCourse(ctx, course.id)
+    ctx.git.run = run
+    expect(r).toMatchObject({
+      ok: false,
+      newCommits: 1,
+      originCommits: 1,
+      notice: '远端作业库里的 assignment-01/feedback.md 与你未提交的文件同名，你的文件已改名为 assignment-01/feedback（我的）.md'
+    })
+    expect(r.error).toBeTruthy()
+    expect(read('assignment-01/feedback.md')).toBe('老师的评语\n')
+    expect(read('assignment-01/feedback（我的）.md')).toBe('我自己的笔记\n')
+    expect(ctx.config.get().courseState[course.id]?.lastError?.message).toBe(r.error)
+  })
+})
+
+describe('之前没能恢复的自动暂存（暂存时合并的是作业库）', () => {
+  it('之后再恢复时冲突：说的是作业库的提交，解决完不推送', async () => {
+    await submitted()
+    writeLocal(course, { [ANSWER]: lines(6, { 5: '我补充的' }) })
+    await teacherPushesToOrigin({ [ANSWER]: lines(6, { 1: '> 老师：这里不对' }) }, 'notes on line 2')
+    // 合并后恢复暂存失败（不是冲突）：暂存留着
+    const run = ctx.git.run
+    let failed = false
+    ctx.git.run = async (args, opts) => {
+      if (!failed && args[0] === 'stash' && args[1] === 'pop') {
+        failed = true
+        return { stdout: '', stderr: 'error: 模拟恢复失败', exitCode: 1 }
+      }
+      return run(args, opts)
+    }
+    expect(await syncCourse(ctx, course.id)).toMatchObject({ ok: false, newCommits: 0 })
+    ctx.git.run = run
+    expect(ctx.config.get().courseState[course.id]).toMatchObject({ stashPending: true, stashSource: 'origin' })
+    expect(await stashSubjects()).toEqual(['On main: springsense-autostash'])
+
+    // 你又在同一行写了别的、提交了：再刷新时恢复暂存冲突
+    await studentCommit({ [ANSWER]: lines(6, { 1: '> 老师：这里不对', 5: '换了个写法' }) }, '改答案')
+    const pushed = await originMain()
+    const r = await syncCourse(ctx, course.id)
+    expect(r).toMatchObject({ ok: false, conflict: { kind: 'stash', source: 'origin', files: [{ path: ANSWER, resolved: false }] } })
+    expect(ctx.config.get().courseState[course.id]?.conflict).toMatchObject({ kind: 'stash', source: 'origin', refresh: true })
+
+    await resolveConflict(ctx, course, ANSWER, 'mine')
+    const net = recordNetwork()
+    try {
+      expect(await completeConflict(ctx, course)).toEqual({ courseId: course.id, ok: true, newCommits: 0 })
+    } finally {
+      net.stop()
+    }
+    expect(net.cmds).toEqual([])
+    expect(await originMain()).toBe(pushed)
+    expect(read(ANSWER)).toBe(lines(6, { 5: '我补充的' }))
+    expect(ctx.config.get().courseState[course.id]).not.toHaveProperty('stashSource')
+    expect(ctx.config.get().courseState[course.id]).not.toHaveProperty('stashPending')
   })
 })

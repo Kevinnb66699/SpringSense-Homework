@@ -85,6 +85,8 @@
   font-size: 13px;
   line-height: 20px;
   font-weight: 500;
+  /* 出现、换成别的状态（有新提交 → 同步中 → 已同步）：新的淡入，不突然跳过去 */
+  animation: statusIn var(--ss-motion) var(--ss-ease);
 }
 .statusOk {
   color: var(--ss-success);
@@ -96,8 +98,6 @@
 .statusBehind {
   gap: 7px;
   color: var(--ss-primary-strong);
-  /* 有新提交等着合并：淡入，不突然冒出来 */
-  animation: statusIn var(--ss-motion) var(--ss-ease);
 }
 @keyframes statusIn {
   from {

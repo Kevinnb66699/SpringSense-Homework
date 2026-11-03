@@ -228,6 +228,7 @@ async function completeLocally(ctx: AppContext, c: Course): Promise<{ result: Sy
     const notice = ref ? await dropAutostash(ctx, cwd, ref) : undefined
     updateCourseState(ctx, c.id, (s) => {
       delete s.stashPending
+      delete s.stashSource
       delete s.conflict
     })
     return { result: notice ? { ...ok, notice } : ok, source: state.source, refresh }

@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 import type { CommitInfo, Course, FileContent, FileGitStatus, SubmitResult } from '@shared/types'
 import { withWorktreeLock, type AppContext } from './context'
 import { GitError, UserError } from './errors'
+import { isMe, whoAmI } from './feedback'
 import { existsNoFollow, isBinary, normalizeRepoPath, notifyRepoChanged, requireRepoCourse, resolveEntryInRepo, resolveInRepo } from './files'
 import { identityArgs, isAncestor, revParse, statusEntries, unmergedPaths } from './repo'
 import { commitWithIdentity, hasConflict, pushWithRetry, requireRepoState } from './submit'
@@ -94,6 +95,7 @@ export async function log(ctx: AppContext, courseId: string, opts: { dir?: strin
   const notInUpstream = up ? await revList(ctx, cwd, ['HEAD', '--not', up]) : null
   const origin = `origin/${course.branch}`
   const unpushed = (await revParse(ctx, cwd, origin)) ? await revList(ctx, cwd, ['HEAD', '--not', origin]) : null
+  const me = await whoAmI(ctx, course)
 
   return out
     .split('\x1e')
@@ -110,6 +112,7 @@ export async function log(ctx: AppContext, courseId: string, opts: { dir?: strin
         if (code[0] === 'R' || code[0] === 'C') i++
         files.push({ path: tokens[++i], status: nameStatus(code) })
       }
+      const pushed = unpushed ? !unpushed.has(sha) : false
       return {
         sha,
         shortSha,
@@ -119,8 +122,9 @@ export async function log(ctx: AppContext, courseId: string, opts: { dir?: strin
         authorEmail,
         date,
         isMerge: parents.trim().split(' ').filter(Boolean).length > 1,
-        isMine: notInUpstream ? notInUpstream.has(sha) : true,
-        pushed: unpushed ? !unpushed.has(sha) : false,
+        // 已经在作业库上、作者不是你的提交（老师推上来、刷新时合并进来的评语、批注）也不是你的
+        isMine: (notInUpstream ? notInUpstream.has(sha) : true) && (!pushed || isMe(me, authorName, authorEmail)),
+        pushed,
         files
       }
     })
@@ -144,9 +148,13 @@ export async function revertCommit(ctx: AppContext, courseId: string, sha: strin
         await requireRepoState(ctx, course)
         if (await hasConflict(ctx, course)) throw new UserError('请先解决冲突再撤回提交')
         const full = await resolveCommit(ctx, cwd, sha)
-        const [parents, subject] = (await ctx.git.runOk(['log', '-1', '--format=%P%x1f%s', full], { cwd })).trim().split('\x1f')
+        const [parents, authorName, authorEmail, ...rest] = (await ctx.git.runOk(['log', '-1', '--format=%P%x1f%an%x1f%ae%x1f%s', full], { cwd })).trim().split('\x1f')
+        const subject = rest.join('\x1f')
         const up = await upstreamRef(ctx, course)
-        const mine = (await isAncestor(ctx, cwd, full, 'HEAD')) && !(up && (await isAncestor(ctx, cwd, full, up)))
+        const origin = `origin/${course.branch}`
+        // 作业库上别人（老师）推上来的提交也不是你的：撤回它会把老师的评语、批注从作业库里删掉
+        const theirs = !!(await revParse(ctx, cwd, origin)) && (await isAncestor(ctx, cwd, full, origin)) && !isMe(await whoAmI(ctx, course), authorName, authorEmail)
+        const mine = (await isAncestor(ctx, cwd, full, 'HEAD')) && !(up && (await isAncestor(ctx, cwd, full, up))) && !theirs
         if (!mine || parents.split(' ').filter(Boolean).length > 1) throw new UserError('只能撤回你自己的提交')
 
         // revert --no-commit 会把索引里已暂存的内容一起带进提交，先要求索引干净

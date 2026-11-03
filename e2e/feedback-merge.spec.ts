@@ -1,6 +1,7 @@
 // 刷新时也合并作业库（离线）：本地裸仓库扮演课程库 / 作业库（课程直接写进配置，不走添加流程），「老师」直接往学生的作业库推评语、批注。
 // 覆盖：老师推了 assignment-01/feedback.md → 点「刷新」→ 照样弹出「老师给了新的评语」、能查看 → 「打开作业」后文件栏里就有 feedback.md（合并到了本地）；
-//      你没提交的修改和老师的批注是同一个文件：定时刷新先不合并，课程卡片上说「作业库有 1 个新提交」（淡入，减少动态效果时不动）→ 「立即同步」合并，你的修改还在；
+//      你没提交的修改和老师的批注是同一个文件：定时刷新先不合并，课程卡片上说「作业库有 1 个新提交」（淡入，减少动态效果时不动）→ 「立即同步」合并，你的修改还在（换成「已同步」也淡入）；
+//      编辑器里有没保存的修改时点「刷新」：先保存再合并，老师的批注合并进来、编辑器里显示合并后的内容，之后再保存也盖不掉批注；
 //      最后不开终端，直接在课程的仓库里跑 git pull：两边都有新提交时直接合并（这门课的仓库里设了 pull.rebase=false），不报分叉、不问要不要变基。
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -16,7 +17,9 @@ const TEACHER = { GIT_AUTHOR_NAME: 'M RY', GIT_AUTHOR_EMAIL: 'mry@school.example
 const STUDENT = { GIT_AUTHOR_NAME: 'Test Student', GIT_AUTHOR_EMAIL: 'student@example.com', GIT_COMMITTER_NAME: 'Test Student', GIT_COMMITTER_EMAIL: 'student@example.com' }
 const MINUTE_MS = 200
 const ANSWER = 'assignment-01/answer.md'
+const CODE = 'assignment-01/solution.py'
 const lines = (change: Record<number, string> = {}): string => Array.from({ length: 6 }, (_, i) => change[i] ?? `第 ${i + 1} 行`).join('\n') + '\n'
+const code = (change: Record<number, string> = {}): string => Array.from({ length: 6 }, (_, i) => change[i] ?? `x${i + 1} = ${i + 1}`).join('\n') + '\n'
 
 let root = ''
 let fx: CourseFixture
@@ -82,7 +85,7 @@ test.beforeAll(async () => {
     'assignment-02/README.md': '# 作业 2\n\n截止时间：2099 年 2 月 1 日 21:00\n'
   })
   // 学生已经交了作业 1（推到了作业库）
-  await fx.remoteStudentCommit({ [ANSWER]: lines() }, '提交作业 1')
+  await fx.remoteStudentCommit({ [ANSWER]: lines(), [CODE]: code() }, '提交作业 1')
   course = await cloneFixtureCourse(ctx, fx)
   // 先不定时刷新（打开窗口时照常刷新一次）：点「刷新」的那一步不会和定时刷新撞上
   ctx.config.update((c) => {
@@ -120,6 +123,8 @@ test('老师推了评语：点「刷新」后照样弹出提示、能查看；�
   await expect(prompt().getByRole('listitem')).toContainText('feedback.md')
   await prompt().getByRole('button', { name: /^查看/ }).click()
   await expect(viewer()).toContainText('第二题再想想。')
+  // 评语已经合并到了本地：说法在合并前后都对
+  await expect(viewer()).toContainText('刷新时作业库的更新会合并到你的作业文件夹，合并后在文件栏里也能找到它。')
   await viewer().getByRole('button', { name: '打开作业' }).click()
   await expect(viewer()).toHaveCount(0)
   await expect(page.getByTitle('作业 1（assignment-01）')).toBeVisible()
@@ -159,13 +164,56 @@ test('你没提交的修改和老师的批注是同一个文件：定时刷新�
     await page.emulateMedia({ reducedMotion: 'no-preference' })
   }
 
+  // 换成别的状态时是新的元素淡入（不是同一个元素直接改了字）
+  await waiting().evaluate((el) => el.setAttribute('data-was-waiting', ''))
   await card().getByRole('button', { name: '立即同步' }).click()
-  await expect(card().getByText(/已同步/)).toBeVisible({ timeout: 30_000 })
+  const synced = card().getByText(/已同步/)
+  await expect(synced).toBeVisible({ timeout: 30_000 })
   await expect(waiting()).toHaveCount(0)
+  await expect(card().locator('[data-was-waiting]')).toHaveCount(0)
+  expect(await synced.evaluate((el) => getComputedStyle(el).animationDuration)).toBe('0.2s')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  try {
+    await expect.poll(() => synced.evaluate((el) => getComputedStyle(el).animationDuration)).toBe('0s')
+  } finally {
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+  }
   expect(readFileSync(join(course.localPath, ANSWER), 'utf8')).toBe(lines({ 1: '> 老师：这里不对', 5: '我补充的' }))
   expect((await git(course.localPath, ['rev-parse', 'HEAD'])).trim()).toBe((await git(fx.originBare, ['rev-parse', 'main'])).trim())
   expect((await git(course.localPath, ['stash', 'list'])).trim()).toBe('')
   await expect(card()).toContainText('有 1 个文件改了还没提交')
+})
+
+test('编辑器里有没保存的修改时点「刷新」：先保存再合并，老师的批注合并进来，之后再保存也盖不掉', async () => {
+  // 交过之后又改了还没提交（上一步的修改）：在「进行中」里
+  await nav(page, '作业看板').click()
+  await page.getByRole('radio', { name: /^进行中/ }).click()
+  await hwCard('assignment-01').first().click()
+  await expect(page.getByTitle('作业 1（assignment-01）')).toBeVisible()
+  await row('solution.py').click()
+  const editor = page.locator('.cm-content').filter({ visible: true }).first()
+  await expect(editor).toContainText('x6 = 6')
+  // 最后一行加个注释，没保存
+  await page.locator('.cm-line').filter({ hasText: 'x6 = 6' }).click()
+  await page.keyboard.press('End')
+  await page.keyboard.type('  # 我加的')
+  await expect(page.getByText(/未保存/).first()).toBeVisible()
+  // 老师在作业库里的同一个文件第 3 行批注
+  await teacherPushes(CODE, code({ 2: 'x3 = 3  # 老师：这里不对' }), 'notes on solution')
+
+  await refresh()
+  const merged = code({ 2: 'x3 = 3  # 老师：这里不对', 5: 'x6 = 6  # 我加的' })
+  await expect(page.getByRole('img', { name: '未保存' })).toHaveCount(0)
+  await expect(editor).toContainText('# 老师：这里不对')
+  await expect(editor).toContainText('# 我加的')
+  expect(readFileSync(join(course.localPath, CODE), 'utf8')).toBe(merged)
+  expect((await git(course.localPath, ['rev-parse', 'HEAD'])).trim()).toBe((await git(fx.originBare, ['rev-parse', 'main'])).trim())
+  expect((await git(course.localPath, ['stash', 'list'])).trim()).toBe('')
+  // 再按 ⌘S：没有要保存的，老师的批注还在
+  await editor.click()
+  await page.keyboard.press('ControlOrMeta+s')
+  await page.waitForTimeout(500)
+  expect(readFileSync(join(course.localPath, CODE), 'utf8')).toBe(merged)
 })
 
 test('不开终端，直接在课程的仓库里跑 git pull：两边都有新提交时直接合并，不报分叉', async () => {

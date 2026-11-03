@@ -315,7 +315,7 @@ export interface CommitInfo {
   authorEmail: string
   date: string // ISO
   isMerge: boolean
-  isMine: boolean // 不在课程库历史中 = 我的提交
+  isMine: boolean // 不在课程库历史中、也不是作业库上别人（老师）的提交 = 我的提交
   pushed: boolean // 已存在于 origin
   files: { path: string; status: FileGitStatus }[]
 }

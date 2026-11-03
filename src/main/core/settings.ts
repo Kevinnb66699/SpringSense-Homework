@@ -92,6 +92,22 @@ export function detectSystemGit(refresh = false): Promise<SystemGitInfo> {
   return systemGitCache
 }
 
+/**
+ * 电脑上装的 git（终端里用的那个）在 cwd 这个仓库里有没有设过 key（哪一级的配置都算）。内置的 git 读不到它自己的系统配置
+ * （Windows 上安装 Git 时选的 git pull 方式、Homebrew 的 etc/gitconfig）。没装 git、读不出来时为 false
+ */
+export async function systemGitHasConfig(cwd: string, key: string): Promise<boolean> {
+  const { path } = await detectSystemGit()
+  if (!path) return false
+  try {
+    // 退出码 0 = 设过了（1 = 没有设过，execFile 按失败处理）
+    await execFileAsync(path, ['config', '--get', key], { cwd, timeout: 10000, windowsHide: true })
+    return true
+  } catch {
+    return false
+  }
+}
+
 function bundledGitVersion(): Promise<string | null> {
   bundledVersionCache ??= createGitRunner({
     getSource: () => ({ source: 'bundled', systemPath: null }),

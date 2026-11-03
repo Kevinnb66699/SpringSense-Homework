@@ -91,7 +91,7 @@ export function conflictLabels(state: Pick<ConflictState, 'kind' | 'source'>): C
     mine: '我的版本',
     incoming: `${from}的版本`,
     mineCaption: upstream ? '你作业库里的内容' : '这台电脑上的内容',
-    incomingCaption: upstream ? '老师更新后的内容' : '在别的地方提交过的内容',
+    incomingCaption: upstream ? '老师更新后的内容' : '作业库上的内容（比如老师的批注）',
     from,
     keepMine: '保留我的',
     takeIncoming: `采用${from}的`,

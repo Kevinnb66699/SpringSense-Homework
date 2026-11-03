@@ -30,6 +30,7 @@ import { MemoDetails } from '../../src/renderer/src/components/memos/MemoDetails
 import MemoRow from '../../src/renderer/src/components/memos/MemoRow'
 import DashboardFilters from '../../src/renderer/src/components/dashboard/DashboardFilters'
 import { FeedbackBody } from '../../src/renderer/src/components/feedback/FeedbackViewer'
+import { conflictLabels } from '../../src/renderer/src/components/conflict/labels'
 import type { AssignmentInfo, ChangedFile, CommitInfo, ConflictFile, CourseStatus, FileNode, LocalChanges, Memo } from '@shared/types'
 
 dayjs.locale('zh-cn')
@@ -662,6 +663,20 @@ describe('HistoryTimeline', () => {
     expect(out).not.toContain('撤回此次提交')
     expect(html(<HistoryTimeline commits={[]} onRevert={noop} />)).toContain('还没有与这个作业有关的提交')
   })
+  it('合并作业库的提交（刷新时合并老师推上来的评语等）不说成合并课程更新', () => {
+    const merge = (subject: string): CommitInfo => ({ ...commits[0], sha: 'c'.repeat(40), subject, isMerge: true, files: [] })
+    const origin = html(<HistoryTimeline commits={[merge('合并远端作业库的提交（origin/main）')]} now={NOW} onRevert={noop} />)
+    expect(origin).toContain('合并作业库的提交')
+    expect(origin).not.toContain('合并课程更新')
+    expect(html(<HistoryTimeline commits={[merge('合并课程库更新（upstream/main）')]} now={NOW} onRevert={noop} />)).toContain('合并课程更新')
+  })
+})
+
+describe('冲突页文案：合并的是作业库', () => {
+  it('右边那一栏说是作业库上的内容（老师的批注等），不像是你在别处提交的', () => {
+    expect(conflictLabels({ kind: 'merge', source: 'origin' }).incomingCaption).toBe('作业库上的内容（比如老师的批注）')
+    expect(conflictLabels({ kind: 'merge', source: 'upstream' }).incomingCaption).toBe('老师更新后的内容')
+  })
 })
 
 describe('ConflictFileList', () => {
@@ -775,6 +790,10 @@ describe('课程卡片：本地还没交上去的改动', () => {
     expect(origin).toContain('title="作业库里有新的提交（比如老师的评语），刷新时合并"')
     expect(card(status({ behindUpstream: 2, behindOrigin: 1 }))).toContain('课程库有 2 个、作业库有 1 个新提交')
     expect(card(status())).not.toContain('新提交')
+  })
+  it('「立即同步」的提示：作业库和课程库都拉取', () => {
+    expect(card(status())).toContain('title="从作业库和课程库拉取最新内容"')
+    expect(card(status({ behindOrigin: 1 }))).toContain('title="从作业库和课程库拉取最新内容"')
   })
   it('还有自动暂存的修改时，「查看是哪些」放在整句话（和恢复按钮）后面，不插在句子中间', () => {
     const out = card(status({ dirtyFiles: 2, stashPending: true }))

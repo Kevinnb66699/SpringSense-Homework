@@ -213,7 +213,7 @@ async function doSync(ctx: AppContext, courseId: string, onFolder: (cwd: string)
       if (courseState(ctx, courseId).stashPending) {
         // 定时刷新不动没恢复的自动暂存（恢复可能和你刚提交的冲突），也不合并（合并进来的会让之后的恢复冲突）：手动刷新、打开窗口或卡片上的按钮再恢复
         if (opts.cautiousMerge) return { courseId, ok: true, newCommits: 0 }
-        const restored = await withWorktreeLock(ctx, courseId, () => restoreStash(ctx, c, 'upstream'))
+        const restored = await withWorktreeLock(ctx, courseId, () => restorePendingStash(ctx, c))
         if (restored.conflict) return restored
         if (!restored.ok) pending = restored
       }
@@ -225,9 +225,13 @@ async function doSync(ctx: AppContext, courseId: string, onFolder: (cwd: string)
         !!opts.cautiousMerge && ((await mergeWouldDisturb(ctx, c, source)) || !!opts.deferMerge?.())
 
       // 先合并作业库（origin）上本地还没有的提交：老师直接推到作业库里的评语、批注，你在别的电脑上推送的。
-      // 这样评语就在本地的文件夹里，之后推送是快进，终端里 git pull 也不会分叉
+      // 这样评语就在本地的文件夹里，之后推送是快进，终端里 git pull 也不会分叉。
+      // 手动刷新时合并前先让编辑器把没保存的修改存进文件（变成没提交的修改，照常暂存、恢复，改到同一处就到冲突页面）：
+      // 不然老师的批注合并进文件后，编辑器里的旧内容一保存就把它盖掉。没能保存的这次先不合并作业库（卡片上显示作业库有新提交）。
+      // 定时刷新不替你保存：有没保存的修改时 deferMerge 已经让它先不合并
+      const saved = async (): Promise<boolean> => !!opts.cautiousMerge || !ctx.shell.saveEdits || (await ctx.shell.saveEdits())
       let fromOrigin: SyncResult | null = null
-      if ((await hasIncoming(ctx, c, 'origin')) && !(await holdBack('origin'))) {
+      if ((await hasIncoming(ctx, c, 'origin')) && !(await holdBack('origin')) && (await saved())) {
         busy.update({ phase: 'merge', message: '正在合并远端作业库的提交' })
         await emitCourseStatus(ctx, courseId)
         fromOrigin = await mergeIncoming(ctx, c, 'origin', { refresh: true })
@@ -243,12 +247,18 @@ async function doSync(ctx: AppContext, courseId: string, onFolder: (cwd: string)
       }
 
       if (!c.upstreamUrl) return done(pending ?? { courseId, ok: true, newCommits: 0 })
-      // 猜出来的同名课程库还没核对过（添加时中途退出）：没有共同历史就取消关联，不合并
-      if (!(await verifySameNameUpstream(ctx, courseId))) return done({ courseId, ok: false, newCommits: 0, error: sameNameUnrelated(c.upstreamUrl) })
-      if (await holdBack('upstream')) return done(pending ?? { courseId, ok: true, newCommits: 0 })
-      busy.update({ phase: 'merge', message: '正在合并课程更新' })
-      await emitCourseStatus(ctx, courseId)
-      return done(withPending(await mergeIncoming(ctx, c, 'upstream')))
+      try {
+        // 猜出来的同名课程库还没核对过（添加时中途退出）：没有共同历史就取消关联，不合并
+        if (!(await verifySameNameUpstream(ctx, courseId))) return done({ courseId, ok: false, newCommits: 0, error: sameNameUnrelated(c.upstreamUrl) })
+        if (await holdBack('upstream')) return done(pending ?? { courseId, ok: true, newCommits: 0 })
+        busy.update({ phase: 'merge', message: '正在合并课程更新' })
+        await emitCourseStatus(ctx, courseId)
+        return done(withPending(await mergeIncoming(ctx, c, 'upstream')))
+      } catch (err) {
+        // 作业库已经合并了、课程库这边出错（如终端里的 git 占着 index.lock）：失败照样记下，作业库合并的结果和说明（你的文件改了名）也带上
+        if (!fromOrigin || err instanceof RepoStateError) throw err
+        return done({ courseId, ok: false, newCommits: 0, error: err instanceof Error ? err.message : String(err), detail: errorDetail(err) })
+      }
     })
   } finally {
     busy.release()
@@ -384,6 +394,8 @@ export async function mergeIncoming(ctx: AppContext, course: Course, source: 'up
       if (stashed)
         updateCourseState(ctx, courseId, (s) => {
           s.stashPending = true
+          if (source === 'origin') s.stashSource = 'origin'
+          else delete s.stashSource
         })
     }
     const collided = await moveAsideUntracked(ctx, cwd, incoming, head, taken)
@@ -428,7 +440,16 @@ export async function mergeIncoming(ctx: AppContext, course: Course, source: 'up
 
 /** 恢复应用自动暂存的未提交修改（见 SPEC 1.2）。调用方须持有 course lock 与工作区锁。 */
 export async function restoreAutostash(ctx: AppContext, course: Course): Promise<SyncResult> {
-  return restoreStash(ctx, course, 'upstream')
+  return restorePendingStash(ctx, course)
+}
+
+/**
+ * 恢复之前没能恢复的自动暂存：按暂存时合并的是哪边（stashSource）说冲突的来源。这时不是在推送，
+ * 是作业库的话恢复冲突解决完也不接着推送（同刷新时的合并）。调用方须持有 course lock 与工作区锁
+ */
+function restorePendingStash(ctx: AppContext, course: Course): Promise<SyncResult> {
+  const source = courseState(ctx, course.id).stashSource ?? 'upstream'
+  return restoreStash(ctx, course, source, source === 'origin')
 }
 
 /** 课程管理里"重试恢复暂存的修改"：加锁恢复，结果记入课程状态 */
@@ -472,6 +493,7 @@ export async function restoreStash(ctx: AppContext, course: Course, source: 'ups
   const clearPending = (): void =>
     updateCourseState(ctx, courseId, (s) => {
       delete s.stashPending
+      delete s.stashSource
     })
 
   const ref = await findAutostash(ctx, cwd)
