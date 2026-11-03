@@ -1,6 +1,7 @@
 // Markdown 编辑器（Vditor 即时渲染）里查找、替换的编辑器操作：收集能查找的字（规则见 findReplace.ts）、高亮、滚动、经过 Vditor 替换和撤销。
 // 高亮用 CSS Custom Highlight API（CSS.highlights + ::highlight，样式在 FindBar.module.css）：不改编辑区的 DOM，也就不进 Vditor 的撤销记录
 import type Vditor from 'vditor'
+import { motionEase, motionMs } from '../../hooks/useOpenMotion'
 import { applyReplace, collectBlocks, findMatches, piecesOf, replacementFor, textOf, type Match, type Pos, type Segment } from './findReplace'
 
 type Seg = Segment<Text, HTMLElement>
@@ -20,8 +21,10 @@ let owner: object | null = null
 export interface FindEngine {
   /** 重新收集编辑区里的字，找 re（不画） */
   search(re: RegExp): Match[]
-  /** 画高亮，current 是当前匹配（-1 没有）；reveal：把当前匹配滚进来（藏着的公式源码先展开） */
+  /** 画高亮，current 是当前匹配（-1 没有）；reveal：把当前匹配滚进来（平滑地滚，藏着的公式源码先展开） */
   paint(matches: readonly Match[], current: number, reveal: boolean): void
+  /** 当前匹配闪一下（换到了另一处）：正在平滑地滚过去时滚完再闪 */
+  pulse(): void
   /** 去掉高亮和展开 */
   clear(): void
   /** 编辑区上面多留出 px 高（查找栏开着时它挡住的高度；0 是不留），内容不跟着动 */
@@ -60,6 +63,11 @@ export function createVditorFind(host: HTMLElement, vditor: Vditor, inset: () =>
   let expanded: HTMLElement | null = null
   /** caret() 记下的光标 */
   let saved: Range | null = null
+  /** 正在平滑地滚到当前匹配（scrollTo 开始的，还没滚完） */
+  let gliding = false
+  /** 滚完再闪一下 */
+  let pulseLater = false
+  let pulsing: Animation | null = null
 
   const segsOf = (m: Match): { pieces: ReturnType<typeof piecesOf>; segs: Seg[] } => {
     const segs = blocks[m.block] ?? []
@@ -121,8 +129,13 @@ export function createVditorFind(host: HTMLElement, vditor: Vditor, inset: () =>
     owner = null
   }
 
-  /** 当前匹配滚进编辑区里看得见的地方（上面躲开查找栏）：在外面时滚到中间；宽表格在自己里面横着滚 */
-  const scrollTo = (r: Range): void => {
+  /**
+   * 当前匹配滚进编辑区里看得见的地方（上面躲开查找栏）：在外面时滚到中间；宽表格在自己里面横着滚。
+   * 平滑地滚（系统设置了「减少动态效果」时直接到）；滚动中途又调用时从现在的位置重新算。返回开始了平滑滚动（滚完会有 scrollend）
+   */
+  const scrollTo = (r: Range): boolean => {
+    const smooth = motionMs() > 0
+    const behavior: ScrollBehavior = smooth ? 'smooth' : 'instant'
     const scroller = root()
     const box = scroller.getBoundingClientRect()
     let rect = r.getBoundingClientRect()
@@ -130,13 +143,33 @@ export function createVditorFind(host: HTMLElement, vditor: Vditor, inset: () =>
     if (table && table.scrollWidth > table.clientWidth) {
       const t = table.getBoundingClientRect()
       if (rect.left < t.left || rect.right > t.right) {
-        table.scrollLeft += rect.left - t.left - t.width / 2
+        table.scrollTo({ left: table.scrollLeft + rect.left - t.left - t.width / 2, behavior })
         rect = r.getBoundingClientRect()
       }
     }
     const top = box.top + inset()
-    if (rect.top < top || rect.bottom > box.bottom) scroller.scrollTop += rect.top - top - (box.bottom - top) / 2 + rect.height / 2
+    if (rect.top >= top && rect.bottom <= box.bottom) return false
+    const max = scroller.scrollHeight - scroller.clientHeight
+    const to = Math.max(0, Math.min(max, scroller.scrollTop + rect.top - top - (box.bottom - top) / 2 + rect.height / 2))
+    if (Math.abs(to - scroller.scrollTop) < 1) return false
+    scroller.scrollTo({ top: to, behavior })
+    return smooth
   }
+
+  /** 当前匹配亮一下再落回平常的颜色：编辑区的 --ss-find-pulse 从 1 回到 0（样子在 FindBar.module.css 的 ::highlight(ss-md-find-current)） */
+  const pulseNow = (): void => {
+    const ms = motionMs()
+    if (ms <= 0 || !painted?.matches[painted.current] || !host.checkVisibility()) return
+    pulsing?.cancel()
+    pulsing = root().animate([{ '--ss-find-pulse': 1 }, { '--ss-find-pulse': 1, offset: 0.3, easing: motionEase() }, { '--ss-find-pulse': 0 }], { duration: ms })
+  }
+  const onScrollEnd = (): void => {
+    gliding = false
+    if (!pulseLater) return
+    pulseLater = false
+    pulseNow()
+  }
+  root().addEventListener('scrollend', onScrollEnd)
 
   const paint = (matches: readonly Match[], current: number, reveal: boolean): void => {
     painted = { matches, current }
@@ -153,7 +186,7 @@ export function createVditorFind(host: HTMLElement, vditor: Vditor, inset: () =>
     CSS.highlights.set(HIGHLIGHT_ALL, all)
     CSS.highlights.set(HIGHLIGHT_CURRENT, now)
     owner = me
-    if (r && reveal) scrollTo(r)
+    if (r && reveal && scrollTo(r)) gliding = true
   }
 
   /** (node, offset) 在第几段第几个字；end：按选区结尾算（落在两个片段中间时算前一个的结尾） */
@@ -204,9 +237,15 @@ export function createVditorFind(host: HTMLElement, vditor: Vditor, inset: () =>
       )
     },
     paint,
+    pulse() {
+      if (gliding) pulseLater = true
+      else pulseNow()
+    },
     space,
     clear() {
       painted = null
+      pulseLater = false
+      pulsing?.cancel()
       unexpand()
       removeHighlights()
     },
@@ -335,6 +374,8 @@ export function createVditorFind(host: HTMLElement, vditor: Vditor, inset: () =>
     destroy() {
       observer.disconnect()
       resize.disconnect()
+      root().removeEventListener('scrollend', onScrollEnd)
+      pulsing?.cancel()
       listeners.clear()
       painted = null
       unexpand()

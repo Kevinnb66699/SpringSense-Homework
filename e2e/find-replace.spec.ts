@@ -3,7 +3,9 @@
 // 正则写错了不出错，$1 分组替换；替换、全部替换之后 ⌘Z 一步撤回（查找栏里、编辑区里都行），保存的文件对，别处的硬换行一个字节都不变；
 // 输入法正在输入时的回车不跳；切到别的标签去掉高亮；代码编辑器的查找面板是中文的。截图：只有查找、连替换，浅色、深色。
 // 刚从文件树、标签打开文件时 ⌘F 也管；全部替换很多处时整篇重画一次（不卡）；替换后接着找替换成的字后面那一处；反斜杠转义换掉后不留 \；
-// 查找栏盖住第一行时当前匹配滚到它下面，窄窗口里两个输入框一样宽
+// 查找栏盖住第一行时当前匹配滚到它下面，窄窗口里两个输入框一样宽。
+// 动画：查找栏滑进来 / 淡出（关上后放完才拿掉，焦点马上回到编辑区），替换那一行展开 / 收起（收起时替换框不能聚焦），换到另一处时平滑地滚过去、当前匹配闪一下，
+// 代码编辑器的查找面板滑下来 / 收回去；系统设置了「减少动态效果」时都直接变、过渡时长为 0
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
@@ -131,6 +133,38 @@ async function saved(name: string, expected: string): Promise<void> {
 async function search(query: string, expected: string | RegExp): Promise<void> {
   await findInput().fill(query)
   await expect(status()).toHaveText(expected)
+}
+
+interface AnimateCall {
+  /** 动画目标的 class */
+  cls: string
+  /** 关键帧里的属性 */
+  keys: string[]
+  /** 目标点不点得到 */
+  inert: boolean
+}
+
+/** 开始记下页面里 Element.animate 的调用（当前匹配闪一下、代码编辑器的查找面板用它；放得很快，事后查记录不怕错过） */
+async function recordAnimate(): Promise<void> {
+  await page.evaluate(() => {
+    const w = window as unknown as { __ssAnimate?: AnimateCall[]; __ssAnimateOrig?: Element['animate'] }
+    w.__ssAnimate = []
+    if (w.__ssAnimateOrig) return
+    const orig = (w.__ssAnimateOrig = Element.prototype.animate)
+    Element.prototype.animate = function (this: Element, frames: Keyframe[] | PropertyIndexedKeyframes | null, opts?: number | KeyframeAnimationOptions) {
+      const keys = Array.isArray(frames) ? [...new Set(frames.flatMap((f) => Object.keys(f)))].filter((k) => k !== 'offset' && k !== 'easing').sort() : []
+      w.__ssAnimate!.push({ cls: this.className.toString(), keys, inert: (this as HTMLElement).inert })
+      return orig.call(this, frames, opts)
+    }
+  })
+}
+const animateCalls = (): Promise<AnimateCall[]> => page.evaluate(() => (window as unknown as { __ssAnimate: AnimateCall[] }).__ssAnimate)
+async function stopRecordAnimate(): Promise<void> {
+  await page.evaluate(() => {
+    const w = window as unknown as { __ssAnimateOrig?: Element['animate'] }
+    if (w.__ssAnimateOrig) Element.prototype.animate = w.__ssAnimateOrig
+    delete w.__ssAnimateOrig
+  })
 }
 
 /** 正则开关（查找栏里的 .* 按钮） */
@@ -459,12 +493,19 @@ test('窄窗口：查找栏盖住第一行时当前匹配滚到查找栏下面�
     await caret(editor().locator('h1'), '第一题', 0)
     await page.keyboard.press('Meta+Alt+F')
     await search('banana', '1/1')
-    const box = (await bar().boundingBox())!
-    const hit = await page.evaluate(() => {
-      const [r] = [...(CSS.highlights.get('ss-md-find-current') ?? [])] as Range[]
-      const b = r.getBoundingClientRect()
-      return { left: b.left, right: b.right, top: b.top }
-    })
+    const measure = async (): Promise<{ box: { x: number; y: number; width: number; height: number }; hit: { left: number; right: number; top: number } }> => {
+      const box = (await bar().boundingBox())!
+      const hit = await page.evaluate(() => {
+        const [r] = [...(CSS.highlights.get('ss-md-find-current') ?? [])] as Range[]
+        const b = r.getBoundingClientRect()
+        return { left: b.left, right: b.right, top: b.top }
+      })
+      return { box, hit }
+    }
+    // 查找栏滑进来、当前匹配平滑地滚过去：放完再量
+    await expect.poll(() => bar().evaluate((el) => el.getAnimations().length)).toBe(0)
+    await expect.poll(async () => ((m) => m.hit.top >= m.box.y + m.box.height)(await measure())).toBe(true)
+    const { box, hit } = await measure()
     // 查找栏横着盖住了第一行（窄窗口里它和编辑区差不多宽），当前匹配在它下面
     expect(hit.left < box.x + box.width && hit.right > box.x).toBe(true)
     expect(hit.top).toBeGreaterThanOrEqual(box.y + box.height)
@@ -510,10 +551,221 @@ test('代码编辑器：⌘F 打开中文的查找面板，选中的字预填；
   await expect(panel).toHaveCount(0)
 })
 
+test('动画：查找栏滑进来、关上时淡出（放完才拿掉，焦点马上回到编辑区）；替换那一行展开 / 收起（收起时替换框不能聚焦），箭头转动；最后的样子对', async () => {
+  await open('find.md')
+  await caret(editor().locator('p').filter({ hasText: '普通' }), 'apple', 0, 5)
+  // 下面在页面里发按键、点按钮，React 画完后（下一轮）马上看：动画这时还在放。moving：元素自己正在过渡的属性
+  // ⌘F：查找栏在做透明度、位置的过渡，焦点已经在查找框里
+  const opening = await page.evaluate(async () => {
+    const moving = (el: Element | null): string[] => (el?.getAnimations() ?? []).map((a) => (a as CSSTransition).transitionProperty).sort()
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', code: 'KeyF', metaKey: true, bubbles: true, cancelable: true }))
+    await new Promise((r) => setTimeout(r, 0))
+    return { bar: moving(document.querySelector('[role="search"]')), focus: document.activeElement?.getAttribute('aria-label') }
+  })
+  expect(opening).toEqual({ bar: ['opacity', 'transform'], focus: '查找' })
+  await expect(status()).toHaveText('2/8')
+  // 放完：不透明、在原位
+  await expect.poll(() => bar().evaluate((el) => el.getAnimations().length)).toBe(0)
+  expect(await bar().evaluate((el) => [getComputedStyle(el).opacity, getComputedStyle(el).transform])).toEqual(['1', 'none'])
+
+  // ⌥⌘F：替换那一行高度、透明度在过渡，箭头在转；焦点直接进替换框（不等动画）
+  const expanding = await page.evaluate(async () => {
+    const moving = (el: Element | null): string[] => (el?.getAnimations() ?? []).map((a) => (a as CSSTransition).transitionProperty).sort()
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', code: 'KeyF', metaKey: true, altKey: true, bubbles: true, cancelable: true }))
+    await new Promise((r) => setTimeout(r, 0))
+    const input = document.querySelector<HTMLInputElement>('[role="search"] input[aria-label="替换为"]')!
+    const row = input.parentElement!.parentElement!
+    return { row: moving(row), chevron: moving(document.querySelector('[role="search"] button[aria-label="切换替换"] svg')), inert: row.inert, focused: document.activeElement === input }
+  })
+  expect(expanding).toEqual({ row: ['height', 'opacity'], chevron: ['transform'], inert: false, focused: true })
+  // 放完：替换那一行整个看得见（输入框 26 + 间距 4），箭头朝下
+  const replaceRow = (): Locator => replaceInput().locator('../..')
+  await expect.poll(() => replaceRow().evaluate((el) => el.getAnimations().length)).toBe(0)
+  expect(await replaceRow().evaluate((el) => [Math.round(el.getBoundingClientRect().height), getComputedStyle(el).opacity])).toEqual([30, '1'])
+  const chevron = bar().getByRole('button', { name: '切换替换' }).locator('svg')
+  await expect.poll(() => chevron.evaluate((el) => el.getAnimations().length)).toBe(0)
+  expect(await chevron.evaluate((el) => getComputedStyle(el).transform)).not.toBe('none')
+
+  // 点箭头收起：替换那一行还在收起（点不到、替换框不能聚焦），焦点回到查找框；放完拿掉
+  const collapsing = await page.evaluate(async () => {
+    const moving = (el: Element | null): string[] => (el?.getAnimations() ?? []).map((a) => (a as CSSTransition).transitionProperty).sort()
+    const input = document.querySelector<HTMLInputElement>('[role="search"] input[aria-label="替换为"]')!
+    document.querySelector<HTMLElement>('[role="search"] button[aria-label="切换替换"]')!.click()
+    await new Promise((r) => setTimeout(r, 0))
+    const row = input.parentElement!.parentElement!
+    input.focus()
+    return { attached: input.isConnected, inert: row.inert, row: moving(row), focus: document.activeElement?.getAttribute('aria-label') }
+  })
+  expect(collapsing).toEqual({ attached: true, inert: true, row: ['height', 'opacity'], focus: '查找' })
+  await expect(page.locator('[role="search"] input[aria-label="替换为"]')).toHaveCount(0)
+  await expect.poll(() => chevron.evaluate((el) => getComputedStyle(el).transform)).toBe('none')
+
+  // Esc：焦点马上回到编辑区（选中当前匹配）、高亮马上去掉；查找栏还在淡出（点不到），放完拿掉
+  const closing = await page.evaluate(async () => {
+    const moving = (el: Element | null): string[] => (el?.getAnimations() ?? []).map((a) => (a as CSSTransition).transitionProperty).sort()
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }))
+    await new Promise((r) => setTimeout(r, 0))
+    const bar = document.querySelector<HTMLElement>('[role="search"]')
+    return {
+      attached: !!bar,
+      inert: bar?.inert,
+      bar: moving(bar),
+      editor: !!document.activeElement?.classList.contains('vditor-reset'),
+      selected: getSelection()?.toString(),
+      highlights: CSS.highlights.has('ss-md-find')
+    }
+  })
+  expect(closing).toEqual({ attached: true, inert: true, bar: ['opacity', 'transform'], editor: true, selected: 'apple', highlights: false })
+  await expect(page.locator('[role="search"]')).toHaveCount(0)
+  await expect(dirtyDot('find.md')).toHaveCount(0)
+})
+
+test('动画：换到另一处时编辑区平滑地滚过去，当前匹配闪一下（要滚的等滚完再闪）；最后当前匹配在查找栏下面看得见的地方', async () => {
+  await open('big.md')
+  await caret(editor().locator('p').first(), 'x', 0)
+  await page.keyboard.press('Meta+F')
+  await search('apple', '1/1140')
+  await recordAnimate()
+  try {
+    const pulses = async (): Promise<AnimateCall[]> => (await animateCalls()).filter((c) => c.keys.includes('--ss-find-pulse'))
+    // 下一处就在旁边：闪一下（编辑区的 --ss-find-pulse 从 1 落回 0）
+    await page.keyboard.press('Enter')
+    await expect(status()).toHaveText('2/1140')
+    await expect.poll(async () => (await pulses()).length).toBe(1)
+    expect((await pulses())[0].cls).toContain('vditor-reset')
+    await page.keyboard.press('Shift+Enter')
+    await expect(status()).toHaveText('1/1140')
+    await expect.poll(async () => (await pulses()).length).toBe(2)
+    // 最后一处在很远的地方：平滑地滚（发按键的那一刻还没动），滚完闪一下
+    const jump = await page.evaluate(() => {
+      const ed = [...document.querySelectorAll<HTMLElement>('.vditor-ir .vditor-reset')].find((e) => e.checkVisibility())!
+      const before = ed.scrollTop
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', shiftKey: true, bubbles: true, cancelable: true }))
+      return { moved: ed.scrollTop !== before }
+    })
+    expect(jump).toEqual({ moved: false })
+    await expect(status()).toHaveText('1140/1140')
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const ed = [...document.querySelectorAll<HTMLElement>('.vditor-ir .vditor-reset')].find((e) => e.checkVisibility())!
+          const [r] = [...(CSS.highlights.get('ss-md-find-current') ?? [])] as Range[]
+          const b = r.getBoundingClientRect()
+          const bar = document.querySelector('[role="search"]')!.getBoundingClientRect()
+          return b.top >= bar.bottom && b.bottom <= ed.getBoundingClientRect().bottom
+        })
+      )
+      .toBe(true)
+    await expect.poll(async () => (await pulses()).length).toBe(3)
+  } finally {
+    await stopRecordAnimate()
+  }
+  await page.keyboard.press('Escape')
+  await expect(bar()).toHaveCount(0)
+})
+
+test('动画：代码编辑器的查找面板打开时从上面滑下来，关上时收回去（放完才拿掉，收回去时点不到）', async () => {
+  await openTab('main.py')
+  const content = page.locator('.cm-content').filter({ visible: true }).first()
+  await content.getByText('print(x)').click()
+  const panel = page.locator('.cm-search').filter({ visible: true })
+  await recordAnimate()
+  try {
+    await page.keyboard.press('Meta+F')
+    await expect(panel).toBeVisible()
+    expect(await focused(panel.locator('input[name="search"]'))).toBe(true)
+    // 面板所在的那一条高度长出来，面板滑下来、淡入
+    expect(await animateCalls()).toEqual([
+      { cls: 'cm-search cm-panel', keys: ['opacity', 'transform'], inert: false },
+      { cls: 'cm-panels cm-panels-top', keys: ['height', 'overflow'], inert: false }
+    ])
+    await expect.poll(() => panel.evaluate((el) => el.parentElement!.getAnimations({ subtree: true }).length)).toBe(0)
+    // Esc：CodeMirror 拿掉了面板，放回去收回的那一份点不到，放完拿掉；焦点回到编辑器
+    await page.keyboard.press('Escape')
+    expect((await animateCalls()).slice(2)).toEqual([
+      { cls: 'cm-search cm-panel', keys: ['opacity', 'transform'], inert: false },
+      { cls: 'cm-panels cm-panels-top', keys: ['height', 'overflow'], inert: true }
+    ])
+    expect(await content.evaluate((el) => document.activeElement === el)).toBe(true)
+    await expect(page.locator('.cm-search')).toHaveCount(0)
+    // 还在收回时又打开：收回的那一份马上拿掉，只剩新开的
+    await page.keyboard.press('Meta+F')
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Meta+F')
+    expect(await page.locator('.cm-search').count()).toBe(1)
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.cm-search')).toHaveCount(0)
+  } finally {
+    await stopRecordAnimate()
+  }
+})
+
+test('系统设置了「减少动态效果」：查找栏、替换那一行、代码编辑器的查找面板直接出现 / 消失，过渡时长都是 0；换到另一处直接到、不闪', async () => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  try {
+    await open('find.md')
+    await caret(editor().locator('p').filter({ hasText: '普通' }), 'apple', 0, 5)
+    const md = await page.evaluate(async () => {
+      const key = (init: KeyboardEventInit): boolean => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }))
+      const tick = (): Promise<unknown> => new Promise((r) => setTimeout(r, 0))
+      const zero = (el: Element): boolean => {
+        const s = getComputedStyle(el)
+        return [s.transitionDuration, s.animationDuration].every((v) => v.split(', ').every((d) => d === '0s'))
+      }
+      key({ key: 'f', code: 'KeyF', metaKey: true, altKey: true })
+      await tick()
+      const bar = document.querySelector<HTMLElement>('[role="search"]')!
+      const opened = { anims: bar.getAnimations({ subtree: true }).length, zero: [bar, ...bar.querySelectorAll('*')].every(zero), row: !!bar.querySelector('input[aria-label="替换为"]') }
+      document.querySelector<HTMLElement>('[role="search"] button[aria-label="切换替换"]')!.click()
+      await tick()
+      const collapsed = !bar.querySelector('input[aria-label="替换为"]')
+      key({ key: 'Escape', code: 'Escape' })
+      await tick()
+      return { opened, collapsed, closed: !document.querySelector('[role="search"]') }
+    })
+    expect(md).toEqual({ opened: { anims: 0, zero: true, row: true }, collapsed: true, closed: true })
+
+    // 换到很远的那一处：直接滚到（发按键的那一刻就到了），不闪
+    await open('big.md')
+    await caret(editor().locator('p').first(), 'x', 0)
+    await page.keyboard.press('Meta+F')
+    await search('apple', '1/1140')
+    await recordAnimate()
+    try {
+      const jump = await page.evaluate(() => {
+        const ed = [...document.querySelectorAll<HTMLElement>('.vditor-ir .vditor-reset')].find((e) => e.checkVisibility())!
+        const before = ed.scrollTop
+        document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', shiftKey: true, bubbles: true, cancelable: true }))
+        return { moved: ed.scrollTop !== before }
+      })
+      expect(jump).toEqual({ moved: true })
+      await expect(status()).toHaveText('1140/1140')
+      await page.keyboard.press('Escape')
+      await expect(bar()).toHaveCount(0)
+
+      // 代码编辑器的查找面板：没有动画，Esc 后马上拿掉
+      await openTab('main.py')
+      const content = page.locator('.cm-content').filter({ visible: true }).first()
+      await content.getByText('print(x)').click()
+      await page.keyboard.press('Meta+F')
+      await expect(page.locator('.cm-search').filter({ visible: true })).toBeVisible()
+      await page.keyboard.press('Escape')
+      expect(await page.locator('.cm-search').count()).toBe(0)
+      expect(await animateCalls()).toEqual([])
+    } finally {
+      await stopRecordAnimate()
+    }
+  } finally {
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+  }
+})
+
 test('截图：查找栏（只有查找、连替换），浅色、深色', async ({}, info) => {
   await open('find.md')
   await caret(editor().locator('p').filter({ hasText: '普通' }), 'apple', 0, 5)
   const shoot = async (name: string): Promise<void> => {
+    // 打开、展开的动画放完再截
+    await expect.poll(() => bar().evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0)
     const box = (await bar().boundingBox())!
     await page.screenshot({ path: info.outputPath(`${name}.png`), clip: { x: box.x - 420, y: box.y - 60, width: box.width + 440, height: 300 } })
   }
@@ -554,6 +806,7 @@ test('截图：查找栏（只有查找、连替换），浅色、深色', async
     expect(look.buttonBg).toBe(look.editorBg)
     expect(look.buttonImage).toBe('none')
     expect(look.fieldColor).not.toBe(look.fieldBg)
+    await expect.poll(() => panel.evaluate((el) => el.parentElement!.getAnimations({ subtree: true }).length)).toBe(0)
     const box = (await panel.boundingBox())!
     await page.screenshot({ path: info.outputPath(`code-search-${scheme}.png`), clip: { x: box.x, y: box.y, width: box.width, height: box.height + 60 } })
     await page.keyboard.press('Escape')

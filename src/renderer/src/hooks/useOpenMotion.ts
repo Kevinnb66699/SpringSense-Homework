@@ -11,6 +11,11 @@ export function motionMs(): number {
   return v.endsWith('ms') ? n : n * 1000
 }
 
+/** 缓动（tokens.css 的 --ss-ease），给 Element.animate 用 */
+export function motionEase(): string {
+  return getComputedStyle(document.documentElement).getPropertyValue('--ss-ease').trim() || 'ease-out'
+}
+
 interface State {
   open: boolean
   moving: boolean

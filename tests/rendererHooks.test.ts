@@ -2955,6 +2955,8 @@ describe('Markdown 编辑器的查找、替换（useFindReplace）：编辑器�
   }
 
   afterEach(() => vi.doUnmock(R + 'components/workspace/vditorFind'))
+  // 查找栏、替换那一行的动画（useOpenMotion）按「减少动态效果」走：直接变，不读 tokens.css 的时长（假的 window 上没有样式）
+  beforeEach(() => Object.assign((globalThis as unknown as { window: object }).window, { matchMedia: () => ({ matches: true }) }))
 
   /** 假的编辑器：每段的字（texts）；替换直接改这些字 */
   async function fakeEngine(texts: string[]) {
@@ -2966,6 +2968,7 @@ describe('Markdown 编辑器的查找、替换（useFindReplace）：编辑器�
       selected: null as string | null,
       search: vi.fn((re: RegExp) => findMatches(eng.doc, re)),
       paint: vi.fn(),
+      pulse: vi.fn(),
       clear: vi.fn(),
       space: vi.fn(),
       caret: vi.fn(() => eng.caretPos),
@@ -3005,7 +3008,8 @@ describe('Markdown 编辑器的查找、替换（useFindReplace）：编辑器�
     const replaceInput = { focus: vi.fn(), select: vi.fn() }
     const button = { name: 'bar button' }
     const host = { current: { contains: (t: unknown) => t === inEditor, ownerDocument: { body }, getBoundingClientRect: () => ({ top: 0 }) } }
-    const bar = { contains: (t: unknown) => [findInput, replaceInput, button].includes(t as never), getBoundingClientRect: () => ({ bottom: 40 }) }
+    // 查找栏的布局：挂在编辑区顶上的锚点里，top 8、高 32（底边离编辑区顶上 40px）
+    const bar = { contains: (t: unknown) => [findInput, replaceInput, button].includes(t as never), offsetParent: { getBoundingClientRect: () => ({ top: 0 }) }, offsetTop: 8, offsetHeight: 32 }
     // 初始化好的 Vditor（同一个对象，和 MarkdownEditor 里一样不会每次渲染都变）
     const vditor = {}
     const h = rt.mount(() => useFindReplace(host, vditor, docPath))
@@ -3256,7 +3260,7 @@ describe('Markdown 编辑器的查找、替换（useFindReplace）：编辑器�
     const { h, eng, press, inEditor, findInput } = await setup(['a b a'])
     press(inEditor, CMD_F)
     await flush()
-    // 查找栏底边离编辑区顶上 40px（假的 getBoundingClientRect）
+    // 查找栏底边离编辑区顶上 40px（假的布局：top 8、高 32）
     expect(eng.space).toHaveBeenLastCalledWith(40)
     h.current.setQuery('a')
     await settle()
@@ -3333,6 +3337,7 @@ describe('Markdown 编辑器的查找、替换（useFindReplace）：编辑器�
     const fake = (doc: string[]) => ({
       search: vi.fn((re: RegExp) => findMatches(doc, re)),
       paint: vi.fn(),
+      pulse: vi.fn(),
       clear: vi.fn(),
       space: vi.fn(),
       caret: vi.fn(() => null),

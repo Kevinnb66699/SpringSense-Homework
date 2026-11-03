@@ -3,6 +3,7 @@ import type Vditor from 'vditor'
 import { isMod } from '../components/workspace/editorKeys'
 import { compileQuery, escapeRe, indexAtOrAfter, ownsFindKey, type Match, type Pos } from '../components/workspace/findReplace'
 import { createVditorFind, type FindEngine } from '../components/workspace/vditorFind'
+import { useOpenMotion, type OpenMotion } from './useOpenMotion'
 
 /** 查找栏的状态和操作（FindBar 显示它） */
 export interface FindReplace {
@@ -20,6 +21,10 @@ export interface FindReplace {
   current: number
   /** 刚全部替换完：「已替换 3 处」 */
   notice: string | null
+  /** 查找栏打开 / 关上的动画（关上时放完才拿掉；样子在 FindBar.module.css） */
+  barMotion: OpenMotion
+  /** 替换那一行展开 / 收起的动画（收起时放完才拿掉） */
+  replaceMotion: OpenMotion
   barRef: React.RefObject<HTMLDivElement | null>
   findRef: React.RefObject<HTMLInputElement | null>
   replaceRef: React.RefObject<HTMLInputElement | null>
@@ -66,6 +71,8 @@ export function useFindReplace(host: React.RefObject<HTMLElement | null>, vditor
   const barRef = useRef<HTMLDivElement>(null)
   const findRef = useRef<HTMLInputElement>(null)
   const replaceRef = useRef<HTMLInputElement>(null)
+  const barMotion = useOpenMotion(open)
+  const replaceMotion = useOpenMotion(replaceOpen)
 
   // 按键、定时器里用的最新值（设置时马上改，不等重新渲染）
   const opts = useRef({ open: false, replaceOpen: false, query: last.query, replacement: last.replacement, caseSensitive: last.caseSensitive, regex: last.regex })
@@ -196,6 +203,7 @@ export function useFindReplace(host: React.RefObject<HTMLElement | null>, vditor
     if (!n) return
     setNotice(null)
     show(index.current < 0 ? (d > 0 ? 0 : n - 1) : (index.current + d + n) % n, true)
+    engine.current?.pulse()
     anchor.current = curPos.current
   }
 
@@ -209,6 +217,7 @@ export function useFindReplace(host: React.RefObject<HTMLElement | null>, vditor
     replaced.current = true
     if (pos) anchor.current = pos
     refresh(pos, true)
+    engine.current?.pulse()
   }
 
   const replaceAll = (): void => {
@@ -249,11 +258,12 @@ export function useFindReplace(host: React.RefObject<HTMLElement | null>, vditor
     }
   }, [docPath])
 
-  /** 编辑区上面被查找栏挡住多高 */
+  /** 编辑区上面被查找栏挡住多高：按栏的布局算，打开时滑进来的动画（transform）不算，刚打开就是最后的位置 */
   const inset = (): number => {
     const bar = barRef.current
     const h = host.current
-    return bar && h ? Math.max(0, bar.getBoundingClientRect().bottom - h.getBoundingClientRect().top) : 0
+    const parent = bar?.offsetParent
+    return bar && h && parent ? Math.max(0, parent.getBoundingClientRect().top + bar.offsetTop + bar.offsetHeight - h.getBoundingClientRect().top) : 0
   }
 
   // 编辑器好了（或重建了）：接上查找；查找栏开着（重新载入时接过来的）就在新的内容里重新找。编辑区的字变了，停顿后重新找，当前匹配尽量不变
@@ -277,13 +287,14 @@ export function useFindReplace(host: React.RefObject<HTMLElement | null>, vditor
   }, [vditor, host])
 
   // 查找栏开着时编辑区上面多留出它挡住的高度（VS Code 的 addExtraSpaceOnTop）：第一行里的匹配也能滚到查找栏下面（重新载入时在上面接上编辑器时留）。
-  // 刚打开（第一次找时查找栏还没画出来）、展开 / 收起替换（栏的高度变了）之后，当前匹配重新滚进来
+  // 刚打开（第一次找时查找栏还没画出来）、展开 / 收起替换（栏的高度变了）之后，当前匹配重新滚进来。
+  // 替换那一行的高度有过渡：放完（replaceMotion.moving 变回 false）再按最后的高度留一次、滚一次
   useEffect(() => {
     const eng = engine.current
     if (!eng) return
     eng.space(open ? inset() : 0)
     if (open) eng.paint(matches.current, index.current, true)
-  }, [open, replaceOpen])
+  }, [open, replaceOpen, replaceMotion.moving])
 
   // 打开后把焦点放进输入框，选中里面的字
   useEffect(() => {
@@ -359,6 +370,8 @@ export function useFindReplace(host: React.RefObject<HTMLElement | null>, vditor
     total,
     current,
     notice,
+    barMotion,
+    replaceMotion,
     barRef,
     findRef,
     replaceRef,

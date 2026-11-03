@@ -1,6 +1,7 @@
-import { openSearchPanel, search } from '@codemirror/search'
+import { openSearchPanel, search, searchPanelOpen } from '@codemirror/search'
 import { EditorState, Prec, type Extension } from '@codemirror/state'
 import { EditorView, keymap, ViewPlugin } from '@codemirror/view'
+import { motionEase, motionMs } from '../../hooks/useOpenMotion'
 import { ownsFindKey } from './findReplace'
 
 // 代码编辑器（CodeMirror）自带的查找面板：文字换成中文，放在上面，配色用 tokens.css 的变量；⌘F / ⌥⌘F 和 Markdown 编辑器的查找栏一样（见 useFindReplace）
@@ -56,6 +57,64 @@ const findFromOutside = ViewPlugin.define((view) => {
   return { destroy: () => window.removeEventListener('keydown', onKey, true) }
 })
 
+/** 每个编辑器开着的查找面板（关上后拿来放收回的动画），正在收回的那一份 */
+const panels = new WeakMap<EditorView, { panel: HTMLElement | null; ghost: HTMLElement | null }>()
+
+/**
+ * 查找面板所在的那一条（.cm-panels-top）长出 / 缩回面板那么高（下面的代码跟着挪），面板贴着它的下边滑下来 / 收上去，同时淡入 / 淡出。
+ * open：打开（不然是关上）。返回那一条高度的动画
+ */
+function slide(box: HTMLElement, panel: HTMLElement, open: boolean): Animation {
+  const opts = { duration: motionMs(), easing: motionEase() }
+  const h = panel.offsetHeight
+  const full = box.offsetHeight
+  const shut = { height: `${full - h}px`, overflow: 'clip' }
+  const shown = { height: `${full}px`, overflow: 'clip' }
+  const hidden = { opacity: 0, transform: `translateY(${-h}px)` }
+  const seen = { opacity: 1, transform: 'none' }
+  panel.animate(open ? [hidden, seen] : [seen, hidden], opts)
+  return box.animate(open ? [shut, shown] : [shown, shut], opts)
+}
+
+/**
+ * 查找面板打开、关上的动画（和 Markdown 编辑器的查找栏一样，时长、缓动是 tokens.css 的 --ss-motion、--ss-ease；系统设置了「减少动态效果」时直接变）。
+ * CodeMirror 关上时直接拿掉面板的 DOM（没有等动画的地方）：在它拿掉之后、画出来之前（updateListener 在 CodeMirror 改完 DOM 之后调用），
+ * 把拿掉的面板放回原来的位置（inert，点不到），收回去之后再拿掉；放完之前又打开时马上拿掉它
+ */
+const panelMotion = EditorView.updateListener.of((u) => {
+  const open = searchPanelOpen(u.state)
+  if (open === searchPanelOpen(u.startState)) return
+  const view = u.view
+  const m = panels.get(view) ?? { panel: null, ghost: null }
+  panels.set(view, m)
+  m.ghost?.remove()
+  m.ghost = null
+  const animate = motionMs() > 0
+  if (open) {
+    m.panel = view.dom.querySelector<HTMLElement>('.cm-search')
+    const box = m.panel?.parentElement
+    if (animate && m.panel && box) slide(box, m.panel, true)
+    return
+  }
+  const panel = m.panel
+  m.panel = null
+  if (!animate || !panel || panel.isConnected) return
+  const ghost = document.createElement('div')
+  ghost.className = 'cm-panels cm-panels-top'
+  ghost.inert = true
+  ghost.appendChild(panel)
+  // 别的面板还开着时放在它们后面（面板原来的位置），不然放在最上面
+  view.dom.insertBefore(ghost, view.dom.querySelector(':scope > .cm-panels-top')?.nextSibling ?? view.dom.firstChild)
+  m.ghost = ghost
+  slide(ghost, panel, false).finished.then(
+    () => {
+      ghost.remove()
+      if (m.ghost === ghost) m.ghost = null
+    },
+    () => {}
+  )
+})
+
 /** 查找面板的输入框、按钮和 Markdown 编辑器的查找栏一样（CodeMirror 默认的是浅色的：深色下白底浅字看不清） */
 const panelTheme = EditorView.theme({
   '.cm-textfield': {
@@ -63,7 +122,8 @@ const panelTheme = EditorView.theme({
     color: 'var(--ss-text)',
     border: '1px solid var(--ss-border-strong)',
     borderRadius: '6px',
-    outline: 'none'
+    outline: 'none',
+    transition: 'border-color var(--ss-motion-fast) var(--ss-ease), box-shadow var(--ss-motion-fast) var(--ss-ease)'
   },
   '.cm-textfield:focus': { borderColor: 'var(--ss-primary)', boxShadow: 'var(--ss-focus-halo)' },
   '.cm-button, .cm-button:active': {
@@ -71,7 +131,8 @@ const panelTheme = EditorView.theme({
     backgroundColor: 'var(--ss-surface)',
     color: 'var(--ss-text-2)',
     border: '1px solid var(--ss-border-strong)',
-    borderRadius: '6px'
+    borderRadius: '6px',
+    transition: 'background-color var(--ss-motion-fast) var(--ss-ease), color var(--ss-motion-fast) var(--ss-ease)'
   },
   '.cm-button:hover': { backgroundColor: 'var(--ss-hover)', color: 'var(--ss-text)' },
   '.cm-search label': { color: 'var(--ss-text-2)' },
@@ -87,6 +148,7 @@ export const codeSearch: Extension = [
   search({ top: true }),
   EditorState.phrases.of(PHRASES),
   panelTheme,
+  panelMotion,
   findFromOutside,
   Prec.high(
     keymap.of([
