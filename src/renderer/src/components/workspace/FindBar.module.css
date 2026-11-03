@@ -21,6 +21,23 @@
   border-radius: 8px;
   background: var(--ss-surface);
   box-shadow: var(--ss-shadow-pop);
+  transform-origin: top right;
+}
+/* 打开、关上（useOpenMotion 的 moving，只在这期间有过渡：切到别的标签再切回来不重放）：从右上角往下滑一点、淡入，关上时反过来 */
+.barMoving {
+  transition:
+    opacity var(--ss-motion) var(--ss-ease),
+    transform var(--ss-motion) var(--ss-ease);
+}
+@starting-style {
+  .barMoving {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+}
+.barClosing {
+  opacity: 0;
+  transform: translateY(-6px) scale(0.98);
 }
 
 .toggle {
@@ -40,6 +57,25 @@
   background: var(--ss-hover);
   color: var(--ss-text);
 }
+/* 展开替换时箭头转到朝下 */
+.chevron {
+  transition: transform var(--ss-motion-fast) var(--ss-ease);
+}
+.toggle[aria-expanded='true'] .chevron {
+  transform: rotate(90deg);
+}
+
+/* 悬停、按下（Aa、.* 开着）、不能点时颜色慢慢变 */
+.toggle,
+.option,
+.action,
+.nav {
+  transition:
+    background-color var(--ss-motion-fast) var(--ss-ease),
+    border-color var(--ss-motion-fast) var(--ss-ease),
+    color var(--ss-motion-fast) var(--ss-ease),
+    opacity var(--ss-motion-fast) var(--ss-ease);
+}
 
 /* 两行的输入框一样宽：第一列是输入框（最宽 236px，窄的时候两个一起变窄），第二列是后面的计数、按钮 */
 .rows {
@@ -47,11 +83,42 @@
   display: grid;
   grid-template-columns: minmax(112px, 236px) auto;
   align-items: center;
-  gap: 4px 2px;
+  column-gap: 2px;
 }
 
 .row {
   display: contents;
+}
+
+/* 替换那一行：用 .rows 的两列（subgrid，和查找框一样宽）。两行的间距放在这一行里面，收起时一起没了；
+   超出高度的裁掉（多留 3px 给输入框的焦点光晕） */
+.replaceRow {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: center;
+  overflow: clip;
+  overflow-clip-margin: 3px;
+  interpolate-size: allow-keywords;
+}
+.replaceRow > * {
+  margin-top: 4px;
+}
+/* 展开 / 收起（useOpenMotion 的 moving）：高度在 0 和内容高度之间过渡，同时淡入 / 淡出 */
+.replaceMoving {
+  transition:
+    height var(--ss-motion) var(--ss-ease),
+    opacity var(--ss-motion) var(--ss-ease);
+}
+@starting-style {
+  .replaceMoving {
+    height: 0;
+    opacity: 0;
+  }
+}
+.replaceClosing {
+  height: 0;
+  opacity: 0;
 }
 
 .tail {
@@ -71,6 +138,9 @@
   border: 1px solid var(--ss-border-strong);
   border-radius: 6px;
   background: var(--ss-surface);
+  transition:
+    border-color var(--ss-motion-fast) var(--ss-ease),
+    box-shadow var(--ss-motion-fast) var(--ss-ease);
 }
 .field:focus-within {
   border-color: var(--ss-primary);
@@ -133,6 +203,7 @@
   color: var(--ss-text-3);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+  transition: color var(--ss-motion-fast) var(--ss-ease);
 }
 .statusBad {
   color: var(--ss-danger);
@@ -173,11 +244,17 @@
 ::highlight(ss-md-find) {
   background-color: var(--ss-warning-border);
 }
-::highlight(ss-md-find-current) {
-  background-color: color-mix(in srgb, var(--ss-warning-icon) 55%, transparent);
+/* 换到另一处时当前这处闪一下：高亮不能加过渡，vditorFind.ts 的 pulse 让编辑区的 --ss-find-pulse 从 1 落回 0（注册成数字才能动画），颜色跟着变 */
+@property --ss-find-pulse {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
 }
-/* 深色下当前这处用实的橙色、深色的字（半透明的橙色叠在别的匹配上，和浅色的字对比不够）。codeSearch.ts 的代码编辑器一样 */
+::highlight(ss-md-find-current) {
+  background-color: color-mix(in srgb, var(--ss-warning-icon) calc(55% + 45% * var(--ss-find-pulse)), transparent);
+}
+/* 深色下当前这处用实的橙色、深色的字（半透明的橙色叠在别的匹配上，和浅色的字对比不够），闪的时候亮一些。codeSearch.ts 的代码编辑器一样 */
 :global([data-theme='dark']) ::highlight(ss-md-find-current) {
-  background-color: var(--ss-warning-icon);
+  background-color: color-mix(in srgb, var(--ss-warning-icon), var(--ss-on-solid) calc(30% * var(--ss-find-pulse)));
   color: var(--ss-surface);
 }

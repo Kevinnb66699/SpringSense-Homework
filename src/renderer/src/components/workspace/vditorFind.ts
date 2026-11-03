@@ -1,6 +1,7 @@
 // Markdown 编辑器（Vditor 即时渲染）里查找、替换的编辑器操作：收集能查找的字（规则见 findReplace.ts）、高亮、滚动、经过 Vditor 替换和撤销。
 // 高亮用 CSS Custom Highlight API（CSS.highlights + ::highlight，样式在 FindBar.module.css）：不改编辑区的 DOM，也就不进 Vditor 的撤销记录
 import type Vditor from 'vditor'
+import { motionEase, motionMs } from '../../hooks/useOpenMotion'
 import { applyReplace, collectBlocks, findMatches, piecesOf, replacementFor, textOf, type Match, type Pos, type Segment } from './findReplace'
 
 type Seg = Segment<Text, HTMLElement>
@@ -20,8 +21,10 @@ let owner: object | null = null
 export interface FindEngine {
   /** 重新收集编辑区里的字，找 re（不画） */
   search(re: RegExp): Match[]
-  /** 画高亮，current 是当前匹配（-1 没有）；reveal：把当前匹配滚进来（藏着的公式源码先展开） */
+  /** 画高亮，current 是当前匹配（-1 没有）；reveal：把当前匹配滚进来（平滑地滚，藏着的公式源码先展开） */
   paint(matches: readonly Match[], current: number, reveal: boolean): void
+  /** 当前匹配闪一下（换到了另一处）：正在平滑地滚过去时滚完再闪 */
+  pulse(): void
   /** 去掉高亮和展开 */
   clear(): void
   /** 编辑区上面多留出 px 高（查找栏开着时它挡住的高度；0 是不留），内容不跟着动 */
@@ -60,6 +63,15 @@ export function createVditorFind(host: HTMLElement, vditor: Vditor, inset: () =>
   let expanded: HTMLElement | null = null
   /** caret() 记下的光标 */
   let saved: Range | null = null
+  /** 正在平滑地滚到当前匹配的：编辑区、宽表格（scrollTo 开始的，还没有 scrollend） */
+  const gliding = new Set<Element>()
+  /** 编辑区平滑地滚到哪（没在滚是 null） */
+  let glideTo: number | null = null
+  /** 平滑地滚着时切到了别的标签（滚动停在半路，也没有 scrollend）：切回来再滚过去 */
+  let cutShort = false
+  /** 滚完再闪一下 */
+  let pulseLater = false
+  let pulsing: Animation | null = null
 
   const segsOf = (m: Match): { pieces: ReturnType<typeof piecesOf>; segs: Seg[] } => {
     const segs = blocks[m.block] ?? []
@@ -109,8 +121,13 @@ export function createVditorFind(host: HTMLElement, vditor: Vditor, inset: () =>
     if (px === spaced) return
     if (px) host.style.setProperty('--ss-find-space', `${px}px`)
     else host.style.removeProperty('--ss-find-space')
-    // 内容不跟着动（在最上面时也是：第一行里的当前匹配由 scrollTo 滚到查找栏下面）
-    root().scrollTop += px - spaced
+    // 内容不跟着动（在最上面时也是：第一行里的当前匹配由 scrollTo 滚到查找栏下面）。
+    // 正在平滑地滚过去时改滚到的地方：直接改 scrollTop 会让滚动停在半路，当前匹配（Esc 后选中的）就看不见了
+    if (glideTo === null) root().scrollTop += px - spaced
+    else {
+      glideTo = Math.max(0, glideTo + px - spaced)
+      root().scrollTo({ top: glideTo, behavior: 'smooth' })
+    }
     spaced = px
   }
 
@@ -121,22 +138,66 @@ export function createVditorFind(host: HTMLElement, vditor: Vditor, inset: () =>
     owner = null
   }
 
-  /** 当前匹配滚进编辑区里看得见的地方（上面躲开查找栏）：在外面时滚到中间；宽表格在自己里面横着滚 */
+  /**
+   * 当前匹配滚进编辑区里看得见的地方（上面躲开查找栏）：在外面时滚到中间；宽表格在自己里面横着滚。
+   * 平滑地滚（系统设置了「减少动态效果」时直接到），滚完之前记在 gliding 里。正在平滑地滚时按滚完的位置算看不看得见：
+   * 那里看得见就接着滚；那里看不见、现在看得见（刚往回换了一处）就停在这里；都看不见时从现在的位置重新算
+   */
   const scrollTo = (r: Range): void => {
+    const smooth = motionMs() > 0
+    const behavior: ScrollBehavior = smooth ? 'smooth' : 'instant'
     const scroller = root()
     const box = scroller.getBoundingClientRect()
     let rect = r.getBoundingClientRect()
     const table = (r.startContainer instanceof Element ? r.startContainer : r.startContainer.parentElement)?.closest('table')
     if (table && table.scrollWidth > table.clientWidth) {
       const t = table.getBoundingClientRect()
-      if (rect.left < t.left || rect.right > t.right) {
-        table.scrollLeft += rect.left - t.left - t.width / 2
+      const left = Math.max(0, Math.min(table.scrollWidth - table.clientWidth, table.scrollLeft + rect.left - t.left - t.width / 2))
+      // 滚不动时（已经到头了）不滚：不然等不到 scrollend
+      if ((rect.left < t.left || rect.right > t.right) && Math.abs(left - table.scrollLeft) >= 1) {
+        table.scrollTo({ left, behavior })
+        if (smooth) {
+          gliding.add(table)
+          table.addEventListener('scrollend', onScrollEnd, { once: true })
+        }
         rect = r.getBoundingClientRect()
       }
     }
     const top = box.top + inset()
-    if (rect.top < top || rect.bottom > box.bottom) scroller.scrollTop += rect.top - top - (box.bottom - top) / 2 + rect.height / 2
+    const seen = (ahead: number): boolean => rect.top - ahead >= top && rect.bottom - ahead <= box.bottom
+    if (seen(glideTo === null ? 0 : glideTo - scroller.scrollTop)) return
+    const max = scroller.scrollHeight - scroller.clientHeight
+    const to = Math.max(0, Math.min(max, scroller.scrollTop + rect.top - top - (box.bottom - top) / 2 + rect.height / 2))
+    if (seen(0) || Math.abs(to - scroller.scrollTop) < 1) {
+      // 停在现在的位置（instant 的滚动打断平滑的那个，不会再有 scrollend）
+      if (glideTo !== null) scroller.scrollTo({ top: scroller.scrollTop, behavior: 'instant' })
+      glideTo = null
+      gliding.delete(scroller)
+      return
+    }
+    scroller.scrollTo({ top: to, behavior })
+    if (!smooth) return
+    glideTo = to
+    gliding.add(scroller)
   }
+
+  /** 当前匹配亮一下再落回平常的颜色：编辑区的 --ss-find-pulse 从 1 回到 0（样子在 FindBar.module.css 的 ::highlight(ss-md-find-current)） */
+  const pulseNow = (): void => {
+    const ms = motionMs()
+    if (ms <= 0 || !painted?.matches[painted.current] || !host.checkVisibility()) return
+    pulsing?.cancel()
+    pulsing = root().animate([{ '--ss-find-pulse': 1 }, { '--ss-find-pulse': 1, offset: 0.3, easing: motionEase() }, { '--ss-find-pulse': 0 }], { duration: ms })
+  }
+  /** 编辑区、宽表格平滑地滚完了：都滚完时闪一下 */
+  const onScrollEnd = (e: Event): void => {
+    const el = e.currentTarget as Element
+    gliding.delete(el)
+    if (el === root()) glideTo = null
+    if (gliding.size || !pulseLater) return
+    pulseLater = false
+    pulseNow()
+  }
+  root().addEventListener('scrollend', onScrollEnd)
 
   const paint = (matches: readonly Match[], current: number, reveal: boolean): void => {
     painted = { matches, current }
@@ -188,10 +249,18 @@ export function createVditorFind(host: HTMLElement, vditor: Vditor, inset: () =>
   const observer = new MutationObserver(() => listeners.forEach((cb) => cb()))
   const listeners = new Set<() => void>()
   observer.observe(root(), { childList: true, subtree: true, characterData: true })
-  // 切到别的标签（display: none）时去掉高亮，切回来再画上
+  // 切到别的标签（display: none）时去掉高亮，切回来再画上。平滑地滚着时切走：浏览器把滚动停在半路（没有 scrollend），切回来再滚过去
   const resize = new ResizeObserver(() => {
-    if (!host.checkVisibility()) removeHighlights()
-    else if (painted && owner !== me) paint(painted.matches, painted.current, false)
+    if (!host.checkVisibility()) {
+      if (gliding.size) cutShort = true
+      gliding.clear()
+      glideTo = null
+      pulseLater = false
+      removeHighlights()
+    } else if (painted && owner !== me) {
+      paint(painted.matches, painted.current, cutShort)
+      cutShort = false
+    }
   })
   resize.observe(host)
 
@@ -204,9 +273,16 @@ export function createVditorFind(host: HTMLElement, vditor: Vditor, inset: () =>
       )
     },
     paint,
+    pulse() {
+      if (gliding.size) pulseLater = true
+      else pulseNow()
+    },
     space,
     clear() {
       painted = null
+      pulseLater = false
+      cutShort = false
+      pulsing?.cancel()
       unexpand()
       removeHighlights()
     },
@@ -335,6 +411,8 @@ export function createVditorFind(host: HTMLElement, vditor: Vditor, inset: () =>
     destroy() {
       observer.disconnect()
       resize.disconnect()
+      root().removeEventListener('scrollend', onScrollEnd)
+      pulsing?.cancel()
       listeners.clear()
       painted = null
       unexpand()
