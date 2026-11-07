@@ -36,10 +36,10 @@ class FakeMath {
   }
 }
 
-/** 预览里一段同学的 Markdown：Lute 渲染出的公式元素（textContent 是反转义后的原文，和浏览器里一样），再渲染公式 */
-function preview(markdown: string): FakeMath[] {
+/** 预览里一段同学的 Markdown：Lute 渲染出的公式元素（textContent 是反转义后的原文，和浏览器里一样），再渲染公式（marked：老师的评语） */
+function preview(markdown: string, marked = false): FakeMath[] {
   const els = [...lute.Md2HTML(markdown).matchAll(/<(span|div) class="language-math">([\s\S]*?)<\/\1>/g)].map((m) => new FakeMath(m[1].toUpperCase(), unescape(m[2])))
-  renderMathSafely({ querySelectorAll: () => els } as unknown as ParentNode, katex, mathOptions().macros)
+  renderMathSafely({ querySelectorAll: () => els } as unknown as ParentNode, katex, mathOptions().macros, marked)
   return els
 }
 
@@ -81,5 +81,37 @@ describe('同学 Markdown 里的公式', () => {
     const [inline, block] = preview('$v = 480\\text{ km/h}$\n\n$$\n\\frac{a}{b}\n$$\n')
     expect(inline.innerHTML).toBe(katex.renderToString('v = 480\\text{ km/h}', { displayMode: false, output: 'html', macros: {} }))
     expect(block.innerHTML).toBe(katex.renderToString('\\frac{a}{b}', { displayMode: true, output: 'html', macros: {} }))
+  })
+
+  it('MathJax 的写法（\\mbox、\\displaylines，#37）：同学的内容里也用 KaTeX 正常显示，不是红字', () => {
+    const els = preview('速度 $3\\mbox{ m/s}$\n\n$$\n\\displaylines{a=b\\\\c=d}\n$$\n')
+    expect(els).toHaveLength(2)
+    for (const m of els) {
+      expect(m.className).toBe('language-math')
+      expect(m.innerHTML).toContain('class="katex')
+      expect(m.innerHTML).not.toContain('katex-error')
+    }
+  })
+})
+
+// 老师的评语（marked）：KaTeX 渲染不了的和 Vditor 一样标出来（之后换成 MathJax 的结果，mathFallback.ts），报错信息只当文字
+describe('老师评语里的公式（KaTeX 渲染不了的标出来）', () => {
+  it('KaTeX 渲染不了的：标成 .vditor-reset--error，原文在 data-math，显示 KaTeX 的报错（只是文字，带着的 <img> 不是元素）', () => {
+    const [m] = preview(`Hi $${IMG}$ there`, true)
+    expect(m.className).toBe('language-math vditor-reset--error')
+    expect(m.data).toBe(IMG)
+    expect(m.innerHTML).toBe('')
+    expect(m.textContent).toContain("Invalid color: '<img src=https://x.example/a.png>'")
+    const [block] = preview('$$\n\\begin{multline}a\\\\b\\end{multline}\n$$\n', true)
+    expect(block).toMatchObject({ tagName: 'DIV', className: 'language-math vditor-reset--error', innerHTML: '' })
+    expect(block.textContent).toContain('KaTeX parse error: No such environment: multline')
+  })
+
+  it('不认识的命令也标出来（不是只把它画成红字）；渲染得了的和同学的内容里一样', () => {
+    const [unknown, ok] = preview('$\\unicode{x263A}$ 和 $3\\mbox{ m/s}$', true)
+    expect(unknown.className).toBe('language-math vditor-reset--error')
+    expect(unknown.textContent).toContain('Undefined control sequence')
+    expect(ok.className).toBe('language-math')
+    expect(ok.innerHTML).toBe(preview('$3\\mbox{ m/s}$')[0].innerHTML)
   })
 })

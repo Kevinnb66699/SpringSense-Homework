@@ -14,6 +14,7 @@ import { keepSourceBlocks } from './markdownBlocks'
 import { keepHardBreaks } from './markdownBreaks'
 import { linkRefDest, resolveLink } from './markdownLinks'
 import { mathOptions } from './markdownMath'
+import { watchMathFallback } from './mathFallback'
 import { followLink } from './openLink'
 import { caretOf, caretRange, followScroll, selectCaret, watchInput } from './readingPosition'
 import { markTableCells } from './tableCells'
@@ -225,6 +226,9 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
       }
     })
 
+    // KaTeX 渲染不了的公式：预览换成 MathJax 的结果（mathFallback.ts，只动预览，保存的内容、光标、撤销不变）
+    const stopMathFallback = watchMathFallback(el, './vditor', { box: md.mathjax, fadeIn: md.mathjaxIn })
+
     // 原始输入立即标记为未保存；停顿后再报告一次实际内容（有的按键并没有改动内容，Vditor 也不会回调）
     const onRaw = (e: Event): void => {
       if (!isReady || disposed || !(e.target instanceof Element) || !e.target.closest('.vditor-reset')) return
@@ -326,6 +330,7 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
       for (const type of ['pointerdown', 'keydown', 'dragenter']) wrap?.removeEventListener(type, dropPending, true)
       document.removeEventListener('selectionchange', onSelection)
       tableObserver.disconnect()
+      stopMathFallback()
       clearTimeout(timer)
       clearTimeout(savedTimer.current)
       vditorRef.current = null

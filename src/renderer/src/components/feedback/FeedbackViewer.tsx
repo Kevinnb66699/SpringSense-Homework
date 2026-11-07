@@ -55,7 +55,7 @@ export function FeedbackBody({ v }: { v: Pick<FeedbackViewerState, 'current' | '
   if (isMarkdownPath(f.path))
     return (
       <div className={styles.scroll}>
-        <MarkdownPreview markdown={data.content} linkBase={v.linkBase(f.path)} docPath={f.path} onOpenFile={v.openFile} untrusted blockedNote={BLOCKED_IMAGE} />
+        <MarkdownPreview markdown={data.content} linkBase={v.linkBase(f.path)} docPath={f.path} onOpenFile={v.openFile} untrusted mathFallback blockedNote={BLOCKED_IMAGE} />
       </div>
     )
   return (
