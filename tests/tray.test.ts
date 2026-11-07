@@ -1,9 +1,11 @@
 // 菜单栏图标和 Dock 角标（macOS）：数字、菜单、设置开关、什么时候重算；测试模式只记在 globalThis.__ssTray
+import { inflateSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AssignmentInfo } from '@shared/types'
 import type { UpcomingSource } from '../src/main/core/upcoming'
 import { updateMenuBar } from '../src/main/core/upcoming'
 import { createDeadlineTray, type DeadlineTray, type FakeTrayState, type TrayOpenTarget } from '../src/main/tray'
+import { TRAY_ICON_1X, TRAY_ICON_2X } from '../src/main/trayIcon'
 import { makeTempDir, removeDir, testContext, type TestContext } from './helpers/fixtures'
 
 const e = vi.hoisted(() => {
@@ -252,5 +254,54 @@ describe('别的系统', () => {
     } finally {
       Object.defineProperty(process, 'platform', platform)
     }
+  })
+})
+
+/** 解 8 位 RGBA、不隔行的 PNG（菜单栏图标就是这种），返回宽高和像素 */
+function decodePng(dataUrl: string): { width: number; height: number; px: Uint8Array } {
+  const buf = Buffer.from(dataUrl.replace(/^data:image\/png;base64,/, ''), 'base64')
+  expect(buf.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a')
+  const width = buf.readUInt32BE(16)
+  const height = buf.readUInt32BE(20)
+  expect([buf[24], buf[25], buf[28]]).toEqual([8, 6, 0]) // 8 位、RGBA、不隔行
+  const idat: Buffer[] = []
+  for (let p = 8; p < buf.length; p += 12 + buf.readUInt32BE(p)) {
+    if (buf.toString('latin1', p + 4, p + 8) === 'IDAT') idat.push(buf.subarray(p + 8, p + 8 + buf.readUInt32BE(p)))
+  }
+  const raw = inflateSync(Buffer.concat(idat))
+  const stride = width * 4
+  const px = new Uint8Array(height * stride)
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)]
+    for (let x = 0; x < stride; x++) {
+      const a = x >= 4 ? px[y * stride + x - 4] : 0
+      const b = y > 0 ? px[(y - 1) * stride + x] : 0
+      const c = x >= 4 && y > 0 ? px[(y - 1) * stride + x - 4] : 0
+      const p = a + b - c
+      const paeth = Math.abs(p - a) <= Math.abs(p - b) && Math.abs(p - a) <= Math.abs(p - c) ? a : Math.abs(p - b) <= Math.abs(p - c) ? b : c
+      const pred = [0, a, b, (a + b) >> 1, paeth][filter]
+      px[y * stride + x] = (raw[y * (stride + 1) + 1 + x] + pred) & 255
+    }
+  }
+  return { width, height, px }
+}
+
+describe('菜单栏图标的图稿', () => {
+  it.each([
+    { url: TRAY_ICON_1X, size: 16, margin: 1 },
+    { url: TRAY_ICON_2X, size: 32, margin: 2 }
+  ])('$size 像素：只用黑色和透明度，四周留空', ({ url, size, margin }) => {
+    const { width, height, px } = decodePng(url)
+    expect([width, height]).toEqual([size, size])
+    let ink = 0
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const i = (y * size + x) * 4
+        expect([px[i], px[i + 1], px[i + 2]]).toEqual([0, 0, 0])
+        if (px[i + 3]) ink++
+        if (x < margin || y < margin || x >= size - margin || y >= size - margin) expect(px[i + 3]).toBe(0)
+      }
+    }
+    expect(ink).toBeGreaterThan(size * 2)
   })
 })
