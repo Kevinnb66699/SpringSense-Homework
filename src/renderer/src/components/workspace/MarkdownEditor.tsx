@@ -6,15 +6,16 @@ import { useDarkMode } from '../../hooks/useDarkMode'
 import { useFindReplace } from '../../hooks/useFindReplace'
 import { useFeedback } from '../../lib/feedback'
 import { cx } from '../../ui/format'
-import { IconCheckCircle, IconChevronDown, IconTable } from '../../ui/icons'
+import { IconCheckCircle } from '../../ui/icons'
 import { caretLine, clampToLine, dropTrailingBreak, fitEmphasis, handleEditorKey, isMod, type LineBreak } from './editorKeys'
 import FindBar from './FindBar'
-import { IconBold, IconHeading, IconImagePlus, IconList, IconSigma } from './icons'
+import { IconImagePlus } from './icons'
 import { useLute } from './lute'
 import { keepSourceBlocks } from './markdownBlocks'
 import { keepHardBreaks } from './markdownBreaks'
 import { linkRefDest, resolveLink } from './markdownLinks'
 import { mathOptions } from './markdownMath'
+import MarkdownToolbar from './MarkdownToolbar'
 import { watchMathFallback } from './mathFallback'
 import { followLink } from './openLink'
 import { caretOf, caretRange, followScroll, selectCaret, watchInput } from './readingPosition'
@@ -44,6 +45,8 @@ interface Props {
   position?: ReadingPosition | null
   /** 滚动、移动光标之后报告读到哪 */
   onPosition?(p: ReadingPosition): void
+  /** 工具条最右边放的东西（「即时渲染 | 源码 + 预览」） */
+  toolbarEnd?: React.ReactNode
 }
 
 /** 会修改内容的按键（方向键、单独的修饰键、⌘C 等不算） */
@@ -54,20 +57,9 @@ function isEditKey(e: KeyboardEvent): boolean {
 
 const hasFiles = (e: React.DragEvent): boolean => Array.from(e.dataTransfer?.types ?? []).includes('Files')
 
-const HEADINGS = [
-  { level: 1, label: '一级标题' },
-  { level: 2, label: '二级标题' },
-  { level: 3, label: '三级标题' }
-]
-const LISTS = [
-  { type: 'list', label: '无序列表' },
-  { type: 'ordered-list', label: '有序列表' },
-  { type: 'check', label: '任务列表' }
-]
-
 /**
  * Typora 式 Markdown 编辑器（Vditor 即时渲染模式），资源从本地 ./vditor 加载。
- * 工具条是自己画的（标题 / 加粗 / 列表 / 公式 / 表格 / 图片），点击时转给隐藏起来的 Vditor 原生工具条执行；
+ * 工具条是自己画的（MarkdownToolbar：标题 / 加粗 / 列表 / 公式 / 表格 / 图片），点击时转给隐藏起来的 Vditor 原生工具条执行；
  * 原生工具条保留完整，快捷键（⌘B、⌘I…）照常可用，⌘H、⌘M 留给系统（隐藏、最小化窗口），⌘J 留给开关终端，Tab 等见 editorKeys.ts。
  * 链接和 Typora、VS Code 一样：点一下是把光标放进去改它，⌘ + 点击（Windows 上 Ctrl + 点击）才打开。
  */
@@ -87,7 +79,6 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
   const darkRef = useRef(dark)
   darkRef.current = dark
   const [ready, setReady] = useState(false)
-  const [menu, setMenu] = useState<'heading' | 'list' | null>(null)
   const [dragging, setDragging] = useState(false)
   const dragDepth = useRef(0)
   const [saved, setSaved] = useState<string | null>(null)
@@ -182,8 +173,9 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
           return null
         }
       },
-      // v 是 Vditor 刚从编辑区转出的整篇，传进去省一次转换
-      input: (v) => latest.current.onChange(save?.(irHtml(), v) ?? v),
+      // v 是 Vditor 刚从编辑区转出的整篇，传进去省一次转换。卸载之后不报告：Vditor 销毁时不停掉它延迟的回调，
+      // 报上来的是销毁前的旧内容（换成源码模式、从磁盘重新载入之后会把新内容盖掉）
+      input: (v) => !disposed && latest.current.onChange(save?.(irHtml(), v) ?? v),
       after: () => {
         if (disposed) {
           vditor.destroy()
@@ -201,7 +193,8 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
         if (!ir) return
         const saved = latest.current.position ?? null
         stopFollow = followScroll(ir.element, ir.element, 'edit', saved, (p) => latest.current.onPosition?.(p))
-        if (saved?.caret) {
+        // 「源码 + 预览」里记的光标（按原文里的位置数的）不放
+        if (saved?.caret?.view === 'edit') {
           pending = saved.caret
           // 没放光标就点工具条（公式、表格、图片…）时插在记着的光标那里，不是开头
           ir.range = caretRange(ir.element, saved.caret)
@@ -268,7 +261,7 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
         const caret = disposed ? null : caretOf(root, window.getSelection())
         if (!caret) return
         lastCaret = caret
-        latest.current.onPosition?.({ caret })
+        latest.current.onPosition?.({ caret: { ...caret, view: 'edit' } })
       })
     }
     document.addEventListener('selectionchange', onSelection)
@@ -363,34 +356,16 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
     }
   }, [])
 
-  // 点菜单外面或按 Esc 关闭格式菜单
-  useEffect(() => {
-    if (!menu) return
-    const close = (e: Event): void => {
-      if (e instanceof KeyboardEvent && e.key !== 'Escape') return
-      if (e instanceof MouseEvent && e.target instanceof Element && e.target.closest(`.${styles.menuWrap}`)) return
-      setMenu(null)
-    }
-    document.addEventListener('mousedown', close, true)
-    document.addEventListener('keydown', close, true)
-    return () => {
-      document.removeEventListener('mousedown', close, true)
-      document.removeEventListener('keydown', close, true)
-    }
-  }, [menu])
-
   /** 触发隐藏的原生工具条按钮 */
   const native = (selector: string): void => {
     const target = hostRef.current?.querySelector<HTMLElement>(`.vditor-toolbar ${selector}`)
     target?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
-    setMenu(null)
   }
   const heading = (level: number | null): void => {
     if (level) return native(`[data-type="headings"] + .vditor-hint [data-tag="h${level}"]`)
     // 正文：当前是标题时，再点一次「标题」按钮就会去掉
     const btn = hostRef.current?.querySelector<HTMLElement>('.vditor-toolbar [data-type="headings"]')
     if (btn?.classList.contains('vditor-menu--current')) native('[data-type="headings"]')
-    setMenu(null)
   }
   // 选区跨了几段、跨了换行时不加粗，给个提示（见 clampToLine）；两头的标点挪到 ** 外面（见 fitEmphasis）
   const bold = (): void => {
@@ -400,9 +375,6 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
   }
   const insertMath = (): void => vditorRef.current?.insertMD('$$\n\n$$')
   const pickImage = (): void => hostRef.current?.querySelector<HTMLInputElement>('.vditor-toolbar [data-type="upload"] input')?.click()
-
-  // 工具条按钮不抢编辑器的焦点和选区
-  const keep = (e: React.MouseEvent): void => e.preventDefault()
 
   return (
     <div
@@ -423,83 +395,17 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
         setDragging(false)
       }}
     >
-      <div role="toolbar" aria-label="格式" className={styles.toolbar}>
-        <div className={styles.menuWrap}>
-          <button
-            type="button"
-            className={styles.tool}
-            aria-haspopup="menu"
-            aria-expanded={menu === 'heading'}
-            disabled={!ready}
-            onMouseDown={keep}
-            onClick={() => setMenu(menu === 'heading' ? null : 'heading')}
-            aria-label="标题"
-            title="标题"
-          >
-            <IconHeading size={15} />
-            <span className={styles.label}>标题</span>
-            <IconChevronDown size={12} className={styles.caret} />
-          </button>
-          {menu === 'heading' && (
-            <div role="menu" aria-label="标题" className={styles.menu}>
-              {HEADINGS.map((h) => (
-                <button key={h.level} type="button" role="menuitem" className={cx(styles.menuItem, styles[`h${h.level}`])} onMouseDown={keep} onClick={() => heading(h.level)}>
-                  {h.label}
-                  <span className={styles.menuKey}>⌥⌘{h.level}</span>
-                </button>
-              ))}
-              <button type="button" role="menuitem" className={styles.menuItem} onMouseDown={keep} onClick={() => heading(null)}>
-                正文
-              </button>
-            </div>
-          )}
-        </div>
-        <button type="button" className={styles.tool} disabled={!ready} onMouseDown={keep} onClick={bold} aria-label="加粗" title="加粗（⌘B）">
-          <IconBold size={14} />
-          <span className={styles.label}>加粗</span>
-        </button>
-        <div className={styles.menuWrap}>
-          <button
-            type="button"
-            className={styles.tool}
-            aria-haspopup="menu"
-            aria-expanded={menu === 'list'}
-            disabled={!ready}
-            onMouseDown={keep}
-            onClick={() => setMenu(menu === 'list' ? null : 'list')}
-            aria-label="列表"
-            title="列表"
-          >
-            <IconList size={15} />
-            <span className={styles.label}>列表</span>
-            <IconChevronDown size={12} className={styles.caret} />
-          </button>
-          {menu === 'list' && (
-            <div role="menu" aria-label="列表" className={styles.menu}>
-              {LISTS.map((l) => (
-                <button key={l.type} type="button" role="menuitem" className={styles.menuItem} onMouseDown={keep} onClick={() => native(`[data-type="${l.type}"]`)}>
-                  {l.label}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-        <span className={styles.divider} aria-hidden="true" />
-        <button type="button" className={styles.tool} disabled={!ready} onMouseDown={keep} onClick={insertMath} aria-label="公式" title="公式">
-          <IconSigma size={14} />
-          <span className={styles.label}>公式</span>
-        </button>
-        <button type="button" className={styles.tool} disabled={!ready} onMouseDown={keep} onClick={() => native('[data-type="table"]')} aria-label="表格" title="表格">
-          <IconTable size={15} />
-          <span className={styles.label}>表格</span>
-        </button>
-        <button type="button" className={styles.tool} disabled={!ready} onMouseDown={keep} onClick={pickImage} aria-label="图片" title="插入图片">
-          <IconImagePlus size={15} />
-          <span className={styles.label}>图片</span>
-        </button>
-        <span className={styles.grow} />
-        <span className={styles.hint}>粘贴或拖入的图片会存到 assets/</span>
-      </div>
+      <MarkdownToolbar
+        ready={ready}
+        onHeading={heading}
+        onBold={bold}
+        onList={(kind) => native(`[data-type="${kind}"]`)}
+        onMath={insertMath}
+        onTable={() => native('[data-type="table"]')}
+        onImage={pickImage}
+      >
+        {props.toolbarEnd}
+      </MarkdownToolbar>
 
       <FindBar find={find} />
       <div ref={hostRef} className={cx(styles.host, md.typo, linkKeys && styles.linkKeys)} />

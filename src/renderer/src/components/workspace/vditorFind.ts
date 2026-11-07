@@ -263,6 +263,13 @@ export function createVditorFind(host: HTMLElement, vditor: Vditor, inset: () =>
     }
   })
   resize.observe(host)
+  // 编辑区分成两栏、两边都开着查找栏时：高亮是整个窗口共用的，只有最后画的那个编辑器的看得见。点回这个编辑器（或它的查找栏）时重画
+  const area = host.parentElement ?? host
+  const regain = (): void => {
+    if (painted && owner !== me && host.checkVisibility()) paint(painted.matches, painted.current, false)
+  }
+  area.addEventListener('focusin', regain)
+  area.addEventListener('pointerdown', regain)
 
   return {
     search(re) {
@@ -411,6 +418,8 @@ export function createVditorFind(host: HTMLElement, vditor: Vditor, inset: () =>
     destroy() {
       observer.disconnect()
       resize.disconnect()
+      area.removeEventListener('focusin', regain)
+      area.removeEventListener('pointerdown', regain)
       root().removeEventListener('scrollend', onScrollEnd)
       pulsing?.cancel()
       listeners.clear()

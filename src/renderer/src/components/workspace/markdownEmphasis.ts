@@ -16,6 +16,9 @@ const DELIM = /[*_~]/
 /** Vditor 放在编辑区里的零宽空格：不算字 */
 const ZWSP = '​'
 
+/** 只选中了标点（挪出去就空了）时的提示：即时渲染和「源码 + 预览」两种模式一样 */
+export const PUNCT_ONLY_TIP = '只选中了标点，加不了加粗、斜体、删除线'
+
 /** 一行里的一个字（码位）；fixed：挪不出去的（** 等标记、行内代码里的字）。null：换行（<br>） */
 export type LineCell = { ch: string; fixed: boolean } | null
 

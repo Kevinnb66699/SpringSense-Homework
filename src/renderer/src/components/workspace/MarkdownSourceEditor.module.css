@@ -1,0 +1,125 @@
+/* 源码 + 预览（MarkdownSourceEditor.tsx）。工具条见 MarkdownToolbar；拖入图片、图片已保存的样子用 MarkdownEditor.module.css 的（容器 md-editor 也是它的 .wrap） */
+
+/* ---- 左边原文、右边预览 ---- */
+
+.split {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+
+.source {
+  /* 原文占的比例（--ss-md-ratio，拖动条调；预览收起时占满）：变的时候有过渡，拖的时候没有 */
+  flex: 0 1 calc(var(--ss-md-ratio, 0.5) * 100%);
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  transition: flex-basis var(--ss-motion) var(--ss-ease);
+}
+.previewOff .source {
+  flex-basis: 100%;
+}
+.resizing .source {
+  transition: none;
+}
+
+.divider {
+  position: relative;
+  z-index: 2;
+  flex: 0 0 9px;
+  margin: 0 -4px;
+  cursor: col-resize;
+  outline: none;
+  transition: opacity var(--ss-motion) var(--ss-ease);
+}
+.dividerLine {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 1px;
+  background: var(--ss-divider);
+  transition:
+    background var(--ss-motion-fast) var(--ss-ease),
+    left var(--ss-motion-fast) var(--ss-ease),
+    width var(--ss-motion-fast) var(--ss-ease);
+}
+.divider:hover .dividerLine,
+.divider:active .dividerLine,
+.divider:focus-visible .dividerLine {
+  left: 3px;
+  width: 3px;
+  background: var(--ss-primary);
+}
+
+.preview {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  background: var(--ss-surface);
+  /* 收起时淡出（放完才拿掉，见 useOpenMotion） */
+  transition: opacity var(--ss-motion) var(--ss-ease);
+}
+/* 展开时淡入（只在展开的时候：切换标签时不再淡入一次） */
+.previewIn {
+  animation: ssSourceFade var(--ss-motion) var(--ss-ease);
+}
+.previewOff .divider,
+.previewOff .preview {
+  opacity: 0;
+  pointer-events: none;
+}
+/* 预览窄（半个编辑区）：两边留白少一些 */
+.preview :global(.vditor-reset) {
+  padding: 24px 28px 56px;
+  line-height: 27px;
+}
+
+/* 编辑区窄（窗口小、旁边的栏宽）：预览放到原文下面，拖动条变成横着的 */
+@container md-editor (max-width: 560px) {
+  .split {
+    flex-direction: column;
+  }
+  .divider {
+    margin: -4px 0;
+    cursor: row-resize;
+  }
+  .dividerLine {
+    top: 4px;
+    bottom: auto;
+    left: 0;
+    right: 0;
+    width: auto;
+    height: 1px;
+  }
+  .divider:hover .dividerLine,
+  .divider:active .dividerLine,
+  .divider:focus-visible .dividerLine {
+    top: 3px;
+    left: 0;
+    width: auto;
+    height: 3px;
+  }
+  .preview :global(.vditor-reset) {
+    padding: 20px 24px 40px;
+  }
+}
+
+/* ---- 提示的出现 / 消失 ---- */
+
+.fade {
+  animation: ssSourceFade var(--ss-motion-fast) var(--ss-ease);
+  transition: opacity var(--ss-motion-fast) var(--ss-ease);
+}
+.fadeOut {
+  opacity: 0;
+}
+
+@keyframes ssSourceFade {
+  from {
+    opacity: 0;
+  }
+}

@@ -96,4 +96,18 @@ describe('记住每个文件读到哪（主进程内存）', () => {
     await expect((pos.forget as (...a: unknown[]) => Promise<void>)('c1', '')).rejects.toThrow('参数不对')
     expect(Object.keys(await pos.get('c1'))).toEqual(['a1/a.md', 'a1/b.md'])
   })
+
+  it('光标记着是在哪种编辑器里数的（即时渲染 edit / 代码编辑器 code），别的不认', async () => {
+    const pos = createPositionsApi()
+    await pos.set('c1', {
+      'a1/a.md': { view: 'edit', caret: { anchor: 3, head: 4, view: 'edit' } },
+      'a1/b.md': { view: 'code', caret: { anchor: 5, head: 5, view: 'code' } },
+      'a1/c.md': { caret: { anchor: 6, head: 7, view: 'read' } } as never
+    })
+    expect(await pos.get('c1')).toEqual({
+      'a1/a.md': { view: 'edit', caret: { anchor: 3, head: 4, view: 'edit' } },
+      'a1/b.md': { view: 'code', caret: { anchor: 5, head: 5, view: 'code' } },
+      'a1/c.md': { caret: { anchor: 6, head: 7 } }
+    })
+  })
 })

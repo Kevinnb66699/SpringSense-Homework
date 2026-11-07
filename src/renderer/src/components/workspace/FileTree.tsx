@@ -7,7 +7,7 @@ import { motionMs } from '../../hooks/useOpenMotion'
 import FileTreeRow from '../../ui/FileTreeRow'
 import { cx } from '../../ui/format'
 import { IconChevronDown, IconExternal, IconEyeOff, IconFolder, IconFolderOpen, IconPencil, IconRefresh } from '../../ui/icons'
-import { IconFilePlus, IconFolderPlus, IconHistory, IconPanelLeftClose, IconPanelLeftOpen, IconTrash } from './icons'
+import { IconColumns, IconFilePlus, IconFolderPlus, IconHistory, IconPanelLeftClose, IconPanelLeftOpen, IconTrash } from './icons'
 import IconButton from './IconButton'
 import styles from './FileTree.module.css'
 
@@ -24,6 +24,10 @@ interface Props {
   onExpand(keys: string[]): void
   /** 点击节点（文件则打开） */
   onClick(node: FileNode): void
+  /** 文件的右键「在右边打开」：开在编辑区右边一栏 */
+  onOpenRight(node: FileNode): void
+  /** 能不能在右边打开（这个文件是左边唯一的标签时不能：左边不能空着） */
+  canOpenRight(path: string): boolean
   onNewFile(): void
   onNewFolder(): void
   /** 右键菜单里的「新建文件 / 新建文件夹」：建在 dir 里（文件夹行 = 这个文件夹，作业文件夹那一行和空白处 = 作业文件夹） */
@@ -106,7 +110,12 @@ export default function FileTree(props: Props): React.JSX.Element {
     const gone = n.gitStatus === 'deleted'
     const file = n.type === 'file'
     const items: MenuProps['items'] = [
-      ...(file ? [] : [...CREATE_ITEMS, { type: 'divider' as const }]),
+      ...(file
+        ? [
+            { key: 'openRight', label: '在右边打开', icon: <IconColumns size={15} />, disabled: gone || !props.canOpenRight(n.path) },
+            { type: 'divider' as const }
+          ]
+        : [...CREATE_ITEMS, { type: 'divider' as const }]),
       { key: 'rename', label: '重命名', icon: <IconPencil size={15} />, disabled: gone },
       { key: 'delete', label: '删除（移到废纸篓）', icon: <IconTrash size={15} />, disabled: gone, danger: true },
       ...(file ? [{ type: 'divider' as const }, { key: 'history', label: '查看版本历史', icon: <IconHistory size={15} /> }] : []),
@@ -119,6 +128,7 @@ export default function FileTree(props: Props): React.JSX.Element {
     const actions: Record<string, (node: FileNode) => void> = {
       newFile: (node) => props.onCreateIn(node.path, 'file'),
       newDir: (node) => props.onCreateIn(node.path, 'dir'),
+      openRight: props.onOpenRight,
       rename: props.onRename,
       delete: props.onDelete,
       history: props.onHistory,

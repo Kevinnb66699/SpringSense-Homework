@@ -56,7 +56,8 @@ export default function CodeEditor({ path, value, onChange, readOnly, extensions
       latest.current.onPosition?.({ view: 'code', top: scroller.scrollTop, height: scroller.scrollHeight, count: view.state.doc.lines })
     }
     scroller.addEventListener('scroll', onScroll, { passive: true })
-    const caret = saved?.caret
+    // 「源码 + 预览」里的 md：即时渲染模式里记的光标（按编辑区里的字数的）不放
+    const caret = saved?.caret?.view === 'code' ? saved.caret : null
     const len = view.state.doc.length
     if (caret) view.dispatch({ selection: { anchor: clamp(caret.anchor, len), head: clamp(caret.head, len) } })
     let cancel = (): void => {}
@@ -96,7 +97,7 @@ export default function CodeEditor({ path, value, onChange, readOnly, extensions
           const line = u.state.doc.lineAt(main.head)
           onCursor?.({ line: line.number, col: main.head - line.from + 1, lines: u.state.doc.lines })
           // 改了内容时行数也跟着记（滚动位置是在多少行的时候记的）
-          onPosition?.({ caret: { anchor: main.anchor, head: main.head }, ...(u.docChanged ? { count: u.state.doc.lines } : {}) })
+          onPosition?.({ caret: { anchor: main.anchor, head: main.head, view: 'code' }, ...(u.docChanged ? { count: u.state.doc.lines } : {}) })
         }
       : undefined
   return (

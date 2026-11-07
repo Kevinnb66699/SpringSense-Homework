@@ -19,7 +19,7 @@ function clean(from: object): ReadingPosition {
   for (const k of NUMBERS) if (num(p[k])) out[k] = p[k]
   if (p.zoom === null || num(p.zoom)) out.zoom = p.zoom
   const c = p.caret as Record<string, unknown> | null | undefined
-  if (c && num(c.anchor) && num(c.head)) out.caret = { anchor: c.anchor, head: c.head }
+  if (c && num(c.anchor) && num(c.head)) out.caret = { anchor: c.anchor, head: c.head, ...(c.view === 'edit' || c.view === 'code' ? { view: c.view } : {}) }
   return out
 }
 

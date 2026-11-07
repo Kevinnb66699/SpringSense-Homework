@@ -249,7 +249,7 @@ export interface Api {
   tabs: {
     /** key = `${courseId}/${dir}`；没记着返回 null */
     get(key: string): Promise<OpenTabs | null>
-    /** 记下这个作业现在打开的标签；paths 为空 = 不再记（下次进来打开作业 README） */
+    /** 记下这个作业现在打开的标签（分成两栏时带上 groups / focused）；一个标签都没有 = 不再记（下次进来打开作业 README） */
     set(key: string, tabs: OpenTabs): Promise<void>
   }
   /**

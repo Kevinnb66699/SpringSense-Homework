@@ -1,17 +1,24 @@
-import { useEffect, useRef, useState } from 'react'
-import { Spin } from 'antd'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Dropdown, Spin, type MenuProps } from 'antd'
 import type { AssignmentInfo, ReadingPosition } from '@shared/types'
 import { toFileUrl } from '@shared/fileUrl'
 import { baseName, extOf, formatSize, parentDir } from '../../hooks/fileKind'
-import { isDirty, isTextTab, type EditorTab, type ValueGetter } from '../../hooks/useEditorTabs'
+import { isDirty, isTextTab, tabsOf, type EditorTab, type Group, type ValueGetter } from '../../hooks/useEditorTabs'
+import { useGroupDivider } from '../../hooks/useGroupDivider'
+import { useMarkdownMode } from '../../hooks/useMarkdownMode'
+import { motionEase, motionMs, useOpenMotion } from '../../hooks/useOpenMotion'
+import { useTabDrag } from '../../hooks/useTabDrag'
 import { cx } from '../../ui/format'
 import { fileKindOf, type FileKind } from '../../ui/gitStatus'
 import { IconAlertTriangle, IconCheck, IconFile, IconFileText, IconImage, IconPlaySquare, IconTable, IconX } from '../../ui/icons'
 import CodeEditor, { type CursorInfo } from './CodeEditor'
 import { languageName } from './codeLanguage'
 import FilePreview, { type PreviewMeta } from './FilePreview'
-import { IconCode, IconFileEmpty } from './icons'
+import IconButton from './IconButton'
+import { IconCode, IconColumns, IconFileEmpty } from './icons'
 import MarkdownEditor from './MarkdownEditor'
+import MarkdownSourceEditor from './MarkdownSourceEditor'
+import { MarkdownModeSwitch } from './MarkdownToolbar'
 import ReadmeView from './ReadmeView'
 import styles from './EditorTabs.module.css'
 
@@ -21,11 +28,27 @@ interface Props {
   dir: string
   info: AssignmentInfo
   tabs: EditorTab[]
+  /** 焦点那一栏的当前标签（状态栏显示它） */
   active: string | null
+  /** 两栏各自的当前标签（不分栏时右边是 null） */
+  actives: [string | null, string | null]
+  /** 焦点在哪一栏 */
+  focused: Group
+  /** 点了、焦点进了这一栏 */
+  onFocusGroup(group: Group): void
   onActivate(path: string): void
   onClose(path: string): void
-  /** 拖动标签换顺序：放到第 gap 个空隙（0 = 最前面，tabs.length = 最后面；按拖动前的位置数） */
+  /** 标签右键「关闭其他」：关闭这一栏里别的标签 */
+  onCloseOthers(path: string): void
+  /** 拖动标签换顺序：放到它那一栏的第 gap 个空隙（0 = 最前面，那一栏的标签数 = 最后面；按拖动前的位置数） */
   onMove(path: string, gap: number): void
+  /** 把标签放到另一栏（「在右边打开」「移到左边」、拖到另一栏上）：gap = 放到那一栏的第几个空隙，不传放到最后面 */
+  onMoveToGroup(path: string, group: Group, gap?: number): void
+  /** 能不能在右边打开这个标签（左边不能空着） */
+  canOpenRight(path: string): boolean
+  /** 左边一栏占编辑区多宽（0–1）；拖动两栏中间的拖动条后改 */
+  splitRatio: number
+  onSplitRatio(ratio: number): void
   onChange(path: string, value: string): void
   /** Markdown 编辑器里刚有输入（内容稍后由 onChange 报告） */
   onEdited(path: string): void
@@ -35,6 +58,8 @@ interface Props {
   /** 点了 Markdown 里指向仓库里文件的链接（仓库内路径） */
   onOpenFile(path: string): void
   registerGetter(path: string, getter: ValueGetter | null): void
+  /** 编辑器里还没报告的内容马上记到标签上（换 Markdown 编辑模式之前） */
+  onFlush(): void
   uploadImage(mdPath: string, file: File): Promise<string | null>
   /** 文件大小（来自文件树），状态栏用 */
   sizeOf(path: string): number | undefined
@@ -46,12 +71,10 @@ interface Props {
 
 type TabMeta = PreviewMeta & { cursor?: CursorInfo }
 
-const SAVE_KEY = navigator.userAgent.includes('Mac') ? '⌘S' : 'Ctrl+S'
+const MAC = navigator.userAgent.includes('Mac')
+const SAVE_KEY = MAC ? '⌘S' : 'Ctrl+S'
+const SPLIT_KEY = MAC ? '⌘\\' : 'Ctrl+\\'
 const README_RE = /^readme\.(md|markdown)$/i
-/** 按下后横着移动超过这么多像素才算拖动，不然是点击 */
-const DRAG_START = 5
-/** 拖到标签栏左右两头这么宽的地方时，标签栏往那边滚（标签多到要横向滚动时） */
-const DRAG_EDGE = 32
 
 const TAB_ICON: Record<FileKind, (p: { size?: number; className?: string }) => React.JSX.Element> = {
   markdown: IconFileText,
@@ -77,123 +100,123 @@ function formatDuration(sec: number): string {
   return h ? `${h}:${pad(Math.floor((s % 3600) / 60))}:${pad(s % 60)}` : `${pad(Math.floor(s / 60))}:${pad(s % 60)}`
 }
 
-/** 中栏：标签栏 + 编辑区 + 底部状态栏。未激活的标签保持挂载，切换时不丢失编辑状态 */
+/**
+ * 中栏：标签栏 + 编辑区 + 底部状态栏。未激活的标签保持挂载，切换时不丢失编辑状态。
+ * 可以分成左右两栏，各有各的标签栏；所有标签的编辑区都放在同一个元素里、按路径排，用 CSS grid 放到左边或右边那一列：
+ * 标签挪到另一栏时编辑器不重建（撤销记录、滚到哪、PDF 都还在）。状态栏显示焦点那一栏的当前标签
+ */
 export default function EditorTabs(props: Props): React.JSX.Element {
-  const { courseId, dir, info, tabs, active } = props
+  const { courseId, dir, info, tabs, active, actives, focused } = props
+  const split = tabs.some((t) => t.group === 1)
   // 作业 README 默认只读预览，点「编辑」后才进入编辑器
   const [editing, setEditing] = useState<Set<string>>(() => new Set())
   const [meta, setMeta] = useState<Record<string, TabMeta>>({})
   const patchMeta = (path: string, m: TabMeta): void => setMeta((all) => ({ ...all, [path]: { ...all[path], ...m } }))
+  // 两栏的展开 / 收起：右边一栏从 0 宽长出来、收回去（收起的动画放完才拿掉右边的标签栏）。
+  // 进来时恢复的分栏（之前一个标签都没有）不动：编辑器一打开就是最后的宽度，滚回读到的地方
+  const hadTabs = useRef(false)
+  const groups = useOpenMotion(split, !hadTabs.current)
+  useEffect(() => {
+    hadTabs.current = tabs.length > 0
+  })
   // 标签多到需要横向滚动时，把当前标签滚进可见范围
-  const barRef = useRef<HTMLDivElement>(null)
+  const barRefs = useRef<[HTMLDivElement | null, HTMLDivElement | null]>([null, null])
   useEffect(() => {
-    barRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [active, tabs.length])
-  // 窗口变窄、旁边的栏变宽了也是
+    for (const bar of barRefs.current) bar?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [actives[0], actives[1], tabs.length])
+  // 窗口变窄、旁边的栏变宽了、分栏了也是
   const hasBar = tabs.length > 0
+  const rightBar = groups.shown
   useEffect(() => {
-    const bar = barRef.current
-    if (!bar) return
-    const ro = new ResizeObserver(() => bar.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }))
-    ro.observe(bar)
+    const bars = barRefs.current.filter((b): b is HTMLDivElement => !!b)
+    const ro = new ResizeObserver((entries) =>
+      entries.forEach((e) => e.target.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }))
+    )
+    bars.forEach((b) => ro.observe(b))
     return () => ro.disconnect()
-  }, [hasBar])
-  // 正在拖动的标签，和松开后会放到的空隙（null = 原来的位置，不显示竖线）
-  const [drag, setDrag] = useState<{ path: string; gap: number | null } | null>(null)
-  const dragEnd = useRef<(() => void) | null>(null)
-  useEffect(() => () => dragEnd.current?.(), [])
+  }, [hasBar, rightBar])
+  // 右键菜单开在哪个标签上（哪一栏的：挪到另一栏后不在那边再开出来）；back = 打开时焦点在这个标签上（Shift+F10、菜单键），关上后放回去
+  const [menuFor, setMenuFor] = useState<{ path: string; group: Group; back: boolean } | null>(null)
+  /** 焦点在 path 的标签上（标签按钮、关闭按钮） */
+  const focusOn = (path: string): boolean => document.activeElement?.closest('[data-tab-path]')?.getAttribute('data-tab-path') === path
 
-  /** 在标签上按下：横着移动超过 DRAG_START 才开始拖动；拖动时竖线指示放到哪，松开时换位置，按 Esc 取消。关闭按钮、中键照旧 */
-  const onTabPointerDown = (e: React.PointerEvent<HTMLElement>, path: string): void => {
-    const bar = barRef.current
-    if (e.button !== 0 || !bar || (e.target as Element).closest('[data-tab-close]')) return
-    const startX = e.clientX
-    let x = startX
-    let moving = false
-    /** 按了 Esc：不换位置，松开前也不再跟着动 */
-    let cancelled = false
-    let gap: number | null = null
-    let frame = 0
-    /** 指针在第几个空隙（按各标签的中线分）；放回原来的位置（它前后两个空隙）算 null */
-    const update = (): void => {
-      const els = [...bar.querySelectorAll<HTMLElement>('[data-tab-path]')]
-      const from = els.findIndex((el) => el.dataset.tabPath === path)
-      let g = els.findIndex((el) => {
-        const r = el.getBoundingClientRect()
-        return x < r.left + r.width / 2
-      })
-      if (g < 0) g = els.length
-      const next = from < 0 || g === from || g === from + 1 ? null : g
-      if (next === gap) return
-      gap = next
-      setDrag({ path, gap })
+  // 键盘用户的焦点不丢：焦点在标签上时它挪到了另一栏（⌘\、拖过去）或者关掉了、用键盘打开的右键菜单关上了，换好后把焦点放回这个标签
+  //（挪过去的是那一栏里的它，关掉了的是它那一栏的当前标签）。这期间焦点已经到了别处（不在菜单里、不是 body）就不动
+  const refocus = useRef<{ path: string; group: Group } | null>(null)
+
+  // 挪到另一栏的标签（标签栏上的、编辑区）淡入
+  const sectionRef = useRef<HTMLElement>(null)
+  const lastGroups = useRef(new Map<string, Group>())
+  useLayoutEffect(() => {
+    const moved = tabs.filter((t) => (lastGroups.current.get(t.path) ?? t.group) !== t.group)
+    lastGroups.current = new Map(tabs.map((t) => [t.path, t.group]))
+    if (!moved.length) return
+    // 右键菜单开着时它挪到了另一栏（⌘\）：菜单不跟过去；是用键盘打开的话焦点跟过去
+    if (menuFor && moved.some((t) => t.path === menuFor.path)) {
+      if (menuFor.back) refocus.current = { path: menuFor.path, group: menuFor.group }
+      setMenuFor(null)
     }
-    // 拖到两头时一直往那边滚，边滚边更新竖线的位置
-    const autoScroll = (): void => {
-      const r = bar.getBoundingClientRect()
-      const step = x < r.left + DRAG_EDGE ? -8 : x > r.right - DRAG_EDGE ? 8 : 0
-      if (step) {
-        bar.scrollLeft += step
-        update()
-      }
-      frame = requestAnimationFrame(autoScroll)
+    const ms = motionMs('--ss-motion-fast')
+    if (!ms) return
+    for (const t of moved)
+      sectionRef.current
+        ?.querySelectorAll(`[data-tab-path="${CSS.escape(t.path)}"], [data-pane="${CSS.escape(t.path)}"]`)
+        .forEach((el) => el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ms, easing: motionEase() }))
+  }, [tabs])
+  // 焦点放回标签（见 refocus）
+  useLayoutEffect(() => {
+    const want = refocus.current
+    if (!want) return
+    refocus.current = null
+    const now = document.activeElement
+    if (now && now !== document.body && !now.closest('.ant-dropdown')) return
+    const selected = (g: Group): HTMLElement | null | undefined => barRefs.current[g]?.querySelector<HTMLElement>('[aria-selected="true"]')
+    const el = sectionRef.current?.querySelector<HTMLElement>(`[data-tab-path="${CSS.escape(want.path)}"] [role="tab"]`) ?? selected(want.group) ?? selected(0)
+    // 不滚：标签栏正在展开时一滚整条标签栏就歪了（当前标签另外会滚进可见范围）
+    el?.focus({ preventScroll: true })
+  })
+
+  // Markdown 的编辑模式（即时渲染 / 源码 + 预览）：所有 Markdown 标签一起换，记在本机（见 useMarkdownMode）
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const barsRef = useRef<HTMLDivElement>(null)
+  const md = useMarkdownMode(bodyRef, props.onFlush)
+  const modeSwitch = <MarkdownModeSwitch mode={md.mode} onChange={md.switchMode} />
+
+  // 拖动标签换顺序、挪到另一栏（见 useTabDrag），两栏的列宽和中间的拖动条（见 useGroupDivider）
+  const { drag, onTabPointerDown } = useTabDrag({
+    bars: barRefs,
+    body: bodyRef,
+    split,
+    canOpenRight: props.canOpenRight,
+    onMove: props.onMove,
+    onMoveToGroup: props.onMoveToGroup
+  })
+  const divider = useGroupDivider({ body: bodyRef, bars: barsRef, split, ratio: props.splitRatio, onRatio: props.onSplitRatio })
+  // 拖到编辑区上时那一块的提示（「在右边打开」「移到左边」）：出现时淡入，消失时淡出后再拿掉
+  const zone = drag?.target && 'zone' in drag.target ? drag.target.zone : null
+  const zoneMotion = useOpenMotion(zone !== null)
+  const lastZone = useRef<'half' | Group>('half')
+  if (zone !== null) lastZone.current = zone
+
+  /** 标签的右键菜单：在右边打开 / 移到左边、关闭、关闭其他（这一栏里的） */
+  const menuOf = (t: EditorTab): MenuProps => ({
+    items: [
+      t.group === 0
+        ? { key: 'right', label: '在右边打开', icon: <IconColumns size={15} />, disabled: !props.canOpenRight(t.path) }
+        : { key: 'left', label: '移到左边', icon: <IconColumns size={15} /> },
+      { type: 'divider' },
+      { key: 'close', label: '关闭', icon: <IconX size={15} /> },
+      { key: 'others', label: '关闭其他', disabled: tabsOf(tabs, t.group).length < 2 }
+    ],
+    onClick: ({ key, domEvent }) => {
+      domEvent.stopPropagation()
+      setMenuFor(null)
+      if (key === 'right') props.onMoveToGroup(t.path, 1)
+      else if (key === 'left') props.onMoveToGroup(t.path, 0)
+      else if (key === 'close') props.onClose(t.path)
+      else if (key === 'others') props.onCloseOthers(t.path)
     }
-    const onMove = (ev: PointerEvent): void => {
-      // 在窗口外面松开的（没收到 pointerup）：不换位置
-      if (!(ev.buttons & 1)) return end()
-      if (cancelled) return
-      x = ev.clientX
-      if (!moving) {
-        if (Math.abs(x - startX) < DRAG_START) return
-        moving = true
-        document.body.style.cursor = 'grabbing'
-        setDrag({ path, gap: null })
-        frame = requestAnimationFrame(autoScroll)
-      }
-      update()
-    }
-    /** 拖动的样子收起来（松开、Esc、取消） */
-    const stop = (): void => {
-      cancelAnimationFrame(frame)
-      if (!moving) return
-      document.body.style.cursor = ''
-      setDrag(null)
-    }
-    const end = (): void => {
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-      window.removeEventListener('pointercancel', end)
-      window.removeEventListener('keydown', onKey, true)
-      dragEnd.current = null
-      stop()
-    }
-    const onUp = (): void => {
-      if (moving) {
-        // 拖过了：松开后的 click 不算点了标签（Esc 取消之后也是）
-        const swallow = (ev: MouseEvent): void => {
-          ev.stopPropagation()
-          ev.preventDefault()
-        }
-        window.addEventListener('click', swallow, { capture: true, once: true })
-        setTimeout(() => window.removeEventListener('click', swallow, true), 0)
-        if (!cancelled && gap !== null) props.onMove(path, gap)
-      }
-      end()
-    }
-    const onKey = (ev: KeyboardEvent): void => {
-      if (ev.key !== 'Escape' || !moving || cancelled) return
-      ev.preventDefault()
-      ev.stopPropagation()
-      cancelled = true
-      stop()
-    }
-    dragEnd.current?.()
-    dragEnd.current = end
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
-    window.addEventListener('pointercancel', end)
-    window.addEventListener('keydown', onKey, true)
-  }
+  })
 
   const isReadme = (t: EditorTab): boolean =>
     t.kind === 'markdown' && parentDir(t.path) === dir && README_RE.test(baseName(t.path))
@@ -201,7 +224,7 @@ export default function EditorTabs(props: Props): React.JSX.Element {
 
   if (!tabs.length) {
     return (
-      <section className={styles.editor} aria-label="编辑区">
+      <section ref={sectionRef} className={styles.editor} aria-label="编辑区">
         <div className={styles.none}>
           <IconFileEmpty size={36} className={styles.noneIcon} />
           从左边选一个文件打开
@@ -245,6 +268,21 @@ export default function EditorTabs(props: Props): React.JSX.Element {
               {...reading}
             />
           )
+        if (md.mode === 'source')
+          return (
+            <MarkdownSourceEditor
+              key={`${t.revision}-source`}
+              value={t.text}
+              linkBase={linkBaseOf(courseId, t.path)}
+              docPath={t.path}
+              onOpenFile={props.onOpenFile}
+              assetsDir={`${dir}/assets/`}
+              onChange={(v) => props.onChange(t.path, v)}
+              uploadImage={(file) => props.uploadImage(t.path, file)}
+              toolbarEnd={modeSwitch}
+              {...reading}
+            />
+          )
         return (
           <MarkdownEditor
             key={t.revision}
@@ -257,6 +295,7 @@ export default function EditorTabs(props: Props): React.JSX.Element {
             onEdited={() => props.onEdited(t.path)}
             uploadImage={(file) => props.uploadImage(t.path, file)}
             registerGetter={(g) => props.registerGetter(t.path, g)}
+            toolbarEnd={modeSwitch}
             {...reading}
           />
         )
@@ -345,63 +384,171 @@ export default function EditorTabs(props: Props): React.JSX.Element {
     return null
   }
 
-  return (
-    <section className={styles.editor} aria-label="编辑区">
-      <div ref={barRef} role="tablist" aria-label="打开的文件" className={cx(styles.tabs, drag && styles.tabsDragging)}>
-        {tabs.map((t, i) => {
-          const on = t.path === active
-          const dirty = isDirty(t)
-          const name = baseName(t.path)
-          const kind = fileKindOf(name)
-          const Icon = TAB_ICON[kind]
-          return (
-            <div
-              key={t.path}
-              data-tab-path={t.path}
-              className={cx(
-                styles.tab,
-                on && styles.tabOn,
-                dirty && styles.tabDirty,
-                drag?.path === t.path && styles.tabDragged,
-                drag?.gap === i && styles.dropBefore,
-                drag?.gap === tabs.length && i === tabs.length - 1 && styles.dropAfter
-              )}
-              onPointerDown={(e) => onTabPointerDown(e, t.path)}
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={on}
-                title={t.path}
-                className={styles.tabBtn}
-                onClick={() => props.onActivate(t.path)}
-                onAuxClick={(e) => e.button === 1 && props.onClose(t.path)}
+  /** 一栏的标签栏：标签（拖动换顺序、右键菜单），左边那栏最后有「向右拆分」 */
+  const bar = (g: Group): React.ReactNode => {
+    const list = tabsOf(tabs, g)
+    const gap = drag?.target && 'gap' in drag.target && drag.target.group === g ? drag.target.gap : null
+    return (
+      <div
+        className={cx(styles.bar, split && focused !== g && styles.barIdle)}
+        style={{ gridColumn: g ? 3 : 1 }}
+        onPointerDownCapture={() => props.onFocusGroup(g)}
+        onFocusCapture={() => props.onFocusGroup(g)}
+      >
+        <div
+          ref={(el) => {
+            barRefs.current[g] = el
+          }}
+          role="tablist"
+          aria-label={g ? '右边打开的文件' : '打开的文件'}
+          className={cx(styles.tabs, drag && styles.tabsDragging)}
+        >
+          {list.map((t, i) => {
+            const on = t.path === actives[g]
+            const dirty = isDirty(t)
+            const name = baseName(t.path)
+            const kind = fileKindOf(name)
+            const Icon = TAB_ICON[kind]
+            return (
+              <Dropdown
+                key={t.path}
+                trigger={['contextMenu']}
+                menu={menuOf(t)}
+                open={menuFor?.path === t.path && menuFor.group === g}
+                onOpenChange={(open) => {
+                  if (open) return setMenuFor({ path: t.path, group: g, back: focusOn(t.path) })
+                  if (menuFor?.path === t.path && menuFor.back) refocus.current = { path: t.path, group: g }
+                  setMenuFor((m) => (m?.path === t.path ? null : m))
+                }}
+                autoFocus
+                classNames={{ root: styles.menu }}
               >
-                <Icon size={15} className={cx(styles.tabIcon, styles[`kind_${kind}`])} />
-                <span className={styles.tabName}>{name}</span>
-              </button>
-              {dirty && <span role="img" aria-label="未保存" title={`未保存（${SAVE_KEY} 保存）`} className={styles.dot} />}
-              <button
-                type="button"
-                data-tab-close
-                className={styles.close}
-                aria-label={`关闭 ${name}`}
-                title="关闭"
-                onClick={() => props.onClose(t.path)}
-              >
-                <IconX size={13} />
-              </button>
-            </div>
-          )
-        })}
+                <div
+                  data-tab-path={t.path}
+                  className={cx(
+                    styles.tab,
+                    on && styles.tabOn,
+                    dirty && styles.tabDirty,
+                    drag?.path === t.path && styles.tabDragged,
+                    gap === i && styles.dropBefore,
+                    gap === list.length && i === list.length - 1 && styles.dropAfter
+                  )}
+                  onPointerDown={(e) => onTabPointerDown(e, t.path, g)}
+                  // 右键不把焦点放到标签上：标签被标签栏挡住一半时，聚焦会让标签栏滚一下，跟着鼠标位置出来的菜单一滚就收起来了
+                  onMouseDown={(e) => e.button === 2 && e.preventDefault()}
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={on}
+                    title={t.path}
+                    className={styles.tabBtn}
+                    // 有焦点时被拿掉了（挪到另一栏、关掉了）：换好后把焦点放回这个标签（见 refocus）
+                    ref={(el) => () => {
+                      if (el && el === document.activeElement) refocus.current = { path: t.path, group: g }
+                    }}
+                    onClick={() => props.onActivate(t.path)}
+                    onAuxClick={(e) => e.button === 1 && props.onClose(t.path)}
+                    onKeyDown={(e) => {
+                      // Shift+F10 / 菜单键打开右键菜单，开在标签下面：在标签的左下角假装右键一下（右键菜单开在点的地方；
+                      // 直接打开的话开在这个标签上次右键点的地方，标签挪过位置之后就对不上了）
+                      if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return
+                      e.preventDefault()
+                      const tab = e.currentTarget.parentElement!
+                      const r = tab.getBoundingClientRect()
+                      tab.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left, clientY: r.bottom }))
+                    }}
+                  >
+                    <Icon size={15} className={cx(styles.tabIcon, styles[`kind_${kind}`])} />
+                    <span className={styles.tabName}>{name}</span>
+                  </button>
+                  {dirty && <span role="img" aria-label="未保存" title={`未保存（${SAVE_KEY} 保存）`} className={styles.dot} />}
+                  <button
+                    type="button"
+                    data-tab-close
+                    className={styles.close}
+                    aria-label={`关闭 ${name}`}
+                    title="关闭"
+                    onClick={() => props.onClose(t.path)}
+                  >
+                    <IconX size={13} />
+                  </button>
+                </div>
+              </Dropdown>
+            )
+          })}
+        </div>
+        {g === 0 && (
+          <IconButton
+            label={`向右拆分（${SPLIT_KEY}）`}
+            size={28}
+            className={styles.splitBtn}
+            disabled={!actives[0] || !props.canOpenRight(actives[0])}
+            onClick={() => actives[0] && props.onMoveToGroup(actives[0], 1)}
+          >
+            <IconColumns size={16} />
+          </IconButton>
+        )}
       </div>
-      <div className={styles.body}>
-        {/* 按路径排、和标签栏上的顺序无关：拖动换顺序时编辑区的节点不挪动（挪动会让 Markdown 滚回顶上、PDF 重新载入） */}
+    )
+  }
+
+  const shownZone = zone ?? lastZone.current
+  return (
+    <section ref={sectionRef} className={cx(styles.editor, drag && styles.dragging)} aria-label="编辑区">
+      <div ref={barsRef} className={cx(styles.bars, groups.moving && styles.groupsMoving)} style={{ gridTemplateColumns: divider.columns }}>
+        {bar(0)}
+        <span className={styles.barGap} />
+        {rightBar && bar(1)}
+      </div>
+      <div
+        ref={bodyRef}
+        className={cx(styles.body, groups.moving && styles.groupsMoving)}
+        style={{ gridTemplateColumns: divider.columns }}
+        onTransitionEnd={groups.onTransitionEnd}
+      >
+        {/* 按路径排、和标签栏上的顺序无关：拖动换顺序、挪到另一栏时编辑区的节点不挪动（挪动会让 Markdown 滚回顶上、PDF 重新载入），只换它在哪一列 */}
         {[...tabs].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)).map((t) => (
-          <div key={t.path} className={styles.pane} style={{ display: t.path === active ? 'flex' : 'none' }}>
+          <div
+            key={t.path}
+            data-pane={t.path}
+            // 另一栏（焦点不在的那栏）的编辑器：焦点不在编辑器里时按 ⌘F 不归它管（findReplace.ts 的 ownsFindKey）
+            data-group-idle={split && t.group !== focused ? '' : undefined}
+            className={styles.pane}
+            style={{ display: t.path === actives[t.group] ? 'flex' : 'none', gridColumn: t.group ? '3 / 4' : '1 / 2' }}
+            onPointerDownCapture={() => props.onFocusGroup(t.group)}
+            onFocusCapture={() => props.onFocusGroup(t.group)}
+          >
             {body(t)}
           </div>
         ))}
+        {rightBar && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="拖动调整两栏的宽度"
+            aria-valuenow={Math.round(props.splitRatio * 100)}
+            aria-valuemin={20}
+            aria-valuemax={80}
+            tabIndex={split ? 0 : -1}
+            className={styles.groupHandle}
+            onPointerDown={divider.onDividerDown}
+            onKeyDown={divider.onDividerKey}
+          >
+            <span className={styles.groupHandleLine} />
+          </div>
+        )}
+        {zoneMotion.shown && (
+          <div
+            className={cx(styles.dropZone, shownZone === 'half' ? styles.zoneHalf : shownZone ? styles.zoneRight : styles.zoneLeft, zone === null && styles.dropZoneOut)}
+            aria-hidden="true"
+            data-drop-zone={shownZone === 0 ? 'left' : 'right'}
+            onTransitionEnd={zoneMotion.onTransitionEnd}
+          >
+            <IconColumns size={22} />
+            <span>{shownZone === 0 ? '移到左边' : '在右边打开'}</span>
+          </div>
+        )}
       </div>
       {current && (
         <div className={styles.status}>

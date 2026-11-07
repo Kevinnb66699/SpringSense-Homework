@@ -948,6 +948,329 @@ describe('编辑区标签：拖动换顺序、记住打开的标签（这次运�
   })
 })
 
+describe('编辑区分成左右两栏：一个文件只在一栏里，「在右边打开」是挪过去；焦点那一栏的当前标签是 active；右边空了只剩一栏；按作业记在主进程里', () => {
+  const KEY = 'c1/hw1'
+  type T = { path: string; group: 0 | 1 }
+  const g = (h: { current: { tabs: T[] } }, group: 0 | 1): string[] => h.current.tabs.filter((t) => t.group === group).map((t) => t.path)
+
+  /** 磁盘上的文件和主进程里记着的标签（用真的 api/tabs.ts，只在内存里） */
+  async function setup(files: Record<string, string>) {
+    const { createTabsApi } = await import('../src/main/api/tabs')
+    const main = createTabsApi()
+    api.tabs.get.mockImplementation((k: string) => main.get(k))
+    api.tabs.set.mockImplementation((k: string, t: unknown) => main.set(k, t as never))
+    const disk = new Map(Object.entries(files))
+    api.files.read.mockImplementation(async (_c: string, p: string) => {
+      if (!disk.has(p)) throw new FakeApiError('文件不存在或已被删除')
+      return text(disk.get(p)!)
+    })
+    api.files.write.mockImplementation(async (_c: string, p: string, v: string) => void disk.set(p, v))
+    return { main, disk }
+  }
+  async function mountTabs() {
+    const { useEditorTabs } = await load('hooks/useEditorTabs')
+    const h = rt.mount(() => useEditorTabs('c1', { memoryKey: KEY }))
+    await flush()
+    return h
+  }
+  /** 按下 ⌘\ （window 上的 keydown 监听都给一遍，和浏览器一样） */
+  const pressSplit = (): void => {
+    const add = (globalThis as unknown as { window: { addEventListener: ReturnType<typeof vi.fn> } }).window.addEventListener
+    const e = { metaKey: true, ctrlKey: false, shiftKey: false, altKey: false, repeat: false, key: '\\', code: 'Backslash', target: null, preventDefault: vi.fn(), stopPropagation: vi.fn() }
+    for (const [type, fn] of add.mock.calls) if (type === 'keydown') fn(e)
+  }
+
+  it('placeTab / nextActive / viewAfter / openTabsOf：同一栏里换顺序、放到另一栏的第几个空隙；关闭、挪走后当前标签换成同一栏里旁边的', async () => {
+    const { placeTab, nextActive, viewAfter, openTabsOf, oneGroupIfLeftEmpty } = await load('hooks/useEditorTabs')
+    const list: T[] = [
+      { path: 'a', group: 0 },
+      { path: 'x', group: 1 },
+      { path: 'b', group: 0 },
+      { path: 'y', group: 1 },
+      { path: 'c', group: 0 }
+    ]
+    const show = (l: T[]): string => l.map((t) => t.path + t.group).join(' ')
+    // 同一栏里换顺序：别的栏的位置不动
+    expect(show(placeTab(list, 'c', 0, 0))).toBe('c0 x1 a0 y1 b0')
+    expect(placeTab(list, 'b', 0, 1)).toBe(list)
+    expect(placeTab(list, 'nope', 1)).toBe(list)
+    // 放到另一栏：第 gap 个空隙，不传放到最后面
+    expect(show(placeTab(list, 'b', 1, 0))).toBe('a0 b1 x1 y1 c0')
+    expect(show(placeTab(list, 'b', 1, 1))).toBe('a0 x1 b1 y1 c0')
+    expect(show(placeTab(list, 'b', 1))).toBe('a0 x1 y1 b1 c0')
+    expect(show(placeTab(list, 'y', 0))).toBe('a0 x1 b0 c0 y0')
+    // 那一栏还没有标签：放到最后面
+    expect(show(placeTab([{ path: 'a', group: 0 }, { path: 'b', group: 0 }] as T[], 'a', 1))).toBe('b0 a1')
+
+    // 关了 b（左边的当前标签）：换成左边它后面的 c，右边不动；关了最后一个就是前面那个
+    const noB = list.filter((t) => t.path !== 'b')
+    expect(nextActive(list, noB, 0, 'b')).toBe('c')
+    expect(nextActive(list, noB, 1, 'y')).toBe('y')
+    expect(nextActive(list, list.filter((t) => t.path !== 'c'), 0, 'c')).toBe('b')
+    expect(nextActive(list, list.filter((t) => t.group === 0), 1, 'x')).toBeNull()
+
+    const v = { actives: ['b', 'y'], focused: 1 }
+    // 挪到另一栏的成为那一栏的当前标签，焦点过去
+    expect(viewAfter(list, placeTab(list, 'b', 1), v, 'b')).toEqual({ actives: ['c', 'b'], focused: 1 })
+    // 右边空了：只剩一栏，焦点回到左边
+    const onlyLeft = list.filter((t) => t.group === 0)
+    expect(viewAfter(list, onlyLeft, v)).toEqual({ actives: ['b', null], focused: 0 })
+    // 左边空了：右边的都挪到左边，右边的当前标签成了左边的
+    const onlyRight = list.filter((t) => t.group === 1)
+    expect(show(oneGroupIfLeftEmpty(onlyRight))).toBe('x0 y0')
+    expect(oneGroupIfLeftEmpty(list)).toBe(list)
+    expect(viewAfter(list, onlyRight, v)).toEqual({ actives: ['y', null], focused: 0 })
+
+    // 记到主进程里的：不分栏时和以前一样
+    expect(openTabsOf(onlyLeft, { actives: ['b', null], focused: 0 })).toEqual({ paths: ['a', 'b', 'c'], active: 'b' })
+    expect(openTabsOf(list, v)).toEqual({
+      paths: ['a', 'b', 'c', 'x', 'y'],
+      active: 'y',
+      groups: [
+        { paths: ['a', 'b', 'c'], active: 'b' },
+        { paths: ['x', 'y'], active: 'y' }
+      ],
+      focused: 1
+    })
+  })
+
+  it('拖动标签松开会放到哪（dropTargetOf）、两栏的列宽（columnsOf / clampRatio）：左边唯一的标签不能放到右边；两栏都至少 280 宽', async () => {
+    const { dropTargetOf } = await load('hooks/useTabDrag')
+    const { columnsOf, clampRatio } = await load('hooks/useGroupDivider')
+    const gapIn = (group: 0 | 1) => ({ group, gap: 2 })
+    // 不分栏：编辑区右半边是「在右边打开」，左半边、别处按横着的位置在标签栏里换顺序
+    expect(dropTargetOf(0, false, true, { body: 1 }, gapIn)).toEqual({ zone: 'half' })
+    expect(dropTargetOf(0, false, true, { body: 0 }, gapIn)).toEqual({ group: 0, gap: 2 })
+    expect(dropTargetOf(0, false, true, null, gapIn)).toEqual({ group: 0, gap: 2 })
+    expect(dropTargetOf(0, false, true, { bar: 0 }, gapIn)).toEqual({ group: 0, gap: 2 })
+    // 左边只剩这一个标签：右半边、右边那一栏都放不过去
+    expect(dropTargetOf(0, false, false, { body: 1 }, gapIn)).toEqual({ group: 0, gap: 2 })
+    expect(dropTargetOf(0, true, false, { body: 1 }, gapIn)).toEqual({ group: 0, gap: 2 })
+    expect(dropTargetOf(0, true, false, { bar: 1 }, gapIn)).toBeNull()
+    // 分栏：另一栏的编辑区是挪过去（放到最后面），自己这一栏的编辑区在标签栏里换顺序；另一栏的标签栏放到那个空隙
+    expect(dropTargetOf(0, true, true, { body: 1 }, gapIn)).toEqual({ zone: 1 })
+    expect(dropTargetOf(1, true, true, { body: 0 }, gapIn)).toEqual({ zone: 0 })
+    expect(dropTargetOf(1, true, true, { body: 1 }, gapIn)).toEqual({ group: 1, gap: 2 })
+    expect(dropTargetOf(0, true, true, { bar: 1 }, gapIn)).toEqual({ group: 1, gap: 2 })
+    expect(dropTargetOf(1, true, true, { bar: 0 }, gapIn)).toEqual({ group: 0, gap: 2 })
+
+    // 列宽：不分栏时右边一栏是 0；记着的比例不对时各一半，最多 80%
+    expect(columnsOf(false, 0.3)).toBe('minmax(0, 100fr) 0px minmax(0, 0fr)')
+    expect(columnsOf(true, 0.5)).toBe('minmax(0, 50fr) 1px minmax(0, 50fr)')
+    expect(columnsOf(true, Number.NaN)).toBe('minmax(0, 50fr) 1px minmax(0, 50fr)')
+    expect(columnsOf(true, 0.95)).toMatch(/^minmax\(0, 80fr\) 1px /)
+    // 拖动条：两栏都至少 280 宽；编辑区太窄时各一半
+    expect(clampRatio(0.1, 1000) * 1000).toBeCloseTo(280)
+    expect(clampRatio(0.9, 1000) * 1000).toBeCloseTo(720)
+    expect(clampRatio(0.4, 1000)).toBe(0.4)
+    expect(clampRatio(0.1, 2000)).toBe(0.2)
+    expect(clampRatio(0.2, 400)).toBe(0.5)
+  })
+
+  it('在右边打开：标签挪过去（不会两边各一个），焦点到右边、⌘S 存右边的；再打开左边的文件焦点回到左边；新打开的开在焦点那一栏', async () => {
+    const { disk } = await setup({ 'hw1/a.md': 'a', 'hw1/b.md': 'b', 'hw1/c.md': 'c', 'hw1/d.md': 'd' })
+    const h = await mountTabs()
+    for (const p of ['hw1/a.md', 'hw1/b.md', 'hw1/c.md']) await h.current.open(p)
+    await flush()
+    expect(h.current.split).toBe(false)
+    expect(h.current.active).toBe('hw1/c.md')
+    // 左边只剩一个标签时不能挪到右边（左边不能空着）
+    expect(h.current.canOpenRight('hw1/b.md')).toBe(true)
+    expect(h.current.canOpenRight('hw1/new.md')).toBe(true)
+
+    h.current.moveToGroup('hw1/b.md', 1)
+    await flush()
+    expect(h.current.split).toBe(true)
+    expect(g(h, 0)).toEqual(['hw1/a.md', 'hw1/c.md'])
+    expect(g(h, 1)).toEqual(['hw1/b.md'])
+    expect(h.current.tabs).toHaveLength(3)
+    expect(h.current.actives).toEqual(['hw1/c.md', 'hw1/b.md'])
+    expect(h.current.focused).toBe(1)
+    expect(h.current.active).toBe('hw1/b.md')
+
+    // 焦点那一栏的当前标签：⌘S 存它
+    h.current.change('hw1/b.md', 'b 改了')
+    h.current.change('hw1/c.md', 'c 改了')
+    await flush()
+    await h.current.save()
+    expect(disk.get('hw1/b.md')).toBe('b 改了')
+    expect(disk.get('hw1/c.md')).toBe('c')
+
+    // 打开已经开在左边的文件：焦点回到左边、切到它（不在右边再开一个）
+    await h.current.open('hw1/a.md')
+    await flush()
+    expect(h.current.focused).toBe(0)
+    expect(h.current.actives).toEqual(['hw1/a.md', 'hw1/b.md'])
+    expect(h.current.active).toBe('hw1/a.md')
+    // 点了右边：新打开的开在右边
+    h.current.focusGroup(1)
+    await flush()
+    await h.current.open('hw1/d.md')
+    await flush()
+    expect(g(h, 1)).toEqual(['hw1/b.md', 'hw1/d.md'])
+    expect(h.current.active).toBe('hw1/d.md')
+    // 文件树里「在右边打开」左边的文件：挪过去
+    await h.current.open('hw1/c.md', { group: 1 })
+    await flush()
+    expect(g(h, 0)).toEqual(['hw1/a.md'])
+    expect(g(h, 1)).toEqual(['hw1/b.md', 'hw1/d.md', 'hw1/c.md'])
+    expect(h.current.actives).toEqual(['hw1/a.md', 'hw1/c.md'])
+    // 现在 a 是左边唯一的标签：不能再挪到右边，文件树里「在右边打开」它只是切过去
+    expect(h.current.canOpenRight('hw1/a.md')).toBe(false)
+    await h.current.open('hw1/a.md', { group: 1 })
+    await flush()
+    expect(g(h, 0)).toEqual(['hw1/a.md'])
+    expect(h.current.focused).toBe(0)
+    h.unmount()
+  })
+
+  it('关闭、移到左边：当前标签换成同一栏旁边的；右边空了只剩一栏；左边全关了右边的挪到左边；关闭其他只关这一栏的', async () => {
+    await setup({ 'hw1/a.md': 'a', 'hw1/b.md': 'b', 'hw1/c.md': 'c', 'hw1/d.md': 'd' })
+    const h = await mountTabs()
+    for (const p of ['hw1/a.md', 'hw1/b.md', 'hw1/c.md', 'hw1/d.md']) await h.current.open(p)
+    await flush()
+    h.current.moveToGroup('hw1/b.md', 1)
+    h.current.moveToGroup('hw1/c.md', 1)
+    await flush()
+    expect(g(h, 1)).toEqual(['hw1/b.md', 'hw1/c.md'])
+    expect(h.current.actives).toEqual(['hw1/d.md', 'hw1/c.md'])
+    // 右边的标签拖到左边标签栏的最前面
+    h.current.moveToGroup('hw1/c.md', 0, 0)
+    await flush()
+    expect(g(h, 0)).toEqual(['hw1/c.md', 'hw1/a.md', 'hw1/d.md'])
+    expect(h.current.actives).toEqual(['hw1/c.md', 'hw1/b.md'])
+    expect(h.current.focused).toBe(0)
+    // 在一栏里换顺序：当前标签、焦点不变
+    h.current.move('hw1/c.md', 3)
+    await flush()
+    expect(g(h, 0)).toEqual(['hw1/a.md', 'hw1/d.md', 'hw1/c.md'])
+    expect(h.current.active).toBe('hw1/c.md')
+
+    // 关闭其他：只关左边的（右边的 b 还在）
+    await h.current.closeOthers('hw1/d.md')
+    await flush()
+    expect(g(h, 0)).toEqual(['hw1/d.md'])
+    expect(g(h, 1)).toEqual(['hw1/b.md'])
+    expect(h.current.actives).toEqual(['hw1/d.md', 'hw1/b.md'])
+
+    // 右边最后一个关掉：只剩一栏，焦点回到左边
+    h.current.focusGroup(1)
+    await flush()
+    expect(h.current.active).toBe('hw1/b.md')
+    await h.current.close('hw1/b.md')
+    await flush()
+    expect(h.current.split).toBe(false)
+    expect(h.current.focused).toBe(0)
+    expect(h.current.active).toBe('hw1/d.md')
+    // 不分栏时点不到右边
+    h.current.focusGroup(1)
+    await flush()
+    expect(h.current.focused).toBe(0)
+
+    // 左边的全关了：右边的都挪到左边
+    await h.current.open('hw1/a.md')
+    await flush()
+    h.current.moveToGroup('hw1/a.md', 1)
+    await flush()
+    expect(h.current.actives).toEqual(['hw1/d.md', 'hw1/a.md'])
+    await h.current.close('hw1/d.md')
+    await flush()
+    expect(h.current.split).toBe(false)
+    expect(h.current.tabs).toEqual([expect.objectContaining({ path: 'hw1/a.md', group: 0 })])
+    expect(h.current.active).toBe('hw1/a.md')
+
+    // 右边的移到左边（放到最后面）：右边空了，只剩一栏
+    await h.current.open('hw1/b.md')
+    await flush()
+    h.current.moveToGroup('hw1/a.md', 1)
+    await flush()
+    h.current.moveToGroup('hw1/a.md', 0)
+    await flush()
+    expect(h.current.split).toBe(false)
+    expect(g(h, 0)).toEqual(['hw1/b.md', 'hw1/a.md'])
+    expect(h.current.active).toBe('hw1/a.md')
+    h.unmount()
+  })
+
+  it('⌘\\：焦点在左边时把当前标签放到右边，在右边时放回左边；左边只有一个标签时不动；改名时两栏的当前标签跟着改', async () => {
+    await setup({ 'hw1/a.md': 'a', 'hw1/sub/b.md': 'b' })
+    const h = await mountTabs()
+    await h.current.open('hw1/a.md')
+    await flush()
+    pressSplit()
+    await flush()
+    expect(h.current.split).toBe(false)
+    await h.current.open('hw1/sub/b.md')
+    await flush()
+    pressSplit()
+    await flush()
+    expect(g(h, 1)).toEqual(['hw1/sub/b.md'])
+    expect(h.current.active).toBe('hw1/sub/b.md')
+    h.current.renamePath('hw1/sub', 'hw1/notes')
+    await flush()
+    expect(h.current.actives).toEqual(['hw1/a.md', 'hw1/notes/b.md'])
+    pressSplit()
+    await flush()
+    expect(h.current.split).toBe(false)
+    expect(g(h, 0)).toEqual(['hw1/a.md', 'hw1/notes/b.md'])
+    expect(h.current.active).toBe('hw1/notes/b.md')
+    h.unmount()
+  })
+
+  it('记住分栏：两栏的标签、当前标签、焦点在哪一栏，回来时照样分成两栏；左边的文件都不在了只剩一栏；旧的样子（只有 paths / active）照样恢复成一栏', async () => {
+    const { main, disk } = await setup({ 'hw1/a.md': 'a', 'hw1/b.md': 'b', 'hw1/c.md': 'c' })
+    let h = await mountTabs()
+    for (const p of ['hw1/a.md', 'hw1/b.md', 'hw1/c.md']) await h.current.open(p)
+    await flush()
+    h.current.moveToGroup('hw1/c.md', 1)
+    h.current.setActive('hw1/a.md')
+    await flush()
+    expect(await main.get(KEY)).toEqual({
+      paths: ['hw1/a.md', 'hw1/b.md', 'hw1/c.md'],
+      active: 'hw1/a.md',
+      groups: [
+        { paths: ['hw1/a.md', 'hw1/b.md'], active: 'hw1/a.md' },
+        { paths: ['hw1/c.md'], active: 'hw1/c.md' }
+      ],
+      focused: 0
+    })
+    h.current.focusGroup(1)
+    await flush()
+    expect((await main.get(KEY))?.focused).toBe(1)
+    h.unmount()
+
+    // 回来：照样两栏，焦点在右边
+    h = await mountTabs()
+    expect(h.current.split).toBe(true)
+    expect(g(h, 0)).toEqual(['hw1/a.md', 'hw1/b.md'])
+    expect(g(h, 1)).toEqual(['hw1/c.md'])
+    expect(h.current.actives).toEqual(['hw1/a.md', 'hw1/c.md'])
+    expect(h.current.focused).toBe(1)
+    expect(h.current.active).toBe('hw1/c.md')
+    expect(h.current.tabs.find((t: T) => t.path === 'hw1/c.md')).toMatchObject({ kind: 'markdown', text: 'c' })
+    h.unmount()
+
+    // 左边的文件都在别处删掉了：右边的挪到左边，只剩一栏
+    disk.delete('hw1/a.md')
+    disk.delete('hw1/b.md')
+    h = await mountTabs()
+    expect(h.current.split).toBe(false)
+    expect(h.current.tabs).toEqual([expect.objectContaining({ path: 'hw1/c.md', group: 0 })])
+    expect(h.current.active).toBe('hw1/c.md')
+    expect(await main.get(KEY)).toEqual({ paths: ['hw1/c.md'], active: 'hw1/c.md' })
+    h.unmount()
+
+    // 旧的样子：都在左边
+    disk.set('hw1/a.md', 'a')
+    await main.set(KEY, { paths: ['hw1/a.md', 'hw1/c.md'], active: 'hw1/a.md' })
+    h = await mountTabs()
+    expect(h.current.split).toBe(false)
+    expect(g(h, 0)).toEqual(['hw1/a.md', 'hw1/c.md'])
+    expect(h.current.active).toBe('hw1/a.md')
+    h.unmount()
+  })
+})
+
 describe('每个文件读到哪（这次运行期间，记在主进程里）：先取好再恢复标签，攒一会儿一起交，改名跟着走，删掉了不再记', () => {
   const KEY = 'c1/hw1'
   /** 主进程那边用真的 api/positions.ts（只在内存里）；磁盘、记着的标签是假的 */

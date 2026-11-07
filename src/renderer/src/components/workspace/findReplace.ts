@@ -321,7 +321,11 @@ const dialogOf = (el: KeyTarget): unknown => el.closest?.('[role="dialog"], .ant
 
 /**
  * 焦点不在编辑器里时按 ⌘F：焦点在文件树、标签、按钮上（或者 body）时看得见的编辑器管（刚从文件树、标签打开文件时焦点就在那里）；
- * 在能打字的地方（输入框、终端、别的编辑区）时交给那里。在弹窗里时只管同一个弹窗里的编辑器
+ * 在能打字的地方（输入框、终端、别的编辑区）时交给那里。在弹窗里时只管同一个弹窗里的编辑器。
+ * 编辑区分成两栏时两边的编辑器都看得见：只有焦点那一栏的管（另一栏的编辑区带 data-group-idle，见 EditorTabs）
  */
 export const ownsFindKey = (target: KeyTarget, editor: KeyTarget): boolean =>
-  !target.isContentEditable && !/^(INPUT|TEXTAREA|SELECT)$/i.test(target.tagName ?? '') && dialogOf(target) === dialogOf(editor)
+  !target.isContentEditable &&
+  !/^(INPUT|TEXTAREA|SELECT)$/i.test(target.tagName ?? '') &&
+  dialogOf(target) === dialogOf(editor) &&
+  !editor.closest?.('[data-group-idle]')

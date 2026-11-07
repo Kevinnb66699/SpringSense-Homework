@@ -228,16 +228,21 @@ describe('选中的字预填、⌘F 由谁管', () => {
     expect(findMatches(['g f(x) = a.b* fx'], re).map((m) => m.exec[0])).toEqual(['f(x) = a.b*'])
   })
 
-  it('ownsFindKey：焦点在文件树、标签、按钮、body 上时编辑器管；在输入框、终端、可编辑的地方时不管；弹窗里的只管同一个弹窗里的编辑器', () => {
+  it('ownsFindKey：焦点在文件树、标签、按钮、body 上时编辑器管；在输入框、终端、可编辑的地方时不管；弹窗里的只管同一个弹窗里的编辑器；分栏时另一栏的不管', () => {
     const editor = { closest: () => null }
     for (const tagName of ['BUTTON', 'BODY', 'DIV']) expect(ownsFindKey({ tagName, isContentEditable: false, closest: () => null }, editor)).toBe(true)
     for (const tagName of ['INPUT', 'TEXTAREA', 'select']) expect(ownsFindKey({ tagName, closest: () => null }, editor)).toBe(false)
     expect(ownsFindKey({ tagName: 'DIV', isContentEditable: true }, editor)).toBe(false)
     const dialog = { name: 'modal' }
     const inDialog = { tagName: 'BUTTON', closest: () => dialog }
+    const dialogEditor = { closest: (s: string) => (s.includes('dialog') ? dialog : null) }
     expect(ownsFindKey(inDialog, editor)).toBe(false)
-    expect(ownsFindKey(inDialog, { closest: () => dialog })).toBe(true)
-    expect(ownsFindKey({ tagName: 'BUTTON', closest: () => null }, { closest: () => dialog })).toBe(false)
+    expect(ownsFindKey(inDialog, dialogEditor)).toBe(true)
+    expect(ownsFindKey({ tagName: 'BUTTON', closest: () => null }, dialogEditor)).toBe(false)
+    // 分栏时焦点不在的那一栏（编辑区带 data-group-idle）
+    const idle = { name: 'pane' }
+    const idleEditor = { closest: (s: string) => (s === '[data-group-idle]' ? idle : null) }
+    expect(ownsFindKey({ tagName: 'BUTTON', closest: () => null }, idleEditor)).toBe(false)
   })
 })
 

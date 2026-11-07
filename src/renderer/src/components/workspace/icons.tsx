@@ -74,6 +74,14 @@ export const IconPanelRightOpen = make(
   </>
 )
 
+/** 编辑区分成左右两栏 */
+export const IconColumns = make(
+  <>
+    <rect width="18" height="18" x="3" y="3" rx="2" />
+    <path d="M12 3v18" />
+  </>
+)
+
 export const IconHeading = make(
   <>
     <path d="M6 12h12" />
