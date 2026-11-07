@@ -37,6 +37,7 @@ function clickTrayItem(app: ElectronApplication, prefix: string): Promise<void> 
 }
 
 test('菜单栏图标和 Dock 角标：数字、菜单、点了打开作业、立即刷新、设置开关、关了窗口还在', async () => {
+  test.skip(process.platform !== 'darwin', '菜单栏图标和 Dock 角标只有 macOS 有')
   const root = makeTempDir('menu-bar-e2e-')
   const userData = join(root, 'userData')
   const ctx = testContext(root)
@@ -72,8 +73,9 @@ test('菜单栏图标和 Dock 角标：数字、菜单、点了打开作业、�
       ]
     })
   )
-  // GitHub API 指向一个连不上的本机端口：整个测试不访问网络
-  const { app, page } = await launchApp({ userData, env: { SPRINGSENSE_GITHUB_API_BASE: 'http://127.0.0.1:9' } })
+  // GitHub API 指向一个连不上的本机端口：整个测试不访问网络。打开窗口时不自动刷新：不然「立即刷新」可能赶上还没结束的这次
+  // （refreshAll 去重，它在别的电脑交作业之前就获取过了），菜单栏图标自己会扫描本机的仓库
+  const { app, page } = await launchApp({ userData, env: { SPRINGSENSE_NO_AUTO_REFRESH: '1', SPRINGSENSE_GITHUB_API_BASE: 'http://127.0.0.1:9' } })
   try {
     // 作业一和手动作业在 24 小时内；隐藏的作业二、交了的作业四不算；作业三两天后截止，只在列表里
     await expect.poll(() => trayState(app).then((s) => s && { tray: s.tray, title: s.title, badge: s.badge })).toEqual({ tray: true, title: '2', badge: '2' })
@@ -113,9 +115,25 @@ test('菜单栏图标和 Dock 角标：数字、菜单、点了打开作业、�
     expect(JSON.parse(readFileSync(join(userData, 'config.json'), 'utf8')).menuBar).toEqual({ tray: false, dockBadge: false })
     await section.scrollIntoViewIfNeeded()
     await page.screenshot({ path: 'test-results/menu-bar-settings.png', animations: 'disabled' })
-    await traySwitch.click()
-    await badgeSwitch.click()
-    await expect(badgeSwitch).toBeChecked()
+    // 系统设置了「减少动态效果」时再打开：开关的滑块、背景和点击时的水波纹都直接变（过渡时长为 0）
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    try {
+      await traySwitch.click()
+      await badgeSwitch.click()
+      await expect(badgeSwitch).toBeChecked()
+      await expect
+        .poll(() =>
+          badgeSwitch.evaluate((el) => {
+            const handle = el.querySelector('.ant-switch-handle')!
+            // 水波纹插在开关的最前面，最新的一个在第一个
+            const wave = el.firstElementChild?.querySelector('.ant-wave')
+            return [el, handle, el.querySelector('.ant-switch-inner')!].map((e) => getComputedStyle(e).transitionDuration).concat(getComputedStyle(handle, '::before').transitionDuration, wave ? getComputedStyle(wave).transitionDuration : 'no wave')
+          })
+        )
+        .toEqual(['0s', '0s', '0s', '0s', '0s'])
+    } finally {
+      await page.emulateMedia({ reducedMotion: 'no-preference' })
+    }
     await expect.poll(() => trayState(app).then((s) => s && { tray: s.tray, title: s.title, badge: s.badge })).toEqual({ tray: true, title: '1', badge: '1' })
     expect(JSON.parse(readFileSync(join(userData, 'config.json'), 'utf8')).menuBar).toEqual({ tray: true, dockBadge: true })
 

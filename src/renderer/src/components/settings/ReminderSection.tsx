@@ -38,7 +38,7 @@ export default function ReminderSection({ reminders, onChange, menuBar, onMenuBa
       badge={!enabled ? { text: '已关闭', tone: 'neutral' } : leadMinutes.length > 0 ? { text: '已开启', tone: 'ok' } : { text: '没选提前量', tone: 'warn' }}
     >
       <div className={styles.row}>
-        <Switch aria-label="截止提醒" checked={enabled} disabled={!!busy} onChange={(v) => void run('enabled', () => onChange({ enabled: v }))} />
+        <Switch aria-label="截止提醒" className={styles.switch} checked={enabled} disabled={!!busy} onChange={(v) => void run('enabled', () => onChange({ enabled: v }))} />
         <span>{enabled ? '已开启' : '已关闭'}</span>
       </div>
       <div className={styles.field}>
@@ -58,11 +58,11 @@ export default function ReminderSection({ reminders, onChange, menuBar, onMenuBa
         <div className={styles.field}>
           <span className={styles.label}>菜单栏和 Dock</span>
           <div className={styles.row}>
-            <Switch aria-label="菜单栏图标" checked={menuBar.tray} disabled={!!busy} onChange={(v) => void run('tray', () => onMenuBarChange({ tray: v }))} />
+            <Switch aria-label="菜单栏图标" className={styles.switch} checked={menuBar.tray} disabled={!!busy} onChange={(v) => void run('tray', () => onMenuBarChange({ tray: v }))} />
             <span>菜单栏图标：旁边显示 24 小时内截止的作业数，点开列出最近要交的作业</span>
           </div>
           <div className={styles.row}>
-            <Switch aria-label="Dock 角标" checked={menuBar.dockBadge} disabled={!!busy} onChange={(v) => void run('badge', () => onMenuBarChange({ dockBadge: v }))} />
+            <Switch aria-label="Dock 角标" className={styles.switch} checked={menuBar.dockBadge} disabled={!!busy} onChange={(v) => void run('badge', () => onMenuBarChange({ dockBadge: v }))} />
             <span>Dock 角标：Dock 图标上显示同一个数</span>
           </div>
           <span className={styles.small}>和提醒一样只算还没交的作业（加上手动添加的作业这一期没完成的），不受上面开关的影响。关了窗口图标还在，退出应用才会去掉。</span>
