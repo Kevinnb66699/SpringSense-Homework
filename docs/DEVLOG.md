@@ -1041,3 +1041,22 @@ UI 接入时各区域 agent 报告的四个小遗留，每项都有单元测试�
 - **本地实测**（`--dry-run`，打包版 0.2.0，隐藏窗口、临时数据目录）：0.2.0 → 0.2.25（线上那份包）→ 0.2.26。0.2.25 里应用开着时多启动一次，state.json 留下 `booting {0.2.25, 1}`（老问题）；0.2.26 里多启动 3 次，每次之后都是 `{active: 0.2.26, bad: [], booting: null}`，第一个实例过了看门狗的 90 秒（等到 95 秒）还在、版本没被记坏；PDF、加粗、MathJax、源码 + 预览、菜单栏图标的数字（测试状态）照旧；免费 AI 的说明照旧；之后「已是最新」。真的菜单栏图标长什么样仍然没亲眼看过（这台电脑上的进程没有屏幕录制权限）。
 - **发布**：`--no-build`，上传的包与实测的逐字节相同（sha256 243b15bd…）。**线上复核**：0.2.0 按默认地址直接更新到 0.2.26，同样的检查全部通过。
 - 发版仓库的 CHANGELOG 补上了 0.2.26。
+
+---
+
+## 2026-11-07 · Mac 桌面小组件：调研完，用户决定往后放
+
+- **决定**（用户）：先不做，往后放。下面是调研结论，以后捡起来时从这里开始（调研原始材料和原型在会话的临时目录里，会被清掉）。
+- **为什么不能像菜单栏图标一样直接热更新**：小组件只能是 Swift / SwiftUI 写的应用扩展（`.appex`），由系统的 `chronod` 加载，系统只认装在某个已登记应用的 `Contents/PlugIns/` 里的。热更新的文件在 `userData/hot/<版本>/`，进不了 `.app`；往 `/Applications/SpringSense Homework.app` 里写会破坏签名（重签后 cdhash 变，钥匙串照样读不出 Token / Key），macOS 13 起还有「App 管理」保护。点击打开作业要的链接协议也在 `Info.plist` 里。
+- **实测确认的**（macOS 26.4，只有命令行工具）：
+  - 不装 Xcode 能编：`swiftc -sdk <CLT 的 MacOSX.sdk> -target arm64-apple-macos14.0 -O -parse-as-library -application-extension … -framework WidgetKit -framework SwiftUI -Xlinker -e -Xlinker _NSExtensionMain`；`@main` 放在 `WidgetBundle` 上；入口必须是 `_NSExtensionMain`（苹果自己的和别人发布的小组件都是，用默认 `_main` 时进程一启动就退出）。Info.plist：`CFBundlePackageType XPC!`、`NSExtension.NSExtensionPointIdentifier = com.apple.widgetkit-extension`、`LSMinimumSystemVersion 14.0`。appex 约 190 KB。没有 `actool`（图标、颜色写在代码里）；可点的按钮、可配置的小组件要 Xcode 生成 App Intents 元数据。
+  - 必须开沙盒。App Group 在 ad-hoc 签名下不行（containermanagerd 日志：组 ID 要以 Team ID 开头）。可行的数据方案：主进程写 `userData/widget/upcoming.json`，小组件用 `com.apple.security.temporary-exception.files.home-relative-path.read-only` = `/Library/Application Support/SpringSense Homework/widget/` 读（沙盒里 `NSHomeDirectory()` 是容器，要用 `getpwuid` 拿真的家目录）。实测能读、换签名后照样能读。
+  - electron-builder 26.15.3：`mac.extraFiles` 放进 `PlugIns/`，`afterPack` 里先 `codesign --force --sign - --entitlements widget.entitlements <appex>`，electron-builder 会跳过 PlugIns 不再签，外层签名把它当嵌套代码封进去，`codesign --verify --deep --strict` 通过。`mac.protocols` 生成 `CFBundleURLTypes`。安装包兼容指纹不变（不要动 `SHELL_API`）。
+  - Electron 不注册协议时，用「按应用名打开」的链接也能收到 `open-url`（实测）；小组件的点击是不是这样传，没验证。
+  - 刷新：系统每天给 40–70 次，约 15–60 分钟一次；倒计时用 `Text(date, style: .relative)` 由系统实时走。Electron 没法直接调 `WidgetCenter.reloadAllTimelines`（只有 Swift 接口）。
+- **没验证、只能真机测的**：ad-hoc 签名的小组件在同学电脑上（浏览器下载 dmg → 拖进应用程序 →「仍要打开」→ 打开一次）会不会出现、能不能画出来——这是决定性的一步；系统还从没真的启动过我们的小组件（日志里有一句含义不明的「purging instead because we shouldn't cache it」）；换了签名不同的新安装包后已放好的小组件可能变灰，要 `killall chronod`（苹果论坛 853030）；macOS 13 只能在通知中心。
+- **三条路线**：
+  - A 新安装包（推荐）：小组件放进应用，发 0.3.0；每人重装一次、重填 Token 和 Key；验证通过后约 5–7 天。可以顺便把启动器「先抢单实例锁再选版本」的修复一起发。
+  - B 热更新下发一个独立的「SpringSense Widget.app」（zip 放在 `out/main`，`ditto -x -k --noqtn` 解压到本机后 `lsregister -f` / `pluginkit -a` 登记）：不用重装，每次热更新约多 60 KB，解压后签名有效；但没有先例证明系统会认放在「应用程序」外面的宿主，列表里名字是「SpringSense Widget」，点击要转交主应用（**只能用打开正在运行的那份的方式，不能 `open -n` / `--args`**，不然会撞上启动次数的问题），以后替换可能弹「App 管理」、主应用删了会留下孤儿。
+  - C 开发者账号（99 美元/年）：App Group、公证、不用「仍要打开」、换安装包不用重填密钥，都变成标准做法；要开 hardened runtime，整个应用重测。
+- **以后捡起来的第一步**：做验证包，A 和 B 一起测——在用户和一位同学（最好 macOS 15 / 26）的电脑上看能不能出现、能不能显示、点了能不能打开、换签名后会不会变灰。B 通过就走 B；只有 A 通过走 A 或 C；都不行就是 ad-hoc 的限制，只能 C。
