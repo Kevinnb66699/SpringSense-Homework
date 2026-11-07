@@ -345,6 +345,7 @@
   background: var(--ss-surface-sunken);
 }
 .avatar {
+  position: relative;
   flex: none;
   width: 40px;
   height: 40px;
@@ -356,6 +357,21 @@
   justify-content: center;
   font-size: 15px;
   font-weight: 600;
+}
+/* GitHub 头像盖在首字母上，加载出来才淡入（加载中、加载失败时看到首字母）；和导航栏左下角的一样（AppLayout.module.css） */
+.avatarImg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity var(--ss-motion) var(--ss-ease);
+}
+.avatarLoaded {
+  opacity: 1;
+  background: var(--ss-avatar-bg);
 }
 .accountText {
   flex: 1 1 auto;

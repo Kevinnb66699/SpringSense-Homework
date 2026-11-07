@@ -93,7 +93,7 @@ export function commitWebUrl(url: string | null | undefined, sha: string): strin
   return repo && /^[0-9a-f]{4,64}$/i.test(sha) ? `${repo}/commit/${sha}` : null
 }
 
-/** GitHub 头像（不需要 Token，SSH 连接也能用；会跳转到 avatars.githubusercontent.com）。导航栏的头像是 32px，按 2 倍屏取 64 */
-export function githubAvatarUrl(login: string): string {
-  return `https://github.com/${encodeURIComponent(login)}.png?size=64`
+/** GitHub 头像（不需要 Token，SSH 连接也能用；会跳转到 avatars.githubusercontent.com）。size 是像素：导航栏的头像是 32px，按 2 倍屏取 64 */
+export function githubAvatarUrl(login: string, size = 64): string {
+  return `https://github.com/${encodeURIComponent(login)}.png?size=${size}`
 }

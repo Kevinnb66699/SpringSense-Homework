@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { Input } from 'antd'
+import { githubAvatarUrl } from '@shared/githubUrl'
 import type { SettingsView } from '@shared/types'
+import { useAvatarImage } from '../../hooks/useAvatarImage'
 import { ApiError } from '../../lib/api'
 import { cx } from '../../ui/format'
 import { IconAlertTriangle, IconCheck, IconExternal, IconGithub, IconXCircle } from '../../ui/icons'
@@ -50,6 +52,8 @@ export default function GithubSection({ github, sshLogin, onSaveToken, onImportG
   }
 
   const connected = github.hasToken
+  // 和导航栏左下角一样显示 GitHub 头像（加载出来之前、加载失败时是首字母）；这里是 40px，按 2 倍屏取 80
+  const avatar = useAvatarImage(connected && github.login ? githubAvatarUrl(github.login, 80) : null)
   // 保存过 Token 但读不出来（装了新版本后钥匙串不让读），要重新导入
   const lost = !connected && github.tokenUnreadable
   const verifying = busy === 'save' || busy === 'gh'
@@ -77,6 +81,16 @@ export default function GithubSection({ github, sshLogin, onSaveToken, onImportG
         <div className={styles.account}>
           <span className={styles.avatar} aria-hidden="true">
             {(github.login ?? '?').slice(0, 1).toUpperCase()}
+            {avatar.src && (
+              <img
+                className={cx(styles.avatarImg, avatar.loaded && styles.avatarLoaded)}
+                src={avatar.src}
+                alt=""
+                draggable={false}
+                onLoad={avatar.onLoad}
+                onError={avatar.onError}
+              />
+            )}
           </span>
           <div className={styles.accountText}>
             <span className={styles.accountName}>已连接 @{github.login}</span>

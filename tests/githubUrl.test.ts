@@ -71,5 +71,7 @@ describe('githubAvatarUrl', () => {
   it('github.com/用户名.png，2 倍屏尺寸；用户名编码', () => {
     expect(githubAvatarUrl('Kevinnb66699')).toBe('https://github.com/Kevinnb66699.png?size=64')
     expect(githubAvatarUrl('a b/../c?d')).toBe('https://github.com/a%20b%2F..%2Fc%3Fd.png?size=64')
+    // 设置里的账号卡片是 40px
+    expect(githubAvatarUrl('Kevinnb66699', 80)).toBe('https://github.com/Kevinnb66699.png?size=80')
   })
 })

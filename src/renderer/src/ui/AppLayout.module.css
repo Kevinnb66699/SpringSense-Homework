@@ -135,6 +135,7 @@
   border-radius: inherit;
   object-fit: cover;
   opacity: 0;
+  transition: opacity var(--ss-motion) var(--ss-ease);
 }
 .avatarLoaded {
   opacity: 1;

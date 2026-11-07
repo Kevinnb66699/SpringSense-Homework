@@ -1,4 +1,4 @@
-// 导航栏左下角的 GitHub 头像（github.com/用户名.png）：加载出来显示图片，加载中、离线（或找不到这个账号）时显示用户名首字母。
+// 导航栏左下角、设置里 GitHub 账号卡片上的 GitHub 头像（github.com/用户名.png）：加载出来淡入图片，加载中、离线（或找不到这个账号）时显示用户名首字母；减少动态效果时不淡入。
 // 离线：对 github.com 的请求由 Playwright 拦下（中断或返回一张本地图片），不访问网络；GitHub API 指向不可达的地址。
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -64,4 +64,36 @@ test('离线时显示首字母，网络恢复后再试；加载出来之前也�
   await expect(img).toHaveCSS('opacity', '1')
   await expect(img).toHaveAttribute('draggable', 'false')
   await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true)
+})
+
+test('设置里的 GitHub 账号卡片也显示头像：离线时是首字母，加载出来淡入；减少动态效果时不淡入', async () => {
+  const { app, page } = launched
+  await app.context().unroute('https://github.com/**')
+  await app.context().route('https://github.com/**', (route) => route.abort('internetdisconnected'))
+  await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '设置', exact: true }).click()
+  const name = page.getByText(`已连接 @${LOGIN}`, { exact: true })
+  await expect(name).toBeVisible()
+  const card = page.locator('div').filter({ has: name }).filter({ has: page.getByRole('button', { name: '断开' }) }).last()
+  await expect(card.locator('img')).toHaveCount(0)
+  await expect(card).toContainText('E')
+
+  // 网络恢复：卡片上的头像（40px，按 2 倍屏取 80）淡入
+  await app.context().unroute('https://github.com/**')
+  await app.context().route('https://github.com/**', (route) => route.fulfill({ status: 200, contentType: 'image/png', body: PNG }))
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  const img = card.locator('img')
+  await expect(img).toHaveAttribute('src', `https://github.com/${LOGIN}.png?size=80`)
+  await expect(img).toHaveCSS('opacity', '1')
+  await expect(img).toHaveAttribute('draggable', 'false')
+  expect(await img.evaluate((el) => getComputedStyle(el).transitionDuration)).not.toBe('0s')
+  const rail = page.getByRole('navigation', { name: '主导航' }).locator('img')
+
+  // 减少动态效果：两处的头像都直接出现
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  try {
+    expect(await img.evaluate((el) => getComputedStyle(el).transitionDuration)).toBe('0s')
+    expect(await rail.evaluate((el) => getComputedStyle(el).transitionDuration)).toBe('0s')
+  } finally {
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+  }
 })
