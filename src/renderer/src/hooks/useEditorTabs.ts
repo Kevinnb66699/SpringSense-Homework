@@ -488,6 +488,27 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
     return () => window.removeEventListener('keydown', onKey, true)
   }, [])
 
+  /**
+   * 编辑器里还没报告的内容（Vditor 的 input 回调有约 1 秒延迟）马上记到标签上：换成另一种 Markdown 编辑器之前调用，
+   * 新的编辑器打开的是最新的内容；记着的磁盘内容不动，未保存照旧
+   */
+  const flush = (): void => {
+    const now = new Map<string, string>()
+    for (const t of tabsRef.current) {
+      if (!isTextTab(t) || !getters.current.has(t.path)) continue
+      const v = latestValue(t)
+      if (v !== t.text || t.pending) now.set(t.path, v)
+    }
+    if (!now.size) return
+    for (const [p, v] of now) if (v !== tabsRef.current.find((t) => t.path === p)?.text) bump(p)
+    const apply = (t: EditorTab): EditorTab => {
+      const v = now.get(t.path)
+      return v === undefined ? t : { ...t, text: v, pending: false }
+    }
+    tabsRef.current = tabsRef.current.map(apply)
+    setTabs((ts) => ts.map(apply))
+  }
+
   // 关闭窗口/退出前由主进程询问并请求全部保存；重载页面时拦截
   useUnsavedGuard(
     tabs.some(isDirty),
@@ -535,25 +556,14 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
         ts.some((t) => t.path === path && !t.pending) ? ts.map((t) => (t.path === path ? { ...t, pending: true } : t)) : ts
       )
     },
+    flush,
     /**
-     * 编辑器里还没报告的内容（Vditor 的 input 回调有约 1 秒延迟）马上记到标签上：换成另一种 Markdown 编辑器之前调用，
-     * 新的编辑器打开的是最新的内容；记着的磁盘内容不动，未保存照旧
+     * 文件树里拖动移动这些文件 / 文件夹之前：编辑器里还没报告的内容记到标签上（标签跟着挪过去、编辑器重建后照样是未保存的最新内容，存到新的位置），
+     * 等它们正在进行的保存写完（不然会写回原来的位置）
      */
-    flush() {
-      const now = new Map<string, string>()
-      for (const t of tabsRef.current) {
-        if (!isTextTab(t) || !getters.current.has(t.path)) continue
-        const v = latestValue(t)
-        if (v !== t.text || t.pending) now.set(t.path, v)
-      }
-      if (!now.size) return
-      for (const [p, v] of now) if (v !== tabsRef.current.find((t) => t.path === p)?.text) bump(p)
-      const apply = (t: EditorTab): EditorTab => {
-        const v = now.get(t.path)
-        return v === undefined ? t : { ...t, text: v, pending: false }
-      }
-      tabsRef.current = tabsRef.current.map(apply)
-      setTabs((ts) => ts.map(apply))
+    async settle(paths: string[]) {
+      flush()
+      await Promise.all([...saves.current].filter(([p]) => paths.some((x) => isUnder(p, x))).map(([, s]) => s))
     },
     save,
     saveAll,

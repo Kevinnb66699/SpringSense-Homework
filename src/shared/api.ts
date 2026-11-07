@@ -33,6 +33,8 @@ import type {
   FolderScan,
   GitSource,
   ImportResult,
+  MoveChoice,
+  MoveResult,
   RefreshState,
   ReminderSettings,
   SettingsView,
@@ -42,6 +44,7 @@ import type {
   TeacherFeedback,
   TeacherFeedbackContent,
   TerminalSession,
+  UndoMoveResult,
   UpdateState
 } from './types'
 
@@ -273,6 +276,16 @@ export interface Api {
     create(courseId: string, path: string, type: 'file' | 'dir'): Promise<void>
     rename(courseId: string, from: string, to: string): Promise<void>
     trash(courseId: string, path: string): Promise<void>
+    /**
+     * 文件树里拖动移动：把 paths（文件、文件夹）移到 dest 文件夹里，都只能在作业文件夹 dir 里。不跟随符号链接，已经在 dest 里的不动。
+     * 和 dest 里已有的重名时先一项都不移动、返回 conflicts，问过用户后带上 resolutions（按要移动的项目）再调一次。
+     * 替换掉的先放着：undoMove 撤销时连同移动了的一起放回原处，提示收起后 finishMove 把它们移到废纸篓（退出应用时也会）
+     */
+    move(courseId: string, input: { dir: string; paths: string[]; dest: string; resolutions?: Record<string, MoveChoice> }): Promise<MoveResult>
+    /** 撤销一次拖动移动（move 返回的 undoId）：移动了的放回原处，替换掉的放回来 */
+    undoMove(courseId: string, undoId: string): Promise<UndoMoveResult>
+    /** 不再能撤销了（提示收起）：这次替换掉的移到废纸篓 */
+    finishMove(courseId: string, undoId: string): Promise<void>
     /** 图片存到 `<作业文件夹>/assets/`，返回相对于 md 文件所在目录的路径 */
     saveImage(courseId: string, mdPath: string, fileName: string, data: Uint8Array): Promise<{ relativePath: string; path: string }>
     /**

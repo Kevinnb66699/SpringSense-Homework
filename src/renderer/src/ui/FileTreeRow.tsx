@@ -26,7 +26,8 @@ export interface FileTreeRowProps {
   active?: boolean
   /** 文件夹：里面有改动时在名字后面显示橙点 */
   hasChangesInside?: boolean
-  onClick(node: FileNode): void
+  /** event：看按没按着 ⌘ / ⇧（多选） */
+  onClick(node: FileNode, event: React.MouseEvent<HTMLElement>): void
   onContextMenu?(node: FileNode, event: React.MouseEvent<HTMLElement>): void
   className?: string
 }
@@ -82,7 +83,7 @@ export default function FileTreeRow({
         className
       )}
       style={{ paddingLeft: 4 + depth * 16 + (isDir ? 0 : 20) }}
-      onClick={() => onClick(node)}
+      onClick={(e) => onClick(node, e)}
       onContextMenu={
         onContextMenu
           ? (e) => {

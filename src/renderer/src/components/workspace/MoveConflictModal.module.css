@@ -1,0 +1,61 @@
+.container {
+  padding: 22px 24px 20px !important;
+}
+/* 换到下一个重名时内容淡入（弹窗本身的出现 / 收起是 antd 的动画） */
+.body {
+  animation: mcIn var(--ss-motion-fast) var(--ss-ease);
+}
+@keyframes mcIn {
+  from {
+    opacity: 0;
+  }
+}
+.head {
+  display: flex;
+  gap: 14px;
+}
+.icon {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ss-warning-tint);
+  color: var(--ss-warning-icon);
+}
+.main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.title {
+  margin: 6px 0 0;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+  color: var(--ss-text);
+  overflow-wrap: anywhere;
+}
+.text {
+  margin: 10px 0 0;
+  font-size: 13px;
+  line-height: 21px;
+  color: var(--ss-text-2);
+  overflow-wrap: anywhere;
+}
+.all {
+  margin-top: 12px;
+}
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 22px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .body {
+    animation: none;
+  }
+}

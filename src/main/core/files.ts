@@ -106,7 +106,7 @@ export async function notifyRepoChanged(ctx: AppContext, courseId: string): Prom
 const notifyTimers = new Map<string, ReturnType<typeof setTimeout>>()
 
 /** 编辑器频繁保存时防抖 1s 再通知；在工作区锁内计算状态，避免 git status 占用 index.lock 与提交/合并撞车 */
-function scheduleNotify(ctx: AppContext, courseId: string): void {
+export function scheduleNotify(ctx: AppContext, courseId: string): void {
   clearTimeout(notifyTimers.get(courseId))
   notifyTimers.set(
     courseId,

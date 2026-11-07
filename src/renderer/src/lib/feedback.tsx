@@ -17,6 +17,8 @@ export interface ToastOptions {
   action?: { label: string; onClick(): void }
   /** 停留秒数，默认按类型 */
   duration?: number
+  /** 提示收起了（到时间了、点了按钮、关掉了）：如「撤销」不再能点之后做的事 */
+  onClose?(): void
 }
 
 export interface ErrorOptions {
@@ -208,6 +210,7 @@ export function useFeedback(): Feedback {
         key,
         type,
         duration: opts.duration ?? DURATION[type],
+        onClose: opts.onClose,
         className: 'ss-toast-notice',
         icon: <span className={`ss-toast-icon ss-toast-icon-${type}`}>{TOAST_ICON[type]}</span>,
         content: (

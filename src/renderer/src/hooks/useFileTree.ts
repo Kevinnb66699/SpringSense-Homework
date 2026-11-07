@@ -3,6 +3,7 @@ import type { FileNode, ImportResult } from '@shared/types'
 import { api, importFiles as importLocalFiles, pathForFile } from '../lib/api'
 import { useFeedback } from '../lib/feedback'
 import { baseName, errorText, isUnder, joinPath, parentDir } from './fileKind'
+import { expandedAfter, remapPath, selectRows, topLevel, type SelectHow, type TreeSelection } from './treeMove'
 
 /** 输入名称的弹窗：新建文件 / 新建文件夹（建在 parent 下）/ 重命名 */
 export type NameDialog = { mode: 'file' | 'dir'; parent: string } | { mode: 'rename'; node: FileNode }
@@ -69,6 +70,8 @@ export function useFileTree(courseId: string, dir: string, opts: Options = {}) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [selected, setSelected] = useState<FileNode | null>(null)
+  /** 多选（⌘ 点、⇧ 点）：选中模型见 treeMove.ts 的 selectRows */
+  const [selection, setSelection] = useState<TreeSelection>({ paths: null, anchor: null })
   const [expanded, setExpanded] = useState<string[]>([])
   const [dialog, setDialog] = useState<NameDialog | null>(null)
   const [dialogBusy, setDialogBusy] = useState(false)
@@ -213,6 +216,48 @@ export function useFileTree(courseId: string, dir: string, opts: Options = {}) {
     void reload()
   }
 
+  /** 右键多选着的几项「删除 N 项（移到废纸篓）」：问一次，一项一项移到废纸篓；有删不掉的最后一起说 */
+  const trashMany = async (paths: string[]): Promise<void> => {
+    const top = topLevel(paths)
+    if (!top.length) return
+    const ok = await feedback.confirm({
+      title: `把这 ${top.length} 项移到废纸篓？`,
+      content: `${listOf(top.map(baseName))}。文件夹里的所有文件会一起移到废纸篓，需要时可以从废纸篓找回。`,
+      okText: '移到废纸篓',
+      danger: true
+    })
+    if (!ok) return
+    const failed: string[] = []
+    let firstError: unknown = null
+    for (const path of top) {
+      try {
+        await api.files.trash(courseId, path)
+        optsRef.current.onTrashed?.(path)
+      } catch (err) {
+        failed.push(baseName(path))
+        firstError ??= err
+      }
+    }
+    setSelection({ paths: null, anchor: null })
+    if (selected && top.some((p) => isUnder(selected.path, p))) setSelected(null)
+    void reload()
+    if (failed.length) feedback.error(firstError, `有 ${failed.length} 项没能删除（${listOf(failed)}）`)
+  }
+
+  /**
+   * 拖动移动了 / 撤销了之后：展开着的文件夹、点过的那一项跟着换路径，移过去的所在的文件夹展开，
+   * 移过去的那几项选中（在新的位置高亮）
+   */
+  const followMoves = (moves: { from: string; to: string }[]): void => {
+    const to = moves.map((m) => m.to)
+    setExpanded((keys) => expandedAfter(keys, moves, to, dir))
+    setSelected((n) => {
+      const path = n ? remapPath(n.path, moves) : ''
+      return n && path !== n.path ? { ...n, path, name: baseName(path) } : n
+    })
+    setSelection({ paths: to, anchor: to[0] ?? null })
+  }
+
   /** 在文件树里粘贴（⌘V）：复制到 destDir（和拖进来一样按位置算：焦点在文件夹行 = 这个文件夹，在文件行 = 它所在的文件夹，其它 = 作业文件夹） */
   const paste = (destDir: string, files: File[]): void => {
     if (!files.length) return feedback.warning('剪贴板里没有文件或图片。可以先在 Finder 里拷贝文件，或者截图到剪贴板，再到这里粘贴')
@@ -248,6 +293,13 @@ export function useFileTree(courseId: string, dir: string, opts: Options = {}) {
     refresh,
     selected,
     select: setSelected,
+    selection,
+    /** 点了一行（见 treeMove.ts 的 selectRows）：plain 回到平常的高亮，⌘ 点 / ⇧ 点多选 */
+    selectRows: (path: string, how: SelectHow, order: string[], shown: string[], start?: string | null) =>
+      setSelection((sel) => selectRows(sel, path, how, order, shown, start)),
+    /** Esc：不再多选 */
+    clearSelection: () => setSelection((sel) => (sel.paths ? { ...sel, paths: null } : sel)),
+    followMoves,
     expanded,
     setExpanded,
     dialog,
@@ -258,6 +310,7 @@ export function useFileTree(courseId: string, dir: string, opts: Options = {}) {
     closeDialog: () => setDialog(null),
     submitDialog,
     trash,
+    trashMany,
     importing,
     importFiles,
     paste,
