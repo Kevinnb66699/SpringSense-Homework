@@ -1,10 +1,14 @@
 // 编辑区里一个文件读到哪了：量出滚到哪、光标在哪，再打开时滚回去（记在哪见 hooks/useReadingPositions.ts）。
 // 还原时直接设 scrollTop（不平滑滚动），内容还在变高（图片、公式晚一点才撑开）时每帧跟上，用户自己一动就停
 import type { ReadingPosition } from '@shared/types'
+import { mathFallbackPending } from './mathFallback'
 
 export type ScrollView = 'edit' | 'read' | 'code'
 
-/** 内容高度这么多帧没变（图片也都载入了）就算稳定了 */
+/**
+ * 内容高度这么多帧没变（图片也都载入了，也没有 KaTeX 渲染不了的公式在等 MathJax）就算稳定了。
+ * MathJax 第一次要载入、解析 1.8MB 的脚本（快的电脑上也要几十毫秒，慢的更久），光等 10 帧（120Hz 的屏幕上只有 83ms）不一定等得到它换上
+ */
 const SETTLE_FRAMES = 10
 /** 最多跟这么久（图片一直载不完时） */
 const SETTLE_MAX_MS = 3000
@@ -113,7 +117,7 @@ export function settleScroll(scroller: HTMLElement, target: () => number, done?:
     const t = Math.max(0, target())
     if (Math.abs(scroller.scrollTop - t) >= 1) scroller.scrollTop = t
     const h = scroller.scrollHeight
-    stable = h === last && Array.from(scroller.querySelectorAll('img'), (i) => i.complete).every(Boolean) ? stable + 1 : 0
+    stable = h === last && Array.from(scroller.querySelectorAll('img'), (i) => i.complete).every(Boolean) && !mathFallbackPending(scroller) ? stable + 1 : 0
     last = h
     if (stable >= SETTLE_FRAMES || performance.now() - start > SETTLE_MAX_MS) return stop()
     frame = requestAnimationFrame(step)

@@ -289,6 +289,23 @@ div.mathjax {
 .mathjax :global(mjx-container[justify='right']) {
   text-align: right;
 }
+/* 表格（array、matrix……）的框线和 |、:、\hline、\hdashline 画的线：默认粗细时 MathJax 不在线上写线宽、填充，靠这几条
+   （不然从外层继承 stroke-width="0"、fill="currentColor"：线都没了，框被填成实心、盖住里面的内容） */
+.mathjax :global(g[data-mml-node='mtable'] > line[data-line]),
+.mathjax :global(g[data-mml-node='mtable'] > rect[data-frame]) {
+  stroke-width: 70px;
+  fill: none;
+}
+.mathjax :global(g[data-mml-node='mtable'] > .mjx-dashed) {
+  stroke-dasharray: 140;
+}
+.mathjax :global(g[data-mml-node='mtable'] > .mjx-dotted) {
+  stroke-linecap: round;
+  stroke-dasharray: 0, 140;
+}
+.mathjax :global(g[data-mml-node='mtable'] > g > svg) {
+  overflow: visible;
+}
 /* 给读屏软件的 MathML 副本：看不见 */
 .mathjax :global(mjx-assistive-mml) {
   position: absolute !important;

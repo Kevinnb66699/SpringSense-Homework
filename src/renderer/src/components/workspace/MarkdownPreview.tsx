@@ -28,6 +28,8 @@ interface Props {
   untrusted?: boolean
   /** untrusted 时没加载的图片换成的说明；不传是同学 Markdown 里的外部图片的说法 */
   blockedNote?: BlockedNote
+  /** untrusted 时也把 KaTeX 渲染不了的公式换成 MathJax 的结果（老师的评语；同学的内容只用 KaTeX）。自己的内容总是换 */
+  mathFallback?: boolean
   className?: string
 }
 
@@ -47,19 +49,21 @@ export default function MarkdownPreview({
   onRendered,
   untrusted = false,
   blockedNote,
+  mathFallback = false,
   className
 }: Props): React.JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
   const feedback = useFeedback()
   const after = useRef(onRendered)
   after.current = onRendered
+  const fallback = !untrusted || mathFallback
 
-  // 自己的内容：KaTeX 渲染不了的公式换成 MathJax 的结果（mathFallback.ts）；同学、老师的内容只用 KaTeX
+  // 自己的内容、老师的评语：KaTeX 渲染不了的公式换成 MathJax 的结果（mathFallback.ts）；同学的内容只用 KaTeX
   useEffect(() => {
     const el = ref.current
-    if (!el || untrusted) return
-    return watchMathFallback(el, CDN, FALLBACK)
-  }, [untrusted])
+    if (!el || !fallback) return
+    return watchMathFallback(el, CDN, FALLBACK, untrusted)
+  }, [fallback, untrusted])
 
   useEffect(() => {
     const el = ref.current
@@ -83,7 +87,7 @@ export default function MarkdownPreview({
           if (target) a.title = linkLabel(target)
         }
         // 同学的公式不交给 Vditor：它把 KaTeX 的报错信息（带着公式原文）当 HTML 放进页面（见 untrustedMath.ts）
-        if (untrusted) untrustedMathRender(el, CDN, () => !cancelled)
+        if (untrusted) untrustedMathRender(el, CDN, () => !cancelled, fallback)
         else Vditor.mathRender(el, { cdn: CDN, math: mathOptions() })
         after.current?.(el)
       })
@@ -95,7 +99,7 @@ export default function MarkdownPreview({
     return () => {
       cancelled = true
     }
-  }, [markdown, linkBase, docPath, untrusted, blockedNote])
+  }, [markdown, linkBase, docPath, untrusted, blockedNote, fallback])
 
   // 只读预览里点一下就打开链接（见 followLink）；窗口本身从不跳转
   const onClick = (e: React.MouseEvent<HTMLDivElement>): void => {

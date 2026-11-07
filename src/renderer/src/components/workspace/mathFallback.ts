@@ -2,11 +2,13 @@
 // 渲染不了的（multline、eqnarray、\unicode……）Vditor 把公式元素标成 .language-math.vditor-reset--error，原文在 data-math
 // （node_modules/vditor/src/ts/markdown/mathRender.ts）。出现第一个这样的公式时才加载 Vditor 自带的 MathJax 3.1.2，加载好后只把这些换成 MathJax 的结果。
 // KaTeX 渲染好的从不重画：排版不跳，\R、\bm 这些 MathJax 3.1.2 没有的命令照常显示。
-// 只给自己的内容用（编辑器、作业说明、版本历史）；同学、老师的内容（untrustedMath.ts）只用 KaTeX、不加载 MathJax。
+// 给自己的内容（编辑器、作业说明、版本历史）和老师的评语用（评语按不受信任的内容：MathJax 的结果里会去请求外部地址的属性去掉）；
+// 同学的内容（untrustedMath.ts）只用 KaTeX、不加载 MathJax。
 //
 // 不用 Vditor 自己的 MathJax（engine: 'MathJax'）：它用同步 XHR 取回脚本、当内联脚本插入，被 CSP（index.html）挡住；
 // 设置只在第一次生效，\newcommand 在整个窗口里一直有效；从不 texReset（带 \label 的公式渲染第二次就报错）；报错信息当 HTML 放进页面；每个公式挂右键菜单和 tabindex。
 import { mathOptions } from './markdownMath'
+import { styleLoads } from './untrustedHtml'
 
 /** Vditor 的 KaTeX 渲染失败的公式 */
 const FAILED = '.language-math.vditor-reset--error[data-math]'
@@ -24,6 +26,13 @@ const PACKAGES = ['base', 'ams', 'amscd', 'bbox', 'boldsymbol', 'braket', 'bussp
  * 每个公式之前清空（和 KaTeX 一样只在这个公式里有效）：一个文档里的定义不会改掉别的文档、别的公式的显示，同样的原文总是同样的结果（所以能缓存）
  */
 const DEFINITION_MAPS = ['new-Command', 'new-Environment', 'new-Delimiter', 'ams-declare-ops']
+
+/** MathJax 3.1.2 解析 TeX 时的一个命令（Macro） */
+interface TexMacro {
+  symbol: string
+  func(parser: { GetNext(): string }, name: string, ...args: unknown[]): unknown
+  args: unknown[]
+}
 
 /** 用到的 MathJax 3.1.2 的几样 */
 interface MathJaxApi {
@@ -55,6 +64,8 @@ const win = globalThis as unknown as { MathJax?: unknown; katex?: { renderToStri
 /** 加载好的 MathJax（没加载、加载失败时为 null） */
 let ready: Render | null = null
 let loading: Promise<Render | null> | null = null
+/** 加载有结果了（加载好了，或者失败了） */
+let settled = false
 
 /** 同样的原文就是同样的结果（定义每次清空）：编辑器每次输入都重画这一块，用缓存的；最多记这么多个 */
 const CACHE_SIZE = 200
@@ -94,8 +105,18 @@ function loadMathJax(cdn: string): Promise<Render | null> {
       console.error('[math] mathjax', err)
       return null
     })
-    .then((render) => (ready = render))
+    .then((render) => {
+      settled = true
+      return (ready = render)
+    })
   return loading
+}
+
+/**
+ * root 里有公式在等 MathJax（正在加载，加载好后才换上，换上时公式多半会变高）：还原读到哪时要等它（readingPosition.ts 的 settleScroll，和等图片载入一样）
+ */
+export function mathFallbackPending(root: ParentNode): boolean {
+  return !!loading && !settled && !!root.querySelector(FAILED)
 }
 
 function engine(mj: MathJaxApi): Render | null {
@@ -103,11 +124,27 @@ function engine(mj: MathJaxApi): Render | null {
   // 解析时用的那几张表（MapHandler.getMap 按名字找到的不一定是这几张）
   const maps = DEFINITION_MAPS.map((name) => (options?.handlers?.retrieve(name) as { map?: unknown } | null)?.map)
   const colors = (options?.packageData?.get('color') as { model?: { userColors?: unknown } } | undefined)?.model?.userColors
-  // 找不到存定义的地方（不是这个版本的 MathJax）：定义会串到别的公式、文档里，不用它
-  if (!mj.tex2svg || !mj.texReset || !maps.every((m) => m instanceof Map) || !(colors instanceof Map)) {
+  const unicode = (options?.handlers?.retrieve('unicode') as { map?: unknown } | null)?.map
+  const macro = unicode instanceof Map ? (unicode.get('unicode') as TexMacro | undefined) : undefined
+  // 找不到存定义的地方、\unicode（不是这个版本的 MathJax）：定义会串到别的公式、文档里，不用它
+  if (!mj.tex2svg || !mj.texReset || !maps.every((m) => m instanceof Map) || !(colors instanceof Map) || !(unicode instanceof Map) || !macro?.func) {
     console.error('[math] mathjax: 找不到存定义的地方，不用 MathJax')
     return null
   }
+  // \unicode[字体]{…}、\unicode[高,深]{…}：MathJax 按字符记下字体和高深（unicode 扩展里的 UnicodeCache，拿不到也清不掉），
+  // 之后别的公式、文档里同一个字符的 \unicode{…} 也用它。不支持带 [] 的写法，留着 KaTeX 的报错（解析到这个命令时看，\let、\def 换了名字的也一样）
+  const Macro = macro.constructor as new (symbol: string, func: TexMacro['func'], args: unknown[]) => TexMacro
+  unicode.set(
+    'unicode',
+    new Macro(
+      macro.symbol,
+      (parser, name, ...args) => {
+        if (parser.GetNext() === '[') throw new Error('不支持 \\unicode[…]')
+        return macro.func(parser, name, ...args)
+      },
+      macro.args
+    )
+  )
   const api = mj as Required<Pick<MathJaxApi, 'tex2svg' | 'texReset'>>
   return (tex, display) => {
     try {
@@ -151,6 +188,15 @@ function errorAsText(el: HTMLElement, tex: string): void {
   el.textContent = message
 }
 
+/**
+ * 老师的评语（不受信任的内容）：去掉 MathJax 结果里放进页面就会去请求外部地址的属性（见 untrustedHtml.ts）。
+ * \bbox[…]、\mmlToken 能写 style（background-image:url(…)、cursor:url(…)），\color{url(…)} 原样写进 fill、stroke，\mmlToken 还能写 href
+ */
+function dropLoads(out: Element): void {
+  for (const el of [out, ...out.querySelectorAll('*')])
+    for (const { name, value } of [...el.attributes]) if (/href$/i.test(name) || styleLoads(value)) el.removeAttribute(name)
+}
+
 export interface FallbackClasses {
   /** 包着 MathJax 结果的那一层（块级公式是 div，行内是 span） */
   box: string
@@ -163,9 +209,9 @@ export interface FallbackClasses {
  * 只改公式预览里的 DOM（公式元素的内容、去掉报错的 class，data-math 照旧）：编辑器保存的 Markdown、光标、撤销都不受影响
  * （Lute 转 Markdown 时不看预览；Vditor 记撤销时把预览换回 data-math 里的原文）。
  * 编辑器每次输入都把改了的块整个换成新的元素、重新用 KaTeX 渲染：新元素再换一次（有缓存，和 KaTeX 在同一轮里换掉，不闪），
- * 已经换掉、不在页面里了、原文变了的元素不再动它
+ * 已经换掉、不在页面里了、原文变了的元素不再动它。untrusted：老师的评语，MathJax 的结果去掉会请求外部地址的属性再放进页面
  */
-export function watchMathFallback(root: HTMLElement, cdn: string, classes: FallbackClasses): () => void {
+export function watchMathFallback(root: HTMLElement, cdn: string, classes: FallbackClasses, untrusted = false): () => void {
   let stopped = false
   /** 处理过的公式元素和当时的原文 */
   const seen = new WeakMap<Element, string>()
@@ -179,8 +225,15 @@ export function watchMathFallback(root: HTMLElement, cdn: string, classes: Fallb
     const out = rendered(render, tex, display)
     // MathJax 也渲染不了：留着 KaTeX 的报错
     if (!out) return
+    if (untrusted) dropLoads(out)
     const box = document.createElement(display ? 'div' : 'span')
     box.className = fade ? `${classes.box} ${classes.fadeIn}` : classes.box
+    if (fade) {
+      // 只淡入一次：放完（减少动态效果时时长是 0，也算放完）、被打断（标签切走了，藏了起来）就去掉，切回这个标签时不再重放
+      const faded = (): void => box.classList.remove(classes.fadeIn)
+      box.addEventListener('animationend', faded, { once: true })
+      box.addEventListener('animationcancel', faded, { once: true })
+    }
     box.append(out)
     el.classList.remove('vditor-reset--error')
     el.replaceChildren(box)

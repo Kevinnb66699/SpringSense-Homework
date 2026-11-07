@@ -6,19 +6,23 @@
 import { mathOptions } from './markdownMath'
 
 export interface Katex {
-  renderToString(tex: string, opts: { displayMode: boolean; output: 'html'; macros: object; throwOnError: false }): string
+  renderToString(tex: string, opts: { displayMode: boolean; output: 'html'; macros: object; throwOnError: boolean }): string
 }
 
-/** 把 root 里的公式渲染出来；和 Vditor.mathRender 的写法一样（同样的参数和 data-math），只是出错时不把报错信息当 HTML */
-export function renderMathSafely(root: ParentNode, katex: Katex, macros: object): void {
+/**
+ * 把 root 里的公式渲染出来；和 Vditor.mathRender 的写法一样（同样的参数和 data-math），只是出错时不把报错信息当 HTML。
+ * marked：公式写错时和 Vditor 一样标成 .vditor-reset--error、显示报错信息（只当文字），好换成 MathJax 的结果（mathFallback.ts，老师的评语）；
+ * 不然 KaTeX 把原文转义后显示成红字（同学的内容）
+ */
+export function renderMathSafely(root: ParentNode, katex: Katex, macros: object, marked = false): void {
   for (const m of root.querySelectorAll<HTMLElement>('.language-math')) {
     // 和 Vditor 一样：不换行空格当普通空格
     const tex = (m.textContent ?? '').replace(/ /g, ' ')
     m.setAttribute('data-math', tex)
     try {
-      m.innerHTML = katex.renderToString(tex, { displayMode: m.tagName === 'DIV', output: 'html', macros, throwOnError: false })
-    } catch {
-      m.textContent = tex
+      m.innerHTML = katex.renderToString(tex, { displayMode: m.tagName === 'DIV', output: 'html', macros, throwOnError: marked })
+    } catch (e) {
+      m.textContent = marked && e instanceof Error ? e.message : tex
       m.className = 'language-math vditor-reset--error'
     }
   }
@@ -59,14 +63,14 @@ async function loadKatex(cdn: string): Promise<Katex> {
   return (window as unknown as { katex: Katex }).katex
 }
 
-/** 同学内容里的公式：有公式才加载 KaTeX；alive() 为 false（预览已经换了内容）时不再动它 */
-export function untrustedMathRender(root: HTMLElement, cdn: string, alive: () => boolean): void {
+/** 同学内容里的公式：有公式才加载 KaTeX；alive() 为 false（预览已经换了内容）时不再动它；marked 见 renderMathSafely */
+export function untrustedMathRender(root: HTMLElement, cdn: string, alive: () => boolean, marked = false): void {
   if (!root.querySelector('.language-math')) return
   // 每个文档一份新的 macros（见 markdownMath.ts）
   const { macros } = mathOptions()
   loadKatex(cdn)
     .then((katex) => {
-      if (alive()) renderMathSafely(root, katex, macros)
+      if (alive()) renderMathSafely(root, katex, macros, marked)
     })
     .catch((err) => console.error('[preview] katex', err))
 }
