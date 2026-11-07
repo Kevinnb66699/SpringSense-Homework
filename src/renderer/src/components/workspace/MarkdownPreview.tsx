@@ -4,6 +4,7 @@ import { useFeedback } from '../../lib/feedback'
 import { cx } from '../../ui/format'
 import { linkLabel, resolveLink } from './markdownLinks'
 import { mathOptions } from './markdownMath'
+import { watchMathFallback } from './mathFallback'
 import { followLink } from './openLink'
 import { untrustedNodes, type BlockedNote } from './untrustedHtml'
 import { untrustedMathRender } from './untrustedMath'
@@ -31,6 +32,7 @@ interface Props {
 }
 
 const CDN = './vditor'
+const FALLBACK = { box: md.mathjax, fadeIn: md.mathjaxIn }
 
 /**
  * 只读的 Markdown 渲染（和编辑器同一个 Lute 引擎）。只渲染 KaTeX 公式；
@@ -51,6 +53,13 @@ export default function MarkdownPreview({
   const feedback = useFeedback()
   const after = useRef(onRendered)
   after.current = onRendered
+
+  // 自己的内容：KaTeX 渲染不了的公式换成 MathJax 的结果（mathFallback.ts）；同学、老师的内容只用 KaTeX
+  useEffect(() => {
+    const el = ref.current
+    if (!el || untrusted) return
+    return watchMathFallback(el, CDN, FALLBACK)
+  }, [untrusted])
 
   useEffect(() => {
     const el = ref.current

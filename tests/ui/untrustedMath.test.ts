@@ -82,4 +82,14 @@ describe('同学 Markdown 里的公式', () => {
     expect(inline.innerHTML).toBe(katex.renderToString('v = 480\\text{ km/h}', { displayMode: false, output: 'html', macros: {} }))
     expect(block.innerHTML).toBe(katex.renderToString('\\frac{a}{b}', { displayMode: true, output: 'html', macros: {} }))
   })
+
+  it('MathJax 的写法（\\mbox、\\displaylines，#37）：同学的内容里也用 KaTeX 正常显示，不是红字', () => {
+    const els = preview('速度 $3\\mbox{ m/s}$\n\n$$\n\\displaylines{a=b\\\\c=d}\n$$\n')
+    expect(els).toHaveLength(2)
+    for (const m of els) {
+      expect(m.className).toBe('language-math')
+      expect(m.innerHTML).toContain('class="katex')
+      expect(m.innerHTML).not.toContain('katex-error')
+    }
+  })
 })

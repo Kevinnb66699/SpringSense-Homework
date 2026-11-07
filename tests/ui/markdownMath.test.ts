@@ -22,7 +22,7 @@ const LUTE_PATH = '../../node_modules/vditor/dist/js/lute/lute.min.js'
 // 应用里同一个 KaTeX（Vditor 自带）
 const KATEX_PATH = '../../node_modules/vditor/dist/js/katex/katex.min.js'
 let lute: LuteEngine
-let katex: { renderToString(tex: string, opts: { output: string; macros: object }): string }
+let katex: { renderToString(tex: string, opts: { output: string; macros: object; displayMode?: boolean; throwOnError?: boolean }): string }
 
 beforeAll(async () => {
   await import(/* @vite-ignore */ LUTE_PATH)
@@ -37,7 +37,7 @@ const unescape = (s: string): string => s.replace(/&amp;/g, '&').replace(/&lt;/g
 
 describe('行内公式：$ 后面紧跟数字', () => {
   it('编辑器和预览共用的设置打开了 inlineDigit', () => {
-    expect(mathOptions()).toEqual({ engine: 'KaTeX', inlineDigit: true, macros: {} })
+    expect(mathOptions()).toMatchObject({ engine: 'KaTeX', inlineDigit: true })
   })
 
   it('每次给一份新的 macros：一个文档（如同学的）里的 \\gdef 不会改掉别的文档里的公式', () => {
@@ -64,5 +64,69 @@ describe('行内公式：$ 后面紧跟数字', () => {
   it('一个钱数、写成 \\$ 的、代码里的 $ 仍是普通文字', () => {
     for (const text of ['一共花了 $5。', '一共花了 \\$5 和 \\$10。', '变量 `$5` 不是公式'])
       expect(lute.Md2HTML(text), text).not.toContain('language-math')
+  })
+})
+
+// #37：Obsidian、Typora（MathJax）里常见、KaTeX 本来不认的写法，用应用里同一个 KaTeX 渲染（throwOnError: true，出错就抛）
+describe('MathJax 的写法（兼容宏）', () => {
+  const render = (tex: string, displayMode: boolean, macros: object = mathOptions().macros): string =>
+    katex.renderToString(tex, { displayMode, output: 'html', macros, throwOnError: true })
+  /** 渲染出来的字（去掉 MathML 副本和标签） */
+  const text = (html: string): string =>
+    html
+      .replace(/<span class="katex-mathml">[\s\S]*?<\/math><\/span>/g, '')
+      .replace(/<[^>]+>/g, '')
+      .replace(/&ZeroWidthSpace;|\u200b/g, '')
+
+  it('没有兼容宏时这些写法都报错（KaTeX 不认）', () => {
+    for (const [tex, display] of [
+      ['\\mbox{km} x', false],
+      ['\\displaylines{a=b\\\\c=d}', true],
+      ['\\require{cancel}\\cancel{x}', false],
+      ['E=mc^2\\label{e}\\tag{1}', true],
+      ['\\DeclareMathOperator{\\sgn}{sgn}\\sgn x', true]
+    ] as const)
+      expect(() => render(tex, display, {}), tex).toThrow(/Undefined control sequence/)
+  })
+
+  it('\\mbox{…}：和 \\text{…} 一样', () => {
+    expect(text(render('\\mbox{km} x', false))).toBe(text(render('\\text{km} x', false)))
+    expect(text(render('v = 3\\mbox{ m/s}', false))).toContain('m/s')
+  })
+
+  it('\\displaylines{…}：几行居中排（和 gathered 一样）', () => {
+    const html = render('\\displaylines{a=b\\\\c=d}', true)
+    expect(html).toBe(render('\\begin{gathered}a=b\\\\c=d\\end{gathered}', true))
+    expect(text(html)).toContain('a=b')
+    expect(text(html)).toContain('c=d')
+  })
+
+  it('\\require{…}：忽略，后面的公式照常（cancel 是 KaTeX 自带的）', () => {
+    expect(render('\\require{cancel}\\cancel{x}', false)).toBe(render('\\cancel{x}', false))
+    expect(render('\\require{physics} y', false)).toBe(render('y', false))
+  })
+
+  it('\\label{…}：不显示；\\tag 照常编号，align 里也能写', () => {
+    const html = render('E=mc^2\\label{e}\\tag{1}', true)
+    expect(html).toBe(render('E=mc^2\\tag{1}', true))
+    expect(text(html)).not.toContain('e}')
+    expect(text(render('\\begin{align}a&=b\\label{x}\\\\c&=d\\end{align}', true))).not.toContain('x')
+  })
+
+  it('\\DeclareMathOperator{\\sgn}{sgn}：正体的算符；带 * 的上下标在正上下方；这个文档里后面的公式也能用', () => {
+    const macros = mathOptions().macros
+    expect(render('\\DeclareMathOperator{\\sgn}{sgn}\\sgn x', true, macros)).toBe(render('\\operatorname{sgn} x', true))
+    expect(render('\\sgn y', false, macros)).toBe(render('\\operatorname{sgn} y', false))
+    expect(render('\\DeclareMathOperator*{\\argmax}{arg\\,max}\\argmax_x f', true, macros)).toBe(render('\\operatorname*{arg\\,max}_x f', true))
+  })
+
+  it('每个文档一份：一个文档里 \\DeclareMathOperator 定义的命令，别的文档里没有；兼容宏本身没被改', () => {
+    const one = mathOptions().macros
+    const other = mathOptions().macros
+    expect(one).not.toBe(other)
+    render('\\DeclareMathOperator{\\foo}{foo}\\foo', true, one)
+    expect(Object.keys(one)).toContain('\\foo')
+    expect(() => render('\\foo', true, other)).toThrow(/Undefined control sequence: \\foo/)
+    expect(Object.keys(mathOptions().macros)).toEqual(['\\mbox', '\\displaylines', '\\require', '\\label', '\\DeclareMathOperator'])
   })
 })

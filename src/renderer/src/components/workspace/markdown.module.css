@@ -252,6 +252,69 @@
   text-align: right;
 }
 
+/*
+ * KaTeX 渲染不了、换成 MathJax 的公式（mathFallback.ts）：和 KaTeX 的一样大（正文的 1.21 倍；SVG 的大小已经换成了 em）。
+ * 块级的和 KaTeX 的 .katex-display 一样上下留 1em、居中，比框宽时在框里横向滚动；带 \tag 的占满一行、编号靠右（MathJax 自己的排法）。
+ * 下面几条是 MathJax 自己的样式（它的样式表没有放进页面）
+ */
+div.mathjax {
+  width: max-content;
+  min-width: 100%;
+  margin: 1em 0;
+}
+.mathjax :global(mjx-container) {
+  position: relative;
+  direction: ltr;
+  font-size: 1.21em;
+}
+.mathjax :global(mjx-container) > svg {
+  overflow: visible;
+}
+.mathjax :global(mjx-container[display='true']) {
+  display: block;
+  text-align: center;
+}
+.mathjax :global(mjx-container[width='full']) {
+  display: flex;
+}
+/* 带编号的 SVG 占满一行（MathJax 写的 width="100%" 被 Vditor 的 .vditor-reset svg { width: auto } 盖掉了）；
+   这一层按内容算宽度（width: max-content）时只算公式和编号的宽度（MathJax 写在 style 里的 min-width），不按 SVG 默认的 300px */
+.mathjax :global(mjx-container[width='full']) > svg {
+  flex: 1 1 0;
+  width: 0;
+}
+.mathjax :global(mjx-container[justify='left']) {
+  text-align: left;
+}
+.mathjax :global(mjx-container[justify='right']) {
+  text-align: right;
+}
+/* 给读屏软件的 MathML 副本：看不见 */
+.mathjax :global(mjx-assistive-mml) {
+  position: absolute !important;
+  top: 0;
+  left: 0;
+  clip: rect(1px, 1px, 1px, 1px);
+  padding: 1px 0 0 0 !important;
+  border: 0 !important;
+  display: block !important;
+  width: auto !important;
+  overflow: hidden !important;
+  user-select: none;
+}
+.mathjax :global(mjx-assistive-mml[display='block']) {
+  width: 100% !important;
+}
+/* 等 MathJax 加载完才换上的（之前显示着 KaTeX 的报错）：淡入 */
+.mathjaxIn {
+  animation: mathjaxIn var(--ss-motion) var(--ss-ease);
+}
+@keyframes mathjaxIn {
+  from {
+    opacity: 0;
+  }
+}
+
 /* 版本历史里的小号排版 */
 .compact :global(.vditor-reset) {
   font-size: 14px;
