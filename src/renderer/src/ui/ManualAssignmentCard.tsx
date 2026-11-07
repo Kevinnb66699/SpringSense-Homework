@@ -74,7 +74,7 @@ export default function ManualAssignmentCard({
   return (
     <article className={cx(styles.card, urgent && styles.urgent, state === 'missed' && own.missedCard)} aria-label={`${item.title}（手动添加的作业 · ${when} 截止）`}>
       <div className={styles.head}>
-        {item.courseId ? <CourseTag courseId={item.courseId} courseName={courseName} /> : <span className={own.mine}>我的</span>}
+        {item.courseId ? <CourseTag courseId={item.courseId} courseName={courseName} className={own.tag} /> : <span className={own.mine}>我的</span>}
         <span className={own.schedule} title={item.schedule.kind === 'weekly' ? '每周循环：这一期截止后出现下一期' : '一次性的作业'}>
           {item.schedule.kind === 'weekly' && <IconRepeat size={12} />}
           {scheduleLabel(item.schedule)}
@@ -103,7 +103,7 @@ export default function ManualAssignmentCard({
 
       <div className={styles.grow} />
 
-      <DeadlineCountdown deadline={card.deadline} now={now} />
+      <DeadlineCountdown deadline={card.deadline} now={now} className={own.due} />
 
       <div className={cx(styles.foot, own.foot)}>
         {open ? (

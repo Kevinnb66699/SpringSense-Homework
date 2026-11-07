@@ -1,7 +1,10 @@
 // 「复制」按钮（#30，离线）：设置里 SSH 公钥的「复制」、错误详情里的「复制」真的把文字放进系统剪贴板（以前写剪贴板的权限被拒、却照样显示「已复制」）；
 // 写不进去时显示「复制失败」，剪贴板不变；变成「已复制」/「复制失败」时的颜色过渡跟着「减少动态效果」。
-// 会动到系统剪贴板：开始前记下原来的内容，结束后放回去（只有这个文件碰系统剪贴板）
-import { rmSync } from 'node:fs'
+// 会动到系统剪贴板（只有这个文件碰它）：同时跑的几份（几个工作目录各自跑全套、--repeat-each）排队，一次一份；
+// 开始前记下原来的内容，结束时剪贴板里还是这个文件放进去的文字才放回去（中途自己复制了东西就不动）
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { cloneFixtureCourse, createCourseFixture, makeTempDir, removeDir, testContext } from '../tests/helpers/fixtures'
 import { launchApp, nav, type LaunchedApp } from './app'
@@ -13,11 +16,51 @@ let launched: LaunchedApp
 let app: ElectronApplication
 let page: Page
 
+/** 系统剪贴板只有一个，别处同时在跑的这个文件也在用：排队的锁是一个固定的文件夹，建得出来就拿到了 */
+const LOCK = join(tmpdir(), 'springsense-homework-e2e-clipboard.lock')
+let locked = false
+
+/** 拿着锁的进程已经不在了（崩了、被杀了，没来得及放），或者拿了 15 分钟还没放：锁作废 */
+function lockIsStale(): boolean {
+  try {
+    if (Date.now() - statSync(LOCK).mtimeMs > 15 * 60_000) return true
+    process.kill(Number(readFileSync(join(LOCK, 'pid'), 'utf8')), 0)
+    return false
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'ESRCH'
+  }
+}
+
+/** 等到拿到锁：别处在用时每半秒看一次 */
+async function lockClipboard(): Promise<void> {
+  for (;;) {
+    try {
+      mkdirSync(LOCK)
+      locked = true
+      writeFileSync(join(LOCK, 'pid'), String(process.pid))
+      return
+    } catch (e) {
+      if (locked || (e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+    }
+    if (lockIsStale()) rmSync(LOCK, { recursive: true, force: true })
+    else await new Promise((r) => setTimeout(r, 500))
+  }
+}
+
+/** 这个文件放进剪贴板的文字（哨兵、「复制」应该放进去的内容）：结束时剪贴板里还是其中之一，才放回原来的内容 */
+const written = new Set<string>()
 const readClip = (): Promise<string> => app.evaluate(({ clipboard }) => clipboard.readText())
 /** 每次点之前先放一个哨兵：剪贴板里原来就有的文字不会让测试碰巧通过 */
-const setClip = (text: string): Promise<void> => app.evaluate(({ clipboard }, t) => clipboard.writeText(t), text)
+const setClip = (text: string): Promise<void> => {
+  written.add(text)
+  return app.evaluate(({ clipboard }, t) => clipboard.writeText(t), text)
+}
 
 test.beforeAll(async () => {
+  // 先排队拿到剪贴板（前面可能还有几份在跑），再记下原来的内容
+  test.setTimeout(20 * 60_000)
+  await lockClipboard()
+  written.clear()
   const ctx = testContext(root)
   const fixture = await createCourseFixture(root)
   await cloneFixtureCourse(ctx, fixture)
@@ -39,20 +82,27 @@ test.beforeAll(async () => {
 })
 
 test.afterAll(async () => {
-  await app
-    ?.evaluate(async ({ clipboard }) => {
-      const g = globalThis as Record<string, unknown>
-      const items = g.__savedClipItems as Awaited<ReturnType<typeof clipboard.read>> | undefined
-      try {
-        if (items?.length) await clipboard.write(items)
-        else clipboard.clear()
-      } catch {
-        await clipboard.writeText(String(g.__savedClipText ?? ''))
-      }
-    })
-    .catch((e) => console.log('[clipboard] 没能放回原来的内容', e))
-  await launched?.app.close()
-  removeDir(root)
+  try {
+    await app
+      ?.evaluate(async ({ clipboard }, ours) => {
+        // 剪贴板里已经不是这个文件放进去的了：是中途自己复制了东西，不动它
+        if (!ours.includes(await clipboard.readText())) return
+        const g = globalThis as Record<string, unknown>
+        const items = g.__savedClipItems as Awaited<ReturnType<typeof clipboard.read>> | undefined
+        try {
+          if (items?.length) await clipboard.write(items)
+          else clipboard.clear()
+        } catch {
+          await clipboard.writeText(String(g.__savedClipText ?? ''))
+        }
+      }, [...written])
+      .catch((e) => console.log('[clipboard] 没能放回原来的内容', e))
+    await launched?.app.close()
+    removeDir(root)
+  } finally {
+    if (locked) rmSync(LOCK, { recursive: true, force: true })
+    locked = false
+  }
 })
 
 test('设置里 SSH 公钥的「复制」：剪贴板里就是这把公钥；颜色过渡跟着「减少动态效果」', async () => {
@@ -65,6 +115,7 @@ test('设置里 SSH 公钥的「复制」：剪贴板里就是这把公钥；颜
   const region = page.getByRole('region', { name: 'SSH 密钥' })
 
   await setClip('SENTINEL-SSH')
+  written.add(pub)
   await region.getByRole('button', { name: '复制', exact: true }).click()
   await expect(region.getByRole('button', { name: '已复制', exact: true })).toBeVisible()
   await expect.poll(readClip).toBe(pub)
@@ -93,16 +144,19 @@ test('错误详情的「复制」：剪贴板里是标题、课程、git 命令�
   await expect(dialog.getByText(/^\$ git fetch/)).toBeVisible()
   const tech = await dialog.getByText(/^\$ git fetch/).locator('..').evaluate((el) => [...el.children].map((c) => c.textContent ?? ''))
   expect(tech.length).toBeGreaterThan(2)
+  // 课程那一行：课程名（课程标签悬停时的说明）· 标签后面的说明
+  const tag = dialog.getByTitle('2026-TEST', { exact: true })
+  await expect(tag).toHaveText('TEST')
+  const context = (await tag.locator('xpath=following-sibling::span[1]').textContent())!
+  expect(context).toMatch(/^2026-TEST( · .+)?$/)
+  // 和弹窗里显示的一模一样：标题、课程，空一行，命令和 git 的原始输出，空一行，时间和 Git 版本
+  const expected = [title, `2026-TEST · ${context}`, '', ...tech.slice(0, -1), '', tech.at(-1)].join('\n')
 
   await setClip('SENTINEL-ERR')
+  written.add(expected)
   await dialog.getByRole('button', { name: '复制', exact: true }).click()
   await expect(dialog.getByRole('button', { name: '已复制', exact: true })).toBeVisible()
-  await expect.poll(readClip).not.toBe('SENTINEL-ERR')
-  const clip = await readClip()
-  // 和弹窗里显示的一模一样：标题、课程，空一行，命令和 git 的原始输出，空一行，时间和 Git 版本
-  const course = clip.split('\n')[1]
-  expect(course).toContain('2026-TEST')
-  expect(clip).toBe([title, course, '', ...tech.slice(0, -1), '', tech.at(-1)].join('\n'))
+  await expect.poll(readClip).toBe(expected)
   // 颜色过渡跟着「减少动态效果」
   const duration = (): Promise<string> => dialog.getByRole('button', { name: /复制/ }).evaluate((el) => getComputedStyle(el).transitionDuration)
   expect(await duration()).not.toMatch(/^0s(, 0s)*$/)

@@ -1,15 +1,23 @@
 // 手动添加的作业交到课程作业库（#18，离线）：每周的作业选了课 → 「打开」在作业库里建好文件夹（README）→ 作业工作区里新建、编辑文件
 // → 提交并推送到本地裸仓库扮演的作业库 → 卡片上显示已提交；看板上不多一张课程作业的卡片，「完成」照样自己点，不能 AI 检查。
 // 弹窗里的文件夹名：跟着作业名称走、不能用的字符输入时就去掉、建好了只读；换了课说清楚原来的文件夹留着，换到还没下载的课没有「打开」。
-// 整张卡都能点开（#33，和课程作业的卡片一样）：第一次点卡片也会建好文件夹；键盘 Tab 到卡片按 Enter 也行；卡片上的按钮、「…」、循环规则的说明照样在上面。
+// 整张卡都能点开（#33，和课程作业的卡片一样）：第一次点卡片也会建好文件夹；键盘 Tab 到卡片按 Enter 也行；卡片上的按钮、「…」、循环规则的说明照样在上面，
+// 课程标签、「北京 …」、提交状态也在上面（悬停照样显示课程名、北京时间、待推送时怎么重试推送）。
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { WEEKDAY_NAMES } from '../src/shared/manualAssignments'
 import { cloneFixtureCourse, createCourseFixture, git, makeTempDir, removeDir, testContext } from '../tests/helpers/fixtures'
 import { launchApp } from './app'
 
 const card = (page: Page): ReturnType<Page['getByRole']> => page.getByRole('article', { name: /^每周物理练习（手动添加的作业 · / })
+/** 在它正中间点得到它自己：不被整张卡的点击区域盖住（悬停能显示它的说明） */
+const notCovered = (l: Locator): Promise<boolean> =>
+  l.evaluate((b) => {
+    const r = b.getBoundingClientRect()
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+    return !!hit && b.contains(hit)
+  })
 
 test('手动作业交到作业库：打开 → 工作区里写 → 提交并推送 → 卡片上已提交', async () => {
   const root = makeTempDir('manual-folder-e2e-')
@@ -58,6 +66,9 @@ test('手动作业交到作业库：打开 → 工作区里写 → 提交并推�
       })
     )
     expect(onTop).toEqual([true, true, true, true])
+    // 课程标签（悬停是课程名）、「北京 …」（悬停是北京时间；本机就在北京时间时没有）也在上面
+    expect(await notCovered(card(page).getByTitle(course.name, { exact: true }))).toBe(true)
+    if (-new Date().getTimezoneOffset() !== 480) expect(await notCovered(card(page).getByTitle(/^北京时间 /))).toBe(true)
 
     // ---- 打开（点卡片上的说明，不是「打开」按钮）：建好文件夹（结尾的点去掉：Windows 上不能用）和 README，进作业工作区 ----
     // 说明在整张卡的点击区域下面：在它的位置上真的点一下鼠标
@@ -93,6 +104,8 @@ test('手动作业交到作业库：打开 → 工作区里写 → 提交并推�
     // ---- 回到看板：卡片上已提交，「完成」照样在；没有多一张课程作业的卡片 ----
     await page.getByRole('button', { name: '返回看板' }).click()
     await expect(card(page).getByText(/^已提交 · /)).toBeVisible()
+    // 提交状态在整张卡的点击区域之上（待推送时悬停说怎么重试推送）
+    expect(await notCovered(card(page).getByText(/^已提交 · /).locator('..'))).toBe(true)
     await expect(card(page).getByRole('button', { name: /^完成「每周物理练习」.+截止的这一期$/ })).toBeVisible()
     await expect(page.getByRole('article').filter({ hasText: '每周物理练习' })).toHaveCount(1)
     await shot('04-board')
