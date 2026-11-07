@@ -102,7 +102,8 @@ export function reminderText(a: AssignmentInfo, now: Date): { title: string; bod
   return { title: `还有 ${left}截止：${a.title || a.dir}`, body: `${a.courseName} · ${state}\n截止时间 ${formatWhen(a.deadline!)}` }
 }
 
-async function allAssignments(ctx: AppContext): Promise<AssignmentInfo[]> {
+/** 所有课程的作业（一门课扫描失败当作没有作业）；菜单栏图标（upcoming.ts）也用它 */
+export async function allAssignments(ctx: AppContext): Promise<AssignmentInfo[]> {
   const lists = await Promise.all(
     ctx.config.get().courses.map((course) =>
       scanCourseAssignments(ctx, course).catch((err: unknown) => {

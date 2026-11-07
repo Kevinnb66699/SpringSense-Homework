@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
-import type { AssignmentOverride, ConflictKind, Course, GitSource, ReminderSettings, SshMode } from '@shared/types'
+import type { AssignmentOverride, ConflictKind, Course, GitSource, MenuBarSettings, ReminderSettings, SshMode } from '@shared/types'
 
 export interface CourseRuntimeState {
   /** 应用为了合并而自动暂存（stash）了未提交修改、尚未恢复 */
@@ -67,6 +67,8 @@ export interface AppConfig {
   aiCheckConsent?: string[]
   /** 备忘录：打了勾的马上排到最下面（true）还是留在原处、离开页面后收进「已完成」（false）；没有 = 还没选过，第一次打勾时问。旧版本不认识，原样保留 */
   memoAutoSort?: boolean
+  /** 菜单栏图标和 Dock 角标（macOS）；没有 = 都开（见 upcoming.ts）。旧版本不认识，原样保留 */
+  menuBar?: MenuBarSettings
 }
 
 export function defaultConfig(): AppConfig {

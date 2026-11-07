@@ -13,7 +13,8 @@ const view = (hasToken: boolean, login: string | null, verifiedLogin: string | n
   reposRoot: '/r',
   reposRootDefault: true,
   autoRefreshMinutes: 30,
-  reminders: { enabled: true, leadMinutes: [1440, 120] }
+  reminders: { enabled: true, leadMinutes: [1440, 120] },
+  menuBar: { tray: true, dockBadge: true }
 })
 
 describe('githubConnection', () => {

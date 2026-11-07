@@ -164,6 +164,9 @@ let root: string
 let userData: string
 /** 打开窗口时的刷新（api.app.refreshAll）和定时刷新（core 的 refreshAll）都记在这里 */
 let refreshAll: ReturnType<typeof vi.fn>
+/** 菜单栏图标（tray.ts 有自己的测试）：记下创建时的参数和调用 */
+let tray: { start: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn>; onEvent: ReturnType<typeof vi.fn>; resumed: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> }
+let trayOpts: { fake?: boolean; open(target: { open?: { courseId: string; dir: string }; openBoard?: boolean }): void; refresh(): void; quit(): void } | undefined
 /** 传给 createApi 的上下文 */
 let apiCtx: { githubApiBase: string; shell: { notify(n: { title: string; body: string; open?: { courseId: string; dir: string }; openMemo?: string }): boolean } } | undefined
 
@@ -178,6 +181,12 @@ async function loadMain(opts: { lock?: boolean } = {}): Promise<Electron> {
     }
   }))
   vi.doMock('../src/main/core/refresh', async (importOriginal) => ({ ...await importOriginal<typeof import('../src/main/core/refresh')>(), refreshAll }))
+  vi.doMock('../src/main/tray', () => ({
+    createDeadlineTray: (opts: NonNullable<typeof trayOpts>) => {
+      trayOpts = opts
+      return tray
+    }
+  }))
   // Startup resource IO is covered by wallpaper.test; keep these window/IPC tests deterministic.
   vi.doMock('../src/main/core/wallpaper', async (importOriginal) => ({
     ...await importOriginal<typeof import('../src/main/core/wallpaper')>(),
@@ -212,6 +221,8 @@ beforeEach(() => {
   vi.stubEnv('SPRINGSENSE_HIDE_WINDOW', '')
   vi.stubEnv('SPRINGSENSE_FAKE_NOTIFICATIONS', '')
   apiCtx = undefined
+  tray = { start: vi.fn(), stop: vi.fn(), onEvent: vi.fn(), resumed: vi.fn(), update: vi.fn() }
+  trayOpts = undefined
 })
 
 afterEach(() => {
@@ -220,6 +231,7 @@ afterEach(() => {
   vi.doUnmock('electron')
   vi.doUnmock('../src/main/api')
   vi.doUnmock('../src/main/core/refresh')
+  vi.doUnmock('../src/main/tray')
   vi.doUnmock('../src/main/core/wallpaper')
   removeDir(root)
 })
@@ -490,6 +502,42 @@ describe('截止提醒的通知', () => {
     e.Notification.supported = false
     expect(apiCtx!.shell.notify({ title: 't', body: 'b' })).toBe(false)
     expect(e.Notification.shown).toHaveLength(0)
+  })
+})
+
+describe('菜单栏图标', () => {
+  it('启动时开始；主进程的事件都交给它；醒来、退出时告诉它；点作业和点通知一样打开，窗口关了就新开一个', async () => {
+    const e = await loadMain()
+    expect(tray.start).toHaveBeenCalledTimes(1)
+    expect(trayOpts?.fake).toBe(false)
+    ;(apiCtx as unknown as AppContext).emit({ type: 'assignments-changed' })
+    expect(tray.onEvent).toHaveBeenCalledWith({ type: 'assignments-changed' })
+    e.powerMonitor.emit('resume')
+    expect(tray.resumed).toHaveBeenCalledTimes(1)
+
+    const win = e.windows[0]
+    trayOpts!.open({ open: { courseId: 'me__hw', dir: 'assignment-01' } })
+    expect(win.focus).toHaveBeenCalled()
+    expect(win.webContents.sent).toContainEqual(['app-event', { type: 'open-assignment', courseId: 'me__hw', dir: 'assignment-01' }])
+    trayOpts!.open({ openBoard: true })
+    expect(win.webContents.sent).toContainEqual(['app-event', { type: 'open-board' }])
+    trayOpts!.refresh()
+    expect(refreshAll).toHaveBeenCalled()
+
+    win.close()
+    trayOpts!.open({})
+    expect(e.alive()).toHaveLength(1)
+    expect(e.alive()[0].loadFile).toHaveBeenCalledWith(expect.stringContaining('index.html'), undefined)
+
+    expect(tray.stop).not.toHaveBeenCalled()
+    e.app.emit('will-quit')
+    expect(tray.stop).toHaveBeenCalledTimes(1)
+  })
+
+  it('E2E（SPRINGSENSE_FAKE_NOTIFICATIONS）：告诉它不建真的图标', async () => {
+    vi.stubEnv('SPRINGSENSE_FAKE_NOTIFICATIONS', '1')
+    await loadMain()
+    expect(trayOpts?.fake).toBe(true)
   })
 })
 

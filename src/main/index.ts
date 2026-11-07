@@ -27,6 +27,7 @@ import { createUpdater, updateBaseFromEnv } from './core/updater'
 import { applyDockIcon } from './dockIcon'
 import { registerApi, registerFileImport } from './ipc'
 import { keepNotification } from './notifications'
+import { createDeadlineTray, type DeadlineTray } from './tray'
 
 app.setName('SpringSense Homework')
 // Windows：系统通知（截止提醒）要和安装包建的开始菜单快捷方式用同一个 AppUserModelID 才显示，就是 electron-builder.yml 的 appId
@@ -96,11 +97,14 @@ let reminders: ReminderScheduler | null = null
 let memoReminders: MemoReminderScheduler | null = null
 /** 作业工作区里的终端（每个作业一个，离开页面也继续跑；退出应用时结束） */
 let terminals: TerminalManager | null = null
+/** 菜单栏图标和 Dock 角标（macOS）：作业有变化、刷新结束时重算 */
+let deadlineTray: DeadlineTray | null = null
 
 function emit(event: AppEvent): void {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('app-event', event)
   reminders?.onEvent(event)
   memoReminders?.onEvent(event)
+  deadlineTray?.onEvent(event)
 }
 
 type NotifyRequest = Parameters<ShellOps['notify']>[0]
@@ -395,8 +399,8 @@ function loadPage(win: BrowserWindow, route?: string): void {
   else void win.loadFile(join(__dirname, '../renderer/index.html'), route ? { hash: route } : undefined)
 }
 
-/** 点了通知：回到应用，带作业的打开这个作业，带备忘的打开备忘录、定位到这条备忘（窗口关掉了就新开一个，直接打开它） */
-function openFromNotification(api: Api, { open, openMemo, openBoard }: NotifyRequest): void {
+/** 点了通知（或菜单栏图标的菜单）：回到应用，带作业的打开这个作业，带备忘的打开备忘录、定位到这条备忘（窗口关掉了就新开一个，直接打开它） */
+function openFromNotification(api: Api, { open, openMemo, openBoard }: Pick<NotifyRequest, 'open' | 'openMemo' | 'openBoard'>): void {
   const route = openMemo
     ? `/memos?memo=${encodeURIComponent(openMemo)}`
     : open
@@ -537,6 +541,14 @@ async function start(): Promise<void> {
   registerFileImport((courseId, destDir, paths) => importPaths(ctx, courseId, destDir, paths))
   reminders = createReminderScheduler(ctx)
   memoReminders = createMemoReminderScheduler(ctx)
+  // 菜单栏里点作业和点截止提醒的通知一样打开它
+  deadlineTray = createDeadlineTray({
+    ctx,
+    fake: FAKE_NOTIFICATIONS,
+    open: (target) => openFromNotification(api, target),
+    refresh: () => void api.app.refreshAll().catch((err) => console.error('[menu bar] 刷新失败:', err)),
+    quit: () => app.quit()
+  })
   // 旧版本的作业备忘搬进备忘录（只搬没搬过的；备忘录的接口也会先等它）；之后删掉没有备忘在用的图片（旧版本删备忘时留下的等）
   void ensureMemosMigrated(ctx).then(() => cleanupMemoImages(ctx))
   createWindow(api)
@@ -544,10 +556,13 @@ async function start(): Promise<void> {
   startAutoRefresh(ctx)
   reminders.start()
   memoReminders.start()
-  // 睡眠时计时器会停：截止提醒醒来后等刷新结束（最多 1 分钟）看看有没有该发的提醒；备忘提醒马上查
+  deadlineTray.start()
+  app.on('will-quit', () => deadlineTray?.stop())
+  // 睡眠时计时器会停：截止提醒醒来后等刷新结束（最多 1 分钟）看看有没有该发的提醒；备忘提醒、菜单栏图标马上查
   powerMonitor.on('resume', () => {
     reminders?.resumed()
     memoReminders?.resumed()
+    deadlineTray?.resumed()
   })
   if (FAKE_NOTIFICATIONS)
     (globalThis as { __ssReminderCheck?: () => Promise<void> }).__ssReminderCheck = async () => {

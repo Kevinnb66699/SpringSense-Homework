@@ -13,6 +13,7 @@ import {
   updateIdentity,
   updateReposRoot
 } from '../core/settings'
+import { updateMenuBar } from '../core/upcoming'
 
 export function createSettingsApi(ctx: AppContext): Api['settings'] {
   return {
@@ -56,6 +57,10 @@ export function createSettingsApi(ctx: AppContext): Api['settings'] {
       updateReminders(ctx, patch)
       return settingsView(ctx)
     },
-    testReminder: async () => sendTestReminder(ctx)
+    testReminder: async () => sendTestReminder(ctx),
+    async setMenuBar(patch) {
+      updateMenuBar(ctx, patch)
+      return settingsView(ctx)
+    }
   }
 }
