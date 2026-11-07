@@ -1034,6 +1034,39 @@ describe('编辑区分成左右两栏：一个文件只在一栏里，「在右�
     })
   })
 
+  it('拖动标签松开会放到哪（dropTargetOf）、两栏的列宽（columnsOf / clampRatio）：左边唯一的标签不能放到右边；两栏都至少 280 宽', async () => {
+    const { dropTargetOf } = await load('hooks/useTabDrag')
+    const { columnsOf, clampRatio } = await load('hooks/useGroupDivider')
+    const gapIn = (group: 0 | 1) => ({ group, gap: 2 })
+    // 不分栏：编辑区右半边是「在右边打开」，左半边、别处按横着的位置在标签栏里换顺序
+    expect(dropTargetOf(0, false, true, { body: 1 }, gapIn)).toEqual({ zone: 'half' })
+    expect(dropTargetOf(0, false, true, { body: 0 }, gapIn)).toEqual({ group: 0, gap: 2 })
+    expect(dropTargetOf(0, false, true, null, gapIn)).toEqual({ group: 0, gap: 2 })
+    expect(dropTargetOf(0, false, true, { bar: 0 }, gapIn)).toEqual({ group: 0, gap: 2 })
+    // 左边只剩这一个标签：右半边、右边那一栏都放不过去
+    expect(dropTargetOf(0, false, false, { body: 1 }, gapIn)).toEqual({ group: 0, gap: 2 })
+    expect(dropTargetOf(0, true, false, { body: 1 }, gapIn)).toEqual({ group: 0, gap: 2 })
+    expect(dropTargetOf(0, true, false, { bar: 1 }, gapIn)).toBeNull()
+    // 分栏：另一栏的编辑区是挪过去（放到最后面），自己这一栏的编辑区在标签栏里换顺序；另一栏的标签栏放到那个空隙
+    expect(dropTargetOf(0, true, true, { body: 1 }, gapIn)).toEqual({ zone: 1 })
+    expect(dropTargetOf(1, true, true, { body: 0 }, gapIn)).toEqual({ zone: 0 })
+    expect(dropTargetOf(1, true, true, { body: 1 }, gapIn)).toEqual({ group: 1, gap: 2 })
+    expect(dropTargetOf(0, true, true, { bar: 1 }, gapIn)).toEqual({ group: 1, gap: 2 })
+    expect(dropTargetOf(1, true, true, { bar: 0 }, gapIn)).toEqual({ group: 0, gap: 2 })
+
+    // 列宽：不分栏时右边一栏是 0；记着的比例不对时各一半，最多 80%
+    expect(columnsOf(false, 0.3)).toBe('minmax(0, 100fr) 0px minmax(0, 0fr)')
+    expect(columnsOf(true, 0.5)).toBe('minmax(0, 50fr) 1px minmax(0, 50fr)')
+    expect(columnsOf(true, Number.NaN)).toBe('minmax(0, 50fr) 1px minmax(0, 50fr)')
+    expect(columnsOf(true, 0.95)).toMatch(/^minmax\(0, 80fr\) 1px /)
+    // 拖动条：两栏都至少 280 宽；编辑区太窄时各一半
+    expect(clampRatio(0.1, 1000) * 1000).toBeCloseTo(280)
+    expect(clampRatio(0.9, 1000) * 1000).toBeCloseTo(720)
+    expect(clampRatio(0.4, 1000)).toBe(0.4)
+    expect(clampRatio(0.1, 2000)).toBe(0.2)
+    expect(clampRatio(0.2, 400)).toBe(0.5)
+  })
+
   it('在右边打开：标签挪过去（不会两边各一个），焦点到右边、⌘S 存右边的；再打开左边的文件焦点回到左边；新打开的开在焦点那一栏', async () => {
     const { disk } = await setup({ 'hw1/a.md': 'a', 'hw1/b.md': 'b', 'hw1/c.md': 'c', 'hw1/d.md': 'd' })
     const h = await mountTabs()

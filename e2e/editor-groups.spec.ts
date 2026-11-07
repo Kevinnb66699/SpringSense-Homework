@@ -573,3 +573,70 @@ test('动画：分栏时右边一栏从 0 宽长出来、挪过去的标签淡�
     await page.emulateMedia({ reducedMotion: 'no-preference' })
   }
 })
+
+test('键盘：焦点在标签上按 ⌘\\、用键盘打开的右键菜单（Shift+F10、菜单键）挪走 / 关掉标签、按 Esc 关上菜单，焦点都还在标签上；菜单开在标签下面；菜单开着时按 ⌘\\ 不在另一栏再开出来', async () => {
+  await settled()
+  const tabEl = (name: string): Locator => page.locator(`[data-tab-path="${A}/${name}"]`)
+  const [, second] = await names(leftBar())
+  // ⌘\：焦点跟着标签到右边，再回来
+  await tabIn(leftBar(), second).click()
+  await expect(tabIn(leftBar(), second)).toBeFocused()
+  await page.keyboard.press('Meta+Backslash')
+  await expect(tabIn(rightBar(), second)).toBeFocused()
+  await page.keyboard.press('Meta+Backslash')
+  await oneGroup()
+  await expect(tabIn(leftBar(), second)).toBeFocused()
+
+  // 右键点过 b 之后它挪了位置（前面的 a 挪到了右边）：Shift+F10 的菜单开在 b 的下面，不在上次右键点的地方
+  const [a, b] = await names(leftBar())
+  await rightClickTab(b)
+  await expect(openMenus()).toHaveCount(1)
+  await page.keyboard.press('Escape')
+  await expect(openMenus()).toHaveCount(0)
+  await tabMenu(a, '在右边打开')
+  await settled()
+  await tabIn(leftBar(), b).focus()
+  await page.keyboard.press('Shift+F10')
+  await expect(openMenus()).toHaveCount(1)
+  await expect
+    .poll(async () => {
+      const t = (await tabEl(b).boundingBox())!
+      const m = (await openMenus().boundingBox())!
+      return Math.abs(m.x - t.x) <= 6 && m.y >= t.y + t.height - 1 && m.y <= t.y + t.height + 12
+    })
+    .toBe(true)
+  // Esc：焦点回到标签上
+  await expect(menuItem('在右边打开')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(openMenus()).toHaveCount(0)
+  await expect(tabIn(leftBar(), b)).toBeFocused()
+
+  // 菜单键 → 在右边打开：焦点跟到右边的它
+  await page.keyboard.press('ContextMenu')
+  await expect(menuItem('在右边打开')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(openMenus()).toHaveCount(0)
+  expect(await names(rightBar())).toEqual([a, b])
+  await expect(tabIn(rightBar(), b)).toBeFocused()
+  // Shift+F10 → 关闭：焦点到这一栏的当前标签
+  await page.keyboard.press('Shift+F10')
+  await expect(menuItem('移到左边')).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  await expect(menuItem('关闭')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(openMenus()).toHaveCount(0)
+  expect(await names(rightBar())).toEqual([a])
+  await expect(tabIn(rightBar(), a)).toBeFocused()
+
+  // 焦点在标签上时右键、菜单开着时按 ⌘\：标签挪到右边，菜单不在右边再开出来，焦点跟过去
+  const [c] = await names(leftBar())
+  await tabIn(leftBar(), c).click()
+  await rightClickTab(c)
+  await expect(openMenus()).toHaveCount(1)
+  await page.keyboard.press('Meta+Backslash')
+  await expect.poll(() => names(rightBar())).toEqual([a, c])
+  await settled()
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+  await expect(openMenus()).toHaveCount(0)
+  await expect(tabIn(rightBar(), c)).toBeFocused()
+})

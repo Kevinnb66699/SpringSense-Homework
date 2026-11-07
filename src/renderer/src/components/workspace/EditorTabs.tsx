@@ -4,8 +4,10 @@ import type { AssignmentInfo, ReadingPosition } from '@shared/types'
 import { toFileUrl } from '@shared/fileUrl'
 import { baseName, extOf, formatSize, parentDir } from '../../hooks/fileKind'
 import { isDirty, isTextTab, tabsOf, type EditorTab, type Group, type ValueGetter } from '../../hooks/useEditorTabs'
+import { useGroupDivider } from '../../hooks/useGroupDivider'
 import { useMarkdownMode } from '../../hooks/useMarkdownMode'
 import { motionEase, motionMs, useOpenMotion } from '../../hooks/useOpenMotion'
+import { useTabDrag } from '../../hooks/useTabDrag'
 import { cx } from '../../ui/format'
 import { fileKindOf, type FileKind } from '../../ui/gitStatus'
 import { IconAlertTriangle, IconCheck, IconFile, IconFileText, IconImage, IconPlaySquare, IconTable, IconX } from '../../ui/icons'
@@ -73,32 +75,6 @@ const MAC = navigator.userAgent.includes('Mac')
 const SAVE_KEY = MAC ? '⌘S' : 'Ctrl+S'
 const SPLIT_KEY = MAC ? '⌘\\' : 'Ctrl+\\'
 const README_RE = /^readme\.(md|markdown)$/i
-/** 按下后横着移动超过这么多像素才算拖动，不然是点击 */
-const DRAG_START = 5
-/** 拖到标签栏左右两头这么宽的地方时，标签栏往那边滚（标签多到要横向滚动时） */
-const DRAG_EDGE = 32
-/** 分成两栏时每栏至少这么宽（拖动两栏中间的拖动条时） */
-const GROUP_MIN = 280
-/** 两栏中间的拖动条按一下方向键挪多少（比例） */
-const RATIO_STEP = 0.05
-
-/**
- * 拖动标签时松开会放到哪：标签栏里那一栏的第 gap 个空隙；或者编辑区上的一块（zone）——
- * half = 不分栏时编辑区的右半边（在右边打开），0 / 1 = 分栏时另一栏（挪过去，放到最后面）
- */
-type DropTarget = { group: Group; gap: number } | { zone: 'half' | Group }
-
-/** 两栏的列宽（标签栏那一行和编辑区用同一个）：不分栏时右边一栏是 0（展开 / 收起时在这两个样子之间过渡）。记着的比例不对时各一半 */
-function columnsOf(split: boolean, ratio: number): string {
-  const r = Number.isFinite(ratio) ? Math.min(0.8, Math.max(0.2, ratio)) : 0.5
-  return split ? `minmax(0, ${r * 100}fr) 1px minmax(0, ${(1 - r) * 100}fr)` : 'minmax(0, 100fr) 0px minmax(0, 0fr)'
-}
-
-/** 左边一栏的比例：两栏都至少 GROUP_MIN 宽（编辑区太窄时各一半） */
-function clampRatio(ratio: number, width: number): number {
-  const min = Math.min(0.5, Math.max(0.2, GROUP_MIN / Math.max(width, 1)))
-  return Math.max(min, Math.min(1 - min, ratio))
-}
 
 const TAB_ICON: Record<FileKind, (p: { size?: number; className?: string }) => React.JSX.Element> = {
   markdown: IconFileText,
@@ -143,7 +119,6 @@ export default function EditorTabs(props: Props): React.JSX.Element {
   useEffect(() => {
     hadTabs.current = tabs.length > 0
   })
-  const columns = columnsOf(split, props.splitRatio)
   // 标签多到需要横向滚动时，把当前标签滚进可见范围
   const barRefs = useRef<[HTMLDivElement | null, HTMLDivElement | null]>([null, null])
   useEffect(() => {
@@ -160,19 +135,14 @@ export default function EditorTabs(props: Props): React.JSX.Element {
     bars.forEach((b) => ro.observe(b))
     return () => ro.disconnect()
   }, [hasBar, rightBar])
-  // 正在拖动的标签，和松开后会放到哪（null = 原来的位置，不显示竖线）
-  const [drag, setDrag] = useState<{ path: string; target: DropTarget | null } | null>(null)
-  const dragEnd = useRef<(() => void) | null>(null)
-  useEffect(() => () => dragEnd.current?.(), [])
-  const live = useRef({ props, split })
-  live.current = { props, split }
-  // 拖到编辑区上时那一块的提示（「在右边打开」「移到左边」）：出现时淡入，消失时淡出后再拿掉
-  const zone = drag?.target && 'zone' in drag.target ? drag.target.zone : null
-  const zoneMotion = useOpenMotion(zone !== null)
-  const lastZone = useRef<'half' | Group>('half')
-  if (zone !== null) lastZone.current = zone
-  // 右键菜单开在哪个标签上
-  const [menuFor, setMenuFor] = useState<string | null>(null)
+  // 右键菜单开在哪个标签上（哪一栏的：挪到另一栏后不在那边再开出来）；back = 打开时焦点在这个标签上（Shift+F10、菜单键），关上后放回去
+  const [menuFor, setMenuFor] = useState<{ path: string; group: Group; back: boolean } | null>(null)
+  /** 焦点在 path 的标签上（标签按钮、关闭按钮） */
+  const focusOn = (path: string): boolean => document.activeElement?.closest('[data-tab-path]')?.getAttribute('data-tab-path') === path
+
+  // 键盘用户的焦点不丢：焦点在标签上时它挪到了另一栏（⌘\、拖过去）或者关掉了、用键盘打开的右键菜单关上了，换好后把焦点放回这个标签
+  //（挪过去的是那一栏里的它，关掉了的是它那一栏的当前标签）。这期间焦点已经到了别处（不在菜单里、不是 body）就不动
+  const refocus = useRef<{ path: string; group: Group } | null>(null)
 
   // 挪到另一栏的标签（标签栏上的、编辑区）淡入
   const sectionRef = useRef<HTMLElement>(null)
@@ -180,13 +150,31 @@ export default function EditorTabs(props: Props): React.JSX.Element {
   useLayoutEffect(() => {
     const moved = tabs.filter((t) => (lastGroups.current.get(t.path) ?? t.group) !== t.group)
     lastGroups.current = new Map(tabs.map((t) => [t.path, t.group]))
+    if (!moved.length) return
+    // 右键菜单开着时它挪到了另一栏（⌘\）：菜单不跟过去；是用键盘打开的话焦点跟过去
+    if (menuFor && moved.some((t) => t.path === menuFor.path)) {
+      if (menuFor.back) refocus.current = { path: menuFor.path, group: menuFor.group }
+      setMenuFor(null)
+    }
     const ms = motionMs('--ss-motion-fast')
-    if (!ms || !moved.length) return
+    if (!ms) return
     for (const t of moved)
       sectionRef.current
         ?.querySelectorAll(`[data-tab-path="${CSS.escape(t.path)}"], [data-pane="${CSS.escape(t.path)}"]`)
         .forEach((el) => el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ms, easing: motionEase() }))
   }, [tabs])
+  // 焦点放回标签（见 refocus）
+  useLayoutEffect(() => {
+    const want = refocus.current
+    if (!want) return
+    refocus.current = null
+    const now = document.activeElement
+    if (now && now !== document.body && !now.closest('.ant-dropdown')) return
+    const selected = (g: Group): HTMLElement | null | undefined => barRefs.current[g]?.querySelector<HTMLElement>('[aria-selected="true"]')
+    const el = sectionRef.current?.querySelector<HTMLElement>(`[data-tab-path="${CSS.escape(want.path)}"] [role="tab"]`) ?? selected(want.group) ?? selected(0)
+    // 不滚：标签栏正在展开时一滚整条标签栏就歪了（当前标签另外会滚进可见范围）
+    el?.focus({ preventScroll: true })
+  })
 
   // Markdown 的编辑模式（即时渲染 / 源码 + 预览）：所有 Markdown 标签一起换，记在本机（见 useMarkdownMode）
   const bodyRef = useRef<HTMLDivElement>(null)
@@ -194,164 +182,21 @@ export default function EditorTabs(props: Props): React.JSX.Element {
   const md = useMarkdownMode(bodyRef, props.onFlush)
   const modeSwitch = <MarkdownModeSwitch mode={md.mode} onChange={md.switchMode} />
 
-  /**
-   * 在标签上按下：横着移动超过 DRAG_START 才开始拖动；拖动时竖线指示放到标签栏里哪儿，拖到编辑区的右半边（分栏时另一栏）上显示「在右边打开」（「移到左边」），
-   * 松开时换位置 / 挪过去，按 Esc 取消。关闭按钮、中键照旧
-   */
-  const onTabPointerDown = (e: React.PointerEvent<HTMLElement>, path: string, from: Group): void => {
-    if (e.button !== 0 || !barRefs.current[from] || (e.target as Element).closest('[data-tab-close]')) return
-    const startX = e.clientX
-    let x = startX
-    let y = e.clientY
-    let moving = false
-    /** 按了 Esc：不换位置，松开前也不再跟着动 */
-    let cancelled = false
-    let target: DropTarget | null = null
-    /** 指针在哪一栏的标签栏上（不在标签栏上时是拖出来的那一栏）：拖到两头时滚它 */
-    let scrolling: Group = from
-    let frame = 0
-    const inside = (el: Element | null | undefined): boolean => {
-      const r = el?.getBoundingClientRect()
-      return !!r && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
-    }
-    /** 指针在 group 那一栏标签栏的第几个空隙（按各标签的中线分，只看横着的位置）；在原来那一栏里放回原来的位置（它前后两个空隙）算 null */
-    const gapIn = (group: Group): DropTarget | null => {
-      const els = [...(barRefs.current[group]?.querySelectorAll<HTMLElement>('[data-tab-path]') ?? [])]
-      let g = els.findIndex((el) => {
-        const r = el.getBoundingClientRect()
-        return x < r.left + r.width / 2
-      })
-      if (g < 0) g = els.length
-      if (group !== from) return { group, gap: g }
-      const at = els.findIndex((el) => el.dataset.tabPath === path)
-      return at < 0 || g === at || g === at + 1 ? null : { group, gap: g }
-    }
-    const update = (): void => {
-      const { split: two, props: p } = live.current
-      // 能不能挪到另一栏：左边只剩这一个标签时不能挪到右边（左边不能空着）
-      const canMove = from === 1 || p.canOpenRight(path)
-      const other: Group = from ? 0 : 1
-      let next: DropTarget | null
-      const overBar = ([0, 1] as const).find((g) => (g === 0 || two) && inside(barRefs.current[g]?.parentElement))
-      scrolling = overBar ?? from
-      if (overBar !== undefined) next = overBar === from || canMove ? gapIn(overBar) : null
-      else if (inside(bodyRef.current)) {
-        const r = bodyRef.current!.getBoundingClientRect()
-        // 指针在哪一栏上（分栏时按右边那栏的左边分；不分栏时按编辑区的中线分）
-        const right = two ? x >= (barRefs.current[1]?.parentElement?.getBoundingClientRect().left ?? r.right) : x >= r.left + r.width / 2
-        if (!two) next = right && canMove ? { zone: 'half' } : gapIn(from)
-        else next = (right ? 1 : 0) === other && canMove ? { zone: other } : gapIn(from)
-      } else next = gapIn(from)
-      if (JSON.stringify(next) === JSON.stringify(target)) return
-      target = next
-      setDrag({ path, target })
-    }
-    // 拖到标签栏两头时一直往那边滚，边滚边更新竖线的位置
-    const autoScroll = (): void => {
-      const bar = barRefs.current[scrolling]
-      const r = bar?.getBoundingClientRect()
-      const step = !r || (target && 'zone' in target) ? 0 : x < r.left + DRAG_EDGE ? -8 : x > r.right - DRAG_EDGE ? 8 : 0
-      if (bar && step) {
-        bar.scrollLeft += step
-        update()
-      }
-      frame = requestAnimationFrame(autoScroll)
-    }
-    const onMove = (ev: PointerEvent): void => {
-      // 在窗口外面松开的（没收到 pointerup）：不换位置
-      if (!(ev.buttons & 1)) return end()
-      if (cancelled) return
-      x = ev.clientX
-      y = ev.clientY
-      if (!moving) {
-        if (Math.abs(x - startX) < DRAG_START) return
-        moving = true
-        document.body.style.cursor = 'grabbing'
-        setDrag({ path, target: null })
-        frame = requestAnimationFrame(autoScroll)
-      }
-      update()
-    }
-    /** 拖动的样子收起来（松开、Esc、取消） */
-    const stop = (): void => {
-      cancelAnimationFrame(frame)
-      if (!moving) return
-      document.body.style.cursor = ''
-      setDrag(null)
-    }
-    const end = (): void => {
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-      window.removeEventListener('pointercancel', end)
-      window.removeEventListener('keydown', onKey, true)
-      dragEnd.current = null
-      stop()
-    }
-    const onUp = (): void => {
-      if (moving) {
-        // 拖过了：松开后的 click 不算点了标签（Esc 取消之后也是）
-        const swallow = (ev: MouseEvent): void => {
-          ev.stopPropagation()
-          ev.preventDefault()
-        }
-        window.addEventListener('click', swallow, { capture: true, once: true })
-        setTimeout(() => window.removeEventListener('click', swallow, true), 0)
-        const p = live.current.props
-        if (cancelled || !target) {
-          // 没放到别处
-        } else if ('zone' in target) p.onMoveToGroup(path, target.zone === 'half' ? 1 : target.zone)
-        else if (target.group === from) p.onMove(path, target.gap)
-        else p.onMoveToGroup(path, target.group, target.gap)
-      }
-      end()
-    }
-    const onKey = (ev: KeyboardEvent): void => {
-      if (ev.key !== 'Escape' || !moving || cancelled) return
-      ev.preventDefault()
-      ev.stopPropagation()
-      cancelled = true
-      stop()
-    }
-    dragEnd.current?.()
-    dragEnd.current = end
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
-    window.addEventListener('pointercancel', end)
-    window.addEventListener('keydown', onKey, true)
-  }
-
-  /** 拖动两栏中间的拖动条：拖的时候直接改两行的列宽（不重新渲染），松开后记下来 */
-  const onDividerDown = (e: React.PointerEvent<HTMLElement>): void => {
-    const body = bodyRef.current
-    const bars = barsRef.current
-    if (e.button !== 0 || !body || !bars) return
-    e.preventDefault()
-    const handle = e.currentTarget
-    handle.setPointerCapture(e.pointerId)
-    const r = body.getBoundingClientRect()
-    let ratio = props.splitRatio
-    const move = (ev: PointerEvent): void => {
-      ratio = clampRatio((ev.clientX - r.left) / r.width, r.width)
-      body.style.gridTemplateColumns = bars.style.gridTemplateColumns = columnsOf(true, ratio)
-    }
-    const up = (): void => {
-      handle.removeEventListener('pointermove', move)
-      handle.removeEventListener('pointerup', up)
-      handle.removeEventListener('pointercancel', up)
-      document.body.style.cursor = ''
-      props.onSplitRatio(ratio)
-    }
-    handle.addEventListener('pointermove', move)
-    handle.addEventListener('pointerup', up)
-    handle.addEventListener('pointercancel', up)
-    document.body.style.cursor = 'col-resize'
-  }
-  const onDividerKey = (e: React.KeyboardEvent): void => {
-    const dir = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0
-    if (!dir) return
-    e.preventDefault()
-    props.onSplitRatio(clampRatio(props.splitRatio + dir * RATIO_STEP, bodyRef.current?.clientWidth ?? 0))
-  }
+  // 拖动标签换顺序、挪到另一栏（见 useTabDrag），两栏的列宽和中间的拖动条（见 useGroupDivider）
+  const { drag, onTabPointerDown } = useTabDrag({
+    bars: barRefs,
+    body: bodyRef,
+    split,
+    canOpenRight: props.canOpenRight,
+    onMove: props.onMove,
+    onMoveToGroup: props.onMoveToGroup
+  })
+  const divider = useGroupDivider({ body: bodyRef, bars: barsRef, split, ratio: props.splitRatio, onRatio: props.onSplitRatio })
+  // 拖到编辑区上时那一块的提示（「在右边打开」「移到左边」）：出现时淡入，消失时淡出后再拿掉
+  const zone = drag?.target && 'zone' in drag.target ? drag.target.zone : null
+  const zoneMotion = useOpenMotion(zone !== null)
+  const lastZone = useRef<'half' | Group>('half')
+  if (zone !== null) lastZone.current = zone
 
   /** 标签的右键菜单：在右边打开 / 移到左边、关闭、关闭其他（这一栏里的） */
   const menuOf = (t: EditorTab): MenuProps => ({
@@ -569,8 +414,12 @@ export default function EditorTabs(props: Props): React.JSX.Element {
                 key={t.path}
                 trigger={['contextMenu']}
                 menu={menuOf(t)}
-                open={menuFor === t.path}
-                onOpenChange={(open) => setMenuFor(open ? t.path : null)}
+                open={menuFor?.path === t.path && menuFor.group === g}
+                onOpenChange={(open) => {
+                  if (open) return setMenuFor({ path: t.path, group: g, back: focusOn(t.path) })
+                  if (menuFor?.path === t.path && menuFor.back) refocus.current = { path: t.path, group: g }
+                  setMenuFor((m) => (m?.path === t.path ? null : m))
+                }}
                 autoFocus
                 classNames={{ root: styles.menu }}
               >
@@ -594,13 +443,20 @@ export default function EditorTabs(props: Props): React.JSX.Element {
                     aria-selected={on}
                     title={t.path}
                     className={styles.tabBtn}
+                    // 有焦点时被拿掉了（挪到另一栏、关掉了）：换好后把焦点放回这个标签（见 refocus）
+                    ref={(el) => () => {
+                      if (el && el === document.activeElement) refocus.current = { path: t.path, group: g }
+                    }}
                     onClick={() => props.onActivate(t.path)}
                     onAuxClick={(e) => e.button === 1 && props.onClose(t.path)}
                     onKeyDown={(e) => {
-                      // Shift+F10 / 菜单键打开右键菜单
+                      // Shift+F10 / 菜单键打开右键菜单，开在标签下面：在标签的左下角假装右键一下（右键菜单开在点的地方；
+                      // 直接打开的话开在这个标签上次右键点的地方，标签挪过位置之后就对不上了）
                       if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return
                       e.preventDefault()
-                      setMenuFor(t.path)
+                      const tab = e.currentTarget.parentElement!
+                      const r = tab.getBoundingClientRect()
+                      tab.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left, clientY: r.bottom }))
                     }}
                   >
                     <Icon size={15} className={cx(styles.tabIcon, styles[`kind_${kind}`])} />
@@ -640,7 +496,7 @@ export default function EditorTabs(props: Props): React.JSX.Element {
   const shownZone = zone ?? lastZone.current
   return (
     <section ref={sectionRef} className={cx(styles.editor, drag && styles.dragging)} aria-label="编辑区">
-      <div ref={barsRef} className={cx(styles.bars, groups.moving && styles.groupsMoving)} style={{ gridTemplateColumns: columns }}>
+      <div ref={barsRef} className={cx(styles.bars, groups.moving && styles.groupsMoving)} style={{ gridTemplateColumns: divider.columns }}>
         {bar(0)}
         <span className={styles.barGap} />
         {rightBar && bar(1)}
@@ -648,7 +504,7 @@ export default function EditorTabs(props: Props): React.JSX.Element {
       <div
         ref={bodyRef}
         className={cx(styles.body, groups.moving && styles.groupsMoving)}
-        style={{ gridTemplateColumns: columns }}
+        style={{ gridTemplateColumns: divider.columns }}
         onTransitionEnd={groups.onTransitionEnd}
       >
         {/* 按路径排、和标签栏上的顺序无关：拖动换顺序、挪到另一栏时编辑区的节点不挪动（挪动会让 Markdown 滚回顶上、PDF 重新载入），只换它在哪一列 */}
@@ -676,8 +532,8 @@ export default function EditorTabs(props: Props): React.JSX.Element {
             aria-valuemax={80}
             tabIndex={split ? 0 : -1}
             className={styles.groupHandle}
-            onPointerDown={onDividerDown}
-            onKeyDown={onDividerKey}
+            onPointerDown={divider.onDividerDown}
+            onKeyDown={divider.onDividerKey}
           >
             <span className={styles.groupHandleLine} />
           </div>
