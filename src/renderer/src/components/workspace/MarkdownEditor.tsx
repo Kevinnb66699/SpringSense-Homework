@@ -42,6 +42,8 @@ interface Props {
   position?: ReadingPosition | null
   /** 滚动、移动光标之后报告读到哪 */
   onPosition?(p: ReadingPosition): void
+  /** 工具条最右边放的东西（「即时渲染 | 源码 + 预览」） */
+  toolbarEnd?: React.ReactNode
 }
 
 /** 会修改内容的按键（方向键、单独的修饰键、⌘C 等不算） */
@@ -178,8 +180,9 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
           return null
         }
       },
-      // v 是 Vditor 刚从编辑区转出的整篇，传进去省一次转换
-      input: (v) => latest.current.onChange(save?.(irHtml(), v) ?? v),
+      // v 是 Vditor 刚从编辑区转出的整篇，传进去省一次转换。卸载之后不报告：Vditor 销毁时不停掉它延迟的回调，
+      // 报上来的是销毁前的旧内容（换成源码模式、从磁盘重新载入之后会把新内容盖掉）
+      input: (v) => !disposed && latest.current.onChange(save?.(irHtml(), v) ?? v),
       after: () => {
         if (disposed) {
           vditor.destroy()
@@ -491,6 +494,7 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
         </button>
         <span className={styles.grow} />
         <span className={styles.hint}>粘贴或拖入的图片会存到 assets/</span>
+        {props.toolbarEnd}
       </div>
 
       <FindBar find={find} />

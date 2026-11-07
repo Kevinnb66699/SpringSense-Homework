@@ -413,6 +413,7 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
                 onReveal={tree.reveal}
                 onOpenFile={ws.openLinked}
                 registerGetter={tabs.registerGetter}
+                onFlush={tabs.flush}
                 uploadImage={tabs.uploadImage}
                 sizeOf={(p) => findNode(tree.root, p)?.size}
                 positionOf={tabs.positionOf}

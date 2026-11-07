@@ -4,6 +4,8 @@ import type { AssignmentInfo, ReadingPosition } from '@shared/types'
 import { toFileUrl } from '@shared/fileUrl'
 import { baseName, extOf, formatSize, parentDir } from '../../hooks/fileKind'
 import { isDirty, isTextTab, type EditorTab, type ValueGetter } from '../../hooks/useEditorTabs'
+import { useMarkdownPrefs, type MarkdownMode } from '../../hooks/useMarkdownPrefs'
+import { motionEase, motionMs } from '../../hooks/useOpenMotion'
 import { cx } from '../../ui/format'
 import { fileKindOf, type FileKind } from '../../ui/gitStatus'
 import { IconAlertTriangle, IconCheck, IconFile, IconFileText, IconImage, IconPlaySquare, IconTable, IconX } from '../../ui/icons'
@@ -12,6 +14,7 @@ import { languageName } from './codeLanguage'
 import FilePreview, { type PreviewMeta } from './FilePreview'
 import { IconCode, IconFileEmpty } from './icons'
 import MarkdownEditor from './MarkdownEditor'
+import MarkdownSourceEditor, { MarkdownModeSwitch } from './MarkdownSourceEditor'
 import ReadmeView from './ReadmeView'
 import styles from './EditorTabs.module.css'
 
@@ -35,6 +38,8 @@ interface Props {
   /** 点了 Markdown 里指向仓库里文件的链接（仓库内路径） */
   onOpenFile(path: string): void
   registerGetter(path: string, getter: ValueGetter | null): void
+  /** 编辑器里还没报告的内容马上记到标签上（换 Markdown 编辑模式之前） */
+  onFlush(): void
   uploadImage(mdPath: string, file: File): Promise<string | null>
   /** 文件大小（来自文件树），状态栏用 */
   sizeOf(path: string): number | undefined
@@ -67,6 +72,31 @@ const TAB_ICON: Record<FileKind, (p: { size?: number; className?: string }) => R
 function linkBaseOf(courseId: string, mdPath: string): string {
   const url = toFileUrl(courseId, parentDir(mdPath))
   return url.endsWith('/') ? url : url + '/'
+}
+
+/**
+ * 换 Markdown 编辑模式时的交叉淡化：编辑区现在的样子复制一份（静态的 DOM：点不到、读屏读不到、没有编辑器在后面跑）盖在上面淡出，
+ * 新的编辑器在下面换好。滚动区复制出来都在最上面，滚到和原来一样的地方。系统设置了「减少动态效果」时不做
+ */
+function fadeOutSnapshot(pane: HTMLElement): void {
+  const ms = motionMs('--ss-motion-fast')
+  if (!ms || !pane.parentElement) return
+  const ghost = pane.cloneNode(true) as HTMLElement
+  ghost.inert = true
+  ghost.setAttribute('aria-hidden', 'true')
+  ghost.dataset.fading = ''
+  ghost.style.pointerEvents = 'none'
+  ghost.style.zIndex = '1'
+  pane.parentElement.appendChild(ghost)
+  const from = pane.querySelectorAll('*')
+  const to = ghost.querySelectorAll('*')
+  from.forEach((el, i) => {
+    if (!el.scrollTop && !el.scrollLeft) return
+    to[i].scrollTop = el.scrollTop
+    to[i].scrollLeft = el.scrollLeft
+  })
+  const done = (): void => ghost.remove()
+  ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: ms, easing: motionEase(), fill: 'forwards' }).finished.then(done, done)
 }
 
 /** 01:05 / 1:02:03 */
@@ -102,6 +132,34 @@ export default function EditorTabs(props: Props): React.JSX.Element {
   const [drag, setDrag] = useState<{ path: string; gap: number | null } | null>(null)
   const dragEnd = useRef<(() => void) | null>(null)
   useEffect(() => () => dragEnd.current?.(), [])
+
+  // Markdown 的编辑模式（即时渲染 / 源码 + 预览）：所有 Markdown 标签一起换，记在本机
+  const md = useMarkdownPrefs()
+  const bodyRef = useRef<HTMLDivElement>(null)
+  /** 换模式时焦点在「即时渲染 | 源码 + 预览」上：换好后放回新工具条的这个按钮上（旧的工具条整个换掉了） */
+  const modeFocus = useRef(false)
+  const switchMode = (mode: MarkdownMode): void => {
+    if (mode === md.mode) return
+    // 换掉编辑器之前先把还没报告的内容记到标签上（即时渲染的有约 1 秒延迟）：新的编辑器打开的是最新的内容，未保存照旧（撤销记录不带过去）
+    props.onFlush()
+    // 光标在两种编辑器里的数法不一样（编辑区里的字 / 原文里的位置），不放回去；滚到哪按比例换算（readingPosition.ts）
+    for (const t of tabs) if (t.kind === 'markdown' && props.positionOf(t.path)?.caret) props.onPosition(t.path, { caret: undefined })
+    // 看得见的那个标签（不算上次换模式还没淡出完的那一层）
+    const pane = Array.from(bodyRef.current?.children ?? []).find(
+      (el): el is HTMLElement => el instanceof HTMLElement && el.style.display !== 'none' && !('fading' in el.dataset)
+    )
+    if (pane) fadeOutSnapshot(pane)
+    modeFocus.current = !!(document.activeElement instanceof Element && document.activeElement.closest('[data-md-mode]'))
+    md.set({ mode })
+  }
+  useEffect(() => {
+    if (!modeFocus.current) return
+    modeFocus.current = false
+    Array.from(bodyRef.current?.querySelectorAll<HTMLElement>(`[data-md-mode="${md.mode}"]`) ?? [])
+      .find((el) => el.checkVisibility())
+      ?.focus({ preventScroll: true })
+  }, [md.mode])
+  const modeSwitch = <MarkdownModeSwitch mode={md.mode} onChange={switchMode} />
 
   /** 在标签上按下：横着移动超过 DRAG_START 才开始拖动；拖动时竖线指示放到哪，松开时换位置，按 Esc 取消。关闭按钮、中键照旧 */
   const onTabPointerDown = (e: React.PointerEvent<HTMLElement>, path: string): void => {
@@ -245,6 +303,21 @@ export default function EditorTabs(props: Props): React.JSX.Element {
               {...reading}
             />
           )
+        if (md.mode === 'source')
+          return (
+            <MarkdownSourceEditor
+              key={`${t.revision}-source`}
+              value={t.text}
+              linkBase={linkBaseOf(courseId, t.path)}
+              docPath={t.path}
+              onOpenFile={props.onOpenFile}
+              assetsDir={`${dir}/assets/`}
+              onChange={(v) => props.onChange(t.path, v)}
+              uploadImage={(file) => props.uploadImage(t.path, file)}
+              toolbarEnd={modeSwitch}
+              {...reading}
+            />
+          )
         return (
           <MarkdownEditor
             key={t.revision}
@@ -257,6 +330,7 @@ export default function EditorTabs(props: Props): React.JSX.Element {
             onEdited={() => props.onEdited(t.path)}
             uploadImage={(file) => props.uploadImage(t.path, file)}
             registerGetter={(g) => props.registerGetter(t.path, g)}
+            toolbarEnd={modeSwitch}
             {...reading}
           />
         )
@@ -395,7 +469,7 @@ export default function EditorTabs(props: Props): React.JSX.Element {
           )
         })}
       </div>
-      <div className={styles.body}>
+      <div ref={bodyRef} className={styles.body}>
         {/* 按路径排、和标签栏上的顺序无关：拖动换顺序时编辑区的节点不挪动（挪动会让 Markdown 滚回顶上、PDF 重新载入） */}
         {[...tabs].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)).map((t) => (
           <div key={t.path} className={styles.pane} style={{ display: t.path === active ? 'flex' : 'none' }}>

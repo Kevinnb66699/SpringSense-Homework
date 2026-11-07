@@ -5,6 +5,7 @@ import { cx } from '../../ui/format'
 import { linkLabel, resolveLink } from './markdownLinks'
 import { mathOptions } from './markdownMath'
 import { followLink } from './openLink'
+import { patchBlocks } from './previewPatch'
 import { untrustedNodes, type BlockedNote } from './untrustedHtml'
 import { untrustedMathRender } from './untrustedMath'
 import md from './markdown.module.css'
@@ -28,6 +29,8 @@ interface Props {
   /** untrusted 时没加载的图片换成的说明；不传是同学 Markdown 里的外部图片的说法 */
   blockedNote?: BlockedNote
   className?: string
+  /** 边打字边更新（源码 + 预览）：只换掉变了的顶层块，别的不动（不闪、滚动不跳，见 previewPatch.ts）；不能和 untrusted 一起用 */
+  incremental?: boolean
 }
 
 const CDN = './vditor'
@@ -45,12 +48,15 @@ export default function MarkdownPreview({
   onRendered,
   untrusted = false,
   blockedNote,
-  className
+  className,
+  incremental = false
 }: Props): React.JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
   const feedback = useFeedback()
   const after = useRef(onRendered)
   after.current = onRendered
+  // incremental：上次放进去的每个顶层块
+  const blocks = useRef<string[] | null>(null)
 
   useEffect(() => {
     const el = ref.current
@@ -66,6 +72,7 @@ export default function MarkdownPreview({
       .then((html) => {
         if (cancelled) return
         if (untrusted) el.replaceChildren(...untrustedNodes(html, styles.blocked, blockedNote))
+        else if (incremental) blocks.current = patchBlocks(el, html, blocks.current)
         else el.innerHTML = html
         markTableCells(el)
         // 鼠标停在链接上时看得到它指向哪里（同学写的链接文字可以和地址不一样）
@@ -82,11 +89,12 @@ export default function MarkdownPreview({
         if (cancelled) return
         console.error('[preview] md2html', err)
         el.textContent = markdown
+        blocks.current = null
       })
     return () => {
       cancelled = true
     }
-  }, [markdown, linkBase, docPath, untrusted, blockedNote])
+  }, [markdown, linkBase, docPath, untrusted, blockedNote, incremental])
 
   // 只读预览里点一下就打开链接（见 followLink）；窗口本身从不跳转
   const onClick = (e: React.MouseEvent<HTMLDivElement>): void => {
