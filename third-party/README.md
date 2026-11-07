@@ -17,4 +17,4 @@ These notices are included in the packaged application.
 - Mediabunny (inlined into WebWallGL's browser build): https://github.com/Vanilagy/mediabunny
   - MPL-2.0 license: `out/main/wallpaper/mediabunny.LICENSE`. The inlined code is unmodified.
 - Lute (the Markdown engine bundled with Vditor 3.11.3): https://github.com/88250/lute
-  - Mulan PSL v2. `out/renderer/lute/lute.min.js` is a modified copy built by `scripts/lute-cjk.mjs`: emphasis next to CJK punctuation is relaxed (one expression in `scanDelims`).
+  - Mulan PSL v2 license: `out/renderer/lute/LICENSE` (copied from `lute.LICENSE`). `out/renderer/lute/lute.min.js` is a modified copy built by `scripts/lute-cjk.mjs`: emphasis next to CJK punctuation is relaxed (one expression in `scanDelims`).

@@ -9,6 +9,7 @@
 // 文件里的字一个都不改，只是应用里显示成加粗；应用自己写出的加粗照 GitHub 的规则写（editorKeys.ts 的 fitEmphasis）。
 // 不能在运行时改（CSP 不允许 eval），所以构建时改 lute.min.js 的源码：postinstall 和 electron-vite build（electron.vite.config.ts）都会生成。
 // 放在 public/lute/ 而不是 public/vditor/：vditor 目录不进热更新包（随安装包），这份要跟着热更新发布。
+// 木兰宽松许可证要求分发时附上许可证：third-party/lute.LICENSE 一起复制到 public/lute/LICENSE（热更新包里也有）。
 // 升级 Vditor 后找不到要改的那段代码（或者不止一处）就报错，构建失败，请重新核对 scanDelims 再改这里。
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -16,6 +17,7 @@ import { fileURLToPath } from 'node:url'
 
 export const LUTE_SRC = 'node_modules/vditor/dist/js/lute/lute.min.js'
 export const LUTE_OUT = 'src/renderer/public/lute/lute.min.js'
+export const LUTE_LICENSE = 'third-party/lute.LICENSE'
 
 // Lute 1.7.6（vditor 3.11.3）scanDelims 里的变量：d 是标记字符（42 *、95 _、126 ~…），
 // m 是这串标记前面的字、n 是后面的字（码位；行首、行尾是 10）。下面两句确认 m、n 哪个是哪个
@@ -52,15 +54,17 @@ export function patchLute(source) {
   if (!(head < once(source, BEFORE) && head < once(source, AFTER) && Math.max(source.indexOf(BEFORE), source.indexOf(AFTER)) < at))
     throw new Error('[lute-cjk] lute.min.js 里的 scanDelims 和预期的不一样，升级 Vditor 后请重新核对 scripts/lute-cjk.mjs')
   const patched = `ag=!aa&&(!ab||ac||ad||${cjk('m')});ah=!ac&&(!ad||aa||ab||${cjk('n')});`
-  return `// Lute（https://github.com/88250/lute，木兰宽松许可证第 2 版），改过：中日韩的字旁边的标点不打断加粗等（SpringSense Homework scripts/lute-cjk.mjs）\n${source.slice(0, at)}${patched}${source.slice(at + FLANKING.length)}`
+  return `// Lute（https://github.com/88250/lute，木兰宽松许可证第 2 版，见同目录的 LICENSE），改过：中日韩的字旁边的标点不打断加粗等（SpringSense Homework scripts/lute-cjk.mjs）\n${source.slice(0, at)}${patched}${source.slice(at + FLANKING.length)}`
 }
 
-/** 读 node_modules 里的 lute.min.js，写出打好补丁的（内容没变时不重写）。返回写到的路径 */
+/** 读 node_modules 里的 lute.min.js，写出打好补丁的和它的许可证 LICENSE（内容没变时不重写）。返回 lute.min.js 写到的路径 */
 export function writePatchedLute(root) {
   const out = join(root, LUTE_OUT)
   const patched = patchLute(readFileSync(join(root, LUTE_SRC), 'utf8'))
+  const license = readFileSync(join(root, LUTE_LICENSE), 'utf8')
   mkdirSync(dirname(out), { recursive: true })
-  if (!existsSync(out) || readFileSync(out, 'utf8') !== patched) writeFileSync(out, patched)
+  for (const [path, text] of [[out, patched], [join(dirname(out), 'LICENSE'), license]])
+    if (!existsSync(path) || readFileSync(path, 'utf8') !== text) writeFileSync(path, text)
   return out
 }
 

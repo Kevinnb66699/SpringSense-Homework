@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path'
 import { createContext, runInContext } from 'node:vm'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { collectFiles } from '../scripts/hot-bundle.mjs'
-import { LUTE_OUT, LUTE_SRC, patchLute, writePatchedLute } from '../scripts/lute-cjk.mjs'
+import { LUTE_LICENSE, LUTE_OUT, LUTE_SRC, patchLute, writePatchedLute } from '../scripts/lute-cjk.mjs'
 
 interface LuteEngine {
   SetInlineMathAllowDigitAfterOpenMarker(allow: boolean): void
@@ -85,17 +85,22 @@ describe('构建时打补丁（scripts/lute-cjk.mjs）', () => {
     expect(() => patchLute('')).toThrow(/scanDelims/)
   })
 
-  it('writePatchedLute 写到 public/lute/（不是 public/vditor/），内容没变不重写；node_modules 里的那份坏了就报错', () => {
+  it('writePatchedLute 写到 public/lute/（不是 public/vditor/），许可证一起复制过去，内容没变不重写；node_modules 里的那份坏了就报错', () => {
     expect(LUTE_OUT).toBe('src/renderer/public/lute/lute.min.js')
+    // 木兰宽松许可证（第 4 条：分发时附上许可证）
+    expect(readFileSync(join(ROOT, LUTE_LICENSE), 'utf8')).toContain('Mulan Permissive Software License，Version 2')
     const root = mkdtempSync(join(tmpdir(), 'lute-cjk-'))
     try {
       const src = join(root, LUTE_SRC)
       mkdirSync(dirname(src), { recursive: true })
+      mkdirSync(dirname(join(root, LUTE_LICENSE)), { recursive: true })
+      writeFileSync(join(root, LUTE_LICENSE), 'license text')
       const fake = `x.prototype.scanDelims=function KO(b,c,d,e){aa=F.IsUnicodeWhitespace(n);ab=K.IsPunct(n)||K.IsSymbol(n);ac=F.IsUnicodeWhitespace(m);ad=K.IsPunct(m)||K.IsSymbol(m);${FLANKING}}`
       writeFileSync(src, fake)
       const out = writePatchedLute(root)
       expect(out).toBe(join(root, LUTE_OUT))
       expect(readFileSync(out, 'utf8')).toBe(patchLute(fake))
+      expect(readFileSync(join(dirname(out), 'LICENSE'), 'utf8')).toBe('license text')
       writeFileSync(src, 'function nothing(){}')
       expect(() => writePatchedLute(root)).toThrow(/scanDelims/)
       // 报错时不动已经生成的
@@ -108,11 +113,11 @@ describe('构建时打补丁（scripts/lute-cjk.mjs）', () => {
   it('构建出来的 out/renderer/lute/ 进热更新包（out/renderer/vditor/ 不进）', () => {
     const out = mkdtempSync(join(tmpdir(), 'lute-cjk-out-'))
     try {
-      for (const f of ['main/index.js', 'preload/index.js', 'renderer/index.html', 'renderer/lute/lute.min.js', 'renderer/vditor/dist/js/lute/lute.min.js']) {
+      for (const f of ['main/index.js', 'preload/index.js', 'renderer/index.html', 'renderer/lute/LICENSE', 'renderer/lute/lute.min.js', 'renderer/vditor/dist/js/lute/lute.min.js']) {
         mkdirSync(dirname(join(out, f)), { recursive: true })
         writeFileSync(join(out, f), f)
       }
-      expect(collectFiles(out).map((f) => f.path)).toEqual(['main/index.js', 'preload/index.js', 'renderer/index.html', 'renderer/lute/lute.min.js'])
+      expect(collectFiles(out).map((f) => f.path)).toEqual(['main/index.js', 'preload/index.js', 'renderer/index.html', 'renderer/lute/LICENSE', 'renderer/lute/lute.min.js'])
     } finally {
       rmSync(out, { recursive: true, force: true })
     }
@@ -342,8 +347,54 @@ describe('⌘B 等加在哪（markdownEmphasis.ts）', () => {
   })
 
   it('只选中了标点、挪出去就空了：加不上（给提示）', () => {
-    for (const [line, sel] of [['用✓表示', '✓'], ['？！后文', '？！'], ['这是「」内容', '「」'], ['前文：后文', '：']])
+    for (const [line, sel] of [['用✓表示', '✓'], ['？！后文', '？！'], ['这是「」内容', '「」'], ['前文：后文', '：'], ['这是「 」内容', '「 」'], ['前文？ 后文', '？ ']])
       expect(apply(line, sel, '**'), line).toBeNull()
+  })
+
+  it('旁边是加粗等的标记（* _ ~）：和新加的连成一串、Lute 不当标点，不算能显示的一边，标点挪到外面', () => {
+    // [这一行, 标记（# 是 fixed 的字）, 选中的, 标记, 写出的, 选中的那几个字显示成]
+    const NEAR: [string, string, string, string, string, string][] = [
+      ['**粗**「重点」', '## ##', '「重点」', '**', '**粗**「**重点**」', '<strong>重点</strong>'],
+      ['~~删~~「重点」', '## ##', '「重点」', '**', '~~删~~「**重点**」', '<strong>重点</strong>'],
+      ['**粗**「重点」', '## ##', '「重点」', '~~', '**粗**「~~重点~~」', '<del>重点</del>'],
+      ['~~删~~「重点」', '## ##', '「重点」', '~~', '~~删~~「~~重点~~」', '<del>重点</del>'],
+      ['*斜*「重点」', '# #', '「重点」', '**', '*斜*「**重点**」', '<strong>重点</strong>'],
+      ['__粗__「重点」', '## ##', '「重点」', '**', '__粗__「**重点**」', '<strong>重点</strong>'],
+      ['「重点」**粗**', '    ## ##', '「重点」', '**', '「**重点**」**粗**', '<strong>重点</strong>'],
+      // 文字里的 *（不是标记）也一样
+      ['x*「重点」', '', '「重点」', '**', 'x*「**重点**」', '<strong>重点</strong>']
+    ]
+    for (const [line, fixed, sel, marker, want, html] of NEAR) {
+      expect(apply(line, sel, marker, fixed), line).toBe(want)
+      expect(stock.Md2HTML(want), want).toContain(html)
+      expect(patched.Md2HTML(want), want).toContain(html)
+    }
+    // 挪之前 GitHub（Vditor 自带的 Lute）、应用里都显示不出来的
+    for (const naive of ['**粗****「重点」**', '~~删~~**「重点」**', '**粗**~~「重点」~~', '*斜***「重点」**', 'x***「重点」**']) {
+      expect(stock.Md2HTML(naive), naive).not.toContain('<strong>「重点」</strong>')
+      expect(stock.Md2HTML(naive), naive).not.toContain('<del>「重点」</del>')
+    }
+  })
+
+  it('两头选中的空白不加进去：标记加在空白里面（`这是**重点 **内容` 哪里都显示成星号）', () => {
+    // [这一行, 选中的, 标记, 写出的]
+    const TRIMMED: [string, string, string, string][] = [
+      ['这是「重点」 内容', '「重点」 ', '**', '这是「**重点**」 内容'],
+      ['这是 「重点」内容', ' 「重点」', '**', '这是 「**重点**」内容'],
+      ['这是「 重点」内容', '「 重点」', '**', '这是「 **重点**」内容'],
+      ['这是重点 内容', '重点 ', '**', '这是**重点** 内容'],
+      ['这是 重点 内容', ' 重点 ', '~~', '这是 ~~重点~~ 内容'],
+      ['这是重点　内容', '重点　', '*', '这是*重点*　内容'],
+      ['a 「重点」 b', ' 「重点」 ', '**', 'a **「重点」** b']
+    ]
+    for (const [line, sel, marker, want] of TRIMMED) {
+      const naive = line.replace(sel, `${marker}${sel}${marker}`)
+      expect(stock.Md2HTML(naive), naive).not.toMatch(EMPHASIS)
+      expect(apply(line, sel, marker), line).toBe(want)
+      expect(stock.Md2HTML(want), want).toMatch(EMPHASIS)
+    }
+    // 只选中了空白：照旧交给 Vditor
+    expect(emphasisSpan(cells('a  b'), 1, 3)).toEqual({ start: 1, end: 3 })
   })
 
   it('零宽空格不算字；换行（<br>）、行首行尾算能显示的一边', () => {

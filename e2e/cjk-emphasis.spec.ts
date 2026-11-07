@@ -1,6 +1,7 @@
 // 中文标点旁边的加粗、斜体、删除线（离线，#35）：
 // 文件里的 `这是**「重点」**内容`、`**重点：**说明` 等在 README 预览和编辑器里都显示成加粗等（打过补丁的 Lute），改了别的段落保存时这几段一个字节都不变；
 // ⌘B、「加粗」选中「重点」、重点： 写成 GitHub 上也能显示的 `这是「**重点**」内容`、`**重点**：说明`，⌘I、⌘D 一样；本来就能显示的不动；
+// 旁边紧挨着别的加粗等的标记、选区两头带了空白也写成能显示的；
 // 只选中了标点不加、给提示、文件不变；打 `**重点：**说明` 加粗不会变回星号。每一项都看保存后的文件
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -18,6 +19,7 @@ const FILES = {
   'colon.md': '重点：说明\n\n重点：说明\n',
   'italic.md': '斜体，后文\n\n删除。后文\n',
   'kept.md': '前文重点。\n\nNote: text\n',
+  'near.md': '**粗**「重点」\n\n~~删~~「重点」\n\n这是「重点」 内容\n',
   'punct.md': '用✓表示\n',
   'typed.md': '前文\n'
 }
@@ -140,6 +142,21 @@ test('⌘I、⌘D 也一样；本来就能显示的（后面是行尾、英文�
   await boldButton().click()
   await expect(editor().locator('[data-type="strong"] > strong')).toHaveText(['重点。', 'Note:'])
   await saved('kept.md', '前文**重点。**\n\n**Note:** text\n')
+})
+
+test('旁边紧挨着加粗、删除线的标记，选区后面带了空格：⌘B 也是标点留在 ** 外面、** 加在空格里面', async () => {
+  await open('near.md')
+  const strong = (): Locator => editor().locator('[data-type="strong"] > strong')
+  await select(editor(), '「重点」')
+  await page.keyboard.press('Meta+B')
+  await expect(strong()).toHaveText(['粗', '重点'])
+  await select(editor(), '「重点」')
+  await page.keyboard.press('Meta+B')
+  await expect(strong()).toHaveText(['粗', '重点', '重点'])
+  await select(editor(), '「重点」 ')
+  await page.keyboard.press('Meta+B')
+  await expect(strong()).toHaveText(['粗', '重点', '重点', '重点'])
+  await saved('near.md', '**粗**「**重点**」\n\n~~删~~「**重点**」\n\n这是「**重点**」 内容\n')
 })
 
 test('只选中了标点：⌘B、「加粗」都不加，给提示，文件不变', async () => {
