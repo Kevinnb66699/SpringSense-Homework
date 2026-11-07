@@ -9,7 +9,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
-import { addCourseViaUi, launchApp, nav, type LaunchedApp } from './app'
+import { addCourseViaUi, launchApp, nav, pdfLoaded, type LaunchedApp } from './app'
 
 const STUDENT_URL = 'https://github.com/e2e-student/2026-CLASS.git'
 const TEACHER_URL = 'https://github.com/e2e-teacher/2026-CLASS.git'
@@ -240,6 +240,8 @@ test('同学列表 → 只读查看 alice 的文件：Markdown（含相对路径
   await pane.getByRole('button', { name: '重试' }).click()
   await expect(dialog.locator('iframe[title="report.pdf"]')).toBeVisible()
   await expect.poll(() => calls.some((c) => c.url === '/repos/alice/2026-CLASS/contents/assignment-01/report.pdf?ref=main')).toBe(true)
+  // 阅读器真的装进了文档（#31）
+  await expect.poll(() => pdfLoaded(launched.app, 'hwfile://classmate/')).toBe(true)
   await page.waitForTimeout(1500)
   await page.screenshot({ path: 'test-results/classmates-pdf.png', animations: 'disabled' })
 

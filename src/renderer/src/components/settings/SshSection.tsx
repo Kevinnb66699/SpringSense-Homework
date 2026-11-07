@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Radio, Select } from 'antd'
 import type { SettingsView, SshKeyInfo, SshMode } from '@shared/types'
+import { useCopyText } from '../../hooks/useCopyText'
 import { cx } from '../../ui/format'
 import { IconAlertTriangle, IconCheck, IconCopy, IconExternal, IconKey, IconXCircle } from '../../ui/icons'
 import Btn from '../courses/Btn'
@@ -39,20 +40,18 @@ export default function SshSection({ ssh, keys, sshCourses, onUseKey, onGenerate
   const [mode, setMode] = useState<SshMode>(ssh.mode)
   const [test, setTest] = useState<CheckResult | null>(null)
   const [upload, setUpload] = useState<CheckResult | null>(null)
-  const [copied, setCopied] = useState(false)
+  const copy = useCopyText()
   const [busy, run] = useBusy()
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => setMode(ssh.mode), [ssh.mode])
   // 后台验证测通了（如刷新时）：之前失败的结果已经过时
   useEffect(() => {
     if (ssh.verifiedLogin) setTest((t) => (t && !t.ok ? null : t))
   }, [ssh.verifiedLogin])
-  useEffect(() => () => void (timer.current && clearTimeout(timer.current)), [])
 
   const reset = (): void => {
     setTest(null)
     setUpload(null)
-    setCopied(false)
+    copy.reset()
   }
 
   const changeMode = async (m: SshMode): Promise<void> => {
@@ -68,14 +67,6 @@ export default function SshSection({ ssh, keys, sshCourses, onUseKey, onGenerate
   /** 换了密钥（或上传了公钥）后自动测一次：测通后界面上就算"已连接 GitHub" */
   const autoTest = (): void => {
     void run('test', onTest).then(setTest)
-  }
-
-  const copy = (): void => {
-    if (!ssh.publicKey) return
-    void navigator.clipboard?.writeText(ssh.publicKey).catch(() => {})
-    setCopied(true)
-    if (timer.current) clearTimeout(timer.current)
-    timer.current = setTimeout(() => setCopied(false), 1600)
   }
 
   const badge =
@@ -163,8 +154,13 @@ export default function SshSection({ ssh, keys, sshCourses, onUseKey, onGenerate
             <code className={styles.keyText} title={ssh.keyPath ? `${ssh.keyPath}.pub` : undefined}>
               {ssh.publicKey}
             </code>
-            <Btn size="sm" className={cx(copied && styles.copied)} icon={copied ? <IconCheck size={13} /> : <IconCopy size={13} />} onClick={copy}>
-              {copied ? '已复制' : '复制'}
+            <Btn
+              size="sm"
+              className={cx(styles.copy, copy.state === 'copied' && styles.copied, copy.state === 'failed' && styles.copyFailed)}
+              icon={copy.state === 'copied' ? <IconCheck size={13} /> : copy.state === 'failed' ? <IconAlertTriangle size={13} /> : <IconCopy size={13} />}
+              onClick={() => ssh.publicKey && copy.copy(ssh.publicKey)}
+            >
+              {copy.state === 'copied' ? '已复制' : copy.state === 'failed' ? '复制失败' : '复制'}
             </Btn>
           </div>
         </div>

@@ -44,6 +44,12 @@ body {
 .ant-message .ant-message-custom-content:has(.ss-toast) > .ss-toast-icon {
   margin: 1px 0 0;
 }
+/* 提示外面那层是整个窗口宽的透明条（antd 6.6.6 给 list-content 设了 pointer-events: auto）：它不接点击，
+   只有看得见的提示本身能点（#32）；提示上方 16px 的悬停桥（::after，堆叠模式才用）也不接 */
+.ant-message .ant-message-list-content,
+.ant-message .ant-message-notice::after {
+  pointer-events: none;
+}
 
 .ss-toast-icon {
   flex: none;

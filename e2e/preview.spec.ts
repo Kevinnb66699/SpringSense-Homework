@@ -7,7 +7,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
-import { addCourseViaUi, launchApp, nav, type LaunchedApp } from './app'
+import { addCourseViaUi, launchApp, nav, pdfLoaded, type LaunchedApp } from './app'
 
 const STUDENT_URL = 'https://github.com/e2e-student/2026-PREVIEW.git'
 const TEACHER_URL = 'https://github.com/e2e-teacher/2026-PREVIEW.git'
@@ -110,6 +110,8 @@ test('PDF 在内置阅读器中显示', async () => {
   await page.getByRole('treeitem', { name: '讲义 1.pdf', exact: true }).click()
   const frame = page.locator('iframe[title="讲义 1.pdf"]')
   await expect(frame).toBeVisible()
+  // 阅读器真的装进了文档（#31：以前只有工具栏，页面一片空白）
+  await expect.poll(() => pdfLoaded(launched.app, 'hwfile://repo/')).toBe(true)
   await page.waitForTimeout(2500)
   await page.screenshot({ path: 'test-results/preview-pdf.png' })
 })

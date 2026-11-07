@@ -39,6 +39,7 @@ export interface ManualAssignmentCardProps {
  * 手动添加的作业的一期（样子沿用作业卡片）：左上角课程标签（不属于任何课时是「我的」）和循环规则，右上角「…」菜单（编辑 / 删除）；
  * 中间是名称和说明、截止时间；底部：没完成的有「完成」按钮，完成了的显示完成时间和「撤销」，更早没完成的写「这一期没完成」。
  * 属于某门课的还有「打开」（进作业工作区）和作业库里那个文件夹的提交状态（文件夹每一期共用：历史里的不显示）；「完成」照样自己点。
+ * 能打开时整张卡都能点（和课程作业的卡片一样：标题按钮的伪元素铺满卡片），和点「打开」一样。
  */
 export default function ManualAssignmentCard({
   card,
@@ -87,7 +88,16 @@ export default function ManualAssignmentCard({
       </div>
 
       <div className={styles.body}>
-        <h3 className={styles.title}>{item.title}</h3>
+        {/* 名字就是标题本身（不加 aria-label）：读屏时和课程作业的卡片一样 */}
+        <h3 className={styles.title}>
+          {canOpen ? (
+            <button type="button" className={styles.open} onClick={() => act('open')}>
+              {item.title}
+            </button>
+          ) : (
+            item.title
+          )}
+        </h3>
         {item.note && <p className={cx(styles.summary, styles.clamp, own.note)}>{item.note}</p>}
       </div>
 

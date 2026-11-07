@@ -17,6 +17,9 @@
 
 /* 循环规则：「每周四 21:00」/「一次性」 */
 .schedule {
+  /* 在整张卡的点击区域之上：悬停照样显示说明 */
+  position: relative;
+  z-index: 2;
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -39,6 +42,11 @@
 
 .foot {
   gap: 10px;
+}
+/* 「完成」「撤销」「打开」在整张卡的点击区域之上（「评语」本来就在上面） */
+.foot > button {
+  position: relative;
+  z-index: 2;
 }
 
 .done {

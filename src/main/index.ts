@@ -1,6 +1,7 @@
 import { WallpaperLibrary, loadBuiltinWallpapers } from './core/wallpaper'
 import { createWallpaperApi, registerWallpaperProtocol } from './wallpaper'
 import { isWallpaperBlobNavigation } from './wallpaper/navigation'
+import { isPdfViewerNavigation } from './pdfViewer'
 import { WALLPAPER_SCHEME } from '@shared/wallpaper'
 import { existsSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
@@ -155,9 +156,12 @@ function registerFileProtocol(ctx: AppContext): void {
   })
 }
 
-/** Electron 默认批准所有权限请求（摄像头、麦克风、读剪贴板、通知……），本应用一个都不需要；只放行主页面自己的全屏（视频预览） */
+/**
+ * Electron 默认批准所有权限请求（摄像头、麦克风、读剪贴板、通知……），本应用基本都不需要；只放行主页面自己的全屏（视频预览）
+ * 和写剪贴板（「复制」按钮的 navigator.clipboard.writeText）。读剪贴板等照样拒绝；壁纸、PDF 等子 frame 什么都不放行
+ */
 function denyPermissions(): void {
-  const allowed = (permission: string, isMainFrame: boolean): boolean => permission === 'fullscreen' && isMainFrame
+  const allowed = (permission: string, isMainFrame: boolean): boolean => isMainFrame && (permission === 'fullscreen' || permission === 'clipboard-sanitized-write')
   session.defaultSession.setPermissionRequestHandler((_wc, permission, callback, details) =>
     callback(allowed(permission, details.isMainFrame))
   )
@@ -351,7 +355,9 @@ function createWindow(api: Api, route?: string): void {
   })
   win.webContents.on('will-frame-navigate', (event) => {
     const wallpaperBlob = isWallpaperBlobNavigation(event.url, event.frame?.parent?.url)
-    if (!event.isMainFrame && event.url !== 'about:blank' && !event.url.startsWith('sswallpaper:') && !event.url.startsWith('hwfile:') && !wallpaperBlob) event.preventDefault()
+    // Chromium 的 PDF 阅读器在自己里面装文档的那一跳（#31）
+    const pdfViewer = isPdfViewerNavigation(event.url, event.frame?.parent?.url)
+    if (!event.isMainFrame && event.url !== 'about:blank' && !event.url.startsWith('sswallpaper:') && !event.url.startsWith('hwfile:') && !wallpaperBlob && !pdfViewer) event.preventDefault()
   })
   // 网页 / 场景壁纸里的脚本是第三方代码，可以抢走键盘焦点：按键一律不交给壁纸里的 frame（否则能记下你接着输入的 Token、API Key）。
   // 按上级 frame 和来源判断：壁纸自己再建的 about:blank / srcdoc 子 frame 的地址不是 sswallpaper:，来源却是

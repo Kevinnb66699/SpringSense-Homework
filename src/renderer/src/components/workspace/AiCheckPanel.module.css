@@ -254,6 +254,8 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
+  /* 作业要求里的长链接折行，不被裁掉（#34） */
+  overflow-wrap: anywhere;
 }
 .checkReq {
   font-size: 13px;
@@ -313,6 +315,7 @@
   border-bottom: 1px solid var(--ss-divider-soft);
   font-size: 13px;
   line-height: 20px;
+  overflow-wrap: anywhere;
 }
 .suggestion:last-child {
   border-bottom: 0;
