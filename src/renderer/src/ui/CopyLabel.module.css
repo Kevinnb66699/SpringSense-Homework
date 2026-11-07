@@ -1,0 +1,15 @@
+/* 三种字叠在同一格里：格子按最长的字定宽 */
+.stack {
+  display: inline-grid;
+}
+
+.label {
+  grid-area: 1 / 1;
+  text-align: center;
+  opacity: 0;
+  transition: opacity var(--ss-motion-fast) var(--ss-ease);
+}
+
+.on {
+  opacity: 1;
+}

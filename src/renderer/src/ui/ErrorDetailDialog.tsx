@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Button, Modal } from 'antd'
 import { useCopyText } from '../hooks/useCopyText'
+import CopyLabel from './CopyLabel'
 import CourseTag from './CourseTag'
 import { cx } from './format'
 import { IconAlertTriangle, IconCheck, IconChevronRight, IconCloudOff, IconCopy, IconKey, IconLightbulb, IconXCircle } from './icons'
@@ -83,7 +84,7 @@ export default function ErrorDetailDialog(p: ErrorDetailDialogProps): React.JSX.
                   onClick={() => copy.copy(copyText)}
                 >
                   {copy.state === 'copied' ? <IconCheck size={13} /> : copy.state === 'failed' ? <IconAlertTriangle size={13} /> : <IconCopy size={13} />}
-                  {copy.state === 'copied' ? '已复制' : copy.state === 'failed' ? '复制失败' : '复制'}
+                  <CopyLabel state={copy.state} />
                 </button>
               </div>
               {techOpen && (

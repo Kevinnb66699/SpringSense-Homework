@@ -116,17 +116,30 @@ test('设置里 SSH 公钥的「复制」：剪贴板里就是这把公钥；颜
 
   await setClip('SENTINEL-SSH')
   written.add(pub)
+  // 按钮宽度、公钥折行的位置：复制后都不变（以前「已复制」比「复制」宽，公钥被挤得换行错位）
+  const box = (): Promise<{ button: number; keyWidth: number; keyHeight: number }> =>
+    region.evaluate((el) => {
+      const code = el.querySelector('code')!
+      const btn = code.nextElementSibling as HTMLElement
+      return { button: btn.offsetWidth, keyWidth: code.offsetWidth, keyHeight: code.offsetHeight }
+    })
+  const before = await box()
   await region.getByRole('button', { name: '复制', exact: true }).click()
   await expect(region.getByRole('button', { name: '已复制', exact: true })).toBeVisible()
+  expect(await box()).toEqual(before)
   await expect.poll(readClip).toBe(pub)
   // 过一会儿回到「复制」
   await expect(region.getByRole('button', { name: '复制', exact: true })).toBeVisible()
 
   const duration = (): Promise<string> => region.getByRole('button', { name: '复制', exact: true }).evaluate((el) => getComputedStyle(el).transitionDuration)
+  // 换字时的淡入淡出
+  const labelDuration = (): Promise<string> => region.getByText('已复制', { exact: true }).evaluate((el) => getComputedStyle(el).transitionDuration)
   expect(await duration()).not.toMatch(/^0s(, 0s)*$/)
+  expect(await labelDuration()).not.toBe('0s')
   await page.emulateMedia({ reducedMotion: 'reduce' })
   try {
     await expect.poll(duration).toMatch(/^0s(, 0s)*$/)
+    await expect.poll(labelDuration).toBe('0s')
   } finally {
     await page.emulateMedia({ reducedMotion: 'no-preference' })
   }
@@ -154,8 +167,13 @@ test('错误详情的「复制」：剪贴板里是标题、课程、git 命令�
 
   await setClip('SENTINEL-ERR')
   written.add(expected)
+  // 布局宽度（弹窗打开动画的缩放不算）
+  const copyWidth = (): Promise<number> => dialog.getByRole('button', { name: /复制/ }).evaluate((el) => (el as HTMLElement).offsetWidth)
+  const widthBefore = await copyWidth()
   await dialog.getByRole('button', { name: '复制', exact: true }).click()
   await expect(dialog.getByRole('button', { name: '已复制', exact: true })).toBeVisible()
+  // 按钮宽度不变
+  expect(await copyWidth()).toBe(widthBefore)
   await expect.poll(readClip).toBe(expected)
   // 颜色过渡跟着「减少动态效果」
   const duration = (): Promise<string> => dialog.getByRole('button', { name: /复制/ }).evaluate((el) => getComputedStyle(el).transitionDuration)

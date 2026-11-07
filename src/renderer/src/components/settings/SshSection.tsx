@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Radio, Select } from 'antd'
 import type { SettingsView, SshKeyInfo, SshMode } from '@shared/types'
 import { useCopyText } from '../../hooks/useCopyText'
+import CopyLabel from '../../ui/CopyLabel'
 import { cx } from '../../ui/format'
 import { IconAlertTriangle, IconCheck, IconCopy, IconExternal, IconKey, IconXCircle } from '../../ui/icons'
 import Btn from '../courses/Btn'
@@ -160,7 +161,7 @@ export default function SshSection({ ssh, keys, sshCourses, onUseKey, onGenerate
               icon={copy.state === 'copied' ? <IconCheck size={13} /> : copy.state === 'failed' ? <IconAlertTriangle size={13} /> : <IconCopy size={13} />}
               onClick={() => ssh.publicKey && copy.copy(ssh.publicKey)}
             >
-              {copy.state === 'copied' ? '已复制' : copy.state === 'failed' ? '复制失败' : '复制'}
+              <CopyLabel state={copy.state} />
             </Btn>
           </div>
         </div>
