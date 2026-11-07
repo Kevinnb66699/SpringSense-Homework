@@ -116,7 +116,8 @@ export function readState(root: string): HotState {
 
 export function writeState(root: string, state: HotState): void {
   mkdirSync(root, { recursive: true })
-  const tmp = join(root, `${STATE_FILE}.tmp`)
+  // 每个进程用自己的临时文件：几个实例（应用开着时又启动的、第一个实例）同时写时不会互相把写了一半的文件改名过去
+  const tmp = join(root, `${STATE_FILE}.${process.pid}.tmp`)
   writeFileSync(tmp, JSON.stringify(state, null, 2))
   renameSync(tmp, join(root, STATE_FILE))
 }
@@ -200,8 +201,25 @@ export function confirmBoot(root: string, version: string | null): void {
   if (version) {
     state.active = version
     if (state.pending === version) state.pending = null
+    // 界面已经显示过，这个版本能启动：应用开着时又启动的几次（启动器在申请单实例锁之前就记次数、校验）可能把它误记成了坏版本，去掉
+    state.bad = state.bad.filter((v) => v !== version)
   }
   state.booting = null
+  writeState(root, state)
+}
+
+/**
+ * 第二个实例（应用已经开着，拿不到单实例锁、马上退出）调用：把启动器刚给这个版本记的那次启动退回去。
+ * 启动器（chooseBundle）在应用代码申请单实例锁之前就记了次数，第二个实例又不会报告界面就绪：
+ * 不退回的话，应用开着时再启动几次（终端里、从 dmg 里再开一份）就会把正在用的版本算成连续启动失败、记为坏版本；
+ * 第一个实例启动后 90 秒内多启动一次，它的看门狗（watchBoot）也会看到 booting 还在，以为自己没启动成功、退回旧版本。
+ * 只退回自己这次：booting 不是这个版本（别的实例已经改过）就不动。
+ * 前提：拿不到锁只因为已经有一个实例在运行（应用代码在申请锁之前不做别的事）；几个实例同时启动的竞争由第一个实例收拾（second-instance 时 reconfirm）。
+ */
+export function undoBootAttempt(root: string, version: string): void {
+  const state = readState(root)
+  if (state.booting?.version !== version) return
+  state.booting = state.booting.attempts > 1 ? { version, attempts: state.booting.attempts - 1 } : null
   writeState(root, state)
 }
 

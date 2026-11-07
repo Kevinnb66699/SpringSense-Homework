@@ -378,6 +378,32 @@ describe('单实例', () => {
     expect(e.windows).toHaveLength(0)
   })
 
+  it('已有实例在运行时退出前，把启动器给这个热更新版本记的那次启动退回去', async () => {
+    const hot = join(userData, 'hot')
+    mkdirSync(hot, { recursive: true })
+    const state = (booting: unknown): string => JSON.stringify({ active: '0.2.9', pending: null, bad: [], booting })
+    writeFileSync(join(hot, 'state.json'), state({ version: '0.2.9', attempts: 2 }))
+    vi.stubEnv('SPRINGSENSE_CODE_SOURCE', 'hot')
+    vi.stubEnv('SPRINGSENSE_CODE_VERSION', '0.2.9')
+    try {
+      await loadMain({ lock: false })
+      expect(JSON.parse(readFileSync(join(hot, 'state.json'), 'utf8')).booting).toEqual({ version: '0.2.9', attempts: 1 })
+      await loadMain({ lock: false })
+      expect(JSON.parse(readFileSync(join(hot, 'state.json'), 'utf8'))).toMatchObject({ active: '0.2.9', bad: [], booting: null })
+      // 安装包自带的代码：不动
+      writeFileSync(join(hot, 'state.json'), state({ version: '0.2.9', attempts: 1 }))
+      vi.stubEnv('SPRINGSENSE_CODE_SOURCE', 'builtin')
+      await loadMain({ lock: false })
+      expect(JSON.parse(readFileSync(join(hot, 'state.json'), 'utf8')).booting).toEqual({ version: '0.2.9', attempts: 1 })
+      // 拿到锁的（真的在启动的）实例绝不退回：不然启动就出错、卡住的版本永远不会被退回
+      vi.stubEnv('SPRINGSENSE_CODE_SOURCE', 'hot')
+      await loadMain({ lock: true })
+      expect(JSON.parse(readFileSync(join(hot, 'state.json'), 'utf8')).booting).toEqual({ version: '0.2.9', attempts: 1 })
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('再次启动应用时聚焦已有窗口；没有窗口则新建', async () => {
     const e = await loadMain()
     expect(e.windows).toHaveLength(1)

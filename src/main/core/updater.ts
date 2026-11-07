@@ -49,6 +49,11 @@ export interface Updater {
   restart(): void
   /** 界面已显示：这个版本算启动成功（启动器的看门狗据此不再退回） */
   reportReady(): void
+  /**
+   * 应用开着时又启动了一次（second-instance）：已经报告过就绪的话再确认一次。那个实例的启动器在申请单实例锁之前就改了热更新状态
+   * （记启动次数；同时启动好几次、或那份安装包的指纹不一样时还可能把正在用的版本记成坏版本），这里改回来
+   */
+  reconfirm(): void
   /** 开始定时检查；返回停止函数 */
   start(): () => void
 }
@@ -87,6 +92,8 @@ export function createUpdater(deps: UpdaterDeps): Updater {
   const fetchUpdate = deps.fetch ?? ((url: string, init?: RequestInit) => ctx.fetch(url, init))
   let state: UpdateState = { status: shell && deps.base ? 'idle' : 'disabled', current, checkedAt: null }
   let running: Promise<UpdateState> | null = null
+  /** 这个进程的界面报告过就绪 */
+  let ready = false
 
   const set = (next: Omit<UpdateState, 'current' | 'checkedAt'> & { checkedAt?: string | null }): UpdateState => {
     state = { ...next, current, checkedAt: next.checkedAt ?? state.checkedAt }
@@ -202,7 +209,11 @@ export function createUpdater(deps: UpdaterDeps): Updater {
     },
     reportReady() {
       if (!shell) return
+      ready = true
       confirmBoot(hotRoot, current.source === 'hot' ? current.code : null)
+    },
+    reconfirm() {
+      if (ready) this.reportReady()
     },
     start() {
       if (state.status === 'disabled') return () => {}

@@ -12,6 +12,7 @@ import {
   confirmBoot,
   MAX_BOOT_ATTEMPTS,
   readState,
+  undoBootAttempt,
   verifyInstalled,
   verifySigned,
   versionDir,
@@ -355,6 +356,93 @@ describe('launcher: choosing a version, confirming and rolling back', () => {
     vi.advanceTimersByTime(120_000)
     expect(fallBack).not.toHaveBeenCalled()
     expect(readState(h.hotRoot)).toMatchObject({ active: '0.2.1', bad: [] })
+  })
+
+  it('second instances that quit at once (app already open) give back their boot attempt: the running version is never marked bad', async () => {
+    const h = await installed()
+    const ready = (): void => h.make({ current: { code: '0.2.1', shell: '0.2.0', source: 'hot' } }).reportReady()
+    chooseBundle(h.hotRoot, SHELL, PUB)
+    ready()
+    // 应用开着时又启动了好几次：每次启动器都记一次，拿不到锁的应用代码马上退回
+    for (let i = 0; i < MAX_BOOT_ATTEMPTS + 3; i++) {
+      expect(chooseBundle(h.hotRoot, SHELL, PUB)?.version).toBe('0.2.1')
+      undoBootAttempt(h.hotRoot, '0.2.1')
+    }
+    expect(readState(h.hotRoot)).toEqual({ active: '0.2.1', pending: null, bad: [], booting: null })
+    expect(chooseBundle(h.hotRoot, SHELL, PUB)?.version).toBe('0.2.1')
+  })
+
+  it('a second launch while the first is still starting keeps the first one\'s attempt; its watchdog no longer misfires after it reported ready', async () => {
+    const h = await installed()
+    chooseBundle(h.hotRoot, SHELL, PUB)
+    vi.useFakeTimers()
+    const fallBack = vi.fn()
+    watchBoot(h.hotRoot, '0.2.1', 90_000, fallBack)
+    // 第一个实例还没报告就绪时第二个实例来了又走：第一个实例的那次还在
+    chooseBundle(h.hotRoot, SHELL, PUB)
+    undoBootAttempt(h.hotRoot, '0.2.1')
+    expect(readState(h.hotRoot).booting).toEqual({ version: '0.2.1', attempts: 1 })
+    h.make({ current: { code: '0.2.1', shell: '0.2.0', source: 'hot' } }).reportReady()
+    // 报告就绪之后（90 秒内）又启动一次
+    chooseBundle(h.hotRoot, SHELL, PUB)
+    undoBootAttempt(h.hotRoot, '0.2.1')
+    vi.advanceTimersByTime(120_000)
+    expect(fallBack).not.toHaveBeenCalled()
+    expect(readState(h.hotRoot)).toMatchObject({ active: '0.2.1', bad: [], booting: null })
+  })
+
+  it('a first instance that never reports ready is still rolled back after a second instance comes and goes', async () => {
+    const h = await installed()
+    chooseBundle(h.hotRoot, SHELL, PUB)
+    vi.useFakeTimers()
+    const fallBack = vi.fn()
+    watchBoot(h.hotRoot, '0.2.1', 90_000, fallBack)
+    chooseBundle(h.hotRoot, SHELL, PUB)
+    undoBootAttempt(h.hotRoot, '0.2.1')
+    vi.advanceTimersByTime(90_000)
+    expect(fallBack).toHaveBeenCalledTimes(1)
+    expect(readState(h.hotRoot)).toMatchObject({ active: null, pending: null, bad: ['0.2.1'], booting: null })
+  })
+
+  it('a version that reached a ready window is taken off the bad list (second launch while the first was on its last attempt)', async () => {
+    const h = await installed()
+    // 上一次真的启动没到界面就被关了：这次是最后一次机会
+    chooseBundle(h.hotRoot, SHELL, PUB)
+    expect(chooseBundle(h.hotRoot, SHELL, PUB)?.version).toBe('0.2.1')
+    // 第一个实例还在启动时又启动了一次：启动器（改不了）直接把它记成坏版本，跑安装包自带的代码，拿不到锁退出
+    expect(chooseBundle(h.hotRoot, SHELL, PUB)).toBeNull()
+    expect(readState(h.hotRoot).bad).toEqual(['0.2.1'])
+    // 第一个实例的界面显示出来了
+    h.make({ current: { code: '0.2.1', shell: '0.2.0', source: 'hot' } }).reportReady()
+    expect(readState(h.hotRoot)).toEqual({ active: '0.2.1', pending: null, bad: [], booting: null })
+    expect(chooseBundle(h.hotRoot, SHELL, PUB)?.version).toBe('0.2.1')
+  })
+
+  it('reconfirm repairs what second instances changed, but only once this process has reported ready', async () => {
+    const h = await installed()
+    const updater = h.make({ current: { code: '0.2.1', shell: '0.2.0', source: 'hot' } })
+    chooseBundle(h.hotRoot, SHELL, PUB)
+    updater.reconfirm()
+    // 还没报告就绪：不替自己确认（启动卡住了还要能退回）
+    expect(readState(h.hotRoot).booting).toEqual({ version: '0.2.1', attempts: 1 })
+    updater.reportReady()
+    // 几个实例同时启动、互相覆盖：次数没退干净，甚至被记成坏版本
+    chooseBundle(h.hotRoot, SHELL, PUB)
+    chooseBundle(h.hotRoot, SHELL, PUB)
+    expect(chooseBundle(h.hotRoot, SHELL, PUB)).toBeNull()
+    expect(readState(h.hotRoot)).toMatchObject({ active: null, bad: ['0.2.1'] })
+    updater.reconfirm()
+    expect(readState(h.hotRoot)).toEqual({ active: '0.2.1', pending: null, bad: [], booting: null })
+    expect(readdirSync(h.hotRoot).filter((f) => f.endsWith('.tmp'))).toEqual([])
+  })
+
+  it('undoBootAttempt only touches its own version', async () => {
+    const h = await installed()
+    chooseBundle(h.hotRoot, SHELL, PUB)
+    undoBootAttempt(h.hotRoot, '0.2.9')
+    expect(readState(h.hotRoot).booting).toEqual({ version: '0.2.1', attempts: 1 })
+    undoBootAttempt(join(h.hotRoot, 'missing'), '0.2.1')
+    expect(readState(join(h.hotRoot, 'missing')).booting).toBeNull()
   })
 
   it('a failed check keeps an already downloaded version ready', async () => {

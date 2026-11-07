@@ -13,7 +13,7 @@ import type { Api } from '@shared/api'
 import { externalUrl } from '@shared/externalUrl'
 import { FILE_SCHEME, fromFileUrl } from '@shared/fileUrl'
 import type { AppEvent, AppVersionInfo } from '@shared/types'
-import type { ShellInfo } from '../boot/hot'
+import { undoBootAttempt, type ShellInfo } from '../boot/hot'
 import { createApi } from './api'
 import { aiRelayFromEnv } from './core/aiProvider'
 import { createAutoRefresh } from './core/autoRefresh'
@@ -580,6 +580,12 @@ async function start(): Promise<void> {
   })
   // 再次启动应用时，聚焦已有的窗口（没有窗口就新建一个）
   app.on('second-instance', () => {
+    // 那个实例的启动器在申请锁之前就改了热更新状态：这个版本已经正常显示过的话再确认一次（见 updater.reconfirm）
+    try {
+      updater.reconfirm()
+    } catch (err) {
+      console.error('[boot] 重新确认启动失败', err)
+    }
     const win = BrowserWindow.getAllWindows()[0]
     if (!win) return createWindow(api)
     if (HIDE_WINDOW) return
@@ -590,8 +596,18 @@ async function start(): Promise<void> {
 }
 
 // 只允许一个实例：两个实例会互相覆盖 config.json、同时操作同一批仓库。锁跟随 userData 目录（须在 setPath 之后申请）
-if (!app.requestSingleInstanceLock()) app.quit()
-else void app.whenReady().then(start)
+if (!app.requestSingleInstanceLock()) {
+  // 启动器在这之前就给这个热更新版本记了一次启动：退回去，不然开着应用时多启动几次会把它记成坏版本（见 undoBootAttempt）
+  const version = process.env.SPRINGSENSE_CODE_SOURCE === 'hot' ? process.env.SPRINGSENSE_CODE_VERSION : undefined
+  if (version) {
+    try {
+      undoBootAttempt(join(app.getPath('userData'), 'hot'), version)
+    } catch (err) {
+      console.error('[boot] 退回启动次数失败', err)
+    }
+  }
+  app.quit()
+} else void app.whenReady().then(start)
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
