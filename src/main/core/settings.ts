@@ -17,6 +17,7 @@ import { getAuthenticatedUser } from './githubApi'
 import { createGitRunner } from './gitRunner'
 import { isInside, sameDir } from './localFolder'
 import { reminderSettings } from './reminders'
+import { menuBarSettings } from './upcoming'
 
 const execFileAsync = promisify(execFile)
 
@@ -145,7 +146,8 @@ export async function settingsView(ctx: AppContext): Promise<SettingsView> {
     reposRoot: reposRoot(ctx),
     reposRootDefault: c.reposRoot === null,
     autoRefreshMinutes: normalizeAutoRefreshMinutes(c.autoRefreshMinutes),
-    reminders: reminderSettings(ctx)
+    reminders: reminderSettings(ctx),
+    menuBar: menuBarSettings(ctx)
   }
 }
 

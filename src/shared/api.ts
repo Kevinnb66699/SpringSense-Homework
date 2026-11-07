@@ -25,6 +25,7 @@ import type {
   MemoImagesResult,
   MemoInput,
   MemoPrefs,
+  MenuBarSettings,
   OpenTabs,
   ReadingPosition,
   FileContent,
@@ -103,6 +104,8 @@ export interface Api {
     setReminders(patch: Partial<ReminderSettings>): Promise<SettingsView>
     /** 发一条测试提醒（第一次发通知时 macOS 会问要不要允许） */
     testReminder(): Promise<{ ok: boolean; message: string }>
+    /** 菜单栏图标和 Dock 角标的开关（只改传了的项；只有 macOS 有用） */
+    setMenuBar(patch: Partial<MenuBarSettings>): Promise<SettingsView>
   }
   github: {
     /** 校验 Token（GET /user）后加密保存；无效则抛错 */

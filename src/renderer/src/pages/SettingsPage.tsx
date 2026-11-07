@@ -25,6 +25,9 @@ import { cx } from '../ui/format'
 import { IconArrowRight, IconCheckCircle } from '../ui/icons'
 import styles from '../components/settings/Settings.module.css'
 
+/** 菜单栏图标和 Dock 角标只有 macOS 有 */
+const IS_MAC = navigator.userAgent.includes('Mac')
+
 /** path 是否在 root 里面（显示用：不在默认位置的课程数） */
 const isInside = (path: string, root: string): boolean => {
   const r = root.replace(/[\\/]+$/, '')
@@ -166,6 +169,8 @@ export default function SettingsPage(): React.JSX.Element {
           <ReminderSection
             reminders={view.reminders}
             onChange={(patch) => apply(() => api.settings.setReminders(patch), '已保存')}
+            menuBar={IS_MAC ? view.menuBar : undefined}
+            onMenuBarChange={(patch) => apply(() => api.settings.setMenuBar(patch), '已保存')}
             onTest={() => check(() => api.settings.testReminder())}
           />
         </div>

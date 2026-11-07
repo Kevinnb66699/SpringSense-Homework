@@ -421,6 +421,7 @@ export interface SettingsView {
   /** 每隔多少分钟自动刷新一次；0 = 关闭（可选值见 shared/autoRefresh.ts） */
   autoRefreshMinutes: number
   reminders: ReminderSettings
+  menuBar: MenuBarSettings
 }
 
 /** 备忘录里的一条备忘（存在 userData/memos.json，见 main/core/memos.ts） */
@@ -472,6 +473,12 @@ export interface MemoPrefs {
 export interface ReminderSettings {
   enabled: boolean
   leadMinutes: number[]
+}
+
+/** 菜单栏和 Dock（只有 macOS）：tray = 菜单栏图标（旁边是 24 小时内截止、还没交的作业数，点开列出最近截止的作业）；dockBadge = Dock 图标上的角标（同一个数） */
+export interface MenuBarSettings {
+  tray: boolean
+  dockBadge: boolean
 }
 
 export interface RefreshState {

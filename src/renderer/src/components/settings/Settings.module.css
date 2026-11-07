@@ -606,6 +606,13 @@
   }
 }
 
+/* 开关：系统设置了「减少动态效果」时 antd 自己停了滑块和背景的过渡，点击时的水波纹还在放（扩散、淡出）：也直接变成最后的样子 */
+@media (prefers-reduced-motion: reduce) {
+  .switch :global(.ant-wave.wave-motion-appear) {
+    transition: none;
+  }
+}
+
 /* Ant Design 6 paints the Select root; retain the selector rule for older markup. */
 .providerSelect,
 .providerSelect :global(.ant-select-selector) {
