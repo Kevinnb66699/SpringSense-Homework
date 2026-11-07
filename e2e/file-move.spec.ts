@@ -3,7 +3,7 @@
 // 拖着停在收起的文件夹上会展开；打开着的、没保存的标签跟着走，存到新的位置；拖到编辑区上是打开（左半边 / 右半边、几个一起、文件夹不打开）、不是移动；
 // 从 Finder 拖进来照样是复制；高亮、提示、移过来的行有过渡，系统设置了「减少动态效果」时是 0。
 // 用真的鼠标拖（HTML5 拖放）；「Finder 里的文件」和 file-import.spec.ts 一样用文件选择框拿到再放进拖放事件。被替换掉的每次都撤销回来，不往废纸篓里放东西
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import type { Course } from '@shared/types'
@@ -32,6 +32,9 @@ const rightBar = (): Locator => page.getByRole('tablist', { name: '右边打开�
 const editorArea = (): Locator => page.locator('section[aria-label="编辑区"]')
 const zone = (): Locator => page.locator('[data-drop-zone]')
 const modal = (): Locator => page.locator('.ant-modal').filter({ hasText: '里已经有' })
+/** 打开着的标签（按路径找：同一个路径只该有一个） */
+const tabsAt = (rel: string): Locator => page.locator(`[data-tab-path="${A}/${rel}"]`)
+const editor = (rel: string): Locator => page.locator(`[data-pane="${A}/${rel}"]:not([data-fading]) .vditor-ir .vditor-reset`)
 const openMenus = (): Locator => page.locator('.ant-dropdown:not(.ant-dropdown-hidden)')
 
 const center = async (l: Locator): Promise<{ x: number; y: number }> => {
@@ -245,6 +248,7 @@ test('重名：一个一个问；取消 = 留在原处，保留两者 = 改名�
   // 取消
   await drag(item('重名.md'), item('docs'))
   await expect(modal()).toBeVisible()
+  await expect(page.getByRole('dialog', { name: '「docs」里已经有文件「重名.md」了' })).toBeVisible()
   await expect(modal().getByText('「docs」里已经有文件「重名.md」了')).toBeVisible()
   await expect(modal().getByText(/保留两者：移过去的名字后面加上编号，如「重名 2\.md」。$/)).toBeVisible()
   await expect(modal().getByRole('checkbox')).toHaveCount(0)
@@ -278,6 +282,20 @@ test('重名：一个一个问；取消 = 留在原处，保留两者 = 改名�
   expect(read('docs/重名.md')).toBe('旧的\n')
   await expect(item('docs/重名.md')).toBeVisible()
 
+  // 一起拖两项、只有一个重名：说清楚「取消」只是这一项留在原处，别的照常移动
+  await item('答案.md').click()
+  await item('重名.md').click({ modifiers: ['Meta'] })
+  await drag(item('重名.md'), item('docs'))
+  await expect(modal().getByText(/取消：这一项留在原处，别的照常移动。$/)).toBeVisible()
+  await expect(modal().getByRole('checkbox')).toHaveCount(0)
+  await modal().getByRole('button', { name: '取消' }).click()
+  await expect(modal()).toBeHidden()
+  await expect(toast('已移到「docs」').last()).toBeVisible()
+  expect(read('docs/答案.md')).toBe('# 答案\n')
+  expect(read('重名.md')).toBe('新的\n')
+  await undo('已移到「docs」')
+  expect(read('答案.md')).toBe('# 答案\n')
+
   // 两个都重名：勾「对所有冲突都这样」后保留两者，只问一次
   await item('另一个.md').click()
   await item('重名.md').click({ modifiers: ['Meta'] })
@@ -295,6 +313,71 @@ test('重名：一个一个问；取消 = 留在原处，保留两者 = 改名�
   await undo('2 项重名的名字后面加了编号')
   expect(read('另一个.md')).toBe('新的另一个\n')
   expect(read('重名.md')).toBe('新的\n')
+})
+
+test('替换打开着、没保存的文件：它的标签关掉（修改先存好、和它一起放着，撤销时回来），同一个路径只有一个标签；⌘S、撤销都不会把移过去的盖掉', async () => {
+  writeFileSync(inRepo('换掉.md'), '# 新的\n\n新的内容\n')
+  writeFileSync(inRepo('docs/换掉.md'), '# 旧的\n\n旧的内容\n')
+  await refreshTree()
+  if ((await item('docs').getAttribute('aria-expanded')) !== 'true') await item('docs').click()
+  await item('docs/换掉.md').click()
+  await editor('docs/换掉.md').getByText('旧的内容', { exact: true }).click()
+  await page.keyboard.press('End')
+  await page.keyboard.type('，编辑中')
+  await item('换掉.md').click()
+  await expect(editor('换掉.md')).toContainText('新的内容')
+  await drag(item('换掉.md'), item('docs'))
+  await modal().getByRole('button', { name: '替换' }).click()
+  await expect(toast(/^已移到「docs」，替换了 1 项/).last()).toBeVisible()
+  expect(read('docs/换掉.md')).toBe('# 新的\n\n新的内容\n')
+  await expect(tabsAt('docs/换掉.md')).toHaveCount(1)
+  await expect(tabsAt('换掉.md')).toHaveCount(0)
+  await expect(page.locator(`[data-pane="${A}/docs/换掉.md"]:not([data-fading])`)).toHaveCount(1)
+  await expect(tabsAt('docs/换掉.md').getByRole('img', { name: '未保存' })).toHaveCount(0)
+  await expect(editor('docs/换掉.md')).toContainText('新的内容')
+  await page.keyboard.press('Meta+KeyS')
+  // 撤销：两个都回到原来的位置，被替换的那个带着编辑中的修改；标签跟回去，还是一个路径一个
+  await undo(/替换了 1 项/)
+  expect(read('换掉.md')).toBe('# 新的\n\n新的内容\n')
+  expect(read('docs/换掉.md')).toContain('旧的内容，编辑中')
+  await expect(tabsAt('换掉.md')).toHaveCount(1)
+  await expect(tabsAt('docs/换掉.md')).toHaveCount(0)
+  await expect(editor('换掉.md')).toContainText('新的内容')
+  await page.keyboard.press('Meta+KeyS')
+  expect(read('换掉.md')).toBe('# 新的\n\n新的内容\n')
+})
+
+test('Esc：焦点在文件栏的空白处也不再多选；拿起来的那一行移走了，焦点到移过去的那一行上，键盘接着能用', async () => {
+  writeFileSync(inRepo('u1.md'), 'u1\n')
+  writeFileSync(inRepo('u2.md'), 'u2\n')
+  await refreshTree()
+  await item('u1.md').click()
+  await item('u2.md').click({ modifiers: ['Meta'] })
+  await expect(item('u2.md')).toHaveAttribute('aria-selected', 'true')
+  const box = (await tree().locator('xpath=..').boundingBox())!
+  await page.mouse.click(box.x + 30, box.y + box.height - 16)
+  await page.keyboard.press('Escape')
+  await expect(item('u2.md')).toHaveAttribute('aria-selected', 'false')
+  await expect(item('u1.md')).toHaveAttribute('aria-selected', 'true')
+
+  // 没提交过的 u2.md 移走了（原来的那一行没了）
+  await drag(item('u2.md'), item('docs'))
+  await expect(toast('已移到「docs」').last()).toBeVisible()
+  await expect(item('u2.md')).toHaveCount(0)
+  await expect(item('docs/u2.md')).toBeFocused()
+  await expect(item('docs/u2.md')).toHaveAttribute('aria-selected', 'true')
+  await page.keyboard.press('Escape')
+  await expect(item('docs/u2.md')).toHaveAttribute('aria-selected', 'false')
+  await page.keyboard.press('ArrowDown')
+  await expect(item('docs/u2.md')).not.toBeFocused()
+  await expect(tree().locator('[role="treeitem"]:focus')).toHaveCount(1)
+  await undo('已移到「docs」')
+  expect(read('u2.md')).toBe('u2\n')
+  // 收拾干净（后面的用例按文件栏里的顺序选）
+  rmSync(inRepo('u1.md'))
+  rmSync(inRepo('u2.md'))
+  await refreshTree()
+  await expect(item('u1.md')).toHaveCount(0)
 })
 
 test('拖着停在收起的文件夹上一会儿就展开，接着拖进里面的文件夹', async () => {
@@ -319,7 +402,6 @@ test('拖着停在收起的文件夹上一会儿就展开，接着拖进里面�
 
 test('打开着、没保存的文件移走了：标签跟着走，照样是没保存的，⌘S 存到新的位置', async () => {
   await item('笔记.md').click()
-  const editor = (rel: string): Locator => page.locator(`[data-pane="${A}/${rel}"]:not([data-fading]) .vditor-ir .vditor-reset`)
   await editor('笔记.md').getByText('第一段', { exact: true }).click()
   await page.keyboard.press('End')
   await page.keyboard.type('，还没保存')
@@ -349,6 +431,14 @@ test('拖到编辑区上是打开：左半边在这一栏、右半边在右边�
     check: async () => {
       await expect(zone()).toHaveText('在这里打开')
       await expect(zone()).toHaveAttribute('data-drop-zone', 'main')
+      // 拖到右半边：还是这一个框（滑过去），字换了；再回到左半边
+      const box = await zone().elementHandle()
+      await page.mouse.move(right.x, right.y, { steps: 4 })
+      await expect(zone()).toHaveText('在右边打开')
+      await expect(zone()).toHaveAttribute('data-drop-zone', 'right')
+      expect(await zone().evaluate((el, b) => el === b, box)).toBe(true)
+      await page.mouse.move(left.x, left.y, { steps: 4 })
+      await expect(zone()).toHaveText('在这里打开')
     }
   })
   await expect(zone()).toHaveCount(0)
@@ -377,9 +467,15 @@ test('拖到编辑区上是打开：左半边在这一栏、右半边在右边�
   for (const name of ['重名.md', '另一个.md']) await expect(leftBar().getByRole('tab', { name })).toBeVisible()
   // 按文件栏里的顺序打开（另一个.md、重名.md），最后一个是当前标签
   await expect(leftBar().getByRole('tab', { selected: true })).toHaveText('重名.md')
-  // 文件夹：提示一下，不打开、不移动
-  await drag(item('docs'), right)
-  await expect(toast(/文件夹不能在编辑区打开/)).toBeVisible()
+  // 文件夹：拖到上面时就说打不开，松手什么都不做（不打开、不移动）
+  await drag(item('docs'), right, {
+    check: async () => {
+      await expect(zone()).toHaveText('文件夹不能在这里打开')
+      await expect(zone()).toHaveClass(/_dropZoneDenied_/)
+    }
+  })
+  await expect(zone()).toHaveCount(0)
+  await expect(page.locator(`[data-tab-path="${A}/docs"]`)).toHaveCount(0)
   expect(existsSync(inRepo('docs/readme.txt'))).toBe(true)
 })
 
@@ -412,8 +508,8 @@ test('从 Finder 拖进来照样是复制', async () => {
   expect(readFileSync(join(desk, '实验.md'), 'utf8')).toBe('# 实验\n')
 })
 
-test('动画：高亮、变淡、提示、移过来的行有过渡；系统设置了「减少动态效果」时都是 0', async () => {
-  const timing = (): Promise<{ row: string; wrap: string; hint: string; hintIn: string }> =>
+test('动画：高亮、变淡、提示、移过来的行、文件栏的虚线框、编辑区上的框有过渡；系统设置了「减少动态效果」时都是 0', async () => {
+  const timing = (): Promise<Record<'row' | 'wrap' | 'hint' | 'hintIn' | 'scroll', string>> =>
     page.evaluate(() => {
       const row = document.querySelector<HTMLElement>('[role="treeitem"]')!
       const hint = document.querySelector<HTMLElement>('[class*="_dropHint_"]')
@@ -421,32 +517,44 @@ test('动画：高亮、变淡、提示、移过来的行有过渡；系统设�
         row: getComputedStyle(row).transitionDuration,
         wrap: getComputedStyle(row.parentElement!).transitionDuration,
         hint: hint ? getComputedStyle(hint).transitionDuration : 'none',
-        hintIn: hint ? getComputedStyle(hint).animationDuration : 'none'
+        hintIn: hint ? getComputedStyle(hint).animationDuration : 'none',
+        scroll: getComputedStyle(row.closest('[role="tree"]')!.parentElement!).transitionDuration
       }
     })
-  /** 拖着 README.md 停在 docs 上读一下 */
-  const during = async (): Promise<Awaited<ReturnType<typeof timing>>> => {
-    let t!: Awaited<ReturnType<typeof timing>>
+  const zoneTiming = (): Promise<Record<'zone' | 'label', string>> =>
+    page.evaluate(() => {
+      const z = document.querySelector<HTMLElement>('[data-drop-zone]')
+      const label = z?.querySelector('span')
+      return { zone: z ? getComputedStyle(z).transitionDuration : 'none', label: label ? getComputedStyle(label).animationDuration : 'none' }
+    })
+  /** 拖着 README.md 停在 docs 上、编辑区上读一下 */
+  const during = async (): Promise<Record<string, string>> => {
+    let t!: Record<string, string>
     await drag(item('README.md'), item('README.md'), {
       check: async () => {
         const b = await center(item('docs'))
         await page.mouse.move(b.x, b.y, { steps: 4 })
         await expect(hint()).toHaveText('松开鼠标，移到「docs」')
         t = await timing()
+        const e = (await editorArea().boundingBox())!
+        await page.mouse.move(e.x + e.width * 0.25, e.y + e.height / 2, { steps: 4 })
+        await expect(zone()).toBeVisible()
+        t = { ...t, ...(await zoneTiming()) }
         // 拖回原处松手：什么都不变
         const a = await center(item('README.md'))
         await page.mouse.move(a.x, a.y, { steps: 4 })
       }
     })
     await expect(hint()).toHaveCount(0)
+    await expect(zone()).toHaveCount(0)
     return t
   }
   const normal = await during()
-  for (const v of Object.values(normal)) expect(v).not.toMatch(/^(0s|none)$/)
+  for (const v of Object.values(normal)) expect(v).not.toMatch(/^(0s(, 0s)*|none)$/)
   await page.emulateMedia({ reducedMotion: 'reduce' })
   try {
     const reduced = await during()
-    expect(reduced).toEqual({ row: '0s, 0s', wrap: '0s', hint: '0s', hintIn: '0s' })
+    expect(reduced).toEqual({ row: '0s, 0s', wrap: '0s', hint: '0s', hintIn: '0s', scroll: '0s, 0s', zone: '0s, 0s, 0s', label: '0s' })
     expect(existsSync(inRepo('README.md'))).toBe(true)
   } finally {
     await page.emulateMedia({ reducedMotion: 'no-preference' })

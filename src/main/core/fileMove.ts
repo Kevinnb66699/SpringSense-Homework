@@ -24,7 +24,8 @@ interface Held {
 
 interface MoveRecord {
   courseId: string
-  moved: MoveResult['moved']
+  /** id：移过去之后它是哪一个（磁盘号:inode，同一块磁盘上改名、在原处保存都不变）；撤销时认这个，不只认路径（读不出来是 null，只认路径） */
+  moved: (MoveResult['moved'][number] & { id: string | null })[]
   held: Held[]
   timer: ReturnType<typeof setTimeout>
 }
@@ -40,6 +41,11 @@ const inside = (path: string, base: string): boolean => !base || path === base |
 /** 名字撞不撞：不区分大小写、不管 Unicode 的写法（macOS 的磁盘默认这样） */
 const fold = (name: string): string => name.normalize('NFC').toLowerCase()
 const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+/** 这一项是磁盘上的哪一个（不跟随符号链接）；不在了是 null */
+const idOf = async (abs: string): Promise<string | null> => {
+  const st = await fsp.lstat(abs, { bigint: true }).catch(() => null)
+  return st ? `${st.dev}:${st.ino}` : null
+}
 
 /** 移动不了的原因（给学生看） */
 function moveError(err: unknown, name: string): string {
@@ -180,6 +186,10 @@ async function moveLocked(ctx: AppContext, courseId: string, { paths, dest, reso
 
   const undoId = randomUUID()
   const held: Held[] = []
+  const ids: (string | null)[] = []
+  // 保留两者的新名字不能用这次别的项目要用的名字（它们没重名、按自己的名字移过来）：不然排在后面的那一项会因为同名移不过来
+  const ownNames = new Set(items.filter((it) => !conflicts.has(it.path)).map((it) => fold(it.name)))
+  const taken = (n: string): boolean => existsNoFollow(join(destAbs, n)) || ownNames.has(fold(n))
   for (const [i, it] of items.entries()) {
     const c = conflicts.get(it.path)
     const choice = c ? resolutions[it.path] : undefined
@@ -187,7 +197,7 @@ async function moveLocked(ctx: AppContext, courseId: string, { paths, dest, reso
       result.skipped.push(it.path)
       continue
     }
-    const to = joinRel(dest, choice === 'keepBoth' ? keepBothName(it.name, it.type === 'dir', (n) => existsNoFollow(join(destAbs, n))) : it.name)
+    const to = joinRel(dest, choice === 'keepBoth' ? keepBothName(it.name, it.type === 'dir', taken) : it.name)
     let hold: Held | null = null
     try {
       if (choice === 'replace' && c) {
@@ -199,6 +209,7 @@ async function moveLocked(ctx: AppContext, courseId: string, { paths, dest, reso
       if (existsNoFollow(join(root, to))) throw new UserError('目标文件夹里已经有同名的了')
       await fsp.rename(join(root, it.path), join(root, to))
       result.moved.push({ from: it.path, to, type: it.type })
+      ids.push(await idOf(join(root, to)))
       if (hold) {
         held.push(hold)
         result.replaced.push(hold.path)
@@ -214,7 +225,7 @@ async function moveLocked(ctx: AppContext, courseId: string, { paths, dest, reso
   if (result.moved.length || held.length) {
     const timer = setTimeout(() => void finishMove(ctx, courseId, undoId).catch((err) => console.error('[move] finish', err)), UNDO_TTL_MS)
     timer.unref?.()
-    pending.set(undoId, { courseId, moved: result.moved, held, timer })
+    pending.set(undoId, { courseId, moved: result.moved.map((m, k) => ({ ...m, id: ids[k] })), held, timer })
     if (result.moved.length) result.undoId = undoId
   }
   if (!held.length) await pruneHoldDir(ctx, undoId)
@@ -249,7 +260,10 @@ export async function undoMove(ctx: AppContext, courseId: string, undoId: unknow
     for (const m of [...rec.moved].reverse()) {
       try {
         assertNoLinks(root, realRoot, parentOf(m.to))
-        if (!existsNoFollow(join(root, m.to))) throw new UserError('它已经不在移过去的地方了')
+        const id = await idOf(join(root, m.to))
+        if (!id) throw new UserError('它已经不在移过去的地方了')
+        // 那里现在是别的（之后又有移动、替换把它换掉了）：不把别的放回原处
+        if (m.id && id !== m.id) throw new UserError('移过去的那个已经被换掉了（之后又移动或替换过）')
         await putBack(join(root, m.to), m.from, fsp.rename)
         out.restored.push({ from: m.to, to: m.from })
       } catch (err) {

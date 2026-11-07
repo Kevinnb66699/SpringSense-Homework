@@ -25,22 +25,23 @@
   color: var(--ss-text-2);
 }
 
+/* 虚线框（.dropRoot）平时也在、是透明的：出现 / 消失时颜色渐变；获得焦点时也不显示默认的焦点框 */
 .scroll {
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
   padding: 0 6px 12px;
-  transition: background-color var(--ss-motion-fast) var(--ss-ease);
-}
-.scroll:focus {
-  outline: none;
+  outline: 1.5px dashed transparent;
+  outline-offset: -4px;
+  border-radius: 8px;
+  transition:
+    background-color var(--ss-motion-fast) var(--ss-ease),
+    outline-color var(--ss-motion-fast) var(--ss-ease);
 }
 
 /* 从 Finder 拖文件进来、在文件栏里拖动：松手会复制 / 移到的文件夹（作业文件夹本身 = 整个文件栏） */
 .dropRoot {
-  outline: 1.5px dashed var(--ss-primary);
-  outline-offset: -4px;
-  border-radius: 8px;
+  outline-color: var(--ss-primary);
   background: color-mix(in srgb, var(--ss-primary-soft) 92%, transparent);
 }
 .tree .dropInto,

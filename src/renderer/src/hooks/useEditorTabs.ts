@@ -3,6 +3,7 @@ import type { FileContent, OpenTabs } from '@shared/types'
 import { api } from '../lib/api'
 import { useFeedback } from '../lib/feedback'
 import { baseName, errorText, isMarkdownPath, isUnder, previewKindOf, type TabKind } from './fileKind'
+import { remapPath } from './treeMove'
 import { useReadingPositions } from './useReadingPositions'
 import { autosaved, trackAutosave, useUnsavedGuard } from './useUnsavedGuard'
 
@@ -16,7 +17,7 @@ export interface EditorTab {
   size?: number
   error?: string
   saving?: boolean
-  revision: number // 从磁盘重新载入时 +1，编辑器据此重建
+  revision: number // 从磁盘重新载入、改名（移动）时换一个新的（见 nextRevision），编辑器据此重建
   /** 在哪一栏（见 Group）：一个文件只在一栏里打开 */
   group: Group
 }
@@ -177,8 +178,16 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
   const edits = useRef(new Map<string, number>())
   // 同一文件的保存依次进行
   const saves = useRef(new Map<string, Promise<boolean>>())
+  // 文件树里正在移动的（见 settle）：这期间要保存它们里面的文件的，等移好了按移过去的路径存（不然会写回原来的位置，或者盖掉移过去的文件）
+  const moving = useRef(new Set<{ paths: string[]; done: Promise<{ from: string; to: string }[]> }>())
+  /** path 正在移动：移好了（或没移成）时给出移动了的 */
+  const movingDone = (path: string): Promise<{ from: string; to: string }[]> | undefined =>
+    [...moving.current].find((m) => m.paths.some((x) => isUnder(path, x)))?.done
   // 每个文件读到哪（这次运行期间）：改名跟着走，删掉了就不记
   const positions = useReadingPositions(courseId)
+  // 新的 revision 不和用过的重复：替换时移过去的标签接着用被替换的那个标签的位置（编辑区按路径放），revision 一样的话会接着用那个编辑器（显示的是被替换的内容）
+  const revisions = useRef(0)
+  const nextRevision = (): number => ++revisions.current
 
   const patch = (path: string, p: Partial<EditorTab>): void =>
     setTabs((ts) => ts.map((t) => (t.path === path ? { ...t, ...p } : t)))
@@ -306,6 +315,8 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
   /** 保存标签（默认当前标签），写入编辑器里的最新内容。返回是否成功（没有要保存的也算成功） */
   const save = (path = activeRef.current): Promise<boolean> => {
     if (!path) return Promise.resolve(true)
+    const moved = movingDone(path)
+    if (moved) return moved.then((moves) => save(remapPath(path, moves)))
     const next = (saves.current.get(path) ?? Promise.resolve(true)).then(() => write(path))
     saves.current.set(path, next)
     void next.finally(() => saves.current.get(path) === next && saves.current.delete(path))
@@ -346,7 +357,7 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
         setTabs((ts) =>
           ts.map((x) =>
             x.path === t.path && (force || !isDirty(x))
-              ? { ...x, text: content, saved: content, pending: false, revision: x.revision + 1 }
+              ? { ...x, text: content, saved: content, pending: false, revision: nextRevision() }
               : x
           )
         )
@@ -387,15 +398,20 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
   // 父组件的清理先于编辑器卸载执行，此时仍能取到编辑器里的最新内容；写完之前关闭窗口会先等它写完，失败时提示
   useEffect(
     () => () => {
-      const writes = tabsRef.current.filter(dirtyNow).map((t) =>
-        api.files.write(courseId, t.path, latestValue(t)).then(
-          () => true,
-          (err) => {
-            feedback.error(err, `自动保存「${baseName(t.path)}」失败`)
-            return false
-          }
-        )
-      )
+      const writes = tabsRef.current.filter(dirtyNow).map((t) => {
+        const value = latestValue(t)
+        const write = (path: string): Promise<boolean> =>
+          api.files.write(courseId, path, value).then(
+            () => true,
+            (err) => {
+              feedback.error(err, `自动保存「${baseName(t.path)}」失败`)
+              return false
+            }
+          )
+        // 正在文件树里移动的：等移好了存到移过去的位置
+        const moved = movingDone(t.path)
+        return moved ? moved.then((moves) => write(remapPath(t.path, moves))) : write(t.path)
+      })
       if (writes.length) trackAutosave(Promise.all(writes).then((rs) => rs.every(Boolean)))
     },
     [courseId]
@@ -558,12 +574,24 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
     },
     flush,
     /**
-     * 文件树里拖动移动这些文件 / 文件夹之前：编辑器里还没报告的内容记到标签上（标签跟着挪过去、编辑器重建后照样是未保存的最新内容，存到新的位置），
-     * 等它们正在进行的保存写完（不然会写回原来的位置）
+     * 文件树里拖动移动之前（paths = 要移动的，replacing = 会被替换掉的）：编辑器里还没报告的内容记到标签上（标签跟着挪过去、编辑器重建后照样是未保存的最新内容，存到新的位置）；
+     * 会被替换掉的文件没保存的先存好（连同这些修改一起放着，撤销时放回来，不会丢；存不好就不移动）；等这些文件正在进行的保存写完。
+     * 返回移好了（或没移成）之后马上调用的（moves = 移动了的）：这期间要保存这些文件的（⌘S、提交前全部保存、离开工作区时的自动保存）等到那时候，按移过去的路径存
      */
-    async settle(paths: string[]) {
+    async settle(paths: string[], replacing: string[] = []): Promise<(moves: { from: string; to: string }[]) => void> {
+      const under = (p: string, list: string[]): boolean => list.some((x) => isUnder(p, x))
+      const unsaved = tabsRef.current.filter((t) => under(t.path, replacing) && dirtyNow(t))
+      if (!(await Promise.all(unsaved.map((t) => save(t.path)))).every(Boolean)) throw new Error('要被替换掉的文件有没保存的修改，没能先存好，所以没有移动')
       flush()
-      await Promise.all([...saves.current].filter(([p]) => paths.some((x) => isUnder(p, x))).map(([, s]) => s))
+      const all = [...paths, ...replacing]
+      let release!: (moves: { from: string; to: string }[]) => void
+      const gate = { paths: all, done: new Promise<{ from: string; to: string }[]>((r) => (release = r)) }
+      moving.current.add(gate)
+      await Promise.all([...saves.current].filter(([p]) => under(p, all)).map(([, s]) => s))
+      return (moves) => {
+        moving.current.delete(gate)
+        release(moves)
+      }
     },
     save,
     saveAll,
@@ -579,7 +607,15 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
     renamePath(from: string, to: string) {
       positions.rename(from, to)
       const map = (p: string): string => (isUnder(p, from) ? to + p.slice(from.length) : p)
-      setTabs((ts) => ts.map((t) => ({ ...t, path: map(t.path) })))
+      // 新的位置上本来就开着标签（之前打开失败的、链接打开的还不存在的文件等）：关掉那个，同一个路径只有一个标签
+      const landing = new Set(tabsRef.current.filter((t) => isUnder(t.path, from)).map((t) => map(t.path)))
+      const stale = (p: string): boolean => !isUnder(p, from) && landing.has(p)
+      if (tabsRef.current.some((t) => stale(t.path))) removeTabs(stale)
+      // 紧接着的保存（移动时等着的，见 settle）按新的路径找得到标签；编辑器都重建（新的位置上原来开着的那个编辑器不接着用）
+      const renamed = new Map(tabsRef.current.filter((t) => isUnder(t.path, from)).map((t) => [t.path, nextRevision()]))
+      const rename = (ts: EditorTab[]): EditorTab[] => ts.map((t) => (isUnder(t.path, from) ? { ...t, path: map(t.path), revision: renamed.get(t.path) ?? nextRevision() } : t))
+      tabsRef.current = rename(tabsRef.current)
+      setTabs(rename)
       setView((v) => ({ ...v, actives: [v.actives[0] && map(v.actives[0]), v.actives[1] && map(v.actives[1])] }))
       for (const p of [...getters.current.keys()]) if (isUnder(p, from)) getters.current.delete(p)
     },

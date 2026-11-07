@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Dropdown, type MenuProps } from 'antd'
 import type { FileNode } from '@shared/types'
 import { baseName, isUnder, parentDir } from '../../hooks/fileKind'
-import { dragItemsOf, topLevel, visibleSelection, type SelectHow, type TreeDragItem } from '../../hooks/treeMove'
+import { dragItemsOf, dropHintOf, isGoneNode, selectHowOf, topLevel, visibleSelection, type SelectHow, type TreeDragItem } from '../../hooks/treeMove'
 import { useFileDrop, usePasteFiles } from '../../hooks/useFileDrop'
 import { motionMs, useOpenMotion } from '../../hooks/useOpenMotion'
 import { useTreeDrag } from '../../hooks/useTreeDrag'
@@ -85,11 +85,6 @@ function hasChanges(n: FileNode): boolean {
   return !!n.children?.some((c) => !!c.gitStatus || hasChanges(c))
 }
 
-/** 磁盘上已经没有了（已删除、还没提交）：文件看改动标记，文件夹是里面都是这样的（只因为里面有删掉的文件才显示着） */
-function goneNode(n: FileNode): boolean {
-  return n.type === 'file' ? n.gitStatus === 'deleted' : !!n.children?.length && n.children.every(goneNode)
-}
-
 /** 按展开状态把树摊平成可见的行 */
 function visibleRows(nodes: FileNode[], expanded: Set<string>, depth: number, out: Row[]): Row[] {
   for (const n of nodes) {
@@ -122,7 +117,7 @@ export default function FileTree(props: Props): React.JSX.Element {
   const shown = rows.filter((r) => plainOn(r.node)).map((r) => r.node.path)
   const isGone = (path: string): boolean => {
     const n = byPath.get(path)
-    return !!n && goneNode(n)
+    return !!n && isGoneNode(n)
   }
   // 刚移过来的行（和它们里面展开着的）淡入；一下子太多时不动画
   const arrivedIn = (path: string): boolean => props.arrived.some((a) => isUnder(path, a))
@@ -159,19 +154,19 @@ export default function FileTree(props: Props): React.JSX.Element {
   const target = treeDrag.target
   const dragged = (path: string): boolean => !!treeDrag.dragging?.some((it) => isUnder(path, it.path))
   // 底部的提示：从 Finder 拖进来是复制，在文件栏里拖是移动；出现时淡入，消失时淡出后再拿掉
-  const hint = target
-    ? { text: target.ok ? `松开鼠标，移到「${baseName(target.dir)}」` : '不能把文件夹移到它自己里面', denied: !target.ok }
-    : drop.target !== null
-      ? { text: `松开鼠标，复制到「${baseName(drop.target)}」文件夹`, denied: false }
-      : null
+  const hint = dropHintOf(target, drop.target)
   const hintMotion = useOpenMotion(hint !== null)
   const lastHint = useRef({ text: '', denied: false })
   if (hint) lastHint.current = hint
 
-  // 刚移过来的：滚到看得见
+  // 刚移过来的：滚到看得见。焦点没了（拿起来的那一行移走了、点过「撤销」的提示收起了）或者还在文件栏里：放到移过来的第一行上，键盘接着能用（在编辑器里等别处时不抢）
   useEffect(() => {
     const first = props.arrived[0]
-    if (first) scrollRef.current?.querySelector(`[data-tree-path="${CSS.escape(first)}"]`)?.scrollIntoView({ block: 'nearest' })
+    const wrap = first ? scrollRef.current?.querySelector(`[data-tree-path="${CSS.escape(first)}"]`) : null
+    if (!wrap) return
+    wrap.scrollIntoView({ block: 'nearest' })
+    const now = document.activeElement
+    if (!now || now === document.body || paneRef.current?.contains(now)) wrap.querySelector<HTMLElement>('[role="treeitem"]')?.focus({ preventScroll: true })
   }, [props.arrived])
 
   const menuOf = (n: FileNode): MenuProps => {
@@ -226,7 +221,7 @@ export default function FileTree(props: Props): React.JSX.Element {
     }
   }
 
-  // 方向键在行之间移动焦点（按着 ⇧ 时选中跟着扩大）；左右键收起/展开文件夹；Shift+F10 / 菜单键打开右键菜单；Esc 不再多选
+  // 方向键在行之间移动焦点（按着 ⇧ 时选中跟着扩大）；左右键收起/展开文件夹；Shift+F10 / 菜单键打开右键菜单（Esc 见文件栏的滚动区域）
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>): void => {
     const el = e.target as HTMLElement
     if (el.getAttribute('role') !== 'treeitem') return
@@ -238,9 +233,6 @@ export default function FileTree(props: Props): React.JSX.Element {
       const j = Math.max(0, Math.min(items.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))
       items[j]?.focus()
       if (e.shiftKey && row && rows[j]) props.onSelectRows(rows[j].node.path, 'range', order, shown, row.node.path)
-    } else if (e.key === 'Escape' && multi) {
-      e.preventDefault()
-      props.onClearSelection()
     } else if (row?.node.type === 'dir' && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
       e.preventDefault()
       if (expanded.has(row.node.path) !== (e.key === 'ArrowRight')) toggle(row.node)
@@ -309,7 +301,7 @@ export default function FileTree(props: Props): React.JSX.Element {
                 }
                 onClick={(node, e) => {
                   // ⌘ 点、⇧ 点只选中（多选），不打开、不展开
-                  const how: SelectHow = e.shiftKey ? 'range' : e.metaKey || e.ctrlKey ? 'toggle' : 'plain'
+                  const how = selectHowOf(e)
                   props.onSelectRows(node.path, how, order, shown)
                   if (how !== 'plain') return
                   if (node.type === 'dir') toggle(node)
@@ -362,6 +354,12 @@ export default function FileTree(props: Props): React.JSX.Element {
           ref={scrollRef}
           className={cx(styles.scroll, (drop.target === props.dir || (target?.ok && target.dir === props.dir)) && styles.dropRoot)}
           tabIndex={-1}
+          onKeyDown={(e) => {
+            // Esc 不再多选：焦点在文件栏里哪里都行（行上、点过的空白处）；右键菜单等浮层里的不算（它们在 React 里也算这里面）
+            if (e.key !== 'Escape' || !multi || !e.currentTarget.contains(e.target as Node)) return
+            e.preventDefault()
+            props.onClearSelection()
+          }}
           onDragEnter={(e) => {
             drop.handlers.onDragEnter(e)
             treeDrag.handlers.onDragEnter(e)

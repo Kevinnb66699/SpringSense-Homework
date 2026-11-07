@@ -2,25 +2,33 @@ import { useEffect, useRef, useState } from 'react'
 import type { MoveChoice, MoveConflict, MoveResult } from '@shared/types'
 import { api } from '../lib/api'
 import { useFeedback } from '../lib/feedback'
-import { baseName } from './fileKind'
+import { baseName, parentDir } from './fileKind'
 import { applyChoice, moveMessage, nextConflict, topLevel, type TreeDragItem } from './treeMove'
 import { motionMs } from './useOpenMotion'
 
 /** 「已移到…  撤销」的提示停留几秒（鼠标停在上面时不走） */
 const UNDO_SECONDS = 8
+/** 提示被后来的挤掉了（同时最多显示 3 条）时收不到 onClose：提示出来过了这么久（再多等这几秒，鼠标停在提示上时它不走）也算不再能撤销 */
+const UNDO_GRACE_SECONDS = 12
 
-/** 正在问的重名：conflict = 这一个，dest = 移到哪个文件夹，others = 还有几个没问 */
+type Moves = { from: string; to: string }[]
+
+/** 正在问的重名：conflict = 这一个，dest = 移到哪个文件夹，others = 还有几个没问，items = 这次一共要移动几项 */
 export interface ConflictAsk {
   conflict: MoveConflict
   dest: string
   others: number
+  items: number
 }
 
 interface Options {
-  /** 移动之前：编辑器里还没报告的内容记到标签上、等这些文件正在进行的保存写完（见 useEditorTabs 的 settle） */
-  beforeMove(paths: string[]): Promise<void>
-  /** 移动了 / 撤销了（from → to）：打开着的标签、读到哪跟着走，提交面板刷新 */
-  onMoved(moves: { from: string; to: string }[]): void
+  /**
+   * 交给主进程移动 / 撤销之前（paths = 要移动的，replacing = 会被替换掉的）：编辑器里的内容记好、要被替换掉的没保存的先存好、等正在进行的保存写完（见 useEditorTabs 的 settle）。
+   * 返回移好了（或没移成）之后马上调用的（moves = 移动了的）：这期间要保存这些文件的等到那时候，按新的路径存
+   */
+  beforeMove(paths: string[], replacing: string[]): Promise<(moves: Moves) => void>
+  /** 移动了 / 撤销了（from → to），replaced = 替换掉的：替换掉的标签关掉，打开着的标签、读到哪跟着走，提交面板刷新 */
+  onMoved(moves: Moves, replaced: string[]): void
   /** 重新读文件树（读好了再在新的位置高亮、淡入移过去的行） */
   reload(): Promise<unknown>
   /** 展开着的文件夹、选中跟着走（见 useFileTree 的 followMoves） */
@@ -50,15 +58,15 @@ export function useTreeMove(courseId: string, dir: string, opts: Options) {
     return () => clearTimeout(timer)
   }, [arrived])
 
-  /** 一个一个问重名，返回每一项怎么办（Esc、关掉弹窗 = 这一项取消） */
-  const askAll = async (conflicts: MoveConflict[], dest: string): Promise<Record<string, MoveChoice>> => {
+  /** 一个一个问重名，返回每一项怎么办（Esc、关掉弹窗 = 这一项取消）；items = 这次一共要移动几项 */
+  const askAll = async (conflicts: MoveConflict[], dest: string, items: number): Promise<Record<string, MoveChoice>> => {
     let res: Record<string, MoveChoice> = {}
     for (let c = nextConflict(conflicts, res); c; c = nextConflict(conflicts, res)) {
       const cur = c
       const others = conflicts.filter((x) => x !== cur && !res[x.from]).length
       const { choice, all } = await new Promise<{ choice: MoveChoice; all: boolean }>((resolve) => {
         answerRef.current = resolve
-        setAsk({ conflict: cur, dest, others })
+        setAsk({ conflict: cur, dest, others, items })
       })
       res = applyChoice(conflicts, res, cur, choice, all)
     }
@@ -67,19 +75,36 @@ export function useTreeMove(courseId: string, dir: string, opts: Options) {
     return res
   }
 
-  /** 移好了：标签等跟着走、文件树读好后在新的位置选中并淡入；可以撤销 */
-  const arrive = async (moves: { from: string; to: string }[]): Promise<void> => {
-    optsRef.current.onMoved(moves)
+  /**
+   * 交给主进程移动 / 撤销这一下（run）：之前先记好、存好、等着（beforeMove），这期间要保存这些文件的等移好了按新的路径存；
+   * 移好了马上让标签等跟过去（movesOf：移动了的、替换掉的），再放开等着的保存
+   */
+  const guarded = async <T>(paths: string[], replacing: string[], run: () => Promise<T>, movesOf: (r: T) => { moves: Moves; replaced: string[] }): Promise<T> => {
+    const release = await optsRef.current.beforeMove(paths, replacing)
+    let moves: Moves = []
+    try {
+      const r = await run()
+      const m = movesOf(r)
+      if (m.moves.length || m.replaced.length) optsRef.current.onMoved(m.moves, m.replaced)
+      moves = m.moves
+      return r
+    } finally {
+      release(moves)
+    }
+  }
+
+  /** 移好了：文件树读好后在新的位置选中并淡入 */
+  const arrive = async (moves: Moves): Promise<void> => {
     await optsRef.current.reload()
     optsRef.current.followMoves(moves)
     setArrived(moves.map((m) => m.to))
   }
 
   const undo = async (r: MoveResult): Promise<void> => {
-    if (!r.undoId) return
+    const undoId = r.undoId
+    if (!undoId) return
     try {
-      await optsRef.current.beforeMove(r.moved.map((m) => m.to))
-      const u = await api.files.undoMove(courseId, r.undoId)
+      const u = await guarded(r.moved.map((m) => m.to), [], () => api.files.undoMove(courseId, undoId), (u) => ({ moves: u.restored, replaced: [] }))
       if (u.restored.length) await arrive(u.restored)
       if (u.failed.length) feedback.warning(`有 ${u.failed.length} 项没能放回原处：${u.failed.map((f) => `「${baseName(f.path)}」${f.error}`).join('；')}`)
       else feedback.success('已撤销移动')
@@ -94,32 +119,49 @@ export function useTreeMove(courseId: string, dir: string, opts: Options) {
     const paths = topLevel(items.map((i) => i.path))
     if (!paths.length) return
     busy.current = true
+    const send = (resolutions?: Record<string, MoveChoice>, replacing: string[] = []): Promise<MoveResult> =>
+      guarded(
+        paths,
+        replacing,
+        () => api.files.move(courseId, resolutions ? { dir, paths, dest, resolutions } : { dir, paths, dest }),
+        (r) => ({ moves: r.moved, replaced: r.replaced })
+      )
     try {
-      await optsRef.current.beforeMove(paths)
       let resolutions: Record<string, MoveChoice> = {}
-      let r = await api.files.move(courseId, { dir, paths, dest })
+      let r = await send()
+      // 问过的重名（选了替换的，目标文件夹里已有的那个会被替换掉）
+      const asked: MoveConflict[] = []
       // 问的时候别的程序又放进来同名的：再问一次（最多几次）
       for (let round = 0; r.conflicts.length && round < 3; round++) {
-        resolutions = { ...resolutions, ...(await askAll(r.conflicts, dest)) }
-        r = await api.files.move(courseId, { dir, paths, dest, resolutions })
+        asked.push(...r.conflicts)
+        resolutions = { ...resolutions, ...(await askAll(r.conflicts, dest, paths.filter((p) => parentDir(p) !== dest).length)) }
+        r = await send(resolutions, asked.filter((c) => resolutions[c.from] === 'replace').map((c) => c.existing))
       }
       if (r.moved.length) {
         await arrive(r.moved)
-        let undone = false
+        const undoId = r.undoId
+        let over = false
+        let late: ReturnType<typeof setTimeout> | undefined
+        // 不再能撤销了：替换掉的移到废纸篓（只做一次）
+        const finish = (): void => {
+          if (over) return
+          over = true
+          clearTimeout(late)
+          if (undoId) api.files.finishMove(courseId, undoId).catch((err) => console.error('[move] finish', err))
+        }
+        late = setTimeout(finish, (UNDO_SECONDS + UNDO_GRACE_SECONDS) * 1000)
         feedback.success(moveMessage(r.moved, dest, r.replaced.length), {
           duration: UNDO_SECONDS,
           action: {
             label: '撤销',
             onClick: () => {
-              undone = true
+              over = true
+              clearTimeout(late)
               void undo(r)
             }
           },
-          // 提示收起了就不再能撤销：替换掉的移到废纸篓（点「撤销」时提示也会收起：等这一下，看是不是点了撤销）
-          onClose: () =>
-            setTimeout(() => {
-              if (!undone && r.undoId) api.files.finishMove(courseId, r.undoId).catch((err) => console.error('[move] finish', err))
-            }, 0)
+          // 提示到时间收起了就不再能撤销（等这一下：万一点「撤销」时也收到了这个，先看是不是点了撤销）
+          onClose: () => setTimeout(finish, 0)
         })
       }
       if (r.failed) {

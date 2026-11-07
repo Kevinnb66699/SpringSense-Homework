@@ -1,5 +1,5 @@
 // 文件树里多选、拖动移动（#38）的纯函数：选中模型、能不能放、重名时一个一个问、移动 / 撤销之后路径怎么跟着变、拖到两头时滚多快、拖到编辑区上在哪一栏打开
-import type { MoveChoice, MoveConflict } from '@shared/types'
+import type { FileNode, MoveChoice, MoveConflict } from '@shared/types'
 import { baseName, isUnder, parentDir } from './fileKind'
 import type { Group } from './useEditorTabs'
 
@@ -11,8 +11,14 @@ export interface TreeDragItem {
   type: 'file' | 'dir'
 }
 
+/** 拖的里面有文件（不全是文件夹）：另外放这个类型（拖着的时候读不到内容，拖到编辑区上时靠它知道能不能打开） */
+export const TREE_FILES_TYPE = 'application/x-springsense-tree-has-file'
+
 /** 这次拖动是不是文件树里发起的（拖着的时候读不到内容，只看得到类型） */
 export const isTreeDrag = (dt: DataTransfer | null | undefined): boolean => Array.from(dt?.types ?? []).includes(TREE_DRAG_TYPE)
+
+/** 文件树里拖的里面有文件（见 TREE_FILES_TYPE） */
+export const hasTreeFiles = (dt: DataTransfer | null | undefined): boolean => Array.from(dt?.types ?? []).includes(TREE_FILES_TYPE)
 
 /** 松手时读出拖的是哪些（读不出来、不对的是空） */
 export function treeDragItems(dt: DataTransfer | null | undefined): TreeDragItem[] {
@@ -36,6 +42,14 @@ export interface TreeSelection {
 
 /** plain = 平常的点（只选它，回到平常的高亮）；toggle = ⌘ 点（加上 / 去掉它）；range = ⇧ 点、⇧↑↓（从 anchor 到它，按看得见的顺序） */
 export type SelectHow = 'plain' | 'toggle' | 'range'
+
+/** 点一行时按着哪个键：⇧ = 选一段，⌘（Windows 上 Ctrl）= 加上 / 去掉，都没按 = 平常的点 */
+export const selectHowOf = (e: { shiftKey: boolean; metaKey: boolean; ctrlKey: boolean }): SelectHow => (e.shiftKey ? 'range' : e.metaKey || e.ctrlKey ? 'toggle' : 'plain')
+
+/** 磁盘上已经没有了（已删除、还没提交）：文件看改动标记，文件夹是里面都是这样的（只因为里面有删掉的文件才显示着）。这样的拖不动 */
+export function isGoneNode(n: FileNode): boolean {
+  return n.type === 'file' ? n.gitStatus === 'deleted' : !!n.children?.length && n.children.every(isGoneNode)
+}
 
 const byOrder = (paths: string[], order: string[]): string[] => [...paths].sort((a, b) => order.indexOf(a) - order.indexOf(b))
 
@@ -80,6 +94,15 @@ export function dragItemsOf(selected: string[] | null, path: string, typeOf: (p:
 export function dropCheck(items: TreeDragItem[], dest: string): 'ok' | 'same' | 'self' {
   if (items.some((it) => it.type === 'dir' && isUnder(dest, it.path))) return 'self'
   return items.every((it) => parentDir(it.path) === dest) ? 'same' : 'ok'
+}
+
+/**
+ * 文件栏底部的提示：tree = 在文件栏里拖着（松手会移到哪，见 useTreeDrag 的 target），finder = 从 Finder 拖进来松手会复制到的文件夹；
+ * denied = 不能放（红色）。都没有是 null
+ */
+export function dropHintOf(tree: { dir: string; ok: boolean } | null, finder: string | null): { text: string; denied: boolean } | null {
+  if (tree) return { text: tree.ok ? `松开鼠标，移到「${baseName(tree.dir)}」` : '不能把文件夹移到它自己里面', denied: !tree.ok }
+  return finder !== null ? { text: `松开鼠标，复制到「${baseName(finder)}」文件夹`, denied: false } : null
 }
 
 /** 下一个要问的重名（按顺序）；都定了是 null */

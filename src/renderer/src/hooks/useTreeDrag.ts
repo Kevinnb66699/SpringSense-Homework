@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { isUnder } from './fileKind'
-import { autoScrollStep, dropCheck, isTreeDrag, TREE_DRAG_TYPE, treeDragItems, type TreeDragItem } from './treeMove'
+import { autoScrollStep, dropCheck, isTreeDrag, TREE_DRAG_TYPE, TREE_FILES_TYPE, treeDragItems, type TreeDragItem } from './treeMove'
 import { dirAt } from './useFileDrop'
 
 /** 拖着停在收起的文件夹上这么久（毫秒）就展开它（和 Finder 一样） */
@@ -139,6 +139,8 @@ export function useTreeDrag(opts: Options): TreeDrag {
           const its = live.current.itemsFor(path)
           if (!its.length) return e.preventDefault()
           e.dataTransfer.setData(TREE_DRAG_TYPE, JSON.stringify(its))
+          // 拖到编辑区上时只看得到类型：都是文件夹（打不开）时不放这个
+          if (its.some((it) => it.type === 'file')) e.dataTransfer.setData(TREE_FILES_TYPE, '1')
           // move = 在文件栏里移动，copy = 拖到编辑区上打开
           e.dataTransfer.effectAllowed = 'copyMove'
           const ghost = live.current.ghost.current

@@ -196,6 +196,51 @@ describe('files.move / undoMove / finishMove on a fixture course', () => {
     expect(existsSync(p(`${A}/images/笔记 3.md`))).toBe(false)
   })
 
+  it('保留两者的新名字不抢这次别的项目自己的名字（「笔记 2.md」也一起移过去时改叫「笔记 3.md」）', async () => {
+    await setup({ [`${A}/x/笔记.md`]: 'x 的笔记\n', [`${A}/y/笔记 2.md`]: 'y 的笔记 2\n', [`${A}/docs/笔记.md`]: '旧笔记\n' })
+    const paths = [`${A}/x/笔记.md`, `${A}/y/笔记 2.md`]
+    expect((await move(paths, `${A}/docs`)).conflicts.map((c) => c.from)).toEqual([`${A}/x/笔记.md`])
+    const r = await move(paths, `${A}/docs`, { [`${A}/x/笔记.md`]: 'keepBoth' })
+    expect(r.failed).toBeNull()
+    expect(r.moved).toEqual([
+      { from: `${A}/x/笔记.md`, to: `${A}/docs/笔记 3.md`, type: 'file' },
+      { from: `${A}/y/笔记 2.md`, to: `${A}/docs/笔记 2.md`, type: 'file' }
+    ])
+    expect(text(`${A}/docs/笔记 3.md`)).toBe('x 的笔记\n')
+    expect(text(`${A}/docs/笔记 2.md`)).toBe('y 的笔记 2\n')
+    expect(text(`${A}/docs/笔记.md`)).toBe('旧笔记\n')
+  })
+
+  it('撤销认的是移过去的那一个：之后又被替换掉了（换成了别的），不把别的放回原处，说清楚原因', async () => {
+    await setup({ [`${A}/x/a.md`]: 'A 原来的\n', [`${A}/y/a.md`]: 'B 别的\n' })
+    const first = await move([`${A}/x/a.md`], `${A}/docs`)
+    // 第一次的提示还在的时候：另一个 a.md 移过去、替换掉了第一次移过去的那个
+    const second = await move([`${A}/y/a.md`], `${A}/docs`, { [`${A}/y/a.md`]: 'replace' })
+    expect(second.replaced).toEqual([`${A}/docs/a.md`])
+    const u = await fileMove.undoMove(ctx, course.id, first.undoId)
+    expect(u.restored).toEqual([])
+    expect(u.failed).toEqual([{ path: `${A}/x/a.md`, error: '移过去的那个已经被换掉了（之后又移动或替换过）' }])
+    expect(existsSync(p(`${A}/x/a.md`))).toBe(false)
+    expect(text(`${A}/docs/a.md`)).toBe('B 别的\n')
+    // 第二次照样能撤销：两个都回到原来的位置
+    const u2 = await fileMove.undoMove(ctx, course.id, second.undoId)
+    expect(u2.failed).toEqual([])
+    expect(text(`${A}/y/a.md`)).toBe('B 别的\n')
+    expect(text(`${A}/docs/a.md`)).toBe('A 原来的\n')
+    expect(ctx.trashed).toEqual([])
+  })
+
+  it('撤销认的是移过去的那一个：在原处保存过（改了内容）、所在的文件夹里有变化的照样能放回去', async () => {
+    await setup()
+    const r = await move([`${A}/笔记.md`, `${A}/images`], `${A}/docs`)
+    writeFileSync(p(`${A}/docs/笔记.md`), '改过的笔记\n')
+    writeFileSync(p(`${A}/docs/images/新的.png`), 'new')
+    const u = await fileMove.undoMove(ctx, course.id, r.undoId)
+    expect(u.failed).toEqual([])
+    expect(text(`${A}/笔记.md`)).toBe('改过的笔记\n')
+    expect(text(`${A}/images/新的.png`)).toBe('new')
+  })
+
   it('替换：被替换的先放在应用数据目录里，撤销时放回；提示收起后（finishMove）以原来的名字移到废纸篓，暂存文件夹删掉', async () => {
     await setup({ [`${A}/images/笔记.md`]: '旧笔记\n', [`${A}/images/docs/old.txt`]: '旧文件夹\n' })
     const res = { [`${A}/笔记.md`]: 'replace', [`${A}/docs`]: 'replace' } as const

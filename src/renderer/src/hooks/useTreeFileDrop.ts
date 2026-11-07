@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { groupOfZone, isTreeDrag, openZoneOf, treeDragItems, type OpenZone, type TreeDragItem } from './treeMove'
+import { groupOfZone, hasTreeFiles, isTreeDrag, openZoneOf, treeDragItems, type OpenZone, type TreeDragItem } from './treeMove'
 import type { Group } from './useEditorTabs'
 
 interface Options {
@@ -15,12 +15,13 @@ interface Options {
 }
 
 /**
- * 把文件树里的文件拖到编辑区上打开（逻辑部分；提示在 EditorTabs 里按 zone 画）：不分栏时左半边 = 在这一栏打开、右半边 = 在右边打开，
- * 分栏时放在哪一栏就开在哪一栏。handlers 挂在整个编辑区上、在捕获阶段处理：文件树拖来的不交给 Markdown / 代码编辑器（它们会把拖来的东西当文字插进去）。
+ * 把文件树里的文件拖到编辑区上打开（逻辑部分；提示在 EditorTabs 里按 zone、denied 画）：不分栏时左半边 = 在这一栏打开、右半边 = 在右边打开，
+ * 分栏时放在哪一栏就开在哪一栏；拖的都是文件夹时不能放（denied）。handlers 挂在整个编辑区上、在捕获阶段处理：文件树拖来的不交给 Markdown / 代码编辑器（它们会把拖来的东西当文字插进去）。
  * 从 Finder 拖来的文件（只有 Files）不管，照旧由编辑器处理（拖图片进 Markdown）
  */
 export function useTreeFileDrop(opts: Options) {
   const [zone, setZone] = useState<OpenZone | null>(null)
+  const [denied, setDenied] = useState(false)
 
   // 在编辑区上按 Esc 取消、拖回文件栏松手：收到的是别处的 dragend / drop
   useEffect(() => {
@@ -43,7 +44,10 @@ export function useTreeFileDrop(opts: Options) {
     if (!isTreeDrag(e.dataTransfer)) return
     e.preventDefault()
     e.stopPropagation()
-    e.dataTransfer.dropEffect = 'copy'
+    // 都是文件夹：编辑区里打不开，不能放（不松手、不打开；提示里说一下）
+    const files = hasTreeFiles(e.dataTransfer)
+    e.dataTransfer.dropEffect = files ? 'copy' : 'none'
+    setDenied(!files)
     const z = zoneAt(e)
     setZone((cur) => (cur === z ? cur : z))
   }
@@ -51,6 +55,8 @@ export function useTreeFileDrop(opts: Options) {
   return {
     /** 松手会开在哪一块；没拖着文件树里的东西到编辑区上是 null */
     zone,
+    /** 拖的都是文件夹：放不下（打不开） */
+    denied,
     handlers: {
       onDragEnterCapture: over,
       onDragOverCapture: over,

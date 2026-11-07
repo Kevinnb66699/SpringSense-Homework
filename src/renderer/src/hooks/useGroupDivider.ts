@@ -3,9 +3,12 @@ const GROUP_MIN = 280
 /** 两栏中间的拖动条按一下方向键挪多少（比例） */
 const RATIO_STEP = 0.05
 
+/** 分栏时左边一栏实际占多宽（0.2–0.8）：记着的比例不对时各一半 */
+export const leftShare = (ratio: number): number => (Number.isFinite(ratio) ? Math.min(0.8, Math.max(0.2, ratio)) : 0.5)
+
 /** 两栏的列宽（标签栏那一行和编辑区用同一个）：不分栏时右边一栏是 0（展开 / 收起时在这两个样子之间过渡）。记着的比例不对时各一半 */
 export function columnsOf(split: boolean, ratio: number): string {
-  const r = Number.isFinite(ratio) ? Math.min(0.8, Math.max(0.2, ratio)) : 0.5
+  const r = leftShare(ratio)
   return split ? `minmax(0, ${r * 100}fr) 1px minmax(0, ${(1 - r) * 100}fr)` : 'minmax(0, 100fr) 0px minmax(0, 0fr)'
 }
 

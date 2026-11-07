@@ -1,21 +1,26 @@
 // 文件树里多选、拖动移动（#38）渲染层的纯函数：选中模型、能不能放（不能放进自己里面）、重名时一个一个问、移动 / 撤销之后路径跟着变、提示、自动滚动、拖到编辑区上开在哪
 import { describe, expect, it } from 'vitest'
-import type { MoveConflict } from '@shared/types'
+import type { FileNode, MoveConflict } from '@shared/types'
 import {
   applyChoice,
   autoScrollStep,
   dragItemsOf,
   dropCheck,
+  dropHintOf,
   expandedAfter,
   groupOfZone,
+  hasTreeFiles,
+  isGoneNode,
   isTreeDrag,
   moveMessage,
   nextConflict,
   openZoneOf,
   remapPath,
+  selectHowOf,
   selectRows,
   topLevel,
   TREE_DRAG_TYPE,
+  TREE_FILES_TYPE,
   treeDragItems,
   visibleSelection,
   type TreeSelection
@@ -108,6 +113,10 @@ describe('拖哪些、能不能放', () => {
     expect(isTreeDrag(dt([TREE_DRAG_TYPE]))).toBe(true)
     expect(isTreeDrag(dt(['Files']))).toBe(false)
     expect(isTreeDrag(null)).toBe(false)
+    // 拖的里面有文件（拖到编辑区上能打开）另外标着
+    expect(hasTreeFiles(dt([TREE_DRAG_TYPE, TREE_FILES_TYPE]))).toBe(true)
+    expect(hasTreeFiles(dt([TREE_DRAG_TYPE]))).toBe(false)
+    expect(hasTreeFiles(undefined)).toBe(false)
     expect(treeDragItems(dt([TREE_DRAG_TYPE], JSON.stringify([{ path: 'a/b.md', type: 'file' }, { path: '', type: 'file' }, { path: 'c', type: 'link' }, 7])))).toEqual([
       { path: 'a/b.md', type: 'file' }
     ])
@@ -202,5 +211,33 @@ describe('拖到两头时自动滚动、拖到编辑区上开在哪', () => {
     expect(openZoneOf(600, area, 640, true, false)).toBe(0)
     expect(openZoneOf(700, area, 640, true, false)).toBe(1)
     expect([groupOfZone('main'), groupOfZone('half'), groupOfZone(0), groupOfZone(1)]).toEqual([0, 1, 0, 1])
+  })
+})
+
+describe('文件栏里的小判断：点的时候按着哪个键、哪些拖不动、底部的提示', () => {
+  it('selectHowOf：⇧ 选一段（同时按着 ⌘ 也是），⌘ / Ctrl 加上去掉，都没按是平常的点', () => {
+    const e = (k: Partial<Record<'shiftKey' | 'metaKey' | 'ctrlKey', boolean>>) => ({ shiftKey: false, metaKey: false, ctrlKey: false, ...k })
+    expect(selectHowOf(e({}))).toBe('plain')
+    expect(selectHowOf(e({ metaKey: true }))).toBe('toggle')
+    expect(selectHowOf(e({ ctrlKey: true }))).toBe('toggle')
+    expect(selectHowOf(e({ shiftKey: true }))).toBe('range')
+    expect(selectHowOf(e({ shiftKey: true, metaKey: true }))).toBe('range')
+  })
+
+  it('isGoneNode：已删除的文件；里面全是已删除的文件夹（空文件夹不算）', () => {
+    const f = (name: string, gitStatus?: FileNode['gitStatus']): FileNode => ({ name, path: `a/${name}`, type: 'file', ...(gitStatus ? { gitStatus } : {}) })
+    const d = (children: FileNode[]): FileNode => ({ name: 'd', path: 'a/d', type: 'dir', children })
+    expect(isGoneNode(f('x.md', 'deleted'))).toBe(true)
+    expect(isGoneNode(f('x.md', 'modified'))).toBe(false)
+    expect(isGoneNode(d([f('x.md', 'deleted'), d([f('y.md', 'deleted')])]))).toBe(true)
+    expect(isGoneNode(d([f('x.md', 'deleted'), f('y.md')]))).toBe(false)
+    expect(isGoneNode(d([]))).toBe(false)
+  })
+
+  it('dropHintOf：在文件栏里拖是移动（不能放进自己里面时红色），从 Finder 拖进来是复制，都没有是 null', () => {
+    expect(dropHintOf({ dir: 'a/images', ok: true }, null)).toEqual({ text: '松开鼠标，移到「images」', denied: false })
+    expect(dropHintOf({ dir: 'a/images/old', ok: false }, null)).toEqual({ text: '不能把文件夹移到它自己里面', denied: true })
+    expect(dropHintOf(null, 'a/docs')).toEqual({ text: '松开鼠标，复制到「docs」文件夹', denied: false })
+    expect(dropHintOf(null, null)).toBeNull()
   })
 })

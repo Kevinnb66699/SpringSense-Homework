@@ -17,7 +17,7 @@ export interface ToastOptions {
   action?: { label: string; onClick(): void }
   /** 停留秒数，默认按类型 */
   duration?: number
-  /** 提示收起了（到时间了、点了按钮、关掉了）：如「撤销」不再能点之后做的事 */
+  /** 提示到时间收起了：如「撤销」不再能点之后做的事（点了按钮、点 ✕ 关掉、被后来的提示挤掉时不会调用） */
   onClose?(): void
 }
 

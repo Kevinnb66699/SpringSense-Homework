@@ -15,6 +15,7 @@ interface Props {
 }
 
 const kind = (t: 'file' | 'dir'): string => (t === 'dir' ? '文件夹' : '文件')
+const TITLE_ID = 'ss-move-conflict-title'
 
 /**
  * 文件树里拖动移动时重名了（和 Finder 一样一个一个问）：取消（这一项留在原处）/ 保留两者（名字后面加编号）/ 替换（原来的移到废纸篓，撤销可以放回）。
@@ -29,7 +30,7 @@ export default function MoveConflictModal({ ask, onAnswer }: Props): React.JSX.E
   const asking = ask?.conflict.from
   useEffect(() => setAll(false), [asking])
   if (!shown) return null
-  const { conflict: c, dest, others } = shown
+  const { conflict: c, dest, others, items } = shown
   const answer = (choice: MoveChoice): void => {
     if (ask) onAnswer(choice, others > 0 && all)
   }
@@ -44,15 +45,15 @@ export default function MoveConflictModal({ ask, onAnswer }: Props): React.JSX.E
       mask={{ closable: false }}
       onCancel={() => answer('skip')}
       classNames={{ container: styles.container }}
-      aria-labelledby="ss-move-conflict-title"
     >
-      <div key={c.from} className={styles.body}>
+      {/* antd 的 Modal 只在用它自己的 title 时才给对话框 aria-labelledby（传给 Modal 的不会放到对话框上）：自己加上，读屏软件读得出这是什么对话框 */}
+      <div key={c.from} ref={(el) => el?.closest('[role="dialog"]')?.setAttribute('aria-labelledby', TITLE_ID)} className={styles.body}>
         <div className={styles.head}>
           <span className={styles.icon} aria-hidden="true">
             <IconAlertTriangle size={18} strokeWidth={2.2} />
           </span>
           <div className={styles.main}>
-            <h2 id="ss-move-conflict-title" className={styles.title}>
+            <h2 id={TITLE_ID} className={styles.title}>
               「{baseName(dest)}」里已经有{kind(c.existingType)}「{existing}」了
             </h2>
             <p className={styles.text}>
@@ -62,7 +63,7 @@ export default function MoveConflictModal({ ask, onAnswer }: Props): React.JSX.E
                 : `「${existing}」里面就有要移动的项目，不能替换它。`}
             </p>
             <p className={styles.text}>
-              保留两者：移过去的名字后面加上编号，如「{keepBothName(baseName(c.from), c.type === 'dir')}」。{others > 0 ? '取消：这一项留在原处，别的照常移动。' : ''}
+              保留两者：移过去的名字后面加上编号，如「{keepBothName(baseName(c.from), c.type === 'dir')}」。{items > 1 ? '取消：这一项留在原处，别的照常移动。' : ''}
             </p>
             {others > 0 && (
               <Checkbox className={styles.all} checked={all} onChange={(e) => setAll(e.target.checked)}>

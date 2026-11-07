@@ -83,7 +83,11 @@ export function useWorkspace(courseId: string, dir: string, openPath?: string) {
   // 文件树里拖动移动：标签（没保存的照样没保存，存到新的位置）、读到哪、展开、选中跟着走
   const mover = useTreeMove(courseId, dir, {
     beforeMove: tabs.settle,
-    onMoved: (moves) => {
+    onMoved: (moves, replaced) => {
+      // 移动时编辑器里刚打的字先记到标签上（标签跟着挪过去、编辑器重建）；替换掉的标签先关掉（没保存的移动前已经存好，和它一起放着），
+      // 再让移过去的标签跟过去：同一个路径不会有两个标签
+      tabs.flush()
+      for (const p of replaced) tabs.closeUnder(p)
       for (const m of moves) tabs.renamePath(m.from, m.to)
       void submit.reload()
     },
