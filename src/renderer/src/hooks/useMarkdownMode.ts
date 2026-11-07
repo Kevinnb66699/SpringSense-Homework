@@ -42,16 +42,18 @@ function crossFade(pane: HTMLElement): void {
  * Markdown 的编辑模式（即时渲染 / 源码 + 预览）怎么换（逻辑部分，EditorTabs 用）：所有 Markdown 标签一起换，记在本机（useMarkdownPrefs）。
  * 换掉编辑器之前先把还没报告的内容记到标签上（flush：即时渲染的有约 1 秒延迟），新的编辑器打开的是最新的内容，未保存照旧（撤销记录不带过去）；
  * 光标两种编辑器数法不一样，各自只放回自己记的（ReadingPosition 的 caret.view），滚到哪按比例换算（readingPosition.ts）。
- * 看得见的编辑区交叉淡化；换的时候焦点在「即时渲染 | 源码 + 预览」上的，换好后放回新工具条的这个按钮上（旧的工具条整个换掉了）。
- * body：放各个标签编辑区的元素（每个标签一个子元素，没切过来的 display: none）
+ * 看得见的编辑区（分成两栏时两边的）交叉淡化；换的时候焦点在「即时渲染 | 源码 + 预览」上的，换好后放回同一栏新工具条的这个按钮上（旧的工具条整个换掉了）。
+ * body：放各个标签编辑区的元素（每个标签一个带 data-pane 的子元素，没切过来的 display: none）
  */
 export function useMarkdownMode(body: React.RefObject<HTMLElement | null>, flush: () => void): { mode: MarkdownMode; switchMode(mode: MarkdownMode): void } {
   const md = useMarkdownPrefs()
-  const modeFocus = useRef(false)
+  /** 换的时候焦点在「即时渲染 | 源码 + 预览」上：在哪个标签的编辑区里 */
+  const modeFocus = useRef<Element | null>(null)
   useEffect(() => {
-    if (!modeFocus.current) return
-    modeFocus.current = false
-    Array.from(body.current?.querySelectorAll<HTMLElement>(`[data-md-mode="${md.mode}"]`) ?? [])
+    const pane = modeFocus.current
+    if (!pane) return
+    modeFocus.current = null
+    Array.from(pane.querySelectorAll<HTMLElement>(`[data-md-mode="${md.mode}"]`))
       .find((el) => el.checkVisibility())
       ?.focus({ preventScroll: true })
   }, [md.mode])
@@ -61,12 +63,15 @@ export function useMarkdownMode(body: React.RefObject<HTMLElement | null>, flush
     switchMode(mode) {
       if (mode === md.mode) return
       flush()
-      // 看得见的那个标签（不算上次换模式还没淡出完的那一层）
-      const pane = Array.from(body.current?.children ?? []).find(
-        (el): el is HTMLElement => el instanceof HTMLElement && el.style.display !== 'none' && !('fading' in el.dataset)
-      )
-      if (pane) crossFade(pane)
-      modeFocus.current = !!(document.activeElement instanceof Element && document.activeElement.closest('[data-md-mode]'))
+      // 看得见的 Markdown 编辑器（分成两栏时两边各一个；另一栏的 PDF、图片等不动；不算上次换模式还没淡出完的那一层）
+      Array.from(body.current?.children ?? [])
+        .filter(
+          (el): el is HTMLElement =>
+            el instanceof HTMLElement && 'pane' in el.dataset && el.style.display !== 'none' && !('fading' in el.dataset) && !!el.querySelector('[data-md-mode]')
+        )
+        .forEach(crossFade)
+      const at = document.activeElement instanceof Element && document.activeElement.closest('[data-md-mode]')
+      modeFocus.current = at ? (at.closest('[data-pane]') ?? body.current) : null
       md.set({ mode })
     }
   }

@@ -1,7 +1,7 @@
 // 编辑区的标签栏（离线）：拖动标签换顺序（竖线指示放到哪；点一下照样切换，×、中键照样关闭；标签多到要横向滚动时拖到两头会跟着滚；Esc 取消）；
 // 应用开着期间记住每个作业打开过的标签（顺序、当前标签）：回看板再回来、中间去过别的作业、文件在别处被删了（标签不再打开）、
 // 重新加载页面、关了窗口再打开（macOS）都还在；从课程卡片点文件进来时，那个文件打开在记着的标签上面（只这一次，重新加载页面不会再打开它）；
-// 拖动换顺序时编辑区不重建（滚动位置、PDF 都还在），拖到 PDF 预览上松开照样放下；窗口变窄时当前标签留在看得见的地方；离开时没保存的照常自动保存；退出应用就忘了
+// 拖动换顺序时编辑区不重建（滚动位置、PDF 都还在），拖到 PDF 预览上松开照样放下（在编辑区右半边：在右边打开）；窗口变窄时当前标签留在看得见的地方；离开时没保存的照常自动保存；退出应用就忘了
 import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
@@ -33,7 +33,7 @@ let course: Course
 let userData = ''
 
 const tab = (name: string): Locator => page.getByRole('tab', { name, exact: true })
-const bar = (): Locator => page.getByRole('tablist', { name: '打开的文件' })
+const bar = (): Locator => page.getByRole('tablist', { name: '打开的文件', exact: true })
 const order = (): Promise<string[]> => bar().getByRole('tab').allInnerTexts()
 const activeTab = (): Locator => bar().getByRole('tab', { selected: true })
 const indicator = (): Locator => page.locator('[class*="_dropBefore_"], [class*="_dropAfter_"]')
@@ -250,19 +250,32 @@ test('拖动换顺序时编辑区不重建：Markdown 滚到的位置还在；�
   await expect(page.locator('iframe[title="讲义.pdf"]')).toBeVisible()
   expect(await order()).toEqual(['README.md', 'x.md', 'long.md', '讲义.pdf'])
 
-  // PDF 预览（iframe）收不到这个页面的事件：拖到最后、往下移到 PDF 上再松开，照样放下，拖动的样子都收起来
+  // PDF 预览（iframe）收不到这个页面的事件：拖到最后、往下移到 PDF 上（编辑区的右半边：「在右边打开」）再松开，照样放下，拖动的样子都收起来
   const from = (await tab('x.md').boundingBox())!
   const last = (await tab('讲义.pdf').boundingBox())!
+  const editor = (await page.locator('section[aria-label="编辑区"] > [class*="_body_"]').boundingBox())!
   await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
   await page.mouse.down()
   await page.mouse.move(last.x + last.width - 6, last.y + last.height / 2, { steps: 8 })
   await expect(indicator()).toHaveCount(1)
-  await page.mouse.move(last.x + last.width - 6, last.y + 240, { steps: 8 })
+  await page.mouse.move(editor.x + editor.width * 0.75, last.y + 240, { steps: 8 })
+  await expect(page.locator('[data-drop-zone]')).toContainText('在右边打开')
   await page.mouse.up()
   await expect(indicator()).toHaveCount(0)
+  await expect(page.locator('[data-drop-zone]')).toHaveCount(0)
   await expect(page.locator('[class*="_tabDragged_"]')).toHaveCount(0)
   expect(await page.evaluate(() => document.body.style.cursor)).toBe('')
+  const right = page.getByRole('tablist', { name: '右边打开的文件' })
+  expect(await right.getByRole('tab').allInnerTexts()).toEqual(['x.md'])
+  expect(await order()).toEqual(['README.md', 'long.md', '讲义.pdf'])
+  await expect(activeTab()).toHaveText('讲义.pdf')
+  // 放回左边：放到最后面，只剩一栏（等分栏的动画放完：动画中途标签栏在变宽，跟着鼠标出来的右键菜单一滚就收起来）
+  await expect(page.locator('[class*="_groupsMoving_"]')).toHaveCount(0)
+  await right.getByRole('tab', { name: 'x.md' }).click({ button: 'right' })
+  await page.locator('.ant-dropdown:not(.ant-dropdown-hidden)').getByRole('menuitem', { name: '移到左边' }).click()
+  await expect(right).toHaveCount(0)
   expect(await order()).toEqual(['README.md', 'long.md', '讲义.pdf', 'x.md'])
+  await tab('讲义.pdf').click()
   await expect(activeTab()).toHaveText('讲义.pdf')
 
   // 长文档往下滚一段，把它右边的标签拖到最前面：编辑区的节点一个都不挪（挪了 Markdown 会滚回顶上、PDF 会重新载入）

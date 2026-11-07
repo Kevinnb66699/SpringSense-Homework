@@ -269,8 +269,21 @@ export interface ImportResult {
   ignored?: string[]
 }
 
-/** 作业工作区里打开着的标签（仓库内路径，按标签栏上的顺序）和当前标签 */
+/**
+ * 作业工作区里打开着的标签（仓库内路径，按标签栏上的顺序）和当前标签。
+ * 编辑区分成左右两栏时另外有 groups、focused；paths 照样是两栏合起来的（左边的在前）、active 是焦点那一栏的，旧版本照样能恢复（都放在一栏里）
+ */
 export interface OpenTabs {
+  paths: string[]
+  active: string | null
+  /** 分成两栏时：左、右两栏各自的标签和当前标签（一个文件只在一栏里打开）；不分栏时没有 */
+  groups?: [OpenTabsGroup, OpenTabsGroup]
+  /** 分成两栏时焦点在哪一栏：0 = 左边，1 = 右边 */
+  focused?: 0 | 1
+}
+
+/** 编辑区一栏里的标签（按标签栏上的顺序）和这一栏的当前标签 */
+export interface OpenTabsGroup {
   paths: string[]
   active: string | null
 }

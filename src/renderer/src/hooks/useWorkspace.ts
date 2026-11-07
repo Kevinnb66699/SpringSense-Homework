@@ -9,7 +9,7 @@ import { useActiveTime } from './useActiveTime'
 import { useAiCheck } from './useAiCheck'
 import { useCommitHistory } from './useCommitHistory'
 import { useDebouncedCallback } from './useDebounced'
-import { isDirty, useEditorTabs } from './useEditorTabs'
+import { isDirty, useEditorTabs, type Group } from './useEditorTabs'
 import { useFileHistory } from './useFileHistory'
 import { useFileTree } from './useFileTree'
 import { useSubmitPanel } from './useSubmitPanel'
@@ -188,12 +188,12 @@ export function useWorkspace(courseId: string, dir: string, openPath?: string) {
     if (readme) void openTab(readme.path)
   }, [root, openTab, restored])
 
-  /** 点击文件树中的文件：已删除的文件打开版本历史（可从中恢复），其它在编辑区打开 */
-  const openFile = (node: FileNode): void => {
+  /** 点击文件树中的文件：已删除的文件打开版本历史（可从中恢复），其它在编辑区打开（group：开在哪一栏，文件树右键「在右边打开」） */
+  const openFile = (node: FileNode, where?: { group?: Group }): void => {
     tree.select(node)
     if (node.type !== 'file') return
     if (node.gitStatus === 'deleted') setHistoryPath(node.path)
-    else void tabs.open(node.path)
+    else void tabs.open(node.path, where)
   }
 
   /**
@@ -225,6 +225,8 @@ export function useWorkspace(courseId: string, dir: string, openPath?: string) {
     },
     tree,
     openFile,
+    /** 文件树右键「在右边打开」：开在（已经开着的挪到）编辑区右边一栏 */
+    openRight: (node: FileNode) => openFile(node, { group: 1 }),
     openLinked,
     tabs,
     submit,

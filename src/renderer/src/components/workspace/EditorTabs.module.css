@@ -8,16 +8,48 @@
 
 /* ---- 标签栏 ---- */
 
-.tabs {
+/* 标签栏那一行：分成两栏时左右各一个标签栏，列宽和下面的编辑区一样（行内样式的 grid-template-columns），中间一条竖线 */
+.bars {
   flex: 0 0 40px;
+  display: grid;
+  grid-template-rows: 100%;
+  background: var(--ss-paper);
+}
+/* 只在分栏 / 合成一栏的时候过渡（拖两栏中间的拖动条时没有）：右边一栏从 0 宽长出来、收回去 */
+.groupsMoving {
+  transition: grid-template-columns var(--ss-motion) var(--ss-ease);
+}
+.barGap {
+  grid-row: 1;
+  grid-column: 2;
+  background: var(--ss-border);
+}
+
+/* 一栏的标签栏：标签（可以横向滚动）+ 最后的「向右拆分」 */
+.bar {
+  grid-row: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  /* 底线画在里面：当前标签的白底盖住这条线 */
+  box-shadow: inset 0 -1px 0 var(--ss-border);
+}
+.splitBtn {
+  flex: none;
+  margin: 0 6px;
+  color: var(--ss-text-3);
+}
+
+.tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
   box-sizing: border-box;
   display: flex;
   align-items: flex-end;
   gap: 2px;
   padding: 0 8px;
-  background: var(--ss-paper);
-  /* 底线画在里面：标签多了可以横向滚动，当前标签的白底盖住这条线 */
-  box-shadow: inset 0 -1px 0 var(--ss-border);
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
@@ -65,10 +97,15 @@
   font-size: 13px;
   line-height: 18px;
   cursor: pointer;
+  transition: color var(--ss-motion-fast) var(--ss-ease);
 }
 .tabOn .tabBtn {
   color: var(--ss-text);
   font-weight: 600;
+}
+/* 分栏时焦点不在的那一栏：当前标签的字淡一点 */
+.barIdle .tabOn .tabBtn {
+  color: var(--ss-text-2);
 }
 .tabBtn:focus-visible,
 .close:focus-visible,
@@ -151,7 +188,7 @@
   background: transparent;
 }
 /* 拖动时指针移到 PDF 预览（iframe）上，事件照样发到这个页面：松开时照样放下 */
-.tabsDragging + .body iframe {
+.dragging .body iframe {
   pointer-events: none;
 }
 .dropBefore::before,
@@ -187,15 +224,97 @@
 
 /* ---- 编辑区 ---- */
 
+/* 所有标签的编辑区都在这里面（列宽和标签栏那一行一样）：每个放到左边（第 1 列）或右边（第 3 列）那一列，挪到另一栏只换列。
+   里面的都是绝对定位的：列、行要写明两头的线（只写开头的话，结尾算到这个元素的边上，左边那列会盖住右边） */
 .body {
   position: relative;
   flex: 1 1 auto;
   min-height: 0;
+  display: grid;
+  grid-template-rows: 100%;
 }
 .pane {
   position: absolute;
   inset: 0;
+  grid-row: 1 / 2;
   flex-direction: column;
+}
+
+/* 两栏中间的拖动条（9px 宽好拖，中间 1px 的线；悬停、拖的时候变粗变蓝，和栏之间的拖动条一样） */
+.groupHandle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  right: -4px;
+  z-index: 3;
+  grid-row: 1 / 2;
+  grid-column: 2 / 3;
+  cursor: col-resize;
+  outline: none;
+}
+.groupsMoving .groupHandle {
+  pointer-events: none;
+}
+.groupHandleLine {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 1px;
+  background: var(--ss-border);
+  transition:
+    background var(--ss-motion-fast) var(--ss-ease),
+    left var(--ss-motion-fast) var(--ss-ease),
+    width var(--ss-motion-fast) var(--ss-ease);
+}
+.groupHandle:hover .groupHandleLine,
+.groupHandle:active .groupHandleLine,
+.groupHandle:focus-visible .groupHandleLine {
+  left: 3px;
+  width: 3px;
+  background: var(--ss-primary);
+}
+
+/* 拖着标签到编辑区上：松开会放到哪一块（不分栏时右半边，分栏时另一栏）。出现时淡入，消失时淡出 */
+.dropZone {
+  position: absolute;
+  inset: 8px;
+  z-index: 4;
+  grid-row: 1 / 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1.5px dashed var(--ss-primary);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ss-primary-soft) 88%, transparent);
+  color: var(--ss-primary-text);
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+  pointer-events: none;
+  animation: zoneIn var(--ss-motion-fast) var(--ss-ease);
+  transition: opacity var(--ss-motion-fast) var(--ss-ease);
+}
+.dropZoneOut {
+  opacity: 0;
+}
+@keyframes zoneIn {
+  from {
+    opacity: 0;
+  }
+}
+.zoneHalf {
+  grid-column: 1 / 2;
+  left: 50%;
+}
+.zoneLeft {
+  grid-column: 1 / 2;
+}
+.zoneRight {
+  grid-column: 3 / 4;
 }
 
 .center,
@@ -231,6 +350,11 @@
   font-size: 12px;
   line-height: 18px;
   word-break: break-word;
+}
+
+/* 标签的右键菜单 */
+.menu {
+  min-width: 160px;
 }
 
 /* ---- 状态栏 ---- */
@@ -279,4 +403,10 @@
 }
 .savedIcon {
   color: var(--ss-success-icon);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dropZone {
+    animation: none;
+  }
 }

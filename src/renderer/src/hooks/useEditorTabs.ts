@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { FileContent } from '@shared/types'
+import type { FileContent, OpenTabs } from '@shared/types'
 import { api } from '../lib/api'
 import { useFeedback } from '../lib/feedback'
 import { baseName, errorText, isMarkdownPath, isUnder, previewKindOf, type TabKind } from './fileKind'
@@ -17,7 +17,12 @@ export interface EditorTab {
   error?: string
   saving?: boolean
   revision: number // 从磁盘重新载入时 +1，编辑器据此重建
+  /** 在哪一栏（见 Group）：一个文件只在一栏里打开 */
+  group: Group
 }
+
+/** 编辑区分成左右两栏时标签在哪一栏：0 = 左边（不分栏时都在这里），1 = 右边 */
+export type Group = 0 | 1
 
 /** 编辑器注册的取值函数：返回编辑器里的最新内容 */
 export type ValueGetter = () => string
@@ -51,6 +56,91 @@ export function moveTab<T extends { path: string }>(list: T[], path: string, gap
   return rest
 }
 
+// ---- 分栏 ----
+// 所有标签放在一个数组里（打开、保存、重新载入都按路径找），每个标签记着在哪一栏；一栏里的顺序 = 数组里这一栏的标签的顺序
+
+type Grouped = { path: string; group: Group }
+
+/** 这一栏的标签（按标签栏上的顺序） */
+export const tabsOf = <T extends Grouped>(list: T[], group: Group): T[] => list.filter((t) => t.group === group)
+
+/** 左边一个标签都没有了、右边还有：右边的都挪到左边（只剩一栏）。没变时返回原来的数组 */
+export function oneGroupIfLeftEmpty<T extends Grouped>(list: T[]): T[] {
+  return list.some((t) => t.group === 1) && !list.some((t) => t.group === 0) ? list.map((t) => ({ ...t, group: 0 as Group })) : list
+}
+
+/**
+ * 把 path 的标签放到第 group 栏的第 gap 个空隙（0 = 最前面，那一栏的标签数 = 最后面，不传也是最后面）。
+ * 在同一栏里就是换顺序（按挪动前的位置数，和 moveTab 一样）；放到另一栏时改它的 group。位置没变时返回原来的数组
+ */
+export function placeTab<T extends Grouped>(list: T[], path: string, group: Group, gap?: number): T[] {
+  const tab = list.find((t) => t.path === path)
+  if (!tab) return list
+  const members = tabsOf(list, group)
+  if (tab.group === group) {
+    // 这一栏的标签按 moveTab 换好，放回它们在数组里原来占着的位置
+    const moved = moveTab(members, path, gap ?? members.length)
+    if (moved === members) return list
+    let i = 0
+    return list.map((t) => (t.group === group ? moved[i++] : t))
+  }
+  const g = Math.max(0, Math.min(Math.trunc(gap ?? members.length), members.length))
+  const rest = list.filter((t) => t !== tab)
+  const next = members[g]
+  const at = next ? rest.indexOf(next) : members.length ? rest.indexOf(members[members.length - 1]) + 1 : rest.length
+  rest.splice(at, 0, { ...tab, group })
+  return rest
+}
+
+/**
+ * 关闭、挪走标签之后第 group 栏的当前标签：cur 还在这一栏里就不变；不然换成它在这一栏里原来那个位置上的（后面那个，没有就前面那个）；这一栏空了是 null
+ */
+export function nextActive<T extends Grouped>(before: T[], after: T[], group: Group, cur: string | null): string | null {
+  const now = tabsOf(after, group)
+  if (cur && now.some((t) => t.path === cur)) return cur
+  const i = tabsOf(before, group).findIndex((t) => t.path === cur)
+  return now[Math.min(Math.max(i, 0), now.length - 1)]?.path ?? null
+}
+
+/** 两栏各自的当前标签、焦点在哪一栏（最近点过、焦点在里面的那一栏；不分栏时是 0） */
+export interface GroupView {
+  actives: [string | null, string | null]
+  focused: Group
+}
+
+/**
+ * 标签列表变了之后的两栏：当前标签见 nextActive；右边空了（只剩一栏）焦点回到左边；左边空了、右边的都挪到了左边（oneGroupIfLeftEmpty）时右边的当前标签成了左边的。
+ * raw：变了之后、还没 oneGroupIfLeftEmpty 的列表；show：要显示的标签（挪到另一栏的），它成为那一栏的当前标签，焦点到那一栏
+ */
+export function viewAfter<T extends Grouped>(before: T[], raw: T[], v: GroupView, show?: string): GroupView {
+  const after = oneGroupIfLeftEmpty(raw)
+  if (after !== raw) return { actives: [show && after.some((t) => t.path === show) ? show : nextActive(before, raw, 1, v.actives[1]), null], focused: 0 }
+  const actives: GroupView['actives'] = [nextActive(before, after, 0, v.actives[0]), nextActive(before, after, 1, v.actives[1])]
+  let focused: Group = actives[1] ? v.focused : 0
+  const shown = show ? after.find((t) => t.path === show) : undefined
+  if (shown) {
+    actives[shown.group] = shown.path
+    focused = shown.group
+  }
+  return { actives, focused }
+}
+
+/** 记到主进程里的样子：不分栏时和以前一样只有 paths / active；分栏时另外记两栏各自的标签和焦点（paths 是两栏合起来的，active 是焦点那一栏的） */
+export function openTabsOf(list: Grouped[], v: GroupView): OpenTabs {
+  const left = tabsOf(list, 0).map((t) => t.path)
+  const right = tabsOf(list, 1).map((t) => t.path)
+  if (!right.length) return { paths: left, active: v.actives[0] }
+  return {
+    paths: [...left, ...right],
+    active: v.actives[v.focused],
+    groups: [
+      { paths: left, active: v.actives[0] },
+      { paths: right, active: v.actives[1] }
+    ],
+    focused: v.focused
+  }
+}
+
 interface Options {
   /** 保存文件、插入图片后调用（刷新文件树与改动列表） */
   onFilesChanged?(): void
@@ -61,17 +151,24 @@ interface Options {
   memoryKey?: string
 }
 
-/** 多标签编辑：打开/关闭/保存（⌘S）、外部变化时从磁盘重新载入、拖动换顺序、记住打开的标签和每个文件读到哪 */
+/**
+ * 多标签编辑：打开/关闭/保存（⌘S）、外部变化时从磁盘重新载入、拖动换顺序、记住打开的标签和每个文件读到哪。
+ * 编辑区可以分成左右两栏（⌘\、「在右边打开」）：一个文件只在一栏里，「在右边打开」是把标签挪过去；
+ * active 是焦点那一栏的当前标签（⌘S、文件树里的高亮、在编辑区里打开文件都跟着它）
+ */
 export function useEditorTabs(courseId: string, opts: Options = {}) {
   const feedback = useFeedback()
   const optsRef = useRef(opts)
   optsRef.current = opts
   const memoryKey = opts.memoryKey
   const [tabs, setTabs] = useState<EditorTab[]>([])
-  const [active, setActive] = useState<string | null>(null)
+  const [view, setView] = useState<GroupView>({ actives: [null, null], focused: 0 })
   const [restored, setRestored] = useState(!memoryKey)
   const tabsRef = useRef(tabs)
   tabsRef.current = tabs
+  const split = tabs.some((t) => t.group === 1)
+  const focused: Group = split ? view.focused : 0
+  const active = view.actives[focused]
   const activeRef = useRef(active)
   activeRef.current = active
   // Vditor 的 input 回调有约 800ms 延迟，保存、关闭、重新载入前直接向编辑器取最新内容
@@ -101,26 +198,61 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
   /** 按编辑器里的最新内容判断是否有未保存的修改 */
   const dirtyNow = (tab: EditorTab): boolean => isTextTab(tab) && latestValue(tab) !== tab.saved
 
-  const removeTabs = (pred: (path: string) => boolean): void => {
+  /**
+   * 改标签列表（关闭、换顺序、挪到另一栏）：两栏的当前标签、焦点跟着换（见 viewAfter）；左边空了只剩一栏。
+   * shown：挪到另一栏的标签，成为那一栏的当前标签、焦点到那一栏
+   */
+  const reshape = (change: (ts: EditorTab[]) => EditorTab[], shown?: string): void => {
     const before = tabsRef.current
-    const rest = before.filter((t) => !pred(t.path))
-    setTabs((ts) => ts.filter((t) => !pred(t.path)))
-    setActive((cur) => {
-      if (cur && !pred(cur)) return cur
-      const i = before.findIndex((t) => t.path === cur)
-      return rest[Math.min(Math.max(i, 0), rest.length - 1)]?.path ?? null
-    })
+    const raw = change(before)
+    // 紧接着的操作（连着关几个标签）按改好的算
+    tabsRef.current = oneGroupIfLeftEmpty(raw)
+    setTabs((ts) => oneGroupIfLeftEmpty(change(ts)))
+    setView((v) => viewAfter(before, raw, v, shown))
+  }
+
+  /** 切到 path 的标签：成为它那一栏的当前标签，焦点到那一栏 */
+  const show = (path: string): void => {
+    const g = tabsRef.current.find((t) => t.path === path)?.group ?? 0
+    setView((v) => (v.actives[g] === path && v.focused === g ? v : { actives: g ? [v.actives[0], path] : [path, v.actives[1]], focused: g }))
+  }
+
+  const removeTabs = (pred: (path: string) => boolean): void => {
+    reshape((ts) => ts.filter((t) => !pred(t.path)))
     for (const p of [...getters.current.keys()]) if (pred(p)) getters.current.delete(p)
   }
 
-  const open = async (path: string): Promise<void> => {
-    setActive(path)
+  /** 把标签放到第 group 栏的第 gap 个空隙（不传 = 最后面）；放到另一栏时它成为那一栏的当前标签、焦点过去。右边空了就只剩一栏 */
+  const moveToGroup = (path: string, group: Group, gap?: number): void => {
+    const tab = tabsRef.current.find((t) => t.path === path)
+    if (!tab) return
+    reshape((ts) => placeTab(ts, path, group, gap), tab.group === group ? undefined : path)
+  }
+
+  /** 能不能在右边打开 path：没打开的、已经在右边的都行；在左边的要左边还有别的标签（左边不能空着） */
+  const canOpenRight = (path: string): boolean => {
+    const list = tabsRef.current
+    const tab = list.find((t) => t.path === path)
+    return !tab || tab.group === 1 || tabsOf(list, 0).length > 1
+  }
+
+  /**
+   * 打开文件：已经打开了就切过去（在另一栏里的就到那一栏）；没打开的开在焦点那一栏。
+   * group：开在哪一栏（文件树里「在右边打开」）：已经在另一栏里的挪过去；左边一个标签都没有时开在左边
+   */
+  const open = async (path: string, where: { group?: Group } = {}): Promise<void> => {
     const existing = tabsRef.current.find((t) => t.path === path)
-    if (existing && !existing.error) return
+    if (existing) {
+      if (where.group !== undefined && where.group !== existing.group && (where.group === 0 || canOpenRight(path))) moveToGroup(path, where.group)
+      else show(path)
+      if (!existing.error) return
+    }
     const preview = previewKindOf(path)
-    const fresh: EditorTab = { path, kind: preview, text: '', saved: '', revision: 0 }
-    // 之前打开失败的标签再次点击时重新读取
-    setTabs((ts) => (ts.some((t) => t.path === path) ? ts.map((t) => (t.path === path ? fresh : t)) : [...ts, fresh]))
+    const group: Group = (where.group ?? focused) === 1 && tabsRef.current.some((t) => t.group === 0) ? 1 : 0
+    const fresh: EditorTab = { path, kind: preview, text: '', saved: '', revision: 0, group }
+    // 之前打开失败的标签再次点击时重新读取（还在原来那一栏）
+    setTabs((ts) => (ts.some((t) => t.path === path) ? ts.map((t) => (t.path === path ? { ...fresh, group: t.group } : t)) : [...ts, fresh]))
+    if (!existing) setView((v) => ({ actives: group ? [v.actives[0], path] : [path, v.actives[1]], focused: group }))
     if (preview) return
     try {
       patch(path, contentOf(path, await api.files.read(courseId, path)))
@@ -270,20 +402,22 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
   )
 
   // 进来时恢复这个作业上次打开的标签：按原来的顺序，内容从磁盘重新读（离开时已经保存过了）；文件已经不在了（删掉了、在别处改了名）的不再打开、也不再记它读到哪。
-  // 恢复好之前已经打开了别的文件的话，记着的标签排在它们前面、当前标签不变。每个文件读到哪也一起取好，编辑器一打开就能滚回去
+  // 恢复好之前已经打开了别的文件的话，记着的标签排在它们前面、当前标签不变。每个文件读到哪也一起取好，编辑器一打开就能滚回去。
+  // 分过栏的照样分成两栏、焦点在原来那一栏（左边的文件都不在了就只剩一栏）
   useEffect(() => {
     if (!memoryKey) return
     let alive = true
     void (async () => {
       const [saved] = await Promise.all([api.tabs.get(memoryKey).catch(() => null), positions.load()])
-      const paths = saved?.paths ?? []
+      const groups = saved?.groups ?? [{ paths: saved?.paths ?? [], active: saved?.active ?? null }, { paths: [], active: null }]
+      const paths = groups.flatMap((g, i) => g.paths.map((path) => ({ path, group: i as Group })))
       // 刚离开这个作业时的自动保存可能还没写完
       if (paths.length) await autosaved()
       const loaded = await Promise.all(
-        paths.map(async (path): Promise<EditorTab | null> => {
+        paths.map(async ({ path, group }): Promise<EditorTab | null> => {
           // 图片、PDF 等照常按扩展名预览（读一下只是看看它还在不在）
           const preview = previewKindOf(path)
-          const base = { path, text: '', saved: '', revision: 0 }
+          const base = { path, text: '', saved: '', revision: 0, group }
           try {
             const c = await api.files.read(courseId, path)
             return preview ? { ...base, kind: preview } : { ...base, ...contentOf(path, c) }
@@ -296,13 +430,24 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
         })
       )
       if (!alive) return
-      const keep = loaded.filter((t): t is EditorTab => !!t)
+      const keep = loaded.filter((t): t is EditorTab => !!t && !tabsRef.current.some((c) => c.path === t.path))
       if (keep.length) {
         // 当前标签不在了：换成它后面的那个（和关闭标签时一样）
-        const at = paths.indexOf(saved?.active ?? '')
-        const next = keep.find((t) => paths.indexOf(t.path) >= at) ?? keep[keep.length - 1]
-        setTabs((cur) => [...keep.filter((t) => !cur.some((c) => c.path === t.path)), ...cur])
-        setActive((cur) => cur ?? next.path)
+        const nextIn = (g: Group): string | null => {
+          const { paths: ps, active: a } = groups[g]
+          const mine = tabsOf(keep, g)
+          const at = ps.indexOf(a ?? '')
+          return (mine.find((t) => ps.indexOf(t.path) >= at) ?? mine[mine.length - 1])?.path ?? null
+        }
+        const raw = [...keep, ...tabsRef.current]
+        setTabs((cur) => oneGroupIfLeftEmpty([...keep.filter((t) => !cur.some((c) => c.path === t.path)), ...cur]))
+        setView((v) => {
+          // 恢复好之前已经打开了别的文件（开在左边）：左边的当前标签不变
+          const left = v.actives[0] ?? nextIn(0)
+          if (oneGroupIfLeftEmpty(raw) !== raw) return { actives: [nextIn(1), null], focused: 0 }
+          const right = nextIn(1)
+          return { actives: [left, right], focused: right && !v.actives[0] && saved?.focused === 1 ? 1 : 0 }
+        })
       }
       setRestored(true)
     })()
@@ -311,12 +456,37 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
     }
   }, [memoryKey, courseId])
 
-  // 打开、关闭、改名、换顺序、换当前标签之后记下来；恢复好之前不记（不然刚进来时的空列表会把记着的冲掉）
-  const order = JSON.stringify(tabs.map((t) => t.path))
+  // 打开、关闭、改名、换顺序、换当前标签、挪到另一栏、换焦点那一栏之后记下来；恢复好之前不记（不然刚进来时的空列表会把记着的冲掉）
+  const shape: GroupView = { actives: [view.actives[0], split ? view.actives[1] : null], focused }
+  const order = JSON.stringify([tabs.map((t) => [t.path, t.group]), shape])
+  const shapeRef = useRef(shape)
+  shapeRef.current = shape
   useEffect(() => {
     if (!memoryKey || !restored) return
-    api.tabs.set(memoryKey, { paths: tabsRef.current.map((t) => t.path), active }).catch((err) => console.error('[tabs] set', err))
-  }, [memoryKey, restored, order, active])
+    api.tabs.set(memoryKey, openTabsOf(tabsRef.current, shapeRef.current)).catch((err) => console.error('[tabs] set', err))
+  }, [memoryKey, restored, order])
+
+  // ⌘\（Windows 上 Ctrl+\）：焦点在左边时把当前标签放到右边，在右边时放回左边。终端里的 Ctrl+\ 是给 shell 的（结束程序）；开着对话框时不管
+  const splitRef = useRef<() => void>(() => {})
+  splitRef.current = () => {
+    const path = activeRef.current
+    const tab = tabsRef.current.find((t) => t.path === path)
+    if (!path || !tab) return
+    if (tab.group === 1) moveToGroup(path, 0)
+    else if (canOpenRight(path)) moveToGroup(path, 1)
+  }
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.code !== 'Backslash') return
+      const target = e.target as Element | null
+      if (target?.closest?.('[role="dialog"], .ant-modal-wrap') || (e.ctrlKey && !e.metaKey && target?.closest?.('.xterm'))) return
+      e.preventDefault()
+      e.stopPropagation()
+      if (!e.repeat) splitRef.current()
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [])
 
   // 关闭窗口/退出前由主进程询问并请求全部保存；重载页面时拦截
   useUnsavedGuard(
@@ -327,14 +497,33 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
 
   return {
     tabs,
+    /** 焦点那一栏的当前标签 */
     active,
+    /** 分成了左右两栏（右边有标签） */
+    split,
+    /** 两栏各自的当前标签（不分栏时右边是 null） */
+    actives: shape.actives,
+    /** 焦点在哪一栏（不分栏时是 0） */
+    focused,
+    /** 焦点到了这一栏（点了、焦点进去了） */
+    focusGroup: (g: Group) => setView((v) => (v.focused === g || (g === 1 && !split) ? v : { ...v, focused: g })),
     /** 进来时记着的标签恢复好了（没有 memoryKey 时一直是 true） */
     restored,
-    setActive,
+    /** 切到这个标签（成为它那一栏的当前标签，焦点到那一栏） */
+    setActive: show,
     open,
     close,
-    /** 拖动标签换顺序：把 path 挪到第 gap 个空隙（见 moveTab） */
-    move: (path: string, gap: number) => setTabs((ts) => moveTab(ts, path, gap)),
+    /** 关闭这一栏里别的标签（没保存的一个一个问） */
+    async closeOthers(path: string) {
+      const tab = tabsRef.current.find((t) => t.path === path)
+      if (!tab) return
+      show(path)
+      for (const t of tabsOf(tabsRef.current, tab.group)) if (t.path !== path) await close(t.path)
+    },
+    /** 拖动标签换顺序：把 path 挪到它那一栏的第 gap 个空隙（见 moveTab） */
+    move: (path: string, gap: number) => reshape((ts) => placeTab(ts, path, ts.find((t) => t.path === path)?.group ?? 0, gap)),
+    moveToGroup,
+    canOpenRight,
     change: (path: string, value: string) => {
       bump(path)
       patch(path, { text: value, pending: false })
@@ -381,7 +570,7 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
       positions.rename(from, to)
       const map = (p: string): string => (isUnder(p, from) ? to + p.slice(from.length) : p)
       setTabs((ts) => ts.map((t) => ({ ...t, path: map(t.path) })))
-      setActive((cur) => (cur ? map(cur) : cur))
+      setView((v) => ({ ...v, actives: [v.actives[0] && map(v.actives[0]), v.actives[1] && map(v.actives[1])] }))
       for (const p of [...getters.current.keys()]) if (isUnder(p, from)) getters.current.delete(p)
     },
     /** 文件或文件夹被删除后，关闭其下的标签，不再记它们读到哪 */

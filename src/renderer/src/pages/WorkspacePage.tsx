@@ -20,7 +20,7 @@ import { useOpenMotion } from '../hooks/useOpenMotion'
 import { terminalSupported, useTerminal } from '../hooks/useTerminal'
 import { useWorkspace } from '../hooks/useWorkspace'
 import { ApiError } from '../lib/api'
-import { openErrorDetail } from '../lib/feedback'
+import { openErrorDetail, useFeedback } from '../lib/feedback'
 import { useCourses } from '../store/courses'
 import { useSettings } from '../store/settings'
 import HistoryTimeline from '../ui/HistoryTimeline'
@@ -36,16 +36,24 @@ export default function WorkspacePage(): React.JSX.Element {
   return <Workspace key={`${courseId}/${dir}`} courseId={courseId} dir={dir} openPath={openPath} />
 }
 
-/** 三栏的宽度和收起状态、终端面板的高度，记在本机（换作业、重启后保持） */
+/** 三栏的宽度和收起状态、终端面板的高度、编辑区分成两栏时左边那栏占多宽（0–1），记在本机（换作业、重启后保持） */
 interface Layout {
   leftW: number
   rightW: number
   leftOpen: boolean
   rightOpen: boolean
   termH: number
+  splitRatio: number
 }
 const LAYOUT_KEY = 'ss.workspace.layout'
-const DEFAULT_LAYOUT: Layout = { leftW: 244, rightW: 340, leftOpen: true, rightOpen: true, termH: 240 }
+const DEFAULT_LAYOUT: Layout = { leftW: 244, rightW: 340, leftOpen: true, rightOpen: true, termH: 240, splitRatio: 0.5 }
+
+/** 编辑区分成两栏时至少要这么宽（每栏 280，中间 1px 的线）：不够时先收起右栏，还不够再收起文件栏 */
+const SPLIT_MIN_WIDTH = 561
+/** 收起后的窄条宽（40 + 边线 1），拖动条也没了 */
+const STRIP_W = 41
+/** 「编辑区太窄，收起了右栏」只提示一次（记在本机） */
+const SPLIT_TIP_KEY = 'ss.workspace.splitTip'
 
 /** 打开过终端面板的作业（这次运行期间）：回到这个作业时面板还开着。不记在本机：每个作业都开着的话，打开一个作业就会多一个在后台跑的 shell */
 const terminalOpenFor = new Set<string>()
@@ -90,6 +98,7 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
   const navigate = useNavigate()
   const ws = useWorkspace(courseId, dir, openPath)
   const { tree, tabs, submit, history, fileHistory, check } = ws
+  const feedback = useFeedback()
   const status = useCourses((s) => s.statuses.find((x) => x.course.id === courseId))
   const login = useSettings((s) => s.view?.github.login ?? null)
   const web = useAssignmentWeb(courseId, dir)
@@ -192,6 +201,30 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
     const now = document.activeElement
     if (!now || now === document.body || slot.contains(now)) btn.focus()
   })
+
+  // 编辑区分成两栏时放不下（比如 1024 宽的窗口、两边的栏都开着时编辑区只有三百多 px）：先收起右栏（提交 / AI 检查），还不够再收起文件栏，
+  // 有动画；第一次时提示一下。只在刚分栏时（不算进来时恢复的分栏）
+  const editorRef = useRef<HTMLDivElement>(null)
+  const wasSplit = useRef<boolean | null>(null)
+  useEffect(() => {
+    if (!tabs.restored) return
+    const before = wasSplit.current
+    wasSplit.current = tabs.split
+    const width = editorRef.current?.clientWidth
+    if (before !== false || !tabs.split || width === undefined || width >= SPLIT_MIN_WIDTH) return
+    const closeRight = layout.rightOpen
+    const closeLeft = layout.leftOpen && width + (closeRight ? layout.rightW - STRIP_W : 0) < SPLIT_MIN_WIDTH
+    if (!closeRight && !closeLeft) return
+    if (closeRight) setPanelOpen('right', false)
+    if (closeLeft) setPanelOpen('left', false)
+    try {
+      if (localStorage.getItem(SPLIT_TIP_KEY)) return
+      localStorage.setItem(SPLIT_TIP_KEY, '1')
+    } catch {
+      // 记不下来就每次都提示
+    }
+    feedback.warning(`编辑区太窄，放不下两栏：先把${closeRight && closeLeft ? '右栏和文件栏' : closeRight ? '右栏' : '文件栏'}收起来了，点窄条可以再展开`)
+  }, [tabs.split, tabs.restored])
 
   const result = submit.result
   const lastPushError = submit.lastPushError?.message ?? null
@@ -367,6 +400,8 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
                 expandedKeys={tree.expanded}
                 onExpand={tree.setExpanded}
                 onClick={ws.openFile}
+                onOpenRight={ws.openRight}
+                canOpenRight={tabs.canOpenRight}
                 onNewFile={() => tree.openCreate('file')}
                 onNewFolder={() => tree.openCreate('dir')}
                 onCreateIn={(d, type) => tree.openCreate(type, d)}
@@ -396,16 +431,24 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
 
         <div className={styles.center}>
           <div className={styles.centerStack}>
-            <div className={styles.editorArea}>
+            <div ref={editorRef} className={styles.editorArea}>
               <EditorTabs
                 courseId={courseId}
                 dir={dir}
                 info={info}
                 tabs={tabs.tabs}
                 active={tabs.active}
+                actives={tabs.actives}
+                focused={tabs.focused}
+                onFocusGroup={tabs.focusGroup}
                 onActivate={tabs.setActive}
                 onClose={(p) => void tabs.close(p)}
+                onCloseOthers={(p) => void tabs.closeOthers(p)}
                 onMove={tabs.move}
+                onMoveToGroup={tabs.moveToGroup}
+                canOpenRight={tabs.canOpenRight}
+                splitRatio={layout.splitRatio}
+                onSplitRatio={(r) => patchLayout({ splitRatio: r })}
                 onChange={tabs.change}
                 onEdited={tabs.markEdited}
                 onSave={() => void tabs.save()}
