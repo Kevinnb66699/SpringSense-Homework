@@ -1,9 +1,11 @@
 // 「源码 + 预览」模式（离线，#29）：工具条最右边换成「源码 + 预览」后，左边是 Markdown 原文（CodeMirror），右边是实时预览。
 // 保存的和原文逐字节一样（错位的表格、中文文件名的链接、两种硬换行、嵌套列表的缩进、\r\n 都不变），只多了打的字；预览跟着变；
-// ⇧↵ 是行末两个空格再换行；⌘F 是代码编辑器的查找面板；工具条往原文里插记号；粘贴的图片存到 assets/；两边按块一起滚；
+// ⇧↵ 和即时渲染一样（行末两个空格再换行，表格的格子里是 <br />，标题里不换）；⌘F 是代码编辑器的查找面板；工具条往原文里插记号；
+// 粘贴的图片存到 assets/（Word 等复制的文字带着截图时粘贴文字）；两边按块一起滚；
 // 「预览」收起 / 展开、拖动条调宽度；模式和宽度记在本机（重新加载后还是）；有没保存的修改时换模式，内容、未保存、读到哪都还在；
-// 编辑区窄时预览放到原文下面；作业说明照旧先是只读预览；系统设置了「减少动态效果」时切换、收起没有过渡
-import { existsSync, readFileSync } from 'node:fs'
+// 关掉的标签的光标只放回同一种编辑器里记的；即时渲染用同一个工具条；编辑区窄时预览放到原文下面；作业说明照旧先是只读预览；
+// 系统设置了「减少动态效果」时切换、收起、菜单没有过渡
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import type { Course } from '@shared/types'
@@ -56,12 +58,15 @@ const FILES: Record<string, string> = {
   'crlf.md': CRLF,
   'tools.md': '# 工具\n\n重点内容\n',
   'long.md': LONG,
-  'switch.md': LONG
+  'switch.md': LONG,
+  'caret.md': LONG,
+  'breaks.md': '# 标题\n\n| 甲 | 乙 |\n|---|---|\n| 丙 | 丁 |\n',
+  'ir.md': '第一段\n\n第二段\n'
 }
 
 /** CodeMirror 的 EditorView：测试里从 .cm-content 上取（el.cmTile.root.view） */
 interface CmView {
-  state: { doc: { toString(): string; lineAt(p: number): { from: number; text: string } } }
+  state: { doc: { toString(): string; lineAt(p: number): { from: number; text: string } }; selection: { main: { head: number } } }
   dispatch(spec: unknown): void
   focus(): void
   lineBlockAt(p: number): { top: number }
@@ -120,6 +125,12 @@ async function caret(text: string, before = false): Promise<void> {
 /** 原文（编辑器里的） */
 const sourceText = (): Promise<string> =>
   source().evaluate((el) => (el as unknown as CmContent).cmTile.root.view.state.doc.toString())
+/** 原文里的光标在第几个字 */
+const sourceHead = (): Promise<number> => source().evaluate((el) => (el as unknown as CmContent).cmTile.root.view.state.selection.main.head)
+const assets = (): string[] => {
+  const dir = join(course.localPath, 'assignment-01', 'assets')
+  return existsSync(dir) ? readdirSync(dir) : []
+}
 
 async function save(name: string, expected: string): Promise<void> {
   await page.keyboard.press('Meta+S')
@@ -216,6 +227,19 @@ test('⇧↵：行末两个空格再换行，预览里是换行、不分段', as
   await save('tools.md', '# 工具\n\n重点内容  \n第二行\n')
 })
 
+test('⇧↵ 和即时渲染一样：表格的格子里插入 <br />（不把这一行分开），标题里不换、给提示', async () => {
+  await open('breaks.md')
+  await caret('| 甲')
+  await page.keyboard.press('Shift+Enter')
+  await expect.poll(sourceText).toBe('# 标题\n\n| 甲<br /> | 乙 |\n|---|---|\n| 丙 | 丁 |\n')
+  await expect(preview().locator('th').first().locator('br')).toHaveCount(1)
+  await caret('# 标题')
+  await page.keyboard.press('Shift+Enter')
+  await expect(page.getByText('标题只能有一行').filter({ visible: true }).first()).toBeVisible()
+  expect(await sourceText()).toBe('# 标题\n\n| 甲<br /> | 乙 |\n|---|---|\n| 丙 | 丁 |\n')
+  await save('breaks.md', '# 标题\n\n| 甲<br /> | 乙 |\n|---|---|\n| 丙 | 丁 |\n')
+})
+
 test('工具条往原文里插记号（加粗、标题、表格、公式）；⌘F 是代码编辑器的查找面板', async () => {
   await open('tools.md')
   // 选中「重点」再加粗
@@ -275,6 +299,31 @@ test('粘贴图片：存到 assets/，插入 ![](assets/…)，提示存到了�
   expect(existsSync(join(course.localPath, 'assignment-01', decodeURI(rel)))).toBe(true)
   // 提示过一会儿淡出
   await expect(page.getByRole('status').filter({ hasText: '图片已保存到' })).toHaveCount(0, { timeout: 6000 })
+})
+
+test('粘贴 Word 等复制的文字（带着 HTML 和这段字的截图）：和即时渲染一样粘贴文字，不存图片', async () => {
+  await open('tools.md')
+  const before = assets()
+  const original = await sourceText()
+  await caret('# 工具')
+  await page.keyboard.press('Enter')
+  await source().evaluate((el, b64) => {
+    const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
+    const dt = new DataTransfer()
+    dt.setData('text/plain', '从 Word 复制的一段文字')
+    dt.setData('text/html', '<html><body><p class="MsoNormal">从 Word 复制的一段文字</p></body></html>')
+    dt.items.add(new File([bin], 'image.png', { type: 'image/png' }))
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
+  }, PNG)
+  await expect.poll(sourceText).toBe(original.replace('# 工具\n', '# 工具\n从 Word 复制的一段文字\n'))
+  await expect(page.getByRole('status').filter({ hasText: '图片已保存到' })).toHaveCount(0)
+  expect(assets()).toEqual(before)
+  // 不留下改动
+  await source().evaluate((el, text) => {
+    const view = (el as unknown as CmContent).cmTile.root.view
+    view.dispatch({ changes: { from: 0, to: view.state.doc.toString().length, insert: text } })
+  }, original)
+  await expect(dirtyDot('tools.md')).toHaveCount(0)
 })
 
 test('两边按块一起滚：原文滚到第 80 段，预览里这一段也在顶上；反过来也一样', async () => {
@@ -387,6 +436,53 @@ test('有没保存的修改时换模式：内容、未保存都还在，滚到�
   await mode('源码 + 预览')
 })
 
+test('关掉的标签的光标：只放回同一种编辑器里记的（即时渲染里记的不放进原文，不然插表格会从段落中间分开）', async () => {
+  const line = '第 20 段：这是一段用来把编辑器撑满的文字，长一点，窄的时候会折成两行。'
+  const close = (name: string): Promise<void> => page.getByRole('button', { name: `关闭 ${name}`, exact: true }).click()
+  // 源码 + 预览里记的：关掉再打开，光标还在
+  await open('caret.md')
+  await caret(line)
+  const at = await sourceHead()
+  await close('caret.md')
+  await open('caret.md')
+  await expect.poll(sourceHead).toBe(at)
+  // 即时渲染里把光标放到第 20 段最后，关掉；换成源码 + 预览后再打开
+  await mode('即时渲染')
+  await vditor().locator('p').filter({ hasText: '第 20 段' }).click()
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowRight' : 'End')
+  await frames()
+  await close('caret.md')
+  await open('tools.md')
+  await mode('源码 + 预览')
+  await open('caret.md')
+  await expect.poll(sourceText).toContain('第 160 段')
+  expect(await sourceHead()).toBe(0)
+  await toolbar().getByRole('button', { name: '表格' }).click()
+  await expect.poll(sourceText).toContain('| col1 | col2 | col3 |')
+  expect(await sourceText()).toContain(`\n\n${line}\n\n`)
+  await page.keyboard.press('Meta+Z')
+  await expect(dirtyDot('caret.md')).toHaveCount(0)
+})
+
+test('即时渲染也用同一个工具条：标题、列表菜单照旧（菜单关上后拿掉）', async () => {
+  await mode('即时渲染')
+  await open('ir.md')
+  await vditor().locator('p').filter({ hasText: '第一段' }).click()
+  await toolbar().getByRole('button', { name: '标题' }).click()
+  await page.getByRole('menu', { name: '标题' }).getByRole('menuitem', { name: /二级标题/ }).click()
+  await expect(page.getByRole('menu', { name: '标题' })).toHaveCount(0)
+  await expect(vditor().locator('h2')).toContainText('第一段')
+  await vditor().locator('p').filter({ hasText: '第二段' }).click()
+  await toolbar().getByRole('button', { name: '列表' }).click()
+  await page.getByRole('menu', { name: '列表' }).getByRole('menuitem', { name: '无序列表' }).click()
+  await expect(page.getByRole('menu', { name: '列表' })).toHaveCount(0)
+  await expect(vditor().locator('li')).toContainText('第二段')
+  await page.keyboard.press('Meta+S')
+  await expect.poll(() => file('ir.md')).toMatch(/^## 第一段\n\n[*-] 第二段\n$/)
+  await expect(dirtyDot('ir.md')).toHaveCount(0)
+  await mode('源码 + 预览')
+})
+
 test('编辑区窄时预览放到原文下面，拖动条横过来', async () => {
   await page.evaluate(() => localStorage.setItem('ss.workspace.layout', JSON.stringify({ leftW: 420, rightW: 480, leftOpen: true, rightOpen: true, termH: 240 })))
   await launched.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1024, 760))
@@ -433,6 +529,13 @@ test('减少动态效果：换模式、收起预览都没有过渡', async () =>
     await expect(preview()).toHaveCount(0)
     await toolbar().getByRole('button', { name: '预览', exact: true }).click()
     await expect(preview()).toBeVisible()
+    // 格式菜单（两种模式共用的工具条）：出现、消失都不动，关上马上就拿掉
+    await toolbar().getByRole('button', { name: '标题' }).click()
+    const menu = page.getByRole('menu', { name: '标题' })
+    await expect(menu).toBeVisible()
+    expect(await menu.evaluate((el) => [getComputedStyle(el).transitionDuration, getComputedStyle(el).animationDuration])).toEqual(['0s, 0s', '0s'])
+    await page.keyboard.press('Escape')
+    expect(await menu.count()).toBe(0)
   } finally {
     await page.emulateMedia({ reducedMotion: 'no-preference' })
   }

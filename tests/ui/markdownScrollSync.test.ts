@@ -1,4 +1,4 @@
-// 源码 + 预览两边一起滚（markdownScrollSync.ts）：每块是原文的哪几行（用应用里同一个 Lute），按块对齐的位置换算（块里按比例），
+// 源码 + 预览两边一起滚（markdownScrollSync.ts）：每块是原文的哪几行（用应用里同一个 Lute；边打字边找时记着画过的块），按块对齐的位置换算（块里按比例），
 // 块数对不上、文件太长时按比例；预览边打字边更新时只换变了的块（previewPatch.ts 的 diffBlocks）
 import { beforeAll, describe, expect, it } from 'vitest'
 import { topBlocks, type BlockLute } from '../../src/renderer/src/components/workspace/markdownBlocks'
@@ -7,6 +7,7 @@ import {
   alignedBlocks,
   blockLines,
   mapScroll,
+  memoLute,
   swapPoints,
   syncPoints,
   SYNC_MAX_CHARS
@@ -115,6 +116,35 @@ describe('每块是原文的哪几行', () => {
     expect(alignedBlocks(map, 3)).toBe(3)
     expect(alignedBlocks(null, 5)).toBe(0)
     expect(blockLines(lute, 'a\n\n'.repeat(SYNC_MAX_CHARS / 3 + 1))).toBeNull()
+  })
+
+  it('边打字边找（memoLute）：和每次从头找的一样，只有改了的块要 Lute 再画；只记着上一次用到的', () => {
+    let calls = 0
+    const counted: BlockLute = {
+      Md2VditorIRDOM: (md) => (calls++, lute.Md2VditorIRDOM(md)),
+      VditorIRDOM2Md: (html) => (calls++, lute.VditorIRDOM2Md(html))
+    }
+    const memo = memoLute(counted)
+    memo.next()
+    expect(blockLines(lute, DOC, memo)).toEqual(blockLines(lute, DOC))
+    const first = calls
+    expect(first).toBeGreaterThan(10)
+    // 改最后一段、在中间加一段：结果都和从头找的一样
+    for (const next of [DOC.replace('最后一段', '最后一段改了'), DOC.replace('# 标题\n', '# 标题\n\n新加的一段\n')]) {
+      calls = 0
+      memo.next()
+      expect(blockLines(lute, next, memo)).toEqual(blockLines(lute, next))
+      expect(calls).toBeLessThan(first / 3)
+    }
+    // 隔了一次没用到的就忘了：又要重新画（两次都用到的垫在前面的那一段除外）
+    memo.next()
+    blockLines(lute, '# 别的\n', memo)
+    memo.next()
+    blockLines(lute, '# 别的\n', memo)
+    calls = 0
+    memo.next()
+    blockLines(lute, DOC, memo)
+    expect(calls).toBeGreaterThan(first * 0.8)
   })
 
   it('\\r\\n 的原文、文件开头不是块', () => {

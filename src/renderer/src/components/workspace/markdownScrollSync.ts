@@ -5,8 +5,11 @@ import type { EditorView } from '@codemirror/view'
 import { sourceChunks, topBlocks, type BlockLute } from './markdownBlocks'
 import { mathOptions } from './markdownMath'
 
-/** 原文比这长（字数）时不找每块在哪几行（找一遍要好几百毫秒），按比例同步 */
-export const SYNC_MAX_CHARS = 200_000
+/**
+ * 原文比这长（字数，不是字节：中文一个字算一个）时不找每块在哪几行，按比例同步：每次停下来不打字都要重新找，
+ * 整篇交给 Lute 画一遍的这一步省不掉（5 万字约 100 毫秒，再长打字时就会顿一下）
+ */
+export const SYNC_MAX_CHARS = 50_000
 
 /** 预览里每一块（顶层元素）是原文的哪几行 */
 export interface BlockLines {
@@ -21,15 +24,43 @@ export interface BlockLines {
 const DEFS = /^<div data-block="0" data-type="(?:link-ref-defs|footnotes)-block"/
 const HTML_BLOCK = /^<div data-block="0" data-type="html-block"/
 
-/** source 的每一块是第几行到第几行（太长的返回 null，按比例）。lute：Vditor 的 Lute（画预览时加载的 window.Lute） */
-export function blockLines(lute: BlockLute, source: string): BlockLines | null {
+/**
+ * 记着上一次单独画过的东西（每块转回的 Markdown、一段原文画出来的样子）的 Lute：边打字边找每块在哪几行时大多数块没变，不用再画
+ * （找一遍的大半时间花在一块一块地画上）。next()：开始新的一次，只留上一次用到的，不会越记越多
+ */
+export function memoLute(lute: BlockLute): BlockLute & { next(): void } {
+  let last = new Map<string, string>()
+  let now = new Map<string, string>()
+  const memo =
+    (tag: string, run: (s: string) => string) =>
+    (s: string): string => {
+      const key = tag + s
+      const v = now.get(key) ?? last.get(key) ?? run(s)
+      now.set(key, v)
+      return v
+    }
+  return {
+    Md2VditorIRDOM: memo('<', (s) => lute.Md2VditorIRDOM(s)),
+    VditorIRDOM2Md: memo('>', (s) => lute.VditorIRDOM2Md(s)),
+    next() {
+      last = now
+      now = new Map()
+    }
+  }
+}
+
+/**
+ * source 的每一块是第几行到第几行（太长的返回 null，按比例）。lute：Vditor 的 Lute（画预览时加载的 window.Lute）；
+ * chunks：一块一块画用的（边打字边找时传 memoLute 的，整篇还是用 lute 画）
+ */
+export function blockLines(lute: BlockLute, source: string, chunks: BlockLute = lute): BlockLines | null {
   if (source.length > SYNC_MAX_CHARS) return null
   // 和 keepSourceBlocks 一样：转不出东西的块（空段落）不算
   const all = topBlocks(lute.Md2VditorIRDOM(source))
-  const mds = all.map((b) => lute.VditorIRDOM2Md(b).replace(/^\n+|\n+$/g, ''))
+  const mds = all.map((b) => chunks.VditorIRDOM2Md(b).replace(/^\n+|\n+$/g, ''))
   const blocks = all.filter((_, i) => mds[i])
   const spans = sourceChunks(
-    lute,
+    chunks,
     source,
     blocks,
     mds.filter(Boolean).map((md) => md.split('\n').length)

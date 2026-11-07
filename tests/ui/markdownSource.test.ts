@@ -1,19 +1,25 @@
 // 源码 + 预览模式的工具条、按键对原文的改动（markdownSource.ts）：标题、加粗、列表、公式、表格插的 Markdown 记号，改完之后的光标、选区；
-// \r\n 的文件在编辑器里是 \n、存回去还是 \r\n
+// ⇧↵ 在段落、表格、标题、公式块里和即时渲染一样；粘贴的东西里有图片时存不存；\r\n 的文件在编辑器里是 \n、存回去还是 \r\n
 import { describe, expect, it } from 'vitest'
 import {
   BOLD_ACROSS_TIP,
   boldEdit,
+  BREAK_ACROSS_TIP,
+  breakEdit,
+  CELL_BREAK,
   eolOf,
   fromLf,
   HARD_BREAK,
+  HEADING_BREAK_TIP,
   headingEdit,
   imageMarkdown,
   listEdit,
   mathEdit,
+  pastesImages,
   replaceEdit,
   tableEdit,
   toLf,
+  type BreakPlace,
   type SourceEdit
 } from '../../src/renderer/src/components/workspace/markdownSource'
 
@@ -57,6 +63,13 @@ describe('标题', () => {
     const { doc, sel } = at('a\n|\nb')
     expect(run(doc, headingEdit(doc, sel, 2))).toBe('a\n## |\nb')
   })
+  it('文件以空行开头、光标在最前面（⌘↑）：改的是第一行（不是到后面去）', () => {
+    const { doc, sel } = at('|\n第一段\n')
+    expect(run(doc, headingEdit(doc, sel, 1))).toBe('# |\n第一段\n')
+    // 选区停在第二行开头：只算第一行
+    const head = at('[\n]abc')
+    expect(run(head.doc, headingEdit(head.doc, head.sel, 2))).toBe('[## \n]abc')
+  })
 })
 
 describe('列表', () => {
@@ -72,6 +85,12 @@ describe('列表', () => {
     const nested = at('    - [x] 做|完')
     expect(run(nested.doc, listEdit(nested.doc, nested.sel, 'ordered-list'))).toBe('    1. 做|完')
     expect(run(nested.doc, listEdit(nested.doc, nested.sel, 'check'))).toBe('    做|完')
+  })
+  it('文件以空行开头、光标在最前面', () => {
+    const { doc, sel } = at('|\n第一段\n')
+    expect(run(doc, listEdit(doc, sel, 'list'))).toBe('- |\n第一段\n')
+    const head = at('[\n]abc')
+    expect(run(head.doc, listEdit(head.doc, head.sel, 'ordered-list'))).toBe('[1. \n]abc')
   })
 })
 
@@ -124,6 +143,77 @@ describe('公式、表格、图片、⇧↵', () => {
     expect(run(doc, replaceEdit(sel, imageMarkdown('assets/图 1.png')))).toBe('看![](assets/图 1.png)|')
     const br = at('第一行|第二行')
     expect(run(br.doc, replaceEdit(br.sel, HARD_BREAK))).toBe('第一行  \n|第二行')
+  })
+})
+
+describe('⇧↵（和即时渲染一样）', () => {
+  const none: BreakPlace = { code: false, heading: false, across: false }
+  /**
+   * 按了 ⇧↵ 之后的原文；不换的是提示，普通的换行（交给 CodeMirror）是 plain。表格里有 |，光标用 ‸ 标（选区还是 [ ]），
+   * 改完的原文里光标也是 ‸
+   */
+  function brk(marked: string, place: Partial<BreakPlace> = {}): string {
+    const { doc, sel } = at(marked.replace('‸', '\u0000').replace(/\|/g, '\u0001').replace('\u0000', '|'))
+    const r = breakEdit(doc.replace(/\u0001/g, '|'), sel, { ...none, ...place })
+    if (!r) return 'plain'
+    if ('tip' in r) return r.tip
+    const out = run(doc, { ...r, insert: r.insert.replace(/\|/g, '\u0001') })
+    return out.replace('|', '‸').replace(/\u0001/g, '|')
+  }
+
+  it('段落、列表里：行末两个空格再换行', () => {
+    expect(brk('重点内容‸')).toBe('重点内容  \n‸')
+    expect(brk('- 一‸二')).toBe('- 一  \n‸二')
+    // 表格前面的一段不是表格
+    expect(brk('说明‸\n| a | b |\n|---|---|')).toBe('说明  \n‸\n| a | b |\n|---|---|')
+  })
+  it('表格的一格里：插入 <br />（表头、内容、紧接着的没有 | 的一行都是表格）；分隔行上什么都不做', () => {
+    const table = '| 甲 | 乙 |\n|---|:-:|\n| 1 | 2 |'
+    expect(brk('| 甲‸ | 乙 |\n|---|:-:|\n| 1 | 2 |')).toBe(`| 甲${CELL_BREAK}‸ | 乙 |\n|---|:-:|\n| 1 | 2 |`)
+    expect(brk(`${table}\n| 3‸ | 4 |`)).toBe(`${table}\n| 3<br />‸ | 4 |`)
+    expect(brk(`${table}\n接着的一行‸\n\n后面`)).toBe(`${table}\n接着的一行<br />‸\n\n后面`)
+    expect(brk('| 甲 | 乙 |\n|--‸|-:|\n| 1 | 2 |')).toBe('| 甲 | 乙 |\n|--‸|-:|\n| 1 | 2 |')
+    // 隔了空行的不是表格
+    expect(brk(`${table}\n\n后面‸`)).toBe(`${table}\n\n后面  \n‸`)
+    // 格数和分隔行不一样（a | b 下面的 --- 是标题的线）、分隔行没有 |：不是表格
+    expect(brk('a | b‸\n---|---|---')).toBe('a | b  \n‸\n---|---|---')
+    expect(brk('| 甲 |\n--- \n| 1‸')).toBe('| 甲 |\n--- \n| 1  \n‸')
+  })
+  it('标题里、选中的跨了几段（表格里跨了几行）：不换，给提示', () => {
+    expect(brk('# 标题‸', { heading: true })).toBe(HEADING_BREAK_TIP)
+    expect(brk('[一\n\n二]')).toBe(BREAK_ACROSS_TIP)
+    expect(brk('- [一\n- 二]', { across: true })).toBe(BREAK_ACROSS_TIP)
+    expect(brk('| [甲 | 乙 |\n|---|---|\n| 1 ]| 2 |')).toBe(BREAK_ACROSS_TIP)
+    // 同一段里选中了几行：换成换行
+    expect(brk('第一[行\n第二]行')).toBe('第一  \n‸行')
+  })
+  it('代码块、HTML 块、$$ 公式块里：普通的换行', () => {
+    expect(brk('```\ncode‸\n```', { code: true })).toBe('plain')
+    expect(brk('$$\nx^2‸\n$$')).toBe('plain')
+    expect(brk('$$x‸^2$$')).toBe('plain')
+    // 公式块里可以有空行，没写完的一直到最后
+    expect(brk('$$\na\n\nb‸\n$$')).toBe('plain')
+    expect(brk('前面\n\n$$\n\nx‸')).toBe('plain')
+    // 公式块后面、代码块里的 $$ 不算
+    expect(brk('$$\nx\n$$\n\n后面‸')).toBe('$$\nx\n$$\n\n后面  \n‸')
+    expect(brk('$$E = mc^2$$\n\n后面‸')).toBe('$$E = mc^2$$\n\n后面  \n‸')
+    expect(brk('```\n$$\n```\n\n段落‸')).toBe('```\n$$\n```\n\n段落  \n‸')
+  })
+})
+
+describe('粘贴的东西里有图片时存不存图片（和即时渲染一样）', () => {
+  it('截图、「拷贝图像」（没有文字）：存图片', () => {
+    expect(pastesImages(['image/png'], '', '')).toBe(true)
+    expect(pastesImages(['image/png'], '', '<meta charset="utf-8"><img src="https://example.com/a.png">')).toBe(true)
+  })
+  it('Word、Excel、WPS、Pages 复制的一段字（文字、HTML，还带着这段字的截图）：粘贴文字', () => {
+    expect(pastesImages(['image/png'], '从 Word 复制的一段文字', '<p>从 Word 复制的一段文字</p>')).toBe(false)
+  })
+  it('没有文件、有文字没有图片：粘贴文字；有文件没有文字的照旧（不是图片时提示只能插入图片）', () => {
+    expect(pastesImages([], '文字', '<b>文字</b>')).toBe(false)
+    expect(pastesImages(['application/pdf'], 'a.pdf', '')).toBe(false)
+    expect(pastesImages(['image/png'], 'a.png', '')).toBe(true)
+    expect(pastesImages(['application/pdf'], '', '')).toBe(true)
   })
 })
 

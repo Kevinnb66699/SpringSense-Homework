@@ -1,5 +1,7 @@
 // Markdown 编辑器（Vditor 即时渲染）的按键，在 Vditor 之前处理（#16）：
 // Tab 缩进列表、加粗等不跨段、⇧⌘Z 重做、⌥⌘7/8/9 不切换编辑模式、⇧↵ 换行不分段
+// ⇧↵ 不换行时的提示和「源码 + 预览」模式的一样
+import { BREAK_ACROSS_TIP, HEADING_BREAK_TIP } from './markdownSource'
 
 const IS_MAC = navigator.userAgent.includes('Mac')
 
@@ -10,8 +12,6 @@ export function isMod(e: KeyboardEvent | MouseEvent): boolean {
 
 export const MULTI_LINE_TIP = '加粗、斜体等只能用在同一段文字里'
 const ACROSS_BREAK_TIP = '加粗、斜体等不能跨过 ⇧↵ 的换行，请一行一行分别加'
-const HEADING_BREAK_TIP = '标题只能有一行，⇧↵ 换行可以用在正文、列表、引用里'
-const BREAK_ACROSS_TIP = '选中的文字跨了几段，⇧↵ 只能在同一段里换行'
 
 /** 加粗 ⌘B、斜体 ⌘I、删除线 ⌘D、行内代码 ⌘G、链接 ⌘K */
 const FORMAT_KEYS = new Set(['b', 'i', 'd', 'g', 'k'])

@@ -289,8 +289,11 @@ export interface ReadingPosition {
   /** Markdown：滚动区顶上是第几块、往下滚进去多少 px（图片、公式晚一点才撑开时照样停在这一块） */
   block?: number
   offset?: number
-  /** 光标 / 选区：从头数第几个字（Markdown 按编辑区里的字，代码按文档里的位置） */
-  caret?: { anchor: number; head: number }
+  /**
+   * 光标 / 选区：从头数第几个字。view 是在哪种编辑器里数的：edit 按 Markdown 即时渲染编辑区里的字，code 按代码编辑器（「源码 + 预览」的原文也是）文档里的位置；
+   * 两种数法不一样，打开时只放回同一种编辑器里记的（换了 Markdown 编辑模式之后打开的不放）
+   */
+  caret?: { anchor: number; head: number; view?: 'edit' | 'code' }
   /** 图片：缩放比例（null = 适应窗口）、横向滚到的位置 */
   zoom?: number | null
   left?: number

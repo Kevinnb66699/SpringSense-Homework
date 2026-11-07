@@ -1,69 +1,4 @@
-/* 源码 + 预览（MarkdownSourceEditor.tsx）。工具条、拖入图片、图片已保存的样子用 MarkdownEditor.module.css 的（容器 md-editor 也是它的 .wrap） */
-
-/* ---- 「即时渲染 | 源码 + 预览」（两种编辑器的工具条最右边） ---- */
-
-.modes {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  margin-left: 4px;
-  padding: 2px;
-  border-radius: 8px;
-  background: var(--ss-surface-sunken);
-}
-.mode {
-  flex: none;
-  height: 26px;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ss-text-3);
-  font-family: inherit;
-  font-size: 12px;
-  line-height: 16px;
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    background-color var(--ss-motion-fast) var(--ss-ease),
-    color var(--ss-motion-fast) var(--ss-ease),
-    box-shadow var(--ss-motion-fast) var(--ss-ease);
-}
-.mode:hover {
-  color: var(--ss-text);
-}
-.modeOn {
-  background: var(--ss-surface);
-  color: var(--ss-text);
-  box-shadow: var(--ss-shadow-card);
-}
-.mode:focus-visible {
-  outline: none;
-  box-shadow: var(--ss-focus-ring);
-}
-.mode > svg {
-  flex: none;
-}
-/* 编辑区放不下一整行（格式按钮的字、图片提示、这里的字）时只留图标（按钮有名字和悬停提示），工具条不折行 */
-@container md-editor (max-width: 900px) {
-  .modeLabel {
-    display: none;
-  }
-}
-
-/* 「预览」：开着时是主色 */
-.toggle {
-  transition:
-    background-color var(--ss-motion-fast) var(--ss-ease),
-    color var(--ss-motion-fast) var(--ss-ease);
-}
-.toolOn {
-  color: var(--ss-primary-text);
-}
+/* 源码 + 预览（MarkdownSourceEditor.tsx）。工具条见 MarkdownToolbar；拖入图片、图片已保存的样子用 MarkdownEditor.module.css 的（容器 md-editor 也是它的 .wrap） */
 
 /* ---- 左边原文、右边预览 ---- */
 
@@ -173,19 +108,8 @@
   }
 }
 
-/* ---- 菜单、提示的出现 / 消失 ---- */
+/* ---- 提示的出现 / 消失 ---- */
 
-.pop {
-  animation: ssSourcePop var(--ss-motion-fast) var(--ss-ease);
-  transition:
-    opacity var(--ss-motion-fast) var(--ss-ease),
-    transform var(--ss-motion-fast) var(--ss-ease);
-}
-.popOut {
-  opacity: 0;
-  transform: translateY(-4px);
-  pointer-events: none;
-}
 .fade {
   animation: ssSourceFade var(--ss-motion-fast) var(--ss-ease);
   transition: opacity var(--ss-motion-fast) var(--ss-ease);
@@ -197,11 +121,5 @@
 @keyframes ssSourceFade {
   from {
     opacity: 0;
-  }
-}
-@keyframes ssSourcePop {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
   }
 }

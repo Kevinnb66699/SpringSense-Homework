@@ -33,7 +33,8 @@ function editLines(doc: string, sel: SourceSel, each: (lines: string[]) => { cut
   const from = Math.min(sel.anchor, sel.head)
   let to = Math.max(sel.anchor, sel.head)
   if (to > from && doc[to - 1] === '\n') to--
-  const start = doc.lastIndexOf('\n', from - 1) + 1
+  // 在开头时不往前找（lastIndexOf 的 -1 当成 0：文件以空行开头时会找到第 0 个字的换行）
+  const start = from === 0 ? 0 : doc.lastIndexOf('\n', from - 1) + 1
   const nl = doc.indexOf('\n', to)
   const end = nl < 0 ? doc.length : nl
   const lines = doc.slice(start, end).split('\n')
@@ -163,6 +164,91 @@ export function replaceEdit(sel: SourceSel, text: string): SourceEdit {
 
 /** ⇧↵：行末两个空格再换行，GitHub 上也是换行、不分段（和即时渲染模式里 ⇧↵ 保存出来的一样） */
 export const HARD_BREAK = '  \n'
+/** ⇧↵ 在表格的一格里：插入 <br />（和即时渲染模式里存出来的一样，GitHub 上格子里也换行） */
+export const CELL_BREAK = '<br />'
+// ⇧↵ 不换行时的提示（即时渲染模式里也是这两句，见 editorKeys.ts）
+export const HEADING_BREAK_TIP = '标题只能有一行，⇧↵ 换行可以用在正文、列表、引用里'
+export const BREAK_ACROSS_TIP = '选中的文字跨了几段，⇧↵ 只能在同一段里换行'
+
+// 代码块的开头、结尾（``` / ~~~），$$ 公式块的开头、结尾（和 Lute 一样：结尾是以 $$ 结束的一行，中间可以有空行）
+const FENCE = /^[ \t>]*(`{3,}|~{3,})/
+const MATH_OPEN = /^[ \t>]*\$\$/
+const MATH_CLOSE = /\$\$[ \t]*$/
+
+/** 第 i 行在不在 $$ 公式块里（含开头、结尾那两行）：CodeMirror 的 Markdown 语法树没有公式块，从头一行一行数，代码块里的 $$ 不算 */
+function inMath(lines: string[], i: number): boolean {
+  let fence = ''
+  let math = false
+  for (let k = 0; k <= i; k++) {
+    const line = lines[k]
+    let inside = math
+    if (fence) {
+      if (line.trimStart().startsWith(fence)) fence = ''
+    } else if (math) math = !MATH_CLOSE.test(line)
+    else if (FENCE.test(line)) fence = FENCE.exec(line)![1]
+    else if (MATH_OPEN.test(line)) {
+      inside = true
+      // 一行里写完的 $$E = mc^2$$
+      const rest = line.replace(MATH_OPEN, '')
+      math = !(rest.trim().length > 2 && MATH_CLOSE.test(rest))
+    }
+    if (k === i) return inside
+  }
+  return false
+}
+
+const blankRow = (line: string): boolean => !line.trim()
+/** 表格一行有几格（去掉两头的 |；\| 不算分隔） */
+const cellCount = (line: string): number => line.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '').split(/(?<!\\)\|/).length
+/** 分隔行：| --- | :-: |（要有 |，不然 --- 是标题下面的线） */
+const isDelimiter = (line: string): boolean => line.includes('|') && /^\|?(?:[ \t]*:?-+:?[ \t]*\|)*[ \t]*:?-+:?[ \t]*\|?$/.test(line.trim())
+
+/** 第 i 行是不是表格的一行（和 GitHub 一样：表头下面是格数一样的分隔行，之后到空行为止都是表格）：row 是表头、内容，delimiter 是分隔行 */
+function tableRow(lines: string[], i: number): 'row' | 'delimiter' | null {
+  // 从下一行（第 i 行是表头时它是分隔行）往上找分隔行，碰到空行就不是
+  for (let k = i + 1; k >= 1; k--) {
+    if (k <= i && blankRow(lines[k])) return null
+    if (k < lines.length && isDelimiter(lines[k]) && !blankRow(lines[k - 1]) && cellCount(lines[k - 1]) === cellCount(lines[k])) return k === i ? 'delimiter' : 'row'
+  }
+  return null
+}
+
+/** 语法树（CodeMirror）看出来的 ⇧↵ 碰到的地方：code 在代码块、HTML 块里；heading 在标题里；across 选区两头不在同一段（段落、标题）里 */
+export interface BreakPlace {
+  code: boolean
+  heading: boolean
+  across: boolean
+}
+
+/**
+ * ⇧↵（和即时渲染模式一样）：段落、列表、引用里行末两个空格再换行，不分段；表格的一格里插入 <br />；代码块、HTML 块、$$ 公式块里是普通的换行
+ * （返回 null，交给 CodeMirror）；标题只能有一行、选中的跨了几段时不换，返回提示。光标在表格的分隔行上时什么都不做（返回不改什么的改动）
+ */
+export function breakEdit(doc: string, sel: SourceSel, place: BreakPlace): SourceEdit | { tip: string } | null {
+  if (place.code) return null
+  const from = Math.min(sel.anchor, sel.head)
+  const to = Math.max(sel.anchor, sel.head)
+  const lines = doc.split('\n')
+  const first = doc.slice(0, from).split('\n').length - 1
+  const last = first + (doc.slice(from, to).split('\n').length - 1)
+  if (inMath(lines, first)) return null
+  if (place.across || /\n[ \t]*\n/.test(doc.slice(from, to))) return { tip: BREAK_ACROSS_TIP }
+  if (place.heading) return { tip: HEADING_BREAK_TIP }
+  // 语法树里没有表格（整张表格是一段）：看原文
+  const row = tableRow(lines, first)
+  if (!row) return replaceEdit(sel, HARD_BREAK)
+  if (first !== last) return { tip: BREAK_ACROSS_TIP }
+  return row === 'row' ? replaceEdit(sel, CELL_BREAK) : { from, to: from, insert: '', anchor: sel.anchor, head: sel.head }
+}
+
+/**
+ * 粘贴的东西里有文件时存不存图片（和即时渲染模式一样先看 HTML）：有文字又有 HTML 的（Word、Excel、WPS、Pages 复制的一段字，还带着这段字的截图）
+ * 和有文字、没有图片的照常粘贴文字；截图、「拷贝图像」（没有文字）存图片。types：粘贴的每个文件的类型
+ */
+export function pastesImages(types: string[], text: string, html: string): boolean {
+  if (!types.length) return false
+  return !(text && (html.trim() || !types.some((t) => t.startsWith('image/'))))
+}
 
 /** 图片的 Markdown（rel：相对 md 的路径） */
 export const imageMarkdown = (rel: string): string => `![](${rel})`
