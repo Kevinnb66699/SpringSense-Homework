@@ -7,9 +7,10 @@ import { useFindReplace } from '../../hooks/useFindReplace'
 import { useFeedback } from '../../lib/feedback'
 import { cx } from '../../ui/format'
 import { IconCheckCircle, IconChevronDown, IconTable } from '../../ui/icons'
-import { caretLine, clampToLine, dropTrailingBreak, handleEditorKey, isMod, type LineBreak } from './editorKeys'
+import { caretLine, clampToLine, dropTrailingBreak, fitEmphasis, handleEditorKey, isMod, type LineBreak } from './editorKeys'
 import FindBar from './FindBar'
 import { IconBold, IconHeading, IconImagePlus, IconList, IconSigma } from './icons'
+import { useLute } from './lute'
 import { keepSourceBlocks } from './markdownBlocks'
 import { keepHardBreaks } from './markdownBreaks'
 import { linkRefDest, resolveLink } from './markdownLinks'
@@ -93,10 +94,12 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
   const savedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   // 查找、替换（⌘F / ⌥⌘F，见 useFindReplace）
   const find = useFindReplace(hostRef, ready ? vditorRef.current : null, props.docPath)
+  // 打过中文标点补丁的 Lute 加载好了才建编辑器（lute.ts）
+  const lute = useLute()
 
   useEffect(() => {
     const host = hostRef.current
-    if (!host) return
+    if (!host || !lute) return
     // 每个实例挂在自己的子元素上：未初始化完就被卸载时，让它在脱离文档的元素上完成后再销毁
     const el = document.createElement('div')
     host.appendChild(el)
@@ -339,7 +342,7 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
       if (isReady) vditor.destroy()
       el.remove()
     }
-  }, [linkBase])
+  }, [linkBase, lute])
 
   // 跟随系统深浅色
   useEffect(() => {
@@ -389,9 +392,9 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
     if (btn?.classList.contains('vditor-menu--current')) native('[data-type="headings"]')
     setMenu(null)
   }
-  // 选区跨了几段、跨了换行时不加粗，给个提示（见 clampToLine）
+  // 选区跨了几段、跨了换行时不加粗，给个提示（见 clampToLine）；两头的标点挪到 ** 外面（见 fitEmphasis）
   const bold = (): void => {
-    const why = hostRef.current ? clampToLine(hostRef.current) : null
+    const why = hostRef.current ? (clampToLine(hostRef.current) ?? fitEmphasis(hostRef.current, 'bold')) : null
     if (why) return vditorRef.current?.tip(why, 3000)
     native('[data-type="bold"]')
   }

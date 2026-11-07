@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import Vditor from 'vditor'
 import { useFeedback } from '../../lib/feedback'
 import { cx } from '../../ui/format'
+import { md2html } from './lute'
 import { linkLabel, resolveLink } from './markdownLinks'
 import { mathOptions } from './markdownMath'
 import { watchMathFallback } from './mathFallback'
@@ -69,7 +70,8 @@ export default function MarkdownPreview({
     const el = ref.current
     if (!el) return
     let cancelled = false
-    Vditor.md2html(markdown, {
+    // 先等打过中文标点补丁的 Lute 加载好（lute.ts）
+    md2html(markdown, {
       mode: 'light',
       cdn: CDN,
       lang: 'zh_CN',

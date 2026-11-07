@@ -1,5 +1,6 @@
 // Markdown 编辑器（Vditor 即时渲染）的按键，在 Vditor 之前处理（#16）：
-// Tab 缩进列表、加粗等不跨段、⇧⌘Z 重做、⌥⌘7/8/9 不切换编辑模式、⇧↵ 换行不分段
+// Tab 缩进列表、加粗等不跨段、加粗等两头的标点挪到外面（#35）、⇧⌘Z 重做、⌥⌘7/8/9 不切换编辑模式、⇧↵ 换行不分段
+import { emphasisSpan, type LineCell } from './markdownEmphasis'
 
 const IS_MAC = navigator.userAgent.includes('Mac')
 
@@ -12,9 +13,12 @@ export const MULTI_LINE_TIP = '加粗、斜体等只能用在同一段文字里'
 const ACROSS_BREAK_TIP = '加粗、斜体等不能跨过 ⇧↵ 的换行，请一行一行分别加'
 const HEADING_BREAK_TIP = '标题只能有一行，⇧↵ 换行可以用在正文、列表、引用里'
 const BREAK_ACROSS_TIP = '选中的文字跨了几段，⇧↵ 只能在同一段里换行'
+export const PUNCT_ONLY_TIP = '只选中了标点，加不了加粗、斜体、删除线'
 
 /** 加粗 ⌘B、斜体 ⌘I、删除线 ⌘D、行内代码 ⌘G、链接 ⌘K */
 const FORMAT_KEYS = new Set(['b', 'i', 'd', 'g', 'k'])
+/** 其中加粗、斜体、删除线（Vditor 工具条按钮的 data-type）：两头的标点挪到外面（fitEmphasis） */
+const EMPHASIS_KEYS: Record<string, Emphasis> = { b: 'bold', i: 'italic', d: 'strike' }
 /** 「一段」：段落、列表项、标题、表格的一格；别的（代码块、公式块…）按 Vditor 的块算 */
 const LINE = 'p, li, h1, h2, h3, h4, h5, h6, td, th'
 /** 这些地方的 Tab 交给 Vditor：代码、公式、HTML 块里插入 4 个空格（选项 tab，没选中文字时），表格里跳到下一格 */
@@ -84,6 +88,63 @@ export function clampToLine(root: Element): string | null {
     sel.removeAllRanges()
     sel.addRange(r)
   }
+  return null
+}
+
+export type Emphasis = 'bold' | 'italic' | 'strike'
+
+/**
+ * 加粗、斜体、删除线之前（clampToLine 之后）：选区两头的标点会让 GitHub 显示成星号时（`这是**「重点」**内容`），把选区收到标点里面，
+ * Vditor 就写成 `这是「**重点**」内容`（规则见 markdownEmphasis.ts）。只选中了标点时返回提示（不要加格式）。
+ * 已经是这种格式（工具条按钮亮着，Vditor 要去掉格式）时不管。读的是编辑区里这一行的字：** 等标记也在里面，和 Markdown 原文一样；
+ * 公式等的预览不算，标记、行内代码里的字不挪
+ */
+export function fitEmphasis(root: Element, type: Emphasis): string | null {
+  const sel = getSelection()
+  if (!sel?.rangeCount) return null
+  const r = sel.getRangeAt(0)
+  if (r.collapsed || !root.contains(r.commonAncestorContainer)) return null
+  if (root.querySelector(`.vditor-toolbar [data-type="${type}"]`)?.classList.contains('vditor-menu--current')) return null
+  const line = elementOf(r.startContainer)?.closest(LINE)
+  if (!line?.contains(r.endContainer)) return null
+  const cells: LineCell[] = []
+  const spots: ([Text, number] | null)[] = []
+  // 列表项里的子列表等是这一行的结尾
+  const walker = document.createTreeWalker(line, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+    acceptNode: (n) => (n instanceof Element && (n.matches('.vditor-ir__preview') || BLOCK_TAGS.has(n.tagName)) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT)
+  })
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (n instanceof Element) {
+      if (n.tagName === 'BR') {
+        cells.push(null)
+        spots.push(null)
+      }
+    } else if (n instanceof Text) {
+      const fixed = Boolean(n.parentElement?.closest('.vditor-ir__marker, code'))
+      let at = 0
+      for (const ch of n.data) {
+        cells.push({ ch, fixed })
+        spots.push([n, at])
+        at += ch.length
+      }
+    }
+  }
+  const inside = (i: number): boolean => {
+    const s = spots[i]
+    return Boolean(s && r.comparePoint(s[0], s[1]) >= 0 && r.comparePoint(s[0], s[1] + (cells[i]?.ch.length ?? 0)) <= 0)
+  }
+  const start = cells.findIndex((_, i) => inside(i))
+  if (start < 0) return null
+  const end = cells.findLastIndex((_, i) => inside(i)) + 1
+  const span = emphasisSpan(cells, start, end)
+  if (!span) return PUNCT_ONLY_TIP
+  const a = spots[span.start]
+  const b = spots[span.end - 1]
+  if ((span.start === start && span.end === end) || !a || !b) return null
+  r.setStart(a[0], a[1])
+  r.setEnd(b[0], b[1] + (cells[span.end - 1]?.ch.length ?? 0))
+  sel.removeAllRanges()
+  sel.addRange(r)
   return null
 }
 
@@ -287,7 +348,8 @@ export function handleEditorKey(e: KeyboardEvent, host: Element, tip: (text: str
     return
   }
   if (mod && !e.shiftKey && !e.altKey && FORMAT_KEYS.has(e.key.toLowerCase())) {
-    const why = clampToLine(host)
+    const emphasis = EMPHASIS_KEYS[e.key.toLowerCase()]
+    const why = clampToLine(host) ?? (emphasis ? fitEmphasis(host, emphasis) : null)
     if (why) {
       stop()
       tip(why)

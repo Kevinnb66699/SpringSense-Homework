@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import { defineConfig } from 'electron-vite'
 import type { Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
+import { writePatchedLute } from './scripts/lute-cjk.mjs'
 import { shellFingerprint } from './scripts/shell-fingerprint.mjs'
 import { wallpaperEngine } from './scripts/wallpaper-engine.mjs'
 
@@ -42,6 +43,7 @@ export default defineConfig({
   },
   renderer: {
     resolve: { alias: { '@shared': shared, '@renderer': resolve(__dirname, 'src/renderer/src') } },
-    plugins: [react()]
+    // 打过中文标点补丁的 Lute 写到 public/lute/（scripts/lute-cjk.mjs），构建时和 public 里别的文件一起复制到 out/renderer/，进热更新包
+    plugins: [react(), { name: 'lute-cjk', buildStart: () => void writePatchedLute(__dirname) }]
   }
 })
