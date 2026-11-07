@@ -13,6 +13,8 @@ import { isDirty, useEditorTabs, type Group } from './useEditorTabs'
 import { useFileHistory } from './useFileHistory'
 import { useFileTree } from './useFileTree'
 import { useSubmitPanel } from './useSubmitPanel'
+import type { TreeDragItem } from './treeMove'
+import { useTreeMove } from './useTreeMove'
 
 const README_RE = /^readme(\.(md|markdown|txt))?$/i
 
@@ -77,6 +79,20 @@ export function useWorkspace(courseId: string, dir: string, openPath?: string) {
     },
     // 仓库根目录的 .gitignore 变了：提交面板里出现它，被忽略的文件从改动里消失
     onIgnored: () => void submit.reload()
+  })
+  // 文件树里拖动移动：标签（没保存的照样没保存，存到新的位置）、读到哪、展开、选中跟着走
+  const mover = useTreeMove(courseId, dir, {
+    beforeMove: tabs.settle,
+    onMoved: (moves, replaced) => {
+      // 移动时编辑器里刚打的字先记到标签上（标签跟着挪过去、编辑器重建）；替换掉的标签先关掉（没保存的移动前已经存好，和它一起放着），
+      // 再让移过去的标签跟过去：同一个路径不会有两个标签
+      tabs.flush()
+      for (const p of replaced) tabs.closeUnder(p)
+      for (const m of moves) tabs.renamePath(m.from, m.to)
+      void submit.reload()
+    },
+    reload: tree.reload,
+    followMoves: tree.followMoves
   })
   const submit = useSubmitPanel(courseId, dir, {
     beforeSubmit: tabs.saveAll,
@@ -213,6 +229,13 @@ export function useWorkspace(courseId: string, dir: string, openPath?: string) {
     else void tabs.open(path)
   }
 
+  /** 文件树里的文件拖到编辑区上：都在那一栏打开（最后一个是当前标签）；文件夹不打开 */
+  const openDropped = (items: TreeDragItem[], group: Group): void => {
+    const files = items.filter((i) => i.type === 'file')
+    if (!files.length) return feedback.warning('文件夹不能在编辑区打开；拖到文件栏里的文件夹上可以把它移过去')
+    for (const f of files) void tabs.open(f.path, { group })
+  }
+
   return {
     info,
     infoLoading,
@@ -228,6 +251,8 @@ export function useWorkspace(courseId: string, dir: string, openPath?: string) {
     /** 文件树右键「在右边打开」：开在（已经开着的挪到）编辑区右边一栏 */
     openRight: (node: FileNode) => openFile(node, { group: 1 }),
     openLinked,
+    openDropped,
+    mover,
     tabs,
     submit,
     history,

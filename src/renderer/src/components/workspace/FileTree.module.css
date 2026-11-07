@@ -25,26 +25,34 @@
   color: var(--ss-text-2);
 }
 
+/* 虚线框（.dropRoot）平时也在、是透明的：出现 / 消失时颜色渐变；获得焦点时也不显示默认的焦点框 */
 .scroll {
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
   padding: 0 6px 12px;
-}
-.scroll:focus {
-  outline: none;
-}
-
-/* 从 Finder 拖文件进来：松手会复制到的文件夹（作业文件夹本身 = 整个文件栏） */
-.dropRoot {
-  outline: 1.5px dashed var(--ss-primary);
+  outline: 1.5px dashed transparent;
   outline-offset: -4px;
   border-radius: 8px;
+  transition:
+    background-color var(--ss-motion-fast) var(--ss-ease),
+    outline-color var(--ss-motion-fast) var(--ss-ease);
+}
+
+/* 从 Finder 拖文件进来、在文件栏里拖动：松手会复制 / 移到的文件夹（作业文件夹本身 = 整个文件栏） */
+.dropRoot {
+  outline-color: var(--ss-primary);
   background: color-mix(in srgb, var(--ss-primary-soft) 92%, transparent);
 }
 .tree .dropInto,
 .tree .dropInto:hover {
   background: var(--ss-primary-soft);
+}
+/* 文件夹不能移到它自己里面：拖到它（或它里面的文件夹）上 */
+.tree .dropDenied,
+.tree .dropDenied:hover {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--ss-danger);
 }
 .dropHint {
   position: absolute;
@@ -62,6 +70,37 @@
   line-height: 18px;
   color: var(--ss-primary-text);
   overflow-wrap: anywhere;
+  pointer-events: none;
+  animation: ftHintIn var(--ss-motion-fast) var(--ss-ease);
+  transition: opacity var(--ss-motion-fast) var(--ss-ease);
+}
+.dropHintDenied {
+  color: var(--ss-danger);
+}
+.dropHintOut {
+  opacity: 0;
+}
+@keyframes ftHintIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+/* 一次拖几项时跟着鼠标的那一块（「3 项」）：平时在窗口外面，拖的时候浏览器给它拍一张当拖动的图像 */
+.ghost {
+  position: fixed;
+  top: -100px;
+  left: 0;
+  padding: 3px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--ss-border);
+  background: var(--ss-surface);
+  color: var(--ss-text);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 600;
+  white-space: nowrap;
   pointer-events: none;
 }
 
@@ -99,6 +138,11 @@
 
 .rowWrap {
   position: relative;
+  transition: opacity var(--ss-motion-fast) var(--ss-ease);
+}
+/* 正在拖的行（和它里面的）变淡 */
+.dragged {
+  opacity: 0.45;
 }
 /* 刚展开的文件夹里的行：从上面一点淡入 */
 .rowIn {
@@ -182,7 +226,8 @@
 @media (prefers-reduced-motion: reduce) {
   .sk,
   .spinning,
-  .rowIn {
+  .rowIn,
+  .dropHint {
     animation: none;
   }
 }

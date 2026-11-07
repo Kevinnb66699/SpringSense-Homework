@@ -19,6 +19,7 @@ import { aiRelayFromEnv } from './core/aiProvider'
 import { createAutoRefresh } from './core/autoRefresh'
 import { serveClassmateFile } from './core/classmates'
 import { createContext, type AppContext, type SecretCodec, type ShellOps } from './core/context'
+import { hasHeldMoves, trashHeldMoves } from './core/fileMove'
 import { importPaths } from './core/files'
 import { createMemoReminderScheduler, type MemoReminderScheduler } from './core/memoReminders'
 import { cleanupMemoImages, ensureMemosMigrated, serveMemoImage } from './core/memos'
@@ -212,7 +213,11 @@ function registerUnsavedTracking(): void {
   })
   app.on('will-quit', () => {
     terminals?.closeAll()
-    if (relaunchOnQuit) app.relaunch()
+    if (relaunchOnQuit) {
+      // 退出前还要等一下（拖动移动时替换掉的移到废纸篓，见 main()）时 will-quit 会再来一次：只重启一次
+      relaunchOnQuit = false
+      app.relaunch()
+    }
   })
 }
 
@@ -557,6 +562,8 @@ async function start(): Promise<void> {
   })
   // 旧版本的作业备忘搬进备忘录（只搬没搬过的；备忘录的接口也会先等它）；之后删掉没有备忘在用的图片（旧版本删备忘时留下的等）
   void ensureMemosMigrated(ctx).then(() => cleanupMemoImages(ctx))
+  // 上次拖动移动时替换掉的、没来得及移到废纸篓的（应用崩溃了等）：现在移过去
+  void trashHeldMoves(ctx).catch((err) => console.error('[move] 移到废纸篓失败', err))
   createWindow(api)
   updater.start()
   startAutoRefresh(ctx)
@@ -564,6 +571,14 @@ async function start(): Promise<void> {
   memoReminders.start()
   deadlineTray.start()
   app.on('will-quit', () => deadlineTray?.stop())
+  // 拖动移动时替换掉、还能撤销的：退出前都移到废纸篓，放好了再真的退出（最多等 5 秒）
+  let heldTrashed = false
+  app.on('will-quit', (e) => {
+    if (heldTrashed || !hasHeldMoves(ctx)) return
+    heldTrashed = true
+    e.preventDefault()
+    void Promise.race([trashHeldMoves(ctx).catch(() => {}), new Promise((r) => setTimeout(r, 5000))]).finally(() => app.quit())
+  })
   // 睡眠时计时器会停：截止提醒醒来后等刷新结束（最多 1 分钟）看看有没有该发的提醒；备忘提醒、菜单栏图标马上查
   powerMonitor.on('resume', () => {
     reminders?.resumed()

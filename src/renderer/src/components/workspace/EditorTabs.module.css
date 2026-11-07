@@ -187,8 +187,9 @@
 .tabsDragging .tab:not(.tabOn):hover {
   background: transparent;
 }
-/* 拖动时指针移到 PDF 预览（iframe）上，事件照样发到这个页面：松开时照样放下 */
-.dragging .body iframe {
+/* 拖动时指针移到 PDF 预览（iframe）上，事件照样发到这个页面：松开时照样放下（拖标签、从文件树拖文件过来都是） */
+.dragging .body iframe,
+:global(body[data-tree-dragging]) .body iframe {
   pointer-events: none;
 }
 .dropBefore::before,
@@ -296,25 +297,49 @@
   font-weight: 600;
   pointer-events: none;
   animation: zoneIn var(--ss-motion-fast) var(--ss-ease);
-  transition: opacity var(--ss-motion-fast) var(--ss-ease);
+  /* 换到另一块时（拖着从左半边到右半边等）框滑过去 */
+  transition:
+    opacity var(--ss-motion-fast) var(--ss-ease),
+    left var(--ss-motion-fast) var(--ss-ease),
+    right var(--ss-motion-fast) var(--ss-ease);
 }
 .dropZoneOut {
   opacity: 0;
+}
+/* 文件树里拖的都是文件夹：编辑区里打不开 */
+.dropZoneDenied {
+  border-color: var(--ss-danger);
+  background: color-mix(in srgb, var(--ss-danger-tint) 88%, transparent);
+  color: var(--ss-danger);
+}
+/* 换到另一块时字换了：淡入 */
+.zoneLabel {
+  animation: zoneIn var(--ss-motion-fast) var(--ss-ease);
 }
 @keyframes zoneIn {
   from {
     opacity: 0;
   }
 }
+/* 每一块都铺在整个编辑区上、用 left / right 定位（换一块时能滑过去）；分栏时按 --zone-split（左边一栏占多宽，和两栏的列宽一样算，中间的线 1px） */
+.zoneHalf,
+.zoneMain,
+.zoneLeft,
+.zoneRight {
+  grid-column: 1 / 4;
+}
 .zoneHalf {
-  grid-column: 1 / 2;
   left: 50%;
 }
+/* 文件树里的文件拖到不分栏的编辑区左半边：就在这一栏打开 */
+.zoneMain {
+  right: 50%;
+}
 .zoneLeft {
-  grid-column: 1 / 2;
+  right: calc((1 - var(--zone-split)) * (100% - 1px) + 9px);
 }
 .zoneRight {
-  grid-column: 3 / 4;
+  left: calc(var(--zone-split) * (100% - 1px) + 9px);
 }
 
 .center,
@@ -332,6 +357,10 @@
   font-size: 13px;
   line-height: 20px;
   text-align: center;
+}
+/* 还没打开文件时从文件树拖文件过来：提示盖住整块 */
+.none {
+  position: relative;
 }
 .noneIcon {
   color: var(--ss-text-4);
@@ -406,7 +435,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .dropZone {
+  .dropZone,
+  .zoneLabel {
     animation: none;
   }
 }

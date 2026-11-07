@@ -8,6 +8,7 @@ import EditorTabs from '../components/workspace/EditorTabs'
 import { isMod } from '../components/workspace/editorKeys'
 import FileHistoryModal from '../components/workspace/FileHistoryModal'
 import FileTree, { CollapsedFiles } from '../components/workspace/FileTree'
+import MoveConflictModal from '../components/workspace/MoveConflictModal'
 import NewFileModal from '../components/workspace/NewFileModal'
 import ResizeHandle from '../components/workspace/ResizeHandle'
 import RevertConfirm from '../components/workspace/RevertConfirm'
@@ -417,6 +418,12 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
                 onDropFiles={(d, files) => void tree.importFiles(d, files)}
                 onPaste={tree.paste}
                 importing={tree.importing}
+                multiSelected={tree.selection.paths}
+                onSelectRows={tree.selectRows}
+                onClearSelection={tree.clearSelection}
+                onMove={(items, d) => void ws.mover.move(items, d)}
+                onDeleteMany={(paths) => void tree.trashMany(paths)}
+                arrived={ws.mover.arrived}
               />
             </div>
           ) : (
@@ -455,6 +462,7 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
                 onOpenExternal={tree.openExternal}
                 onReveal={tree.reveal}
                 onOpenFile={ws.openLinked}
+                onOpenDropped={ws.openDropped}
                 registerGetter={tabs.registerGetter}
                 onFlush={tabs.flush}
                 uploadImage={tabs.uploadImage}
@@ -516,6 +524,7 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
           onCancel={tree.closeDialog}
         />
       )}
+      <MoveConflictModal ask={ws.mover.ask} onAnswer={ws.mover.answer} />
       {fileHistory.path && (
         <FileHistoryModal
           courseId={courseId}

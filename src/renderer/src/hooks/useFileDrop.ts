@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 const hasFiles = (e: React.DragEvent): boolean => Array.from(e.dataTransfer?.types ?? []).includes('Files')
 
 /** 松手的位置对应的文件夹：最近的带 data-drop-dir 的元素（文件夹行 = 这个文件夹，文件行 = 它所在的文件夹），空白处 = rootDir */
-function dirAt(target: EventTarget | null, rootDir: string): string {
+export function dirAt(target: EventTarget | null, rootDir: string): string {
   const el = (target as HTMLElement | null)?.closest?.<HTMLElement>('[data-drop-dir]')
   return el?.dataset.dropDir ?? rootDir
 }

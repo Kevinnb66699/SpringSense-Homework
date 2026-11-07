@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { Dropdown, type MenuProps } from 'antd'
 import type { FileNode } from '@shared/types'
-import { baseName, parentDir } from '../../hooks/fileKind'
+import { baseName, isUnder, parentDir } from '../../hooks/fileKind'
+import { dragItemsOf, dropHintOf, isGoneNode, selectHowOf, topLevel, visibleSelection, type SelectHow, type TreeDragItem } from '../../hooks/treeMove'
 import { useFileDrop, usePasteFiles } from '../../hooks/useFileDrop'
-import { motionMs } from '../../hooks/useOpenMotion'
+import { motionMs, useOpenMotion } from '../../hooks/useOpenMotion'
+import { useTreeDrag } from '../../hooks/useTreeDrag'
 import FileTreeRow from '../../ui/FileTreeRow'
 import { cx } from '../../ui/format'
 import { IconChevronDown, IconExternal, IconEyeOff, IconFolder, IconFolderOpen, IconPencil, IconRefresh } from '../../ui/icons'
@@ -49,6 +51,18 @@ interface Props {
   onPaste(dir: string, files: File[]): void
   /** 正在复制拖进来 / 粘贴的文件：底部显示「正在复制 N 项…」 */
   importing?: { dir: string; count: number } | null
+  /** 多选着的行（⌘ 点、⇧ 点之后）；null = 没在多选，和以前一样高亮当前打开的文件、点过的文件夹 */
+  multiSelected: string[] | null
+  /** 点了一行：plain = 平常的点，toggle = ⌘ 点，range = ⇧ 点、⇧↑↓（见 treeMove.ts 的 selectRows） */
+  onSelectRows(path: string, how: SelectHow, order: string[], shown: string[], start?: string | null): void
+  /** Esc：不再多选 */
+  onClearSelection(): void
+  /** 在文件栏里拖着松手：把 items 移到 dir 文件夹（文件夹行 = 这个文件夹，文件行 = 它所在的文件夹，空白处 = 作业文件夹） */
+  onMove(items: TreeDragItem[], dir: string): void
+  /** 多选时右键「删除 N 项（移到废纸篓）」 */
+  onDeleteMany(paths: string[]): void
+  /** 刚移过来的：在新的位置淡入、滚到看得见 */
+  arrived: string[]
 }
 
 interface Row {
@@ -87,12 +101,29 @@ export default function FileTree(props: Props): React.JSX.Element {
   /** 刚点开（或用右方向键展开）的文件夹：里面新出来的行淡入。放不放在点开时就定好，淡入的时长过了就清掉 */
   const [opened, setOpened] = useState<{ path: string; animate: boolean } | null>(null)
   const paneRef = useRef<HTMLDivElement>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const ghostRef = useRef<HTMLDivElement>(null)
   const drop = useFileDrop(props.dir, props.onDropFiles)
   usePasteFiles(paneRef, props.dir, props.onPaste)
   const expanded = new Set(props.expandedKeys)
   const rows = root ? visibleRows(root.children ?? [], expanded, 1, []) : []
+  const order = rows.map((r) => r.node.path)
+  const byPath = new Map(rows.map((r) => [r.node.path, r.node]))
+  // 多选着的（看得见的）；没在多选时和以前一样：高亮当前打开的文件、点过的文件夹
+  const multi = props.multiSelected && visibleSelection({ paths: props.multiSelected, anchor: null }, order)
+  const multiSet = new Set(multi)
+  const plainOn = (n: FileNode): boolean => (n.type === 'file' ? props.activePath === n.path : props.selectedPath === n.path)
+  const isOn = (n: FileNode): boolean => (multi ? multiSet.has(n.path) : plainOn(n))
+  const shown = rows.filter((r) => plainOn(r.node)).map((r) => r.node.path)
+  const isGone = (path: string): boolean => {
+    const n = byPath.get(path)
+    return !!n && isGoneNode(n)
+  }
+  // 刚移过来的行（和它们里面展开着的）淡入；一下子太多时不动画
+  const arrivedIn = (path: string): boolean => props.arrived.some((a) => isUnder(path, a))
+  const animateArrived = props.arrived.length > 0 && order.filter(arrivedIn).length <= MAX_ANIMATED_ROWS
   // 已经显示着的行再加上淡入的 class 会重放一遍（整个文件夹闪一下）：所以放不放只在点开时定，之后行数怎么变都不改
-  const rowIn = (n: FileNode): boolean => !!opened?.animate && n.path.startsWith(`${opened.path}/`)
+  const rowIn = (n: FileNode): boolean => (!!opened?.animate && n.path.startsWith(`${opened.path}/`)) || (animateArrived && arrivedIn(n.path))
   useEffect(() => {
     if (!opened) return
     const timer = setTimeout(() => setOpened(null), motionMs())
@@ -106,7 +137,51 @@ export default function FileTree(props: Props): React.JSX.Element {
     props.onExpand(next)
   }
 
+  // 拖动文件、文件夹移到别的文件夹里（见 useTreeDrag）：拖多选着的一行就拖所有选中的
+  const treeDrag = useTreeDrag({
+    rootDir: props.dir,
+    canDrag: (path) => byPath.has(path) && !isGone(path),
+    itemsFor: (path) => dragItemsOf(multi, path, (p) => byPath.get(p)?.type, (p) => !isGone(p)),
+    isCollapsedDir: (path) => byPath.get(path)?.type === 'dir' && !expanded.has(path),
+    onSpringOpen: (path) => {
+      const n = byPath.get(path)
+      if (n?.type === 'dir' && !expanded.has(path)) toggle(n)
+    },
+    onDrop: props.onMove,
+    scroll: scrollRef,
+    ghost: ghostRef
+  })
+  const target = treeDrag.target
+  const dragged = (path: string): boolean => !!treeDrag.dragging?.some((it) => isUnder(path, it.path))
+  // 底部的提示：从 Finder 拖进来是复制，在文件栏里拖是移动；出现时淡入，消失时淡出后再拿掉
+  const hint = dropHintOf(target, drop.target)
+  const hintMotion = useOpenMotion(hint !== null)
+  const lastHint = useRef({ text: '', denied: false })
+  if (hint) lastHint.current = hint
+
+  // 刚移过来的：滚到看得见。焦点没了（拿起来的那一行移走了、点过「撤销」的提示收起了）或者还在文件栏里：放到移过来的第一行上，键盘接着能用（在编辑器里等别处时不抢）
+  useEffect(() => {
+    const first = props.arrived[0]
+    const wrap = first ? scrollRef.current?.querySelector(`[data-tree-path="${CSS.escape(first)}"]`) : null
+    if (!wrap) return
+    wrap.scrollIntoView({ block: 'nearest' })
+    const now = document.activeElement
+    if (!now || now === document.body || paneRef.current?.contains(now)) wrap.querySelector<HTMLElement>('[role="treeitem"]')?.focus({ preventScroll: true })
+  }, [props.arrived])
+
   const menuOf = (n: FileNode): MenuProps => {
+    // 在多选着的一行上右键：只有能对几项一起做的
+    if (multi && multi.length > 1 && multiSet.has(n.path)) {
+      const paths = topLevel(multi.filter((p) => !isGone(p)))
+      return {
+        items: [{ key: 'deleteMany', label: `删除 ${paths.length} 项（移到废纸篓）`, icon: <IconTrash size={15} />, danger: true, disabled: !paths.length }],
+        onClick: ({ domEvent }) => {
+          domEvent.stopPropagation()
+          setMenuFor(null)
+          props.onDeleteMany(paths)
+        }
+      }
+    }
     const gone = n.gitStatus === 'deleted'
     const file = n.type === 'file'
     const items: MenuProps['items'] = [
@@ -146,7 +221,7 @@ export default function FileTree(props: Props): React.JSX.Element {
     }
   }
 
-  // 方向键在行之间移动焦点；左右键收起/展开文件夹；Shift+F10 / 菜单键打开右键菜单
+  // 方向键在行之间移动焦点（按着 ⇧ 时选中跟着扩大）；左右键收起/展开文件夹；Shift+F10 / 菜单键打开右键菜单（Esc 见文件栏的滚动区域）
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>): void => {
     const el = e.target as HTMLElement
     if (el.getAttribute('role') !== 'treeitem') return
@@ -155,7 +230,9 @@ export default function FileTree(props: Props): React.JSX.Element {
     const row = rows[i]
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
-      items[Math.max(0, Math.min(items.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))]?.focus()
+      const j = Math.max(0, Math.min(items.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))
+      items[j]?.focus()
+      if (e.shiftKey && row && rows[j]) props.onSelectRows(rows[j].node.path, 'range', order, shown, row.node.path)
     } else if (row?.node.type === 'dir' && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
       e.preventDefault()
       if (expanded.has(row.node.path) !== (e.key === 'ArrowRight')) toggle(row.node)
@@ -182,7 +259,7 @@ export default function FileTree(props: Props): React.JSX.Element {
     )
   } else {
     body = (
-      <div role="tree" aria-label={`${props.dir} 的文件`} className={styles.tree} onKeyDown={onKeyDown}>
+      <div role="tree" aria-label={`${props.dir} 的文件`} aria-multiselectable="true" className={styles.tree} onKeyDown={onKeyDown}>
         <div className={styles.rootRow}>
           <IconChevronDown size={14} className={styles.rootChevron} />
           <IconFolderOpen size={16} className={styles.rootFolder} />
@@ -194,7 +271,11 @@ export default function FileTree(props: Props): React.JSX.Element {
             trigger={['contextMenu']}
             menu={menuOf(n)}
             open={menuFor === n.path}
-            onOpenChange={(open) => setMenuFor(open ? n.path : null)}
+            onOpenChange={(open) => {
+              // 在没选中的一行上右键：不再多选，只对这一行
+              if (open && multi && !multiSet.has(n.path)) props.onClearSelection()
+              setMenuFor(open ? n.path : null)
+            }}
             autoFocus
             classNames={{ root: styles.menu }}
             // 菜单浮层在 React 里也算这一行的子孙：在里面右键同样不能冒泡到外面空白处的菜单
@@ -202,19 +283,27 @@ export default function FileTree(props: Props): React.JSX.Element {
           >
             {/* 行的右键菜单不再冒泡到外面空白处的菜单（不然会同时打开两个） */}
             <div
-              className={cx(styles.rowWrap, rowIn(n) && styles.rowIn)}
+              className={cx(styles.rowWrap, rowIn(n) && styles.rowIn, dragged(n.path) && styles.dragged)}
               data-drop-dir={n.type === 'dir' ? n.path : parentDir(n.path) || props.dir}
+              data-tree-path={n.path}
               onContextMenu={(e) => e.stopPropagation()}
+              {...treeDrag.row(n.path)}
             >
               <FileTreeRow
                 node={n}
                 depth={depth}
                 expanded={expanded.has(n.path)}
-                selected={n.type === 'file' ? props.activePath === n.path : props.selectedPath === n.path}
-                active={menuFor === n.path || drop.target === n.path}
+                selected={isOn(n)}
+                active={menuFor === n.path || drop.target === n.path || (!!target?.ok && target.dir === n.path)}
                 hasChangesInside={changed}
-                className={drop.target === n.path ? styles.dropInto : undefined}
-                onClick={(node) => {
+                className={
+                  drop.target === n.path || (target?.ok && target.dir === n.path) ? styles.dropInto : target?.dir === n.path ? styles.dropDenied : undefined
+                }
+                onClick={(node, e) => {
+                  // ⌘ 点、⇧ 点只选中（多选），不打开、不展开
+                  const how = selectHowOf(e)
+                  props.onSelectRows(node.path, how, order, shown)
+                  if (how !== 'plain') return
                   if (node.type === 'dir') toggle(node)
                   props.onClick(node)
                 }}
@@ -260,8 +349,34 @@ export default function FileTree(props: Props): React.JSX.Element {
         autoFocus
         classNames={{ root: styles.menu }}
       >
-        {/* tabIndex：点空白处也让焦点留在文件栏里，好在这里粘贴 */}
-        <div className={cx(styles.scroll, drop.target === props.dir && styles.dropRoot)} tabIndex={-1} {...drop.handlers}>
+        {/* tabIndex：点空白处也让焦点留在文件栏里，好在这里粘贴。拖进来的：Finder 的文件（复制，useFileDrop）和文件树里的（移动，useTreeDrag）各管各的 */}
+        <div
+          ref={scrollRef}
+          className={cx(styles.scroll, (drop.target === props.dir || (target?.ok && target.dir === props.dir)) && styles.dropRoot)}
+          tabIndex={-1}
+          onKeyDown={(e) => {
+            // Esc 不再多选：焦点在文件栏里哪里都行（行上、点过的空白处）；右键菜单等浮层里的不算（它们在 React 里也算这里面）
+            if (e.key !== 'Escape' || !multi || !e.currentTarget.contains(e.target as Node)) return
+            e.preventDefault()
+            props.onClearSelection()
+          }}
+          onDragEnter={(e) => {
+            drop.handlers.onDragEnter(e)
+            treeDrag.handlers.onDragEnter(e)
+          }}
+          onDragOver={(e) => {
+            drop.handlers.onDragOver(e)
+            treeDrag.handlers.onDragOver(e)
+          }}
+          onDragLeave={(e) => {
+            drop.handlers.onDragLeave(e)
+            treeDrag.handlers.onDragLeave(e)
+          }}
+          onDrop={(e) => {
+            drop.handlers.onDrop(e)
+            treeDrag.handlers.onDrop(e)
+          }}
+        >
           {body}
         </div>
       </Dropdown>
@@ -270,12 +385,18 @@ export default function FileTree(props: Props): React.JSX.Element {
           正在复制 {props.importing.count} 项到「{baseName(props.importing.dir)}」…
         </div>
       ) : (
-        drop.target !== null && (
-          <div className={styles.dropHint} aria-hidden="true">
-            松开鼠标，复制到「{baseName(drop.target)}」文件夹
+        hintMotion.shown && (
+          <div
+            className={cx(styles.dropHint, lastHint.current.denied && styles.dropHintDenied, !hint && styles.dropHintOut)}
+            aria-hidden="true"
+            onTransitionEnd={hintMotion.onTransitionEnd}
+          >
+            {lastHint.current.text}
           </div>
         )
       )}
+      {/* 一次拖几项时跟着鼠标的那一块（「3 项」，见 useTreeDrag），平时在窗口外面 */}
+      <div ref={ghostRef} className={styles.ghost} aria-hidden="true" />
     </div>
   )
 }

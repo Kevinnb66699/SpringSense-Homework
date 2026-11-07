@@ -4,10 +4,12 @@ import type { AssignmentInfo, ReadingPosition } from '@shared/types'
 import { toFileUrl } from '@shared/fileUrl'
 import { baseName, extOf, formatSize, parentDir } from '../../hooks/fileKind'
 import { isDirty, isTextTab, tabsOf, type EditorTab, type Group, type ValueGetter } from '../../hooks/useEditorTabs'
-import { useGroupDivider } from '../../hooks/useGroupDivider'
+import { leftShare, useGroupDivider } from '../../hooks/useGroupDivider'
 import { useMarkdownMode } from '../../hooks/useMarkdownMode'
 import { motionEase, motionMs, useOpenMotion } from '../../hooks/useOpenMotion'
 import { useTabDrag } from '../../hooks/useTabDrag'
+import type { OpenZone, TreeDragItem } from '../../hooks/treeMove'
+import { useTreeFileDrop } from '../../hooks/useTreeFileDrop'
 import { cx } from '../../ui/format'
 import { fileKindOf, type FileKind } from '../../ui/gitStatus'
 import { IconAlertTriangle, IconCheck, IconFile, IconFileText, IconImage, IconPlaySquare, IconTable, IconX } from '../../ui/icons'
@@ -57,6 +59,8 @@ interface Props {
   onReveal(path: string): void
   /** 点了 Markdown 里指向仓库里文件的链接（仓库内路径） */
   onOpenFile(path: string): void
+  /** 文件树里的文件拖到编辑区上松手：在 group 那一栏打开（文件夹不打开） */
+  onOpenDropped(items: TreeDragItem[], group: Group): void
   registerGetter(path: string, getter: ValueGetter | null): void
   /** 编辑器里还没报告的内容马上记到标签上（换 Markdown 编辑模式之前） */
   onFlush(): void
@@ -192,11 +196,47 @@ export default function EditorTabs(props: Props): React.JSX.Element {
     onMoveToGroup: props.onMoveToGroup
   })
   const divider = useGroupDivider({ body: bodyRef, bars: barsRef, split, ratio: props.splitRatio, onRatio: props.onSplitRatio })
-  // 拖到编辑区上时那一块的提示（「在右边打开」「移到左边」）：出现时淡入，消失时淡出后再拿掉
-  const zone = drag?.target && 'zone' in drag.target ? drag.target.zone : null
+  // 文件树里的文件拖到编辑区上：放在哪一栏就开在哪一栏（见 useTreeFileDrop）
+  const fileDrop = useTreeFileDrop({
+    body: bodyRef,
+    rightBar: () => barRefs.current[1]?.parentElement ?? null,
+    split,
+    empty: !tabs.length,
+    onOpen: props.onOpenDropped
+  })
+  // 拖到编辑区上时那一块的提示（拖标签：「在右边打开」「移到左边」；拖文件树里的文件：「在这里打开」「在左边 / 右边打开」，都是文件夹时「不能在这里打开」）：
+  // 出现时淡入，消失时淡出后再拿掉；换到另一块时框滑过去、字淡入
+  const tabZone = drag?.target && 'zone' in drag.target ? drag.target.zone : null
+  const zone: OpenZone | null = tabZone ?? fileDrop.zone
   const zoneMotion = useOpenMotion(zone !== null)
-  const lastZone = useRef<'half' | Group>('half')
-  if (zone !== null) lastZone.current = zone
+  const lastZone = useRef<{ zone: OpenZone; tree: boolean; denied: boolean }>({ zone: 'half', tree: false, denied: false })
+  if (zone !== null) lastZone.current = { zone, tree: tabZone === null, denied: tabZone === null && fileDrop.denied }
+  const { zone: shownZone, tree: treeZone, denied: zoneDenied } = lastZone.current
+  const zoneLabel = zoneDenied ? '文件夹不能在这里打开' : shownZone === 'main' ? '在这里打开' : shownZone === 0 ? (treeZone ? '在左边打开' : '移到左边') : '在右边打开'
+  const zoneOverlay = (whole: boolean): React.ReactNode =>
+    zoneMotion.shown && (
+      <div
+        className={cx(
+          styles.dropZone,
+          !whole && (shownZone === 'half' ? styles.zoneHalf : shownZone === 'main' ? styles.zoneMain : shownZone ? styles.zoneRight : styles.zoneLeft),
+          zoneDenied && styles.dropZoneDenied,
+          zone === null && styles.dropZoneOut
+        )}
+        // 分栏时左右两块的位置按两栏的列宽算（换一块时框滑过去）
+        style={{ '--zone-split': leftShare(props.splitRatio) } as React.CSSProperties}
+        aria-hidden="true"
+        data-drop-zone={shownZone === 0 ? 'left' : shownZone === 'main' ? 'main' : 'right'}
+        // 只看淡出放完了没有（换一块时框滑动的过渡不算）
+        onTransitionEnd={(e) => {
+          if (e.propertyName === 'opacity') zoneMotion.onTransitionEnd(e)
+        }}
+      >
+        <IconColumns size={22} />
+        <span key={zoneLabel} className={styles.zoneLabel}>
+          {zoneLabel}
+        </span>
+      </div>
+    )
 
   /** 标签的右键菜单：在右边打开 / 移到左边、关闭、关闭其他（这一栏里的） */
   const menuOf = (t: EditorTab): MenuProps => ({
@@ -224,10 +264,11 @@ export default function EditorTabs(props: Props): React.JSX.Element {
 
   if (!tabs.length) {
     return (
-      <section ref={sectionRef} className={styles.editor} aria-label="编辑区">
+      <section ref={sectionRef} className={styles.editor} aria-label="编辑区" {...fileDrop.handlers}>
         <div className={styles.none}>
           <IconFileEmpty size={36} className={styles.noneIcon} />
           从左边选一个文件打开
+          {zoneOverlay(true)}
         </div>
       </section>
     )
@@ -493,9 +534,8 @@ export default function EditorTabs(props: Props): React.JSX.Element {
     )
   }
 
-  const shownZone = zone ?? lastZone.current
   return (
-    <section ref={sectionRef} className={cx(styles.editor, drag && styles.dragging)} aria-label="编辑区">
+    <section ref={sectionRef} className={cx(styles.editor, drag && styles.dragging)} aria-label="编辑区" {...fileDrop.handlers}>
       <div ref={barsRef} className={cx(styles.bars, groups.moving && styles.groupsMoving)} style={{ gridTemplateColumns: divider.columns }}>
         {bar(0)}
         <span className={styles.barGap} />
@@ -538,17 +578,7 @@ export default function EditorTabs(props: Props): React.JSX.Element {
             <span className={styles.groupHandleLine} />
           </div>
         )}
-        {zoneMotion.shown && (
-          <div
-            className={cx(styles.dropZone, shownZone === 'half' ? styles.zoneHalf : shownZone ? styles.zoneRight : styles.zoneLeft, zone === null && styles.dropZoneOut)}
-            aria-hidden="true"
-            data-drop-zone={shownZone === 0 ? 'left' : 'right'}
-            onTransitionEnd={zoneMotion.onTransitionEnd}
-          >
-            <IconColumns size={22} />
-            <span>{shownZone === 0 ? '移到左边' : '在右边打开'}</span>
-          </div>
-        )}
+        {zoneOverlay(false)}
       </div>
       {current && (
         <div className={styles.status}>

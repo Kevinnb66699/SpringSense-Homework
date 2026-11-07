@@ -563,7 +563,8 @@ test('动画：分栏时右边一栏从 0 宽长出来、挪过去的标签淡�
     expect(still.transition).toBe('0s')
     expect(Math.abs(still.right - still.full)).toBeLessThanOrEqual(2)
     expect(still.fades).toBe(0)
-    expect(await zoneTiming()).toEqual(['0s', '0s'])
+    // 淡入淡出、换一块时滑过去（opacity / left / right）都是 0
+    expect(await zoneTiming()).toEqual(['0s, 0s, 0s', '0s'])
     await page.screenshot({ path: 'test-results/editor-groups.png' })
     await tabMenu('b.md', '移到左边')
     // 合成一栏也是马上

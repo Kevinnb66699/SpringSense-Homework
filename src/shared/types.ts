@@ -269,6 +269,44 @@ export interface ImportResult {
   ignored?: string[]
 }
 
+/** 文件树里拖动移动时和目标文件夹里已有的重名了怎么办：替换 / 保留两者（改名为「笔记 2.md」）/ 这一项不移动 */
+export type MoveChoice = 'replace' | 'keepBoth' | 'skip'
+
+/** 拖动移动时的一个重名：要移动的项目和目标文件夹里已有的同名项目（不区分大小写的磁盘上可能只是大小写不同） */
+export interface MoveConflict {
+  from: string
+  type: 'file' | 'dir'
+  existing: string
+  existingType: 'file' | 'dir'
+  /** 已有的那个是要移动的项目所在的文件夹（或更上级）时不能替换：替换会把要移动的项目也一起拿走 */
+  canReplace: boolean
+}
+
+/** 文件树里拖动移动的结果 */
+export interface MoveResult {
+  /** 还没决定怎么办的重名：有的话一项都没有移动，问过之后带上 resolutions 再移动一次 */
+  conflicts: MoveConflict[]
+  /** 移动了的（按移动的顺序；保留两者的 to 是改过的名字） */
+  moved: { from: string; to: string; type: 'file' | 'dir' }[]
+  /** 被替换掉的：先放在应用数据目录里，撤销时放回原处，提示收起后（finishMove）移到废纸篓 */
+  replaced: string[]
+  /** 重名时选了「取消」、留在原处的 */
+  skipped: string[]
+  /** 移到一半出错：出错的那一项和原因；它和排在它后面的（notMoved）都没有移动，前面移动了的照样能撤销 */
+  failed: { from: string; error: string } | null
+  notMoved: string[]
+  /** 撤销用（undoMove / finishMove）；什么都没有移动时是 null */
+  undoId: string | null
+}
+
+/** 撤销拖动移动的结果 */
+export interface UndoMoveResult {
+  /** 放回去了的：from = 移动后的位置，to = 原来的位置 */
+  restored: { from: string; to: string }[]
+  /** 放不回去的（原来的位置又有了同名的、移动后的那个已经不在了等）：路径（原来的位置）和原因 */
+  failed: { path: string; error: string }[]
+}
+
 /**
  * 作业工作区里打开着的标签（仓库内路径，按标签栏上的顺序）和当前标签。
  * 编辑区分成左右两栏时另外有 groups、focused；paths 照样是两栏合起来的（左边的在前）、active 是焦点那一栏的，旧版本照样能恢复（都放在一栏里）
