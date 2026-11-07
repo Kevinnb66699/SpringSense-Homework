@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { Button, Modal } from 'antd'
+import { useCopyText } from '../hooks/useCopyText'
 import CourseTag from './CourseTag'
 import { cx } from './format'
-import { IconCheck, IconChevronRight, IconCloudOff, IconCopy, IconKey, IconLightbulb, IconXCircle } from './icons'
+import { IconAlertTriangle, IconCheck, IconChevronRight, IconCloudOff, IconCopy, IconKey, IconLightbulb, IconXCircle } from './icons'
 import styles from './ErrorDetailDialog.module.css'
 
 export interface ErrorDetailDialogProps {
@@ -36,24 +37,13 @@ export interface ErrorDetailDialogProps {
 /** 错误详情弹窗：一句话说明 + 可展开的「技术详情」（git 原始输出）+ 复制 */
 export default function ErrorDetailDialog(p: ErrorDetailDialogProps): React.JSX.Element {
   const [techOpen, setTechOpen] = useState(!!p.defaultTechOpen)
-  const [copied, setCopied] = useState(false)
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  useEffect(() => () => {
-    if (timer.current) clearTimeout(timer.current)
-  }, [])
+  const copy = useCopyText()
 
   const hasTech = !!(p.command || p.output)
   const copyText = [p.title, [p.courseName, p.context].filter(Boolean).join(' · '), '', p.command, p.output, '', p.meta]
     .filter((x) => x !== undefined)
     .join('\n')
     .trim()
-
-  const copy = (): void => {
-    void navigator.clipboard?.writeText(copyText).catch(() => {})
-    setCopied(true)
-    if (timer.current) clearTimeout(timer.current)
-    timer.current = setTimeout(() => setCopied(false), 1600)
-  }
 
   const Icon = p.kind === 'network' ? IconCloudOff : p.kind === 'auth' ? IconKey : IconXCircle
 
@@ -87,9 +77,13 @@ export default function ErrorDetailDialog(p: ErrorDetailDialogProps): React.JSX.
                   技术详情
                   <span className={styles.techHint}>· git 原始输出</span>
                 </button>
-                <button type="button" className={cx(styles.copy, copied && styles.copied)} onClick={copy}>
-                  {copied ? <IconCheck size={13} /> : <IconCopy size={13} />}
-                  {copied ? '已复制' : '复制'}
+                <button
+                  type="button"
+                  className={cx(styles.copy, copy.state === 'copied' && styles.copied, copy.state === 'failed' && styles.copyFailed)}
+                  onClick={() => copy.copy(copyText)}
+                >
+                  {copy.state === 'copied' ? <IconCheck size={13} /> : copy.state === 'failed' ? <IconAlertTriangle size={13} /> : <IconCopy size={13} />}
+                  {copy.state === 'copied' ? '已复制' : copy.state === 'failed' ? '复制失败' : '复制'}
                 </button>
               </div>
               {techOpen && (

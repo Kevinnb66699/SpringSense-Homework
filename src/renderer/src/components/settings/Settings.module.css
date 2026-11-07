@@ -541,8 +541,18 @@
   word-break: break-all;
   user-select: text;
 }
+/* 「复制」变成「已复制」/「复制失败」时颜色渐变（盖过 Btn 自己的过渡：两个类名） */
+.keyBox .copy {
+  transition:
+    color var(--ss-motion-fast) var(--ss-ease),
+    border-color var(--ss-motion-fast) var(--ss-ease),
+    background var(--ss-motion-fast) var(--ss-ease);
+}
 .copied {
   color: var(--ss-success);
+}
+.copyFailed {
+  color: var(--ss-danger);
 }
 
 /* ---- 存储位置 ---- */

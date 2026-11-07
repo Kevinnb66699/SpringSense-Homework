@@ -10,6 +10,7 @@ import { resolveGlassStyle } from '@shared/glass'
 import type { GlassRegion, GlassStyle } from '@shared/wallpaper'
 
 const DARK_QUERY = '(prefers-color-scheme: dark)'
+const REDUCE_QUERY = '(prefers-reduced-motion: reduce)'
 /** 液态玻璃只用于这几个区域：页面底板、编辑器面积大，叠在视频 / 场景壁纸上折射太耗 GPU，选了液态也按磨砂显示 */
 const LIQUID_REGIONS: GlassRegion[] = ['rail', 'header', 'cards']
 
@@ -26,15 +27,28 @@ export default function ThemeRoot({ children }: { children: React.ReactNode }): 
     mq.addEventListener('change', onChange)
     return () => mq.removeEventListener('change', onChange)
   }, [])
+  // 系统的「减少动态效果」（运行中切换也跟着变）：antd 自己的动画（轻提示、弹窗、下拉菜单、开关……）不看 --ss-motion，要单独关掉
+  const [reduceMotion, setReduceMotion] = useState(() => window.matchMedia(REDUCE_QUERY).matches)
+  useEffect(() => {
+    const mq = window.matchMedia(REDUCE_QUERY)
+    const onChange = (): void => setReduceMotion(mq.matches)
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
+  // antd 的 ConfigProvider 第一次发现 motion 和外面一层不一样时才多包一层（之后一直包着），多包的那一下整个界面被卸掉重建
+  // （编辑器、展开的面板都重来）：外面先套一层和启动时相反的 motion，里面那层一开始就包好，之后怎么切换都不重建
+  const [outerTheme] = useState(() => ({ token: { motion: reduceMotion } }))
   useEffect(() => { void loadAppearance() }, [loadAppearance])
   const dark = appearance.theme === 'system' ? systemDark : appearance.theme === 'dark'
   const palette = appearance.palette === 'default' ? null : palettes[appearance.palette]
   const customAccent = appearance.accent || palette?.colors.blue || ''
   const accent = customAccent || (dark ? '#93a9f5' : '#3355c8')
   const typography = appearance.typography
-  const theme = useMemo(() => customTheme(dark, customAccent, appearance.palette,
-    typography.enabled ? typography.text : '', typography.enabled ? typography.secondary : ''),
-    [dark, customAccent, appearance.palette, typography.enabled, typography.text, typography.secondary])
+  const theme = useMemo(() => {
+    const t = customTheme(dark, customAccent, appearance.palette, typography.enabled ? typography.text : '', typography.enabled ? typography.secondary : '')
+    // 只能用 antd 的 motion 开关：单把轻提示的 CSS 过渡设成 0，antd 等不到 transitionend，提示永远卸不掉（透明条一直挡着点击）
+    return { ...t, token: { ...t.token, motion: !reduceMotion } }
+  }, [dark, customAccent, appearance.palette, typography.enabled, typography.text, typography.secondary, reduceMotion])
   useEffect(() => {
     const root = document.documentElement
     const style = root.style
@@ -104,9 +118,9 @@ export default function ThemeRoot({ children }: { children: React.ReactNode }): 
   }, [appearance.glass, wallpaperShown, typography, dark, accent, customAccent, palette])
 
   return (
-    <AccentContext.Provider value={accent}><ConfigProvider theme={theme} locale={zhCN} button={{ autoInsertSpace: false }}>
+    <ConfigProvider theme={outerTheme}><AccentContext.Provider value={accent}><ConfigProvider theme={theme} locale={zhCN} button={{ autoInsertSpace: false }}>
       {/* 轻提示在顶栏下方 12px，最多 3 条 */}
       <AntApp message={{ top: 68, maxCount: 3 }}>{children}</AntApp>
-    </ConfigProvider></AccentContext.Provider>
+    </ConfigProvider></AccentContext.Provider></ConfigProvider>
   )
 }

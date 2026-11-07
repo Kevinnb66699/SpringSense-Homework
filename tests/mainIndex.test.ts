@@ -287,7 +287,7 @@ describe('hwfile:// 协议', () => {
 })
 
 describe('权限', () => {
-  it('拒绝网页的所有权限请求，只放行主页面自己的全屏', async () => {
+  it('拒绝网页的所有权限请求，只放行主页面自己的全屏和写剪贴板（「复制」按钮）；子 frame（壁纸、PDF）一律拒绝', async () => {
     const e = await loadMain()
     const request = e.session.defaultSession.setPermissionRequestHandler.mock.calls[0]?.[0] as
       | ((wc: unknown, permission: string, cb: (ok: boolean) => void, details: { isMainFrame: boolean }) => void)
@@ -309,6 +309,15 @@ describe('权限', () => {
     const main = vi.fn()
     request!(null, 'fullscreen', main, { isMainFrame: true })
     expect(main).toHaveBeenCalledWith(true)
+    // 写剪贴板（navigator.clipboard.writeText）：只有主页面可以；读剪贴板照样不行（上面）
+    const write = vi.fn()
+    request!(null, 'clipboard-sanitized-write', write, { isMainFrame: true })
+    expect(write).toHaveBeenCalledWith(true)
+    expect(check!(null, 'clipboard-sanitized-write', 'file://', { isMainFrame: true })).toBe(true)
+    const subWrite = vi.fn()
+    request!(null, 'clipboard-sanitized-write', subWrite, { isMainFrame: false })
+    expect(subWrite).toHaveBeenCalledWith(false)
+    expect(check!(null, 'clipboard-sanitized-write', 'sswallpaper://w', { isMainFrame: false })).toBe(false)
   })
 })
 
@@ -326,6 +335,27 @@ describe('链接', () => {
     expect(wc.openHandler!({ url: 'javascript:alert(1)', referrer: page })).toEqual({ action: 'deny' })
     expect(wc.openHandler!({ url: 'https://example.com/c', referrer: { url: 'sswallpaper://w/index.html' } })).toEqual({ action: 'deny' })
     expect(e.module.shell.openExternal.mock.calls.map((c) => c[0])).toEqual(['http://example.com/a', 'mailto:t@example.com', 'https://example.com/b'])
+  })
+
+  it('子 frame 只能跳到 hwfile: / about:blank / 壁纸；Chromium 的 PDF 阅读器在自己里面装文档的那一跳也放行（#31），别的 frame 跳到阅读器不行', async () => {
+    const e = await loadMain()
+    const wc = e.windows[0].webContents
+    const viewer = 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/'
+    const prevented = (url: string, parent: string | undefined): boolean => {
+      const ev = Object.assign(fakeEvent(), { url, isMainFrame: false, frame: parent === undefined ? null : { parent: { url: parent } } })
+      wc.emit('will-frame-navigate', ev)
+      return ev.defaultPrevented
+    }
+    expect(prevented(`${viewer}22b6207f-1fb0-44d2-88ca-765c8ab77154`, `${viewer}index.html`)).toBe(false)
+    expect(prevented('hwfile://repo/c/a.pdf', 'file:///app/index.html')).toBe(false)
+    expect(prevented('about:blank', 'file:///app/index.html')).toBe(false)
+    // 不是阅读器里面的 frame、别的扩展、阅读器里跳到网页：拦下
+    expect(prevented(`${viewer}22b6207f-1fb0-44d2-88ca-765c8ab77154`, 'file:///app/index.html')).toBe(true)
+    expect(prevented(`${viewer}index.html`, 'sswallpaper://w/index.html')).toBe(true)
+    expect(prevented(`${viewer}x`, undefined)).toBe(true)
+    expect(prevented('chrome-extension://otherextensionidxxxxxxxxxxxxxxxx/x', `${viewer}index.html`)).toBe(true)
+    expect(prevented('https://example.com/', `${viewer}index.html`)).toBe(true)
+    expect(prevented('https://example.com/', 'file:///app/index.html')).toBe(true)
   })
 })
 

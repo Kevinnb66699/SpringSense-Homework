@@ -130,12 +130,17 @@
   font-size: 12px;
   line-height: 16px;
   cursor: pointer;
+  /* 变成「已复制」/「复制失败」时颜色渐变 */
+  transition: color var(--ss-motion-fast) var(--ss-ease);
 }
 .copy:hover {
   border-color: var(--ss-border-hover);
 }
 .copied {
   color: var(--ss-success);
+}
+.copyFailed {
+  color: var(--ss-danger);
 }
 
 .output {

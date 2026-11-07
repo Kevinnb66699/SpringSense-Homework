@@ -44,6 +44,13 @@ describe('ManualAssignmentCard：作业库里的文件夹', () => {
     const out = html(<ManualAssignmentCard card={card} now={NOW} onAction={noop} />)
     expect(out).not.toContain('在作业库里的文件夹')
     expect(out).not.toContain('已提交')
+    // 整张卡也不能点：标题里没有按钮
+    expect(out).toMatch(/<h3 class="[^"]*title[^"]*">每周物理练习<\/h3>/)
+  })
+
+  it('能打开时整张卡都能点（#33）：标题是铺满卡片的按钮，名字就是标题（不加 aria-label）', () => {
+    const out = html(<ManualAssignmentCard card={card} now={NOW} canOpen onAction={noop} />)
+    expect(out).toMatch(/<h3 class="[^"]*title[^"]*"><button type="button" class="[^"]*open[^"]*">每周物理练习<\/button><\/h3>/)
   })
 
   it('文件夹是每一期共用的：历史里的（完成了的、没完成的）不显示提交状态，进行中的（包括已截止的）才显示', () => {

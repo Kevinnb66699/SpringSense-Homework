@@ -79,6 +79,20 @@ export function checkReminders(app: ElectronApplication): Promise<void> {
   return app.evaluate(() => (globalThis as unknown as { __ssReminderCheck: () => Promise<void> }).__ssReminderCheck())
 }
 
+/**
+ * Chromium 的 PDF 阅读器真的装进了文档（#31）：阅读器（chrome-extension://…/index.html）里装文档的子 frame 到了 PDF 的地址（prefix 开头）。
+ * 被拦下时这个 frame 的地址一直是空的，只看得到工具栏（光看 iframe 在不在、截图都看不出来）
+ */
+export function pdfLoaded(app: ElectronApplication, prefix: string): Promise<boolean> {
+  return app.evaluate(
+    ({ BrowserWindow }, p) =>
+      BrowserWindow.getAllWindows()[0].webContents.mainFrame.framesInSubtree.some(
+        (f) => !!f.parent?.url.startsWith('chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/') && f.url.startsWith(p)
+      ),
+    prefix
+  )
+}
+
 /** 左侧导航栏的按钮（作业看板 / 备忘录 / 课程管理 / 设置） */
 export function nav(page: Page, name: '作业看板' | '备忘录' | '课程管理' | '设置'): ReturnType<Page['locator']> {
   return page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name, exact: true })
