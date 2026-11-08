@@ -574,14 +574,14 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
     },
     flush,
     /**
-     * 文件树里拖动移动之前（paths = 要移动的，replacing = 会被替换掉的）：编辑器里还没报告的内容记到标签上（标签跟着挪过去、编辑器重建后照样是未保存的最新内容，存到新的位置）；
+     * 文件树里拖动移动之前（paths = 要移动的，replacing = 会被替换掉的；删除、撤销 / 重做时 replacing = 会被拿走的）：编辑器里还没报告的内容记到标签上（标签跟着挪过去、编辑器重建后照样是未保存的最新内容，存到新的位置）；
      * 会被替换掉的文件没保存的先存好（连同这些修改一起放着，撤销时放回来，不会丢；存不好就不移动）；等这些文件正在进行的保存写完。
      * 返回移好了（或没移成）之后马上调用的（moves = 移动了的）：这期间要保存这些文件的（⌘S、提交前全部保存、离开工作区时的自动保存）等到那时候，按移过去的路径存
      */
     async settle(paths: string[], replacing: string[] = []): Promise<(moves: { from: string; to: string }[]) => void> {
       const under = (p: string, list: string[]): boolean => list.some((x) => isUnder(p, x))
       const unsaved = tabsRef.current.filter((t) => under(t.path, replacing) && dirtyNow(t))
-      if (!(await Promise.all(unsaved.map((t) => save(t.path)))).every(Boolean)) throw new Error('要被替换掉的文件有没保存的修改，没能先存好，所以没有移动')
+      if (!(await Promise.all(unsaved.map((t) => save(t.path)))).every(Boolean)) throw new Error('要拿走的文件有没保存的修改，没能先存好，所以没有动它们')
       flush()
       const all = [...paths, ...replacing]
       let release!: (moves: { from: string; to: string }[]) => void

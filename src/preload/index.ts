@@ -24,8 +24,8 @@ const bridge: Bridge = {
   },
   pathForFile: (file) => webUtils.getPathForFile(file),
   // 专用通道，通用的 'api' 通道没有按路径复制的接口；没有本地路径的 File（getPathForFile 返回 ''）不交给主进程
-  importFiles: (courseId, destDir, files) =>
-    ipcRenderer.invoke('import-files', courseId, destDir, Array.from(files, (f) => webUtils.getPathForFile(f)).filter(Boolean)),
+  importFiles: (courseId, destDir, files, dir) =>
+    ipcRenderer.invoke('import-files', courseId, destDir, Array.from(files, (f) => webUtils.getPathForFile(f)).filter(Boolean), dir),
   setUnsaved: (unsaved) => ipcRenderer.send('unsaved-state', unsaved === true),
   onSaveAllRequest(handler) {
     saveAllHandlers.add(handler)

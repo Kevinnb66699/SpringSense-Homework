@@ -60,10 +60,10 @@ async function refreshTree(): Promise<void> {
   await expect(toast('文件列表已刷新').last()).toBeVisible()
 }
 
-/** 点最后一条「已移到…」提示里的「撤销」，等它放回去 */
+/** 点最后一条「已移到…」提示里的「撤销」，等它放回去（提示换成「已撤销：移动…」） */
 async function undo(text: string | RegExp): Promise<void> {
   await toast(text).last().getByRole('button', { name: '撤销' }).click()
-  await expect(toast('已撤销移动').last()).toBeVisible()
+  await expect(toast(/^已撤销：移动/).last()).toBeVisible()
 }
 
 test.beforeAll(async () => {
@@ -269,6 +269,8 @@ test('重名：一个一个问；取消 = 留在原处，保留两者 = 改名�
   await undo('重名的改叫「重名 2.md」')
   expect(read('重名.md')).toBe('新的\n')
   expect(existsSync(inRepo('docs/重名 2.md'))).toBe(false)
+  // 弹窗收起的动画放完了再拖（还在收起时它挡着文件栏，按不到行上）
+  await expect(modal()).toBeHidden()
 
   // 替换，再撤销：两个都回来
   await drag(item('重名.md'), item('docs'))

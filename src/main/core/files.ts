@@ -210,7 +210,8 @@ export async function write(ctx: AppContext, courseId: string, path: string, con
   scheduleNotify(ctx, courseId)
 }
 
-export async function create(ctx: AppContext, courseId: string, path: string, type: 'file' | 'dir'): Promise<void> {
+/** track：做好之后（还在工作区锁里）调用，记到文件栏的撤销历史里（见 fileHistory.ts） */
+export async function create(ctx: AppContext, courseId: string, path: string, type: 'file' | 'dir', track?: () => Promise<void>): Promise<void> {
   await withWorktreeLock(ctx, courseId, async () => {
     const abs = resolveInRepo(requireRepoCourse(ctx, courseId), path)
     if (await exists(abs)) throw new UserError('已存在同名文件或文件夹')
@@ -219,11 +220,13 @@ export async function create(ctx: AppContext, courseId: string, path: string, ty
       await fsp.mkdir(dirname(abs), { recursive: true })
       await fsp.writeFile(abs, '', { flag: 'wx' })
     }
+    await track?.()
   })
   scheduleNotify(ctx, courseId)
 }
 
-export async function rename(ctx: AppContext, courseId: string, from: string, to: string): Promise<void> {
+/** track：同 create */
+export async function rename(ctx: AppContext, courseId: string, from: string, to: string, track?: () => Promise<void>): Promise<void> {
   await withWorktreeLock(ctx, courseId, async () => {
     const course = requireRepoCourse(ctx, courseId)
     const fromAbs = resolveEntryInRepo(course, from)
@@ -235,15 +238,7 @@ export async function rename(ctx: AppContext, courseId: string, from: string, to
     if (dst && !(dst.ino === src.ino && dst.dev === src.dev)) throw new UserError('已存在同名文件或文件夹')
     await fsp.mkdir(dirname(toAbs), { recursive: true })
     await fsp.rename(fromAbs, toAbs)
-  })
-  scheduleNotify(ctx, courseId)
-}
-
-export async function trash(ctx: AppContext, courseId: string, path: string): Promise<void> {
-  await withWorktreeLock(ctx, courseId, async () => {
-    const abs = resolveEntryInRepo(requireRepoCourse(ctx, courseId), path)
-    if (!(await exists(abs))) throw new UserError('文件不存在或已被删除')
-    await ctx.shell.trash(abs)
+    await track?.()
   })
   scheduleNotify(ctx, courseId)
 }
@@ -475,9 +470,16 @@ async function ensureDir(course: Course, dest: string): Promise<string> {
 
 /**
  * 把电脑上的文件和文件夹复制到仓库里的 destDir（sources 是本地绝对路径，只由 preload 从拖进来 / 粘贴的 File 取得）。
- * 和已有的重名就改名（图片（2）.png），不覆盖任何文件；复制到一半失败时删掉这次新建的
+ * 和已有的重名就改名（图片（2）.png），不覆盖任何文件；复制到一半失败时删掉这次新建的。
+ * track：复制好之后（还在工作区锁里）调用，记到文件栏的撤销历史里（见 fileHistory.ts 的 importTracker）
  */
-export async function importPaths(ctx: AppContext, courseId: string, destDir: string, sources: string[]): Promise<ImportResult> {
+export async function importPaths(
+  ctx: AppContext,
+  courseId: string,
+  destDir: string,
+  sources: string[],
+  track?: (r: ImportResult) => Promise<void>
+): Promise<ImportResult> {
   requireRepoCourse(ctx, courseId)
   const dest = normalizeRepoPath(destDir, true)
   const { items, skipped } = await scanImport(sources)
@@ -514,13 +516,21 @@ export async function importPaths(ctx: AppContext, courseId: string, destDir: st
     }
     const ignored = await ignoredPaths(ctx, course, result.items.map((i) => i.path))
     if (ignored.length) result.ignored = ignored
+    await track?.(result)
   })
   scheduleNotify(ctx, courseId)
   return result
 }
 
-/** 没有本地路径的文件（截图、从网页拖进来的图片等）：按内容存到 destDir，重名改名 */
-export async function importData(ctx: AppContext, courseId: string, destDir: string, fileName: string, data: Uint8Array): Promise<ImportResult> {
+/** 没有本地路径的文件（截图、从网页拖进来的图片等）：按内容存到 destDir，重名改名。track：同 importPaths */
+export async function importData(
+  ctx: AppContext,
+  courseId: string,
+  destDir: string,
+  fileName: string,
+  data: Uint8Array,
+  track?: (r: ImportResult) => Promise<void>
+): Promise<ImportResult> {
   const dest = normalizeRepoPath(destDir, true)
   if (!(data instanceof Uint8Array)) throw new UserError('文件内容无效')
   const clean = (typeof fileName === 'string' ? fileName : '').replace(/[/\\\0-\x1f]+/g, '-').trim()
@@ -533,7 +543,9 @@ export async function importData(ctx: AppContext, courseId: string, destDir: str
     const path = joinRel(dest, final)
     await fsp.writeFile(resolveInRepo(course, path), data, { flag: 'wx' })
     const ignored = await ignoredPaths(ctx, course, [path])
-    return { items: [{ path, type: 'file', ...(final !== name ? { renamedFrom: name } : {}) }], skipped: [], ...(ignored.length ? { ignored } : {}) }
+    const r: ImportResult = { items: [{ path, type: 'file', ...(final !== name ? { renamedFrom: name } : {}) }], skipped: [], ...(ignored.length ? { ignored } : {}) }
+    await track?.(r)
+    return r
   })
   scheduleNotify(ctx, courseId)
   return result

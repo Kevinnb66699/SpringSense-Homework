@@ -12,6 +12,7 @@ import { useDebouncedCallback } from './useDebounced'
 import { isDirty, useEditorTabs, type Group } from './useEditorTabs'
 import { useFileHistory } from './useFileHistory'
 import { useFileTree } from './useFileTree'
+import { useFileUndo } from './useFileUndo'
 import { useSubmitPanel } from './useSubmitPanel'
 import type { TreeDragItem } from './treeMove'
 import { useTreeMove } from './useTreeMove'
@@ -59,21 +60,28 @@ export function useWorkspace(courseId: string, dir: string, openPath?: string) {
     },
     memoryKey: `${courseId}/${dir}`
   })
+  // 新建、重命名、复制进来没有带「撤销」的提示：之前提示里的「撤销」不再是最近的一步了，收起它（这些照样能 ⌘Z）
   const tree = useFileTree(courseId, dir, {
     onCreated: (path, type) => {
+      fileUndo.dismiss()
       if (type === 'file') void tabs.open(path)
       void submit.reload()
     },
     onRenamed: (from, to) => {
+      fileUndo.dismiss()
       tabs.renamePath(from, to)
       void submit.reload()
     },
+    // 删除前没保存的先存好（撤销时连同修改一起回来）
+    beforeTrash: (paths) => tabs.settle([], paths),
     onTrashed: (path) => {
       tabs.closeUnder(path)
       void submit.reload()
     },
+    offerUndo: (text, id) => fileUndo.offer(text, id),
     // 只复制进来一个文件（如粘贴的截图）时直接打开它
     onImported: (items) => {
+      fileUndo.dismiss()
       if (items.length === 1 && items[0].type === 'file') void tabs.open(items[0].path)
       void submit.reload()
     },
@@ -91,8 +99,20 @@ export function useWorkspace(courseId: string, dir: string, openPath?: string) {
       for (const m of moves) tabs.renamePath(m.from, m.to)
       void submit.reload()
     },
-    reload: tree.reload,
-    followMoves: tree.followMoves
+    arrive: (moves) => tree.arrive(moves),
+    offerUndo: (text, id) => fileUndo.offer(text, id)
+  })
+  // 文件栏的撤销 / 重做（⌘Z / ⇧⌘Z、提示里的「撤销」）：标签、没保存的修改、读到哪、展开、提交面板和原来的操作时一样跟着走（拿走的标签关掉，放回来的不再打开）
+  const fileUndo = useFileUndo(courseId, dir, {
+    fadeOut: tree.fadeOut,
+    beforeChange: tabs.settle,
+    onChanged: (r) => {
+      tabs.flush()
+      for (const p of r.removed) tabs.closeUnder(p)
+      for (const m of r.moves) tabs.renamePath(m.from, m.to)
+      void submit.reload()
+    },
+    arrive: tree.arrive
   })
   const submit = useSubmitPanel(courseId, dir, {
     beforeSubmit: tabs.saveAll,
@@ -253,6 +273,7 @@ export function useWorkspace(courseId: string, dir: string, openPath?: string) {
     openLinked,
     openDropped,
     mover,
+    fileUndo,
     tabs,
     submit,
     history,

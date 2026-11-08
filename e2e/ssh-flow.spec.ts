@@ -78,10 +78,10 @@ test('SSH 推送：新建文件提交，再删除并提交', async () => {
   await expect(page.getByText(/已提交到你的作业库/)).toBeVisible({ timeout: 60_000 })
   expect(gh('repos/Kevinnb66699/homework-app-test/commits/main', '[.files[].filename] | join(",")')).toContain(`${DIR}/${FILE}`)
 
-  // 删除（移到废纸篓）后提交删除
+  // 删除（移到废纸篓，不再问）后提交删除
   await page.getByRole('treeitem', { name: FILE, exact: true }).click({ button: 'right' })
   await page.getByText('删除（移到废纸篓）').click()
-  await page.getByRole('dialog').getByRole('button', { name: '移到废纸篓' }).click()
+  await expect(page.locator('.ss-toast').filter({ hasText: '已移到废纸篓' })).toBeVisible()
   await expect(page.getByText(FILE).last()).toBeVisible()
   await page.getByRole('button', { name: /提交并推送/ }).click()
   await expect(page.getByText(/已提交到你的作业库/)).toBeVisible({ timeout: 60_000 })

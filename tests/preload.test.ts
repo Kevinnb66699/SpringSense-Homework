@@ -68,7 +68,7 @@ describe('preload bridge', () => {
     const { bridge, ipcRenderer } = await loadPreload()
     ipcRenderer.invoke.mockResolvedValue({ ok: true, value: { items: [], skipped: [] } })
     const files = [{ path: '/Users/me/Desktop/答案.md' }, { name: 'image.png' }, { path: '/Users/me/资料' }] as unknown as File[]
-    expect(await bridge.importFiles('c1', 'assignment-01/data', files)).toEqual({ ok: true, value: { items: [], skipped: [] } })
-    expect(ipcRenderer.invoke.mock.calls).toEqual([['import-files', 'c1', 'assignment-01/data', ['/Users/me/Desktop/答案.md', '/Users/me/资料']]])
+    expect(await bridge.importFiles('c1', 'assignment-01/data', files, 'assignment-01')).toEqual({ ok: true, value: { items: [], skipped: [] } })
+    expect(ipcRenderer.invoke.mock.calls).toEqual([['import-files', 'c1', 'assignment-01/data', ['/Users/me/Desktop/答案.md', '/Users/me/资料'], 'assignment-01']])
   })
 })

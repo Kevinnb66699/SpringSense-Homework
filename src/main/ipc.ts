@@ -31,14 +31,14 @@ export function registerApi(api: Api): void {
 
 /**
  * 拖进来的本地文件复制到课程仓库：只有 preload 的 bridge.importFiles 用这个通道，路径是 preload 用 webUtils 从 File 取得的。
- * 通用的 'api' 通道里没有按路径复制的接口，渲染进程不能自己指定复制电脑上的哪个文件
+ * 通用的 'api' 通道里没有按路径复制的接口，渲染进程不能自己指定复制电脑上的哪个文件。dir：作业文件夹（复制进来的记到它的撤销历史里）
  */
-export function registerFileImport(importPaths: (courseId: string, destDir: string, paths: string[]) => Promise<unknown>): void {
-  ipcMain.handle('import-files', (event, courseId: unknown, destDir: unknown, paths: unknown) =>
+export function registerFileImport(importPaths: (courseId: string, destDir: string, paths: string[], dir: string) => Promise<unknown>): void {
+  ipcMain.handle('import-files', (event, courseId: unknown, destDir: unknown, paths: unknown, dir: unknown) =>
     reply(event, 'files.importPaths', async () => {
-      if (typeof courseId !== 'string' || typeof destDir !== 'string' || !Array.isArray(paths) || !paths.every((p) => typeof p === 'string'))
+      if (typeof courseId !== 'string' || typeof destDir !== 'string' || typeof dir !== 'string' || !Array.isArray(paths) || !paths.every((p) => typeof p === 'string'))
         throw new Error('无效的调用')
-      return importPaths(courseId, destDir, paths)
+      return importPaths(courseId, destDir, paths, dir)
     })
   )
 }
