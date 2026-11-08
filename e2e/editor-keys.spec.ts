@@ -1,7 +1,8 @@
 // 编辑器的按键（离线，#16）：Tab 在列表项里哪都能缩进、⇧Tab 减少缩进；段落里的 Tab 不把光标带出编辑器、不改内容；代码块里的 Tab 是 4 个空格，选中了代码时不删代码；
 // 三击选中一段（标题、任务也是）再 ⌘B 只加粗这一段的文字（下一段不被并进来）；全选、选了两整段再 ⌘B 不改内容、给提示；⇧⌘Z 重做；⌥⌘7 不切出即时渲染模式；
 // ⇧↵ 在段落、列表项、引用里换行不分段（存成行尾两个空格），代码块里是普通的换行，输入法输入时不管，可以撤销，文件里原有的硬换行、软换行改了别的段落后不变；
-// 光标在加粗等开头的标记里换在它前面，挨着软换行时把它变成硬换行，新的一行开头没有空格，连按两次马上分段，离开时不留空行，加粗不跨换行。每一项都看保存后的文件
+// 光标在加粗等开头的标记里换在它前面，挨着软换行时把它变成硬换行，新的一行开头没有空格，连按两次马上分段，离开时不留空行，加粗不跨换行；
+// 一行最后 ⇧↵ 换出来的新一行删光了字（退格、⌦、⌥⌫、⌘⌫、选中了删掉、剪切）空行还在、光标在那一行，再退格连回上一行，可以撤销、重做。每一项都看保存后的文件
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
@@ -41,7 +42,18 @@ const FILES = {
   'br-soft.md': 'a line\nb line\n\nc line\nd line\n',
   'br-edge.md': 'aa **bold** zz\n\nbb *it* yy\n',
   'br-space.md': 'bbb ccc\n',
-  'br-away.md': 'first line\n\nnext para\n'
+  'br-away.md': 'first line\n\nnext para\n',
+  // 一行最后按 ⇧↵、打了字又删光
+  'del-para.md': 'para one\n\nnext para\n',
+  'del-list.md': '- item one\n- item two\n',
+  'del-ordered.md': '1. item one\n2. item two\n',
+  'del-task.md': '- [ ] task one\n- [ ] task two\n',
+  'del-nested.md': '- top\n  - sub one\n- next\n',
+  'del-parent.md': '- item one\n  - sub\n',
+  'del-quote.md': '> quote here\n',
+  'del-table.md': '| a | b |\n| - | - |\n| x | y |\n',
+  'del-join.md': 'first line\n\nnext para\n',
+  'del-undo.md': 'undo me\n'
 }
 
 const root = makeTempDir('editor-keys-')
@@ -579,4 +591,136 @@ test('一段最后按 ⇧↵ 后没打字就离开这一段：多出来的空行
   expect(await p.evaluate((el) => el.getBoundingClientRect().height)).toBeLessThan(one * 1.2)
   await page.keyboard.type('Q')
   await saved('br-away.md', 'first line\n\nnext Qpara\n')
+})
+
+const height = (scope: Locator): Promise<number> => scope.evaluate((el) => el.getBoundingClientRect().height)
+/** 这一行（段落、列表项）自己的 <br>，不算子列表里的 */
+const ownBreaks = (line: Locator): Promise<number> => line.evaluate((el) => el.querySelectorAll(':scope > br').length)
+
+/**
+ * 在 line 里 text 的最后按 ⇧↵、打 typed，再 remove 把它删光：空的新一行还在（多出一行高，自己的 <br> 和刚按 ⇧↵ 时一样是换行加占位的两个），
+ * 光标在那一行上：接着打的 next 在 text 下面紧接着的一行
+ */
+async function emptyNewLine(line: Locator, text: string, typed: string, remove: () => Promise<void>, next: string): Promise<void> {
+  await caret(line, text, text.length)
+  const before = await height(line)
+  await page.keyboard.press('Shift+Enter')
+  await page.keyboard.type(typed)
+  await remove()
+  await expect.poll(() => ownBreaks(line)).toBe(2)
+  expect(await height(line)).toBeGreaterThan(before + (await textBox(line, text)).height / 2)
+  await page.keyboard.type(next)
+  await nextLine(line, text, next)
+}
+
+test('一行最后按 ⇧↵、打了字又删光（退格、⌦、⌥⌫、⌘⌫、选中了删掉、剪切）：空的新一行还在，光标在那一行，接着打的字在新的一行', async () => {
+  const keys =
+    (...list: string[]): (() => Promise<void>) =>
+    async () => {
+      for (const key of list) await page.keyboard.press(key)
+    }
+  await open('del-para.md')
+  // 输入法在这一行上开始又结束（没打出字）：Vditor 重画这一段，空行也还在
+  await emptyNewLine(editor().locator('p').first(), 'para one', 'X', async () => {
+    await page.keyboard.press('Backspace')
+    await editor().evaluate((el) => {
+      el.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '' }))
+      el.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '' }))
+    })
+  }, 'Z')
+  await saved('del-para.md', 'para one  \nZ\n\nnext para\n')
+
+  await open('del-list.md')
+  await emptyNewLine(editor().locator('li').filter({ hasText: 'item one' }), 'item one', 'X', keys('ArrowLeft', 'Delete'), 'Z')
+  await saved('del-list.md', '- item one  \n  Z\n- item two\n')
+
+  await open('del-ordered.md')
+  await emptyNewLine(editor().locator('li').filter({ hasText: 'item one' }), 'item one', 'XY', keys('Alt+Backspace'), 'Z')
+  await saved('del-ordered.md', '1. item one  \n   Z\n2. item two\n')
+
+  await open('del-task.md')
+  await emptyNewLine(editor().locator('li').filter({ hasText: 'task one' }), 'task one', 'XY', keys('Shift+ArrowLeft', 'Shift+ArrowLeft', 'Backspace'), 'Z')
+  // Vditor 存任务列表时勾选框后面总是两个空格（见上面的「三击选中标题、任务」）
+  await saved('del-task.md', /^- \[ \] +task one  \n +Z\n- \[ \] +task two\n$/)
+
+  await open('del-nested.md')
+  await emptyNewLine(editor().locator('li li').filter({ hasText: 'sub one' }), 'sub one', 'XY', keys('Meta+Backspace'), 'Z')
+  await saved('del-nested.md', '- top\n  - sub one  \n    Z\n- next\n')
+
+  // 后面是子列表的列表项
+  await open('del-parent.md')
+  await emptyNewLine(editor().locator('li').filter({ hasText: 'item one' }), 'item one', 'X', keys('Backspace'), 'Z')
+  await saved('del-parent.md', '- item one  \n  Z\n  - sub\n')
+
+  await open('del-quote.md')
+  await emptyNewLine(editor().locator('blockquote p'), 'quote here', 'X', keys('Shift+ArrowLeft', 'Meta+X'), 'Z')
+  await saved('del-quote.md', '> quote here  \n> Z\n')
+
+  // 表格的格子里照旧（Vditor 插入的 <br>，Lute 自己放了占位的，不多放）
+  await open('del-table.md')
+  const td = editor().locator('td').first()
+  await caret(td, 'x', 1)
+  await page.keyboard.press('Shift+Enter')
+  await page.keyboard.type('W')
+  await page.keyboard.press('Backspace')
+  await expect(td.locator('br')).toHaveCount(2)
+  await page.keyboard.type('V')
+  await saved('del-table.md', /^\| a +\| b \|\n\| -+ \| - \|\n\| x<br \/>V *\| y \|\n$/)
+})
+
+test('⇧↵ 后删光了字的空行：没打字就保存不存空行；再按退格删掉换行、连回上一行的最后（不留空格）；没打字就离开这一段：空行去掉', async () => {
+  await open('del-join.md')
+  const p = editor().locator('p').first()
+  await caret(p, 'first line', 'first line'.length)
+  const one = await height(p)
+  await page.keyboard.press('Shift+Enter')
+  await page.keyboard.type('X')
+  await page.keyboard.press('Backspace')
+  await expect.poll(() => ownBreaks(p)).toBe(2)
+  await saved('del-join.md', FILES['del-join.md'])
+  await page.keyboard.press('Backspace')
+  await expect(p.locator('br')).toHaveCount(0)
+  expect(await height(p)).toBeLessThan(one * 1.2)
+  await page.keyboard.type('Z')
+  await expect(p).toHaveText('first lineZ')
+  await saved('del-join.md', 'first lineZ\n\nnext para\n')
+
+  await page.keyboard.press('Shift+Enter')
+  await page.keyboard.type('XY')
+  await page.keyboard.press('Alt+Backspace')
+  await expect.poll(() => ownBreaks(p)).toBe(2)
+  await caret(editor().locator('p').nth(1), 'next para', 5)
+  await expect(p.locator('br')).toHaveCount(0)
+  expect(await height(p)).toBeLessThan(one * 1.2)
+  await page.keyboard.type('Q')
+  await saved('del-join.md', 'first lineZ\n\nnext Qpara\n')
+})
+
+test('⇧↵ 后删光了字可以撤销：⌘Z 字回来，再 ⌘Z 回到刚换行，再 ⌘Z 换行没了；⇧⌘Z 一直重做回到空的新一行，接着打的字在新的一行', async () => {
+  await open('del-undo.md')
+  // Vditor 每次改动后停顿 800ms 才记一步撤销（见上面的 ⇧⌘Z）
+  await page.waitForTimeout(1000)
+  const p = editor().locator('p').first()
+  await caret(p, 'undo me', 'undo me'.length)
+  await page.keyboard.press('Shift+Enter')
+  await page.waitForTimeout(1000)
+  await page.keyboard.type('X')
+  await page.waitForTimeout(1000)
+  await page.keyboard.press('Backspace')
+  await expect.poll(() => ownBreaks(p)).toBe(2)
+  await page.waitForTimeout(1000)
+  await page.keyboard.press('Meta+Z')
+  await expect(p).toHaveText('undo meX')
+  await expect(p.locator('br')).toHaveCount(1)
+  await page.keyboard.press('Meta+Z')
+  await expect(p).toHaveText('undo me')
+  await expect.poll(() => ownBreaks(p)).toBe(2)
+  await page.keyboard.press('Meta+Z')
+  await expect(p.locator('br')).toHaveCount(0)
+  for (let i = 0; i < 3; i++) await page.keyboard.press('Shift+Meta+Z')
+  await expect(p).toHaveText('undo me')
+  await expect.poll(() => ownBreaks(p)).toBe(2)
+  await page.keyboard.type('Z')
+  await nextLine(p, 'undo me', 'Z')
+  await saved('del-undo.md', 'undo me  \nZ\n')
 })

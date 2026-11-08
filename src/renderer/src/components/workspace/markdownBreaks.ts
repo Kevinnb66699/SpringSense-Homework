@@ -4,7 +4,7 @@
  * 行尾的两个空格 / 反斜杠没了，GitHub 上两行连成一行。改一个字也一样：Vditor 每次输入都把这一段转成 Markdown 再画一遍，这一段的硬换行全变成软换行；
  * 改了别的段落时整个文件转回 Markdown，所有段落的硬换行都没了。
  * keepHardBreaks 给编辑器的 Lute 换上两个函数：
- * - 重画（SpinVditorIRDOM）前把 <br> 写成「两个空格 + 换行」，Lute 认出是硬换行，画回 <br>；
+ * - 重画（SpinVditorIRDOM）前把 <br> 写成「两个空格 + 换行」，Lute 认出是硬换行，画回 <br>；光标在一行最后的空的新一行上时（⇧↵ 后删光了字）把占位的 <br> 放回去（keepEmptyLine）；
  * - 转回 Markdown（VditorIRDOM2Md，取内容、保存都用它）时 <br> 写成行尾两个空格。打开时就有的硬换行（这一行和下一行的字都没变）照原样写回：
  *   三个空格、反斜杠的也不变，只改了别的段落时这些行一个字节都不变。
  * 表格格子里的 <br>（Vditor 在格子里按回车插入的，存成 <br />）、代码里的不动。
@@ -33,8 +33,8 @@ const isInlineNode = (attrs: string): boolean => /\bclass="[^"]*\bvditor-ir__nod
 /** 这些元素里的字不是内容：** 等标记、公式 / HTML 的预览 */
 const NOT_CONTENT = /\bclass="[^"]*\bvditor-ir__(?:marker|preview)\b/
 
-/** <br> 后面（到这一行结束）还有没有字：只有换行、零宽空格、<wbr>、别的 <br> 的不算 */
-function trailing(html: string, from: number): boolean {
+/** <br> 后面（到这一行结束）还有没有字：只有换行、零宽空格、<wbr>、别的 <br> 的不算；brs：别的 <br> 也算（后面还有一行） */
+function trailing(html: string, from: number, brs = false): boolean {
   const re = new RegExp(TOKEN.source, 'g')
   re.lastIndex = from
   for (let m = re.exec(html); m; m = re.exec(html)) {
@@ -43,7 +43,7 @@ function trailing(html: string, from: number): boolean {
       continue
     }
     const name = m[2].toLowerCase()
-    if (name === 'br' || name === 'wbr') continue
+    if (name === 'wbr' || (name === 'br' && !brs)) continue
     if (BLOCK.has(name)) return true
     // 加粗等的结束标签后面可能还有字；开始标签（行内元素、图片）就是字
     if (!m[1]) return false
@@ -177,6 +177,39 @@ export function spinBreaks(html: string): string {
   return eachBreak(html, () => '  \n')
 }
 
+/**
+ * 重画后（Lute 画出来的）：光标（<wbr>）紧跟在一行最后的 <br> 后面、这一行后面什么都没有时，再放一个占位的 <br>，光标在两个 <br> 中间。
+ * ⇧↵ 换出来的新的一行删光了字（退格、⌦、⌥⌫、⌘⌫、选中了删掉、剪切）时浏览器放了占位的 <br>，重画时被 Lute 去掉了（spinBreaks 写成的行尾空格它不要）：
+ * 只剩一个 <br> 浏览器不显示成新的一行，这一行就没了，光标回到上一行最后，接着打的字也跑到上一行。放回去以后和在一行最后按 ⇧↵ 时一样
+ * （editorKeys.ts 的 insertLineBreak；Lute 在表格格子里自己也这样放）：空的新一行还在，光标在那一行上，离开、保存时照样不留（dropTrailingBreak、markBreaks）。
+ * 在这一行上再按退格删的是换行（光标在占位的 <br> 前面，不是这种情况），照常连回上一行。表格格子、代码里的不动
+ */
+export function keepEmptyLine(html: string): string {
+  if (!/<br\b[^>]*>[\s​]*<wbr>/i.test(html)) return html
+  const re = new RegExp(TOKEN.source, 'g')
+  const open: { name: string; keep: boolean }[] = []
+  let afterBreak = false
+  for (let m = re.exec(html); m; m = re.exec(html)) {
+    if (!m[2]) {
+      if (m[0].replace(/[\s​]/g, '')) afterBreak = false
+      continue
+    }
+    const name = m[2].toLowerCase()
+    if (name === 'wbr') {
+      if (!afterBreak || open.some((o) => o.keep) || !trailing(html, re.lastIndex, true)) return html
+      return `${html.slice(0, re.lastIndex)}<br>${html.slice(re.lastIndex)}`
+    }
+    afterBreak = name === 'br'
+    if (m[1]) {
+      const i = open.map((o) => o.name).lastIndexOf(name)
+      if (i >= 0) open.length = i
+    } else if (!VOID.has(name) && !m[3].trimEnd().endsWith('/')) {
+      open.push({ name, keep: KEEP.has(name) || /\bvditor-ir__preview\b/.test(m[3]) })
+    }
+  }
+  return html
+}
+
 /** 转 Markdown 前：<br> 换成「记号 + 换行」（restoreBreaks 再换成行尾两个空格）；后面没有字的 <br>（⇧↵ 后占位的、删光了字剩下的）去掉 */
 export function markBreaks(html: string): string {
   return eachBreak(html, (end) => (end ? '' : `${MARK}\n`))
@@ -251,6 +284,6 @@ export function restoreBreaks(md: string, source: string): string {
 export function keepHardBreaks(lute: BreakLute, source: string): void {
   const spin = lute.SpinVditorIRDOM.bind(lute)
   const toMd = lute.VditorIRDOM2Md.bind(lute)
-  lute.SpinVditorIRDOM = (html) => spin(spinBreaks(html))
+  lute.SpinVditorIRDOM = (html) => keepEmptyLine(spin(spinBreaks(html)))
   lute.VditorIRDOM2Md = (html) => (html.includes(MARK) ? toMd(html) : restoreBreaks(toMd(markBreaks(html)), source))
 }

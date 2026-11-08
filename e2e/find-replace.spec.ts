@@ -54,6 +54,9 @@ const FILES = {
   'ime.md': 'ime apple apple\n',
   // 全部替换 + 只重写改了的块（markdownBlocks）：替换到的几段都写进去，别的块（对不齐的表格、指向中文文件名的链接、硬换行）一个字节不变
   'blocks.md': '# 题目\n\napple 第一段\n\n|列|值|\n|-|-|\n|a|1|\n\n见 [链式法则](链式法则.md)\n\n第二段 apple\n\n硬换行  \n下一行\n\n- 列表 apple\n',
+  // ⇧↵ 换行后的一整行全部替换成空的：几段（列表项也是）各一块重画；25 段（多于 20 块）整篇重画一次
+  'emptied.md': 'Ans:  \nfoo\n\nAns:  \nfoo\n\n- item  \n  foo\n- other\n\nend para\n',
+  'emptied-many.md': Array.from({ length: 25 }, (_, i) => `Ans ${i}:  \nfoo\n`).join('\n'),
   // 比编辑区宽的表格：第一列和最后一列各一处 zebra
   'wide.md':
     '开头\n\n| A | B | C | D | E | F | G | H |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n' +
@@ -528,6 +531,47 @@ test('全部替换后保存：替换到的几段都写进文件，没替换的�
   await expect(status()).toHaveText('已替换 3 处')
   await page.keyboard.press('Escape')
   await saved('blocks.md', '# 题目\n\npear 第一段\n\n|列|值|\n|-|-|\n|a|1|\n\n见 [链式法则](链式法则.md)\n\n第二段 pear\n\n硬换行  \n下一行\n\n- 列表 pear\n')
+})
+
+test('全部替换掉 ⇧↵ 换行后一整行的字：替换到的几段、列表项不多出一个空行（没有 <br>，和存下来的一样），整篇重画时也是；⌘Z 撤回来硬换行还在', async () => {
+  await open('emptied.md')
+  await caret(editor().locator('p').last(), 'end para', 0)
+  await page.keyboard.press('Meta+Alt+F')
+  await search('foo', /^\d\/3$/)
+  await replaceInput().fill('')
+  await bar().getByRole('button', { name: '全部替换' }).click()
+  await expect(status()).toHaveText('已替换 3 处')
+  // keepEmptyLine 放回的占位 <br>（光标在空的新一行上时才要）去掉了：光标不在这几行上
+  await expect(editor().locator('p, li')).toHaveText(['Ans:', 'Ans:', 'item', 'other', 'end para'])
+  await expect(editor().locator('p br, li br')).toHaveCount(0)
+  // ⌘Z 一步撤回，硬换行还在；⇧⌘Z 重做又没有空行
+  await page.keyboard.press('Meta+Z')
+  await expect(editor().locator('p, li')).toHaveText(['Ans:foo', 'Ans:foo', 'itemfoo', 'other', 'end para'])
+  await expect(editor().locator('p br, li br')).toHaveCount(3)
+  await page.keyboard.press('Shift+Meta+Z')
+  await expect(editor().locator('p, li')).toHaveText(['Ans:', 'Ans:', 'item', 'other', 'end para'])
+  await expect(editor().locator('p br, li br')).toHaveCount(0)
+  // 关掉查找栏、在别处打字后也没有
+  await page.keyboard.press('Escape')
+  await expect(bar()).toHaveCount(0)
+  await caret(editor().locator('p').last(), 'end para', 3)
+  await page.keyboard.type('Q')
+  await expect(editor().locator('p').last()).toHaveText('endQ para')
+  await expect(editor().locator('p br, li br')).toHaveCount(0)
+  await saved('emptied.md', 'Ans:\n\nAns:\n\n- item\n- other\n\nendQ para\n')
+
+  await open('emptied-many.md')
+  await caret(editor().locator('p').last(), 'Ans 24', 0)
+  await page.keyboard.press('Meta+Alt+F')
+  await search('foo', /^\d+\/25$/)
+  await replaceInput().fill('')
+  await bar().getByRole('button', { name: '全部替换' }).click()
+  await expect(status()).toHaveText('已替换 25 处')
+  await expect(editor().locator('p')).toHaveText(Array.from({ length: 25 }, (_, i) => `Ans ${i}:`))
+  await expect(editor().locator('p br')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await saved('emptied-many.md', Array.from({ length: 25 }, (_, i) => `Ans ${i}:\n`).join('\n'))
+  expect(errors).toEqual([])
 })
 
 test('窄窗口：查找栏盖住第一行时当前匹配滚到查找栏下面；查找框、替换框一样宽', async () => {
