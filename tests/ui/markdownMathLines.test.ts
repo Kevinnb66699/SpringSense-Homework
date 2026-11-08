@@ -1,13 +1,13 @@
 // 公式块存成什么样（markdownMathLines.ts，#39）：用应用里同一个 Lute（Vditor 自带），和编辑器一样先换上保留硬换行的（markdownBreaks.ts），
 // 再换上这里的，取内容用只重写改了的块（markdownBlocks.ts）拼好再交给 oneLineMath。
 // 写成一行的 $$…$$ 没改照原样、改了还是一行写成一行、改成几行的写成几行；列表项里的引用后面不多一行「>」；公式块前后新开的空行没打字不存；
-// 别的块一个字节都不变。光标挪出公式块的判断（markdownMathCaret.ts 的 clickSide、keySide）也在这里
+// 别的块一个字节都不变。光标挪出公式块的判断（markdownMathCaret.ts 的 clickSide、keySide、gapKey）也在这里
 import { beforeAll, describe, expect, it } from 'vitest'
 import { keepSourceBlocks, topBlocks } from '../../src/renderer/src/components/workspace/markdownBlocks'
 import { keepHardBreaks } from '../../src/renderer/src/components/workspace/markdownBreaks'
 import { holdDollars } from '../../src/renderer/src/components/workspace/markdownDollars'
 import { mathOptions } from '../../src/renderer/src/components/workspace/markdownMath'
-import { clickSide, GAP, keySide } from '../../src/renderer/src/components/workspace/markdownMathCaret'
+import { clickSide, GAP, gapKey, keySide, SLOP } from '../../src/renderer/src/components/workspace/markdownMathCaret'
 import {
   carryOneLine,
   dropEmptyGaps,
@@ -262,6 +262,12 @@ describe('光标挪出公式块（markdownMathCaret.ts）', () => {
     expect(clickSide(350, 95, formulaBox, box)).toBe('before')
     expect(clickSide(150, 124, null, box)).toBeNull()
   })
+  it('公式左右 SLOP 以内也算点在公式上（短公式好点）', () => {
+    expect(clickSide(200 - SLOP, 124, formulaBox, box)).toBeNull()
+    expect(clickSide(300 + SLOP, 124, formulaBox, box)).toBeNull()
+    expect(clickSide(200 - SLOP - 1, 124, formulaBox, box)).toBe('before')
+    expect(clickSide(300 + SLOP + 1, 124, formulaBox, box)).toBe('after')
+  })
   it('第一行按 ↑、最开头按 ←；最后一行按 ↓、最后按 →（后面的空白不算）；中间的照旧', () => {
     const text = 'a+b\nc+d\n'
     expect(keySide('ArrowUp', text, 2)).toBe('before')
@@ -273,5 +279,29 @@ describe('光标挪出公式块（markdownMathCaret.ts）', () => {
     expect(keySide('ArrowRight', text, 7)).toBe('after')
     expect(keySide('ArrowRight', text, 6)).toBeNull()
     expect(keySide('Enter', text, 7)).toBeNull()
+  })
+  it('新开的空行上：↑ ↓（没打字时 ← →）到挨着的公式里；没打字时回车什么都不做、退格到前面一行（前面是公式块、代码块时照旧交给 Vditor）', () => {
+    expect(gapKey('ArrowUp', true, 'math', null)).toBe('prev')
+    expect(gapKey('ArrowUp', false, 'math', null)).toBe('prev')
+    expect(gapKey('ArrowUp', true, null, 'math')).toBeNull()
+    expect(gapKey('ArrowUp', true, 'code', 'math')).toBeNull()
+    expect(gapKey('ArrowDown', true, null, 'math')).toBe('next')
+    expect(gapKey('ArrowDown', true, 'math', null)).toBeNull()
+    expect(gapKey('Enter', true, null, 'math')).toBe('stay')
+    expect(gapKey('Enter', true, 'math', null)).toBe('stay')
+    expect(gapKey('Enter', false, null, 'math')).toBeNull()
+    expect(gapKey('Backspace', true, null, 'math')).toBe('back')
+    expect(gapKey('Backspace', false, null, 'math')).toBeNull()
+    expect(gapKey('Backspace', true, 'math', 'math')).toBeNull()
+    expect(gapKey('Backspace', true, 'code', 'math')).toBeNull()
+    expect(gapKey('Backspace', true, 'math', null)).toBeNull()
+    expect(gapKey('ArrowLeft', true, 'math', null)).toBe('prev')
+    expect(gapKey('ArrowLeft', false, 'math', null)).toBeNull()
+    expect(gapKey('ArrowLeft', true, null, 'math')).toBeNull()
+    expect(gapKey('ArrowRight', true, null, 'math')).toBe('next')
+    expect(gapKey('ArrowRight', false, null, 'math')).toBeNull()
+    expect(gapKey('ArrowRight', true, 'math', null)).toBeNull()
+    expect(gapKey('Tab', true, 'math', 'math')).toBeNull()
+    expect(gapKey('Delete', true, null, 'math')).toBeNull()
   })
 })

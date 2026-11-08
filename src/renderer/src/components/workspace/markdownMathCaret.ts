@@ -2,13 +2,15 @@
  * 公式块（$$…$$）前后打字（#39）。Vditor 即时渲染里公式块显示成一个居中的公式，点公式左右两边（上下的空白），浏览器把光标放进公式的预览，
  * Vditor 再把它挪进公式原文的开头：光标到不了公式块的前后。公式块是列表项、引用里最后（最前）的东西时，前后也没有别的行可以挪过去，
  * 只能切到源码模式去写。watchMathCaret：
- * - 点公式左边（或公式框上面）：光标放到公式块前面的一行；点右边（或下面）：放到后面的一行。点在公式上照旧是改公式（Vditor 把光标放进原文）；
+ * - 点公式左边（或公式框上面）：光标放到公式块前面的一行；点右边（或下面）：放到后面的一行。点在公式上（左右各宽出 SLOP、公式编号上）照旧是改公式
+ *   （Vditor 把光标放进原文）；点在整篇最后一块的下面照旧交给 Vditor（在最后新开一段）；
  * - 光标在公式原文的第一行按 ↑（在最开头按 ←）：到前面的一行；在最后一行按 ↓（在最后按 →）：到后面的一行。公式里别的按键照旧；
- * - 「前面 / 后面的一行」：同一个容器（列表项、引用、最外层）里紧挨着的段落、标题、列表项开头的字。没有（公式块是这个容器里最前 / 最后的，
- *   挨着的是代码块、公式块、表格、子列表……）就在这个容器里、公式块前面 / 后面新开一个空行（空段落，标上 GAP），光标在上面：
- *   不是新的列表项，也不在引用外面；
+ * - 「前面 / 后面的一行」：同一个容器（列表项、引用、最外层）里紧挨着的段落、列表项开头的字。没有（公式块是这个容器里最前 / 最后的，
+ *   挨着的是标题、代码块、公式块、表格、子列表……）就在这个容器里、公式块前面 / 后面新开一个空行（空段落，标上 GAP），光标在上面：
+ *   不是新的列表项，也不在引用外面；挨着标题时也新开（不然打的字成了标题里的字）；
  * - 新开的空行没打字、光标离开了就去掉；保存时也不算（markdownMathLines.ts 的 dropEmptyGaps）：文件里不多出空行、「>」行。
- *   打了字就是这个容器里普通的一段（Vditor 重画时去掉标记），撤销时和打的字一起撤掉。
+ *   打了字就是这个容器里普通的一段（Vditor 重画时去掉标记），撤销时和打的字一起撤掉。新开的空行上按回车、退格、方向键见 gapKey；
+ * - 一行的最后（新开的空行上）按 Delete，后面紧挨着公式块：光标放进公式原文的开头。浏览器会把公式块并进这一行（公式原文、预览变成两段字）。
  * 新开、去掉空行是一下子的，和 Vditor 自己新开的空行一样，没有过渡。代码块的原文一直看得见，点它就是改代码，不用这些。
  */
 
@@ -19,10 +21,10 @@ const MATH = '.vditor-ir__node[data-type="math-block"]'
 /** Vditor 展开一个节点（显示公式原文）用的 class */
 const EXPAND = 'vditor-ir__node--expand'
 const ZWSP = '​'
-/** 「一行字」：段落、标题（光标放到它的开头 / 结尾接着打字） */
-const LINE = new Set(['P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6'])
-/** 块级元素：挨着的是这些（段落、标题以外）时不算有一行 */
-const BLOCK = new Set([...LINE, 'DIV', 'PRE', 'UL', 'OL', 'LI', 'BLOCKQUOTE', 'TABLE', 'HR', 'DETAILS', 'SUMMARY', 'FIGURE', 'SECTION', 'DL', 'DT', 'DD'])
+/** 块级元素：挨着的是这些（段落以外）时不算有一行 */
+const BLOCK = new Set(['P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'DIV', 'PRE', 'UL', 'OL', 'LI', 'BLOCKQUOTE', 'TABLE', 'HR', 'DETAILS', 'SUMMARY', 'FIGURE', 'SECTION', 'DL', 'DT', 'DD'])
+/** 点在公式左右这么远（px）以内也算点在公式上（$$x$$ 这样短的公式只有十来 px 宽） */
+export const SLOP = 8
 
 /** 光标去公式块的前面还是后面 */
 export type Side = 'before' | 'after'
@@ -36,14 +38,15 @@ export interface Box {
 
 /**
  * 点在 (x, y)：公式（formula，渲染出来的式子）、公式框（box，带底色的那一块）在哪。在公式框上面、下面：前面、后面；
- * 公式框里：在公式左边、右边是前面、后面，在公式上面、下面（公式框的上下留白）是前面、后面，点在公式上是 null（改公式）。没有渲染出来的公式时是 null
+ * 公式框里：在公式左边、右边（宽出 SLOP 以外）是前面、后面，在公式上面、下面（公式框的上下留白）是前面、后面，点在公式上是 null（改公式）。
+ * 没有渲染出来的公式时是 null
  */
 export function clickSide(x: number, y: number, formula: Box | null, box: Box | null): Side | null {
   if (!formula) return null
   if (box && y < box.top) return 'before'
   if (box && y > box.bottom) return 'after'
-  if (x < formula.left) return 'before'
-  if (x > formula.right) return 'after'
+  if (x < formula.left - SLOP) return 'before'
+  if (x > formula.right + SLOP) return 'after'
   if (y < formula.top) return 'before'
   if (y > formula.bottom) return 'after'
   return null
@@ -56,6 +59,29 @@ export function keySide(key: string, text: string, at: number): Side | null {
   if (key === 'ArrowLeft') return at === 0 ? 'before' : null
   if (key === 'ArrowDown') return end.slice(at).includes('\n') ? null : 'after'
   if (key === 'ArrowRight') return at >= end.length ? 'after' : null
+  return null
+}
+
+/** 新开的空行前面 / 后面紧挨着的块：公式块、代码块（Vditor 的块节点），别的（段落、表格……）、没有是 null */
+export type Kind = 'math' | 'code' | null
+
+/**
+ * 光标在新开的空行上按了 key（empty：还没打字；prev、next：前面、后面紧挨着的块）：光标放进前面公式块原文的最后（'prev'）、
+ * 后面公式块原文的开头（'next'），放到前面一行的最后（'back'，见 lineBefore），什么都不做（'stay'），照旧交给 Vditor（null）：
+ * - ↑ / ↓：到挨着的公式里。引用里 Vditor 看整个引用的字里没有换行，当成第一行 / 最后一行，挪到引用外面去了；
+ * - ← / →（没打字）：到挨着的公式里（和在公式最开头按 ←、最后按 → 出来的反过来）。浏览器会把光标放进公式的预览，接着打的字把列表项弄坏；
+ * - 回车（没打字）：什么都不做（空行本来就存不下来）。Vditor 在列表项里插两个换行（列表项开头的公式被重画成空的、挪到列表外面），
+ *   在引用里挪到整个引用的下面；
+ * - 退格（没打字、后面是公式）：到前面一行的最后，空行去掉；前面没有一行时不动。Vditor 会去掉外面的引用、把列表项变成段落；
+ *   前面是公式块、代码块时照旧：Vditor 自己挪到它的最后、去掉空行
+ */
+export function gapKey(key: string, empty: boolean, prev: Kind, next: Kind): 'prev' | 'next' | 'back' | 'stay' | null {
+  if (key === 'ArrowUp') return prev === 'math' ? 'prev' : null
+  if (key === 'ArrowDown') return next === 'math' ? 'next' : null
+  if (key === 'ArrowLeft') return empty && prev === 'math' ? 'prev' : null
+  if (key === 'ArrowRight') return empty && next === 'math' ? 'next' : null
+  if (key === 'Enter') return empty ? 'stay' : null
+  if (key === 'Backspace') return empty && next === 'math' && !prev ? 'back' : null
   return null
 }
 
@@ -116,15 +142,8 @@ function lineBeside(node: Element, side: Side): Range | null {
     // 列表项开头的字里的加粗、链接……
     if (side === 'before') r.setStartAfter(sib)
     else r.setStartBefore(sib)
-  } else if (sib instanceof Element && LINE.has(sib.tagName)) {
-    if (side === 'before') r.setStart(sib, sib.childNodes.length)
-    else {
-      // 标题开头的「## 」后面
-      const marker = sib.querySelector(':scope > .vditor-ir__marker--heading')
-      if (marker) r.setStartAfter(marker)
-      else r.setStart(sib, 0)
-    }
-  } else return null
+  } else if (sib instanceof Element && sib.tagName === 'P') r.setStart(sib, side === 'before' ? sib.childNodes.length : 0)
+  else return null
   r.collapse(true)
   return r
 }
@@ -175,11 +194,67 @@ function moveBeside(node: Element, side: Side, ed: CaretEditor): void {
   sel?.addRange(r)
 }
 
-/** 点在 e 处是点到了哪个公式块：点到的元素在公式块里，或者浏览器会把光标放进公式块（点在编辑区、引用的留白里） */
+/** 光标放进公式块 node 的原文的开头 / 最后，展开公式块（和 Vditor 退格到公式里时一样） */
+function moveInto(node: Element, start: boolean): void {
+  const code = node.querySelector('code[data-type="math-block"]')
+  const sel = getSelection()
+  if (!code || !sel) return
+  const r = document.createRange()
+  r.selectNodeContents(code)
+  r.collapse(start)
+  node.classList.add(EXPAND)
+  node.classList.remove('vditor-ir__node--hidden')
+  sel.removeAllRanges()
+  sel.addRange(r)
+}
+
+/**
+ * 新开的空行 gap 上退格：光标到前面一行的最后。往外找第一个前面有东西的（空行自己、外面的引用、列表项……），前面紧挨着的是字、段落、标题时是它的最后；
+ * 是别的块（表格、别的列表项……）、什么都没有（整篇最前面）是 null
+ */
+function lineBefore(root: Element, gap: Element): Range | null {
+  for (let c: Element | null = gap; c && c !== root; c = c.parentElement) {
+    let sib = c.previousSibling
+    while (sib && blank(sib)) sib = sib.previousSibling
+    if (!sib) continue
+    if (!(sib instanceof Element && /^H[1-6]$/.test(sib.tagName))) return lineBeside(c, 'before')
+    const r = document.createRange()
+    r.selectNodeContents(sib)
+    r.collapse(false)
+    return r
+  }
+  return null
+}
+
+const kindOf = (el: Element | null): Kind => (el?.matches(MATH) ? 'math' : el?.matches('.vditor-ir__node[data-type="code-block"]') ? 'code' : null)
+
+/** 光标 range 后面紧挨着的公式块：光标在一行（段落、标题、列表项开头的字、新开的空行）的最后（后面只有空白），这一行后面就是公式块；不是是 null */
+function mathAfter(root: Element, range: Range): Element | null {
+  const start = range.startContainer
+  if (elementOf(start)?.closest(`${MATH}, .vditor-ir__marker--pre`)) return null
+  // 光标后面的节点；这一层里后面没有了（只有空白）就看外面一层的后面
+  let n: Node = start
+  let sib = n instanceof Text ? n.nextSibling : (n.childNodes[range.startOffset] ?? null)
+  while (sib && blank(sib)) sib = sib.nextSibling
+  while (!sib && n !== root && n.parentNode) {
+    sib = n.nextSibling
+    n = n.parentNode
+    while (sib && blank(sib)) sib = sib.nextSibling
+  }
+  if (!(sib instanceof Element) || !sib.matches(MATH)) return null
+  // 光标后面（这个字里、外面几层里）没有别的字
+  const rest = document.createRange()
+  rest.setStart(start, range.startOffset)
+  rest.setEndBefore(sib)
+  return rest.toString().replace(/[\s​]/g, '') || rest.cloneContents().querySelector('img') ? null : sib
+}
+
+/** 点在 e 处是点到了哪个公式块：点到的元素在公式块里，或者浏览器会把光标放进公式块（点在编辑区、引用的留白里；整篇最后一块下面的不算） */
 function mathAt(root: Element, e: MouseEvent): Element | null {
   const target = e.target instanceof Element ? e.target : null
   let node = target?.closest(MATH) ?? null
-  if (!node && target && root.contains(target)) {
+  const last = root.lastElementChild
+  if (!node && target && root.contains(target) && !(last && e.clientY > last.getBoundingClientRect().bottom)) {
     const r = document.caretRangeFromPoint?.(e.clientX, e.clientY)
     node = r ? (elementOf(r.startContainer)?.closest(MATH) ?? null) : null
   }
@@ -203,6 +278,8 @@ export function watchMathCaret(el: HTMLElement, editor: () => CaretEditor | null
     // 点在展开的公式原文上：照旧改原文
     const source = node.querySelector(':scope > .vditor-ir__marker--pre')
     if (source && within(source.getBoundingClientRect(), e.clientX, e.clientY)) return
+    // 点在公式编号（\tag{1} 的「(1)」，在公式框的最右边）上：也是改公式
+    if (e.target instanceof Element && e.target.closest('.katex-html > .tag')) return
     const side = clickSide(e.clientX, e.clientY, formulaBox(node), boxOf(node))
     if (!side) return
     // 不让浏览器把光标放进公式预览（之后再挪会闪一下，选区变化时还会去掉别处的空行、公式跟着上下动）
@@ -212,7 +289,8 @@ export function watchMathCaret(el: HTMLElement, editor: () => CaretEditor | null
     moved = true
   }
   const onClick = (e: MouseEvent): void => {
-    if (!moved) return
+    // 只拦真的点击：按下后拖到编辑区外面松开时没有这次点击，moved 留到下一次按下；工具条按钮点的是 Vditor 隐藏的工具条（MarkdownEditor 的 native），不拦
+    if (!moved || !e.isTrusted) return
     moved = false
     e.stopPropagation()
     // 和点在这一行上一样让 Vditor 收起别的展开的标记、更新工具条按钮的状态
@@ -220,7 +298,26 @@ export function watchMathCaret(el: HTMLElement, editor: () => CaretEditor | null
     const at = sel?.rangeCount ? elementOf(sel.getRangeAt(0).startContainer) : null
     at?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
   }
+  // 光标不在公式原文里：一行的最后按 Delete（mathAfter）、新开的空行上按回车、退格、方向键（gapKey）。都不交给 Vditor，松开 ↑ ↓ 时它照样展开公式块
+  const besideKey = (e: KeyboardEvent, r: HTMLElement, range: Range): void => {
+    const gap = elementOf(range.startContainer)?.closest(`[${GAP}]`)
+    const go = gap && r.contains(gap) && e.key !== 'Delete' ? gapKey(e.key, emptyGap(gap), kindOf(gap.previousElementSibling), kindOf(gap.nextElementSibling)) : null
+    const to = e.key === 'Delete' ? mathAfter(r, range) : go === 'prev' ? (gap?.previousElementSibling ?? null) : go === 'next' ? (gap?.nextElementSibling ?? null) : null
+    if (!to && !go) return
+    e.preventDefault()
+    e.stopPropagation()
+    // 退格时前面没有一行（整篇最前面、前面是表格……）：不动
+    const back = go === 'back' && gap ? lineBefore(r, gap) : null
+    if (!to && !back) return
+    // 没打字的空行马上去掉：选区变化的事件来得比接着打的字晚，Vditor 会把空行一起重画进列表项（列表项开头多一个空行，公式就坏了）
+    if (gap && emptyGap(gap)) gap.remove()
+    if (to) return moveInto(to, go !== 'prev')
+    getSelection()?.removeAllRanges()
+    if (back) getSelection()?.addRange(back)
+  }
   const onKey = (e: KeyboardEvent): void => {
+    // 光标已经离开的空行先去掉（选区变化的事件可能还没来）：Vditor 处理这个键、重画时不会把它一起画进列表项、引用里
+    onSelection()
     const ed = editor()
     const r = ed?.root
     if (!ed || !r || e.isComposing || e.shiftKey || e.altKey || e.metaKey || e.ctrlKey) return
@@ -229,7 +326,7 @@ export function watchMathCaret(el: HTMLElement, editor: () => CaretEditor | null
     const range = sel.getRangeAt(0)
     const code = elementOf(range.startContainer)?.closest('code[data-type="math-block"]')
     const node = code?.closest(MATH)
-    if (!code || !node || !r.contains(node)) return
+    if (!code || !node || !r.contains(node)) return besideKey(e, r, range)
     const before = document.createRange()
     before.setStart(code, 0)
     before.setEnd(range.startContainer, range.startOffset)
