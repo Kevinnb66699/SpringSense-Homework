@@ -2,7 +2,8 @@
 // 三击选中一段（标题、任务也是）再 ⌘B 只加粗这一段的文字（下一段不被并进来）；全选、选了两整段再 ⌘B 不改内容、给提示；⇧⌘Z 重做；⌥⌘7 不切出即时渲染模式；
 // ⇧↵ 在段落、列表项、引用里换行不分段（存成行尾两个空格），代码块里是普通的换行，输入法输入时不管，可以撤销，文件里原有的硬换行、软换行改了别的段落后不变；
 // 光标在加粗等开头的标记里换在它前面，挨着软换行时把它变成硬换行，新的一行开头没有空格，连按两次马上分段，离开时不留空行，加粗不跨换行；
-// 一行最后 ⇧↵ 换出来的新一行删光了字（退格、⌦、⌥⌫、⌘⌫、选中了删掉、剪切）空行还在、光标在那一行，再退格连回上一行，可以撤销、重做。每一项都看保存后的文件
+// 一行最后 ⇧↵ 换出来的新一行删光了字（退格、⌦、⌥⌫、⌘⌫、选中了删掉、剪切）空行还在、光标在那一行，再退格连回上一行，可以撤销、重做；
+// 任务列表里打字、打勾、⇧↵、回车新建空的任务项：勾选框后面一个空格，没改的项照原文（markdownTasks.ts）。每一项都看保存后的文件
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
@@ -53,7 +54,13 @@ const FILES = {
   'del-quote.md': '> quote here\n',
   'del-table.md': '| a | b |\n| - | - |\n| x | y |\n',
   'del-join.md': 'first line\n\nnext para\n',
-  'del-undo.md': 'undo me\n'
+  'del-undo.md': 'undo me\n',
+  // 任务列表：勾选框后面一个空格，没改的项照原文（[x] 还是小写、[X] 还是大写）
+  'tk-type.md': '- [ ] task one\n- [x] task two\n- [ ] task three\n',
+  'tk-nested.md': '1. [ ] first `code`\n   - [x] **nested** item\n2. [X] second\n',
+  'tk-tick.md': '- [ ] task one\n- [x] task two\n',
+  'tk-break.md': '- [ ] task one\n- [x] task two\n',
+  'tk-enter.md': '- [ ] task one\n'
 }
 
 const root = makeTempDir('editor-keys-')
@@ -225,8 +232,7 @@ test('三击选中标题、任务再 ⌘B：只加粗文字，## 和勾选框还
   await open('task.md')
   await editor().locator('li').filter({ hasText: 'task one' }).click({ clickCount: 3 })
   await page.keyboard.press('Meta+B')
-  // Vditor 存任务列表时勾选框后面总是两个空格（不改别的、只打一个字也这样）
-  await saved('task.md', /^- \[ \] +\*\*task one\*\*\n- \[ \] +task two\n$/)
+  await saved('task.md', '- [ ] **task one**\n- [ ] task two\n')
 })
 
 test('选了两整段（结尾在第三段开头）再 ⌘B：不改内容，给提示', async () => {
@@ -640,8 +646,7 @@ test('一行最后按 ⇧↵、打了字又删光（退格、⌦、⌥⌫、⌘�
 
   await open('del-task.md')
   await emptyNewLine(editor().locator('li').filter({ hasText: 'task one' }), 'task one', 'XY', keys('Shift+ArrowLeft', 'Shift+ArrowLeft', 'Backspace'), 'Z')
-  // Vditor 存任务列表时勾选框后面总是两个空格（见上面的「三击选中标题、任务」）
-  await saved('del-task.md', /^- \[ \] +task one  \n +Z\n- \[ \] +task two\n$/)
+  await saved('del-task.md', '- [ ] task one  \n  Z\n- [ ] task two\n')
 
   await open('del-nested.md')
   await emptyNewLine(editor().locator('li li').filter({ hasText: 'sub one' }), 'sub one', 'XY', keys('Meta+Backspace'), 'Z')
@@ -723,4 +728,61 @@ test('⇧↵ 后删光了字可以撤销：⌘Z 字回来，再 ⌘Z 回到刚�
   await page.keyboard.type('Z')
   await nextLine(p, 'undo me', 'Z')
   await saved('del-undo.md', 'undo me  \nZ\n')
+})
+
+/** 列表项（含 text 的最里面那一项）的勾选框 */
+const checkbox = (text: string): Locator => editor().locator('li').filter({ hasText: text }).last().locator(':scope > input[type="checkbox"]')
+
+test('任务列表里打字（打了几次、存了几次）：勾选框后面还是一个空格，没改的项一个字节都不变', async () => {
+  await open('tk-type.md')
+  await caret(editor().locator('li').filter({ hasText: 'task one' }), 'task one', 8)
+  await page.keyboard.type('Z')
+  await saved('tk-type.md', '- [ ] task oneZ\n- [x] task two\n- [ ] task three\n')
+  await page.keyboard.type('Y')
+  await saved('tk-type.md', '- [ ] task oneZY\n- [x] task two\n- [ ] task three\n')
+  await caret(editor().locator('li').filter({ hasText: 'task three' }), 'task three', 4)
+  await page.keyboard.type('W')
+  await saved('tk-type.md', '- [ ] task oneZY\n- [x] task two\n- [ ] taskW three\n')
+
+  // 编号的列表里套着的、开头是行内代码、加粗的；改了字的项打了勾的照原文里多数的写法
+  await open('tk-nested.md')
+  await caret(editor().locator('li li'), 'item', 4)
+  await page.keyboard.type('Z')
+  await saved('tk-nested.md', '1. [ ] first `code`\n   - [x] **nested** itemZ\n2. [X] second\n')
+  await caret(editor().locator('li').filter({ hasText: 'first' }).first(), 'first', 5)
+  await page.keyboard.type('Y')
+  await saved('tk-nested.md', '1. [ ] firstY `code`\n   - [x] **nested** itemZ\n2. [X] second\n')
+})
+
+test('任务列表里打勾、取消打勾：存成 [x]、[ ]，后面一个空格，只有这一项变了', async () => {
+  await open('tk-tick.md')
+  await checkbox('task one').click()
+  await expect(checkbox('task one')).toBeChecked()
+  await saved('tk-tick.md', '- [x] task one\n- [x] task two\n')
+  await checkbox('task two').click()
+  await expect(checkbox('task two')).not.toBeChecked()
+  await saved('tk-tick.md', '- [x] task one\n- [ ] task two\n')
+  await checkbox('task one').click()
+  await saved('tk-tick.md', '- [ ] task one\n- [ ] task two\n')
+})
+
+test('任务项里按 ⇧↵：换行不分段，存成行尾两个空格，勾选框后面一个空格', async () => {
+  await open('tk-break.md')
+  await caret(editor().locator('li').filter({ hasText: 'task one' }), 'task one', 5)
+  await page.keyboard.press('Shift+Enter')
+  await page.keyboard.type('X')
+  await expect(editor().locator('li')).toHaveCount(2)
+  await nextLine(editor().locator('li').first(), 'task', 'Xone')
+  await saved('tk-break.md', '- [ ] task  \n  Xone\n- [x] task two\n')
+})
+
+test('任务最后按回车新建的空任务项：存成「- [ ] 」，接着打的字前面一个空格', async () => {
+  await open('tk-enter.md')
+  await caret(editor().locator('li').filter({ hasText: 'task one' }), 'task one', 8)
+  await page.keyboard.press('Enter')
+  await expect(editor().locator('li')).toHaveCount(2)
+  await expect(editor().locator('li > input[type="checkbox"]')).toHaveCount(2)
+  await saved('tk-enter.md', '- [ ] task one\n- [ ] \n')
+  await page.keyboard.type('new')
+  await saved('tk-enter.md', '- [ ] task one\n- [ ] new\n')
 })

@@ -1,6 +1,6 @@
 // 保存时只重写改了的块（离线，markdownBlocks.ts）：打开有 YAML 头、硬换行、表格、指向中文文件名的链接、嵌套列表和列表里的代码、任务列表、公式、引用的文件，
 // 在一段里打字再保存，文件里只有这一段变了，别的块一个字节都不变（以前整个文件按 Lute 的格式重排）；改表格的一格只有这张表重新对齐；
-// 打了字又删掉，保存的和原来一模一样
+// 在任务项里打字、打勾只有这一行变了；打了字又删掉，保存的和原来一模一样
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
@@ -45,7 +45,7 @@ $$E = mc^2$$
 
 最后一段。
 `
-const FILES = ['last.md', 'middle.md', 'table.md', 'undo.md']
+const FILES = ['last.md', 'middle.md', 'table.md', 'undo.md', 'task.md']
 
 const root = makeTempDir('markdown-blocks-')
 let launched: LaunchedApp
@@ -125,6 +125,16 @@ test('改表格的一格：只有这张表重新对齐，别处不变', async ()
   await saved('table.md', (text) => text.startsWith(before) && text.endsWith(after) && text !== DOC && /\| 1 +\| \$x\^2\$ +\| 50 +\|/.test(text))
   // 表格里的中文链接按 Lute 的写；表格外面那个照原文
   expect(file('table.md')).toContain('参考：[链式法则](链式法则.md)')
+})
+
+test('在任务项里打字、打勾：只有这一行变了（勾选框后面一个空格，[x] 还是小写的），别的块照原文', async () => {
+  await open('task.md')
+  const item = editor().locator('li').filter({ hasText: '没做完的任务' })
+  await caretAfter(item, '没做完的任务')
+  await page.keyboard.type('改')
+  await saved('task.md', DOC.replace('没做完的任务', '没做完的任务改'))
+  await item.locator(':scope > input[type="checkbox"]').click()
+  await saved('task.md', DOC.replace('- [ ] 没做完的任务', '- [x] 没做完的任务改'))
 })
 
 test('打了字又删掉：保存的和原来一模一样', async () => {
