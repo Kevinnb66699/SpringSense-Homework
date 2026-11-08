@@ -19,7 +19,7 @@ import { mathOptions } from './markdownMath'
 import MarkdownToolbar from './MarkdownToolbar'
 import { watchMathFallback } from './mathFallback'
 import { followLink } from './openLink'
-import { caretOf, caretRange, followScroll, selectCaret, watchInput } from './readingPosition'
+import { caretOf, caretRange, followScroll, selectCaret, textOffset, watchInput } from './readingPosition'
 import { markTableCells } from './tableCells'
 import md from './markdown.module.css'
 import styles from './MarkdownEditor.module.css'
@@ -235,11 +235,23 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
 
     // KaTeX 渲染不了的公式：预览换成 MathJax 的结果（mathFallback.ts，只动预览，保存的内容、光标、撤销不变）
     const stopMathFallback = watchMathFallback(el, './vditor', { box: md.mathjax, fadeIn: md.mathjaxIn })
-    // 行首打的 $$：接着打字时变成公式块，光标离开、编辑区失去焦点、⌘S 时变成空公式块（markdownDollars.ts）。按键要在下面的 handleEditorKey 之前看
+    // 行首打的 $$：接着打字时变成公式块，光标离开、编辑区失去焦点、⌘S 时变成空公式块（markdownDollars.ts）。按键要在下面的 handleEditorKey 之前看。
+    // 失去焦点时变成的：记着的光标（失去焦点时刚记下的）改到公式块里，焦点回来时放到那里
     const stopDollars = watchDollars(el, () => {
       const root = vditor.vditor.ir?.element
       const math = vditor.vditor.options.preview?.math
-      return isReady && !disposed && held && root ? { root, held, render: (p) => Vditor.mathRender(p, { cdn: './vditor', math }) } : null
+      if (!isReady || disposed || !held || !root) return null
+      return {
+        root,
+        held,
+        render: (p) => Vditor.mathRender(p, { cdn: './vditor', math }),
+        caretMoved: (r) => {
+          const at = textOffset(root, r.startContainer, r.startOffset)
+          const caret = { anchor: at, head: at }
+          pending = lastCaret = caret
+          latest.current.onPosition?.({ caret: { ...caret, view: 'edit' } })
+        }
+      }
     })
 
     // 原始输入立即标记为未保存；停顿后再报告一次实际内容（有的按键并没有改动内容，Vditor 也不会回调）

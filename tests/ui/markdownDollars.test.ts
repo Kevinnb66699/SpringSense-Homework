@@ -11,6 +11,7 @@ import {
   holdTyped,
   PENDING,
   releaseTyped,
+  typedPast,
   type HeldDollars
 } from '../../src/renderer/src/components/workspace/markdownDollars'
 import { mathOptions } from '../../src/renderer/src/components/workspace/markdownMath'
@@ -135,6 +136,19 @@ describe('打字时的重画（holdDollars）', () => {
     expect(lute.SpinVditorIRDOM(P('$$<wbr>'))).toBe(P('$$<wbr>', pending))
   })
 
+  it('标着 PENDING、还只有 $$ 的一行，光标不在它后面时的重画（整篇重画、改这一段别的行）：一样先不变，后面的段落不被吞进公式块', () => {
+    const { lute } = editorLute()
+    const doc = `${P('aaa')}${P('$$', pending)}${P('bar<wbr> 0')}${P('bar 1')}`
+    expect(lute.SpinVditorIRDOM(doc)).toBe(doc)
+    // ⇧↵ 的下一行是 $$，光标回到上一行改字：Lute 不会在公式块里再放一个光标
+    const out = lute.SpinVditorIRDOM(P('aab<wbr>a<br>$$', pending))
+    expect(out).toBe(P('aab<wbr>a<br />$$', pending))
+    // 光标在两个 $ 中间
+    expect(lute.SpinVditorIRDOM(P('$<wbr>$', pending))).toBe(P('$<wbr>$', pending))
+    // 没有标记的（文件里本来就有的）照原来画
+    expect(holdTyped(`${P('aaa')}${P('$$')}`)).toBe(`${P('aaa')}${P('$$')}`)
+  })
+
   it('holdTyped / releaseTyped 只换这一行的两个 $，标记加在它所在的段落上', () => {
     const html = `${P('$$')}${P('a<br>$$<wbr>')}`
     const held = holdTyped(html)
@@ -156,9 +170,31 @@ describe('取内容时（closeDollarLines）：还只有 $$ 的一行按空公�
     expect(closeDollarLines(plain, held.spin)).toBe(plain)
   })
 
-  it('已经不只有 $$ 了（标记还在）：不变', () => {
+  it('已经不只有 $$ 了（标记还在）、开头不是 $$：不变', () => {
     const { held } = editorLute()
-    for (const html of [P('x$$', pending), P('$x$', pending), P(' $$ y', pending)]) expect(closeDollarLines(html, held.spin)).toBe(html)
+    for (const html of [P('x$$', pending), P('$x$', pending), P('“$$', pending)]) {
+      expect(closeDollarLines(html, held.spin)).toBe(html)
+      expect(typedPast(html)).toBe(false)
+    }
+  })
+
+  it('$$ 后面接着没经过 Lute 重画的字（输入法直接上屏的 “、拖进来的字）：照 Lute 原来的画法变成公式块，存下来不是 $$“ 这样的一行', () => {
+    const { lute, held } = editorLute()
+    for (const [html, md] of [
+      [P('$$“<wbr>', pending), '$$\n“\n$$\n'],
+      [P(' $$ y', pending), '$$\ny\n$$\n'],
+      [P('$$x', pending), '$$\nx\n$$\n']
+    ]) {
+      expect(typedPast(html)).toBe(true)
+      const closed = closeDollarLines(html, held.spin)
+      expect(isMathBlock(closed)).toBe(true)
+      expect(lute.VditorIRDOM2Md(closed)).toBe(md)
+    }
+    // 光标留在原来的地方（字后面）
+    expect(closeDollarLines(P('$$“<wbr>', pending), held.spin)).toContain('“<wbr></code>')
+    // 还只有 $$、没有标记的：不算
+    expect(typedPast(P('$$', pending))).toBe(false)
+    expect(typedPast(P('$$“'))).toBe(false)
   })
 
   it('光标在这一行里（两个 $ 中间也一样）：放进公式块；在这一段别的行里：留在那里', () => {

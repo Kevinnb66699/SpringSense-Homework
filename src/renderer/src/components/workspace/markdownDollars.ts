@@ -2,8 +2,10 @@
  * 行首打的 $$（Vditor 即时渲染）：打完第二个 $ 时先不变成公式块，还是两个普通的 $——用户可能想先把两个 $ 打好，再回到中间写行内公式 $x$。
  * Vditor 每次输入都让 Lute 重画这一段（SpinVditorIRDOM），Lute 看到一行只有 $$ 就画成公式块、补上结尾的 $$、光标放进去
  * （再按 ← 光标就跳出公式块，到了上一段的最后）。holdDollars 给 Lute 换上的重画：光标紧跟在行首刚打的 $$ 后面、这一行只有它时，
- * 先把这两个 $ 换成占位的字再画，画完换回来，这一段（p、紧凑列表项 li）标上 PENDING。之后（watchDollars）：
+ * 先把这两个 $ 换成占位的字再画，画完换回来，这一段（p、紧凑列表项 li）标上 PENDING；标着 PENDING、还只有 $$ 的一行在光标不在它后面时的重画
+ * （整篇、整个列表重画，改这一段的别的行）里也一样先换掉。之后（watchDollars）：
  * - 光标还在 $$ 后面就接着打字（字、空格、回车、Tab）：先照原来那样变成公式块（光标在里面），这个键再打在公式块里，和原来一样；
+ *   字没经过正常的按键进来、Vditor 也不重画的（输入法直接上屏的 “ ‘ 《，从别的程序拖进来的字）：进来之后变成公式块；
  * - 光标挪开了（←、→、Home、点一下……）：不变，接着打的字就在光标那里，$x$ 是行内公式；
  * - 这一行还只有 $$ 时光标离开了这一段、编辑区失去焦点（切到别的标签、文件树、查找栏……）、⌘S 保存：变成空公式块（和原来打完 $$ 马上变成的一样）。
  *   取内容（保存、判断有没有改）时也按空公式块算（closeDollarLines）：存下来的文件里不会有落单的 $$ 行
@@ -153,17 +155,21 @@ function scan(html: string): Box[] {
 
 /** 一行只有 $$（前后可以有空格） */
 const dollarLine = (l: Line): boolean => l.text.trim() === '$$'
+/** 一行开头是 $$：只有 $$，或者后面的字没经过 Lute 重画就进来了（见 watchDollars 的 onInput）；存下来都会开始一个公式块 */
+const opensMath = (l: Line): boolean => /^\s*\$\$/.test(l.text)
 
 /** 光标紧跟在行首刚打的 $$ 后面：这一行只有直接写在段落里的这两个 $，光标后面没有字了 */
 const justTyped = (html: string, l: Line): boolean =>
   dollarLine(l) && l.dollars.length === 2 && !!l.caret && html.slice(l.caret.at - 2, l.caret.at) === '$$' && !l.text.slice(l.caret.offset).trim()
 
-/** 重画前（Vditor 交给 Lute 的 HTML）：行首刚打的 $$（见 justTyped）换成占位的字，Lute 就不把它画成公式块。HTML 里本来就有这个字时不换 */
+/**
+ * 重画前（Vditor 交给 Lute 的 HTML）：行首刚打的 $$（见 justTyped）、标着 PENDING 的段落里还只有 $$ 的一行（光标在别处时整篇、整个列表重画也一样，
+ * 不然落单的 $$ 会把后面的段落都吞进公式块）换成占位的字，Lute 就不把它画成公式块。HTML 里本来就有这个字时不换
+ */
 export function holdTyped(html: string): string {
-  if (!html.includes('$$<wbr>') || html.includes(HOLD)) return html
+  if ((!html.includes('$$<wbr>') && !html.includes(PENDING)) || html.includes(HOLD)) return html
   const spots = scan(html)
-    .flatMap((b) => b.lines)
-    .filter((l) => justTyped(html, l))
+    .flatMap((b) => b.lines.filter((l) => justTyped(html, l) || (b.pending && dollarLine(l) && l.dollars.length === 2)))
     .flatMap((l) => l.dollars)
     .sort((a, b) => a - b)
   let out = ''
@@ -241,11 +247,15 @@ function caretToEnd(html: string, b: Box, from: number, to: number): string {
   return seg
 }
 
-/** html 里有没有标着 PENDING、还只有 $$ 的一行 */
-const pendingBoxes = (html: string): Box[] => (html.includes(PENDING) ? scan(html).filter((b) => b.pending && b.lines.some(dollarLine)) : [])
+/** html 里标着 PENDING、有一行开头是 $$（还只有 $$，或者 $$ 后面的字没经过 Lute 重画）的段落 */
+const pendingBoxes = (html: string): Box[] => (html.includes(PENDING) ? scan(html).filter((b) => b.pending && b.lines.some(opensMath)) : [])
+
+/** html 里标着 PENDING 的段落有一行是 $$ 后面接着没经过 Lute 重画的字（不只有 $$ 了）：要照原来那样画成公式块 */
+export const typedPast = (html: string): boolean => pendingBoxes(html).some((b) => b.lines.some((l) => opensMath(l) && !dollarLine(l)))
 
 /**
- * html（编辑区的 HTML，或其中一段的 outerHTML）里标着 PENDING、还只有 $$ 的一行变成空公式块：这一段交给 Lute 照原来那样画
+ * html（编辑区的 HTML，或其中一段的 outerHTML）里标着 PENDING、还只有 $$ 的一行变成空公式块（$$ 后面已经有没经过 Lute 重画的字时变成有这些字的公式块）：
+ * 这一段交给 Lute 照原来那样画
  * （spin：holdDollars 换之前的重画）。紧凑列表项只画它开头的字（任务的勾选框留着），后面的子列表不动——整个列表一起画时 Lute 会把子列表吞进公式块。
  * 光标在这一行里时放进公式块，在别的地方的不动。别的都不变；没有要变的时返回 html 本身
  */
@@ -285,11 +295,16 @@ export interface DollarEditor {
   held: HeldDollars
   /** 画出预览里的公式（Vditor.mathRender） */
   render(preview: HTMLElement): void
+  /**
+   * 编辑区没有焦点时变成了公式块，光标原来在这一段里：光标现在该在的地方（只有 $$ 的那一行的在公式块里）。选区没动（放不进去），
+   * 编辑器记着的光标（焦点回来时放回去）要改成这里，不然按原来数的字放回去是在藏起来的 $$ 里
+   */
+  caretMoved(at: Range): void
 }
 
 /**
- * box（标着 PENDING 的段落）里只有 $$ 的一行变成空公式块（closeDollarLines），换掉这一段；已经不只有 $$ 了的只去掉标记。
- * focused：编辑区有焦点，光标在这一段里时放回去（只有 $$ 的那一行里的放进公式块）；没有焦点时不碰选区（设选区会把焦点抢回来）。
+ * box（标着 PENDING 的段落）里只有 $$ 的一行变成空公式块（closeDollarLines），换掉这一段；开头已经不是 $$ 了的只去掉标记。
+ * focused：编辑区有焦点，光标在这一段里时放回去（只有 $$ 的那一行里的放进公式块）；没有焦点时不碰选区（设选区会把焦点抢回来），告诉编辑器光标该在哪（caretMoved）。
  * 新的公式块的预览马上画出来（Vditor 画的时候也是）
  */
 function closeBox(box: Element, ed: DollarEditor, focused: boolean): void {
@@ -298,7 +313,7 @@ function closeBox(box: Element, ed: DollarEditor, focused: boolean): void {
     return
   }
   const sel = getSelection()
-  const range = focused && sel?.rangeCount ? sel.getRangeAt(0).cloneRange() : null
+  const range = sel?.rangeCount ? sel.getRangeAt(0).cloneRange() : null
   const inside = !!range && box.contains(range.startContainer)
   if (inside && range) {
     range.collapse(true)
@@ -320,8 +335,10 @@ function closeBox(box: Element, ed: DollarEditor, focused: boolean): void {
     else r.setStartBefore(wbr)
     r.collapse(true)
     wbrs.forEach((w) => w.remove())
-    sel.removeAllRanges()
-    sel.addRange(r)
+    if (focused) {
+      sel.removeAllRanges()
+      sel.addRange(r)
+    } else ed.caretMoved(r)
   } else wbrs.forEach((w) => w.remove())
   for (const n of nodes)
     for (const p of Array.from(n.querySelectorAll<HTMLElement>('.vditor-ir__preview[data-render="2"]'))) {
@@ -374,6 +391,15 @@ export function watchDollars(el: HTMLElement, editor: () => DollarEditor | null)
     // Vditor 没有重画（它看光标前后都是空格时不画）：自己换
     if (box.isConnected && box.hasAttribute(PENDING)) closeBox(box, ed, true)
   }
+  // 字没经过正常的按键进了 $$ 后面（输入法直接上屏的 “ ‘ 《、从别的程序拖进来的字），Vditor 也没重画（Vditor 的 input 先看）：自己照原来那样画成公式块。
+  // 输入法正在输入时不管（上屏时 Vditor 会重画）
+  const onInput = (e: Event): void => {
+    const ed = editor()
+    if (!ed || (e instanceof InputEvent && e.isComposing)) return
+    const sel = getSelection()
+    const box = sel?.rangeCount ? elementOf(sel.getRangeAt(0).startContainer)?.closest('p, li') : null
+    if (box?.hasAttribute(PENDING) && ed.root.contains(box) && typedPast(box.outerHTML)) closeBox(box, ed, document.activeElement === ed.root)
+  }
   // 光标离开了这一段：变成空公式块
   const onSelection = (): void => {
     const ed = editor()
@@ -387,10 +413,12 @@ export function watchDollars(el: HTMLElement, editor: () => DollarEditor | null)
     pending(ed).forEach((box) => closeBox(box, ed, false))
   }
   el.addEventListener('keydown', onKey, true)
+  el.addEventListener('input', onInput)
   document.addEventListener('selectionchange', onSelection)
   el.addEventListener('focusout', onBlur)
   return () => {
     el.removeEventListener('keydown', onKey, true)
+    el.removeEventListener('input', onInput)
     document.removeEventListener('selectionchange', onSelection)
     el.removeEventListener('focusout', onBlur)
   }

@@ -1,7 +1,9 @@
 // 行首打的 $$（离线，markdownDollars.ts）：打完还是两个普通的 $，接着打字（字、回车、空格）才变成公式块，和原来一样；
 // 光标挪到两个 $ 中间再打字是行内公式 $x$（以前按 ← 光标跳出公式块、字打到了上一段的最后）；
 // 还只有 $$ 时光标离开这一段、⌘S、编辑区失去焦点、切到别的标签：变成空公式块，存下来没有落单的 $$ 行。
-// 列表项、引用、⇧↵ 的下一行一样；段落中间的 $$、粘贴的 $$ 照旧；输入法上屏时变成公式块；可以撤销、重做；没改的块一个字节都不变。每一项都看保存后的文件
+// 列表项、引用、⇧↵ 的下一行一样；段落中间的 $$、粘贴的 $$ 照旧；输入法上屏时变成公式块；可以撤销、重做；没改的块一个字节都不变。
+// 还只有 $$ 时整篇重画（全部替换）不吞掉后面的段落；输入法直接上屏的 “、拖进来的字一样变成公式块；切回标签、焦点回来时光标在公式块里；
+// ⇧↵ 的下一行是 $$ 时回上一行改字不多出光标。每一项都看保存后的文件
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
@@ -30,6 +32,14 @@ const FILES = {
   'paste.md': 'aaa\n',
   'ime.md': 'aaa\n',
   'undo.md': 'aaa\n',
+  // 25 段 foo（多于 20 块：全部替换时整篇重画一次）
+  'replace-all.md': `aaa\n\n${Array.from({ length: 25 }, (_, i) => `foo ${i}`).join('\n\n')}\n`,
+  'ime-quote.md': 'aaa\n\nbbb\n',
+  'drop.md': 'aaa\n\nbbb\n',
+  'refocus-enter.md': 'aaa\n\nccc\n',
+  'refocus-back.md': 'aaa\n\nccc\n',
+  'refocus-break.md': 'aaa\n\nccc\n',
+  'break-up.md': 'aaa\n\nccc\n',
   // 对不齐的表格、指向中文文件名的链接、段落里缩进的 $$（Lute 画成这一段里的一行字）：Lute 重写时会变，没改的块要照原文
   'keep.md': '| a | bbbb |\n|---|---|\n| 1 | 2 |\n\n[说明](./说明.md)\n\n缩进的公式接在段落里\n    $$\n还是这一段\n\nlast\n'
 }
@@ -307,4 +317,102 @@ test('打了 $$ 没接着打字就离开、保存：别的块一个字节都不�
   await editor().getByText('last').click()
   await expect(mathBlocks()).toHaveCount(1)
   await saved('keep.md', `${FILES['keep.md']}\n$$\n\n\n$$\n`)
+})
+
+test('还只有 $$ 时点「全部替换」（焦点留在编辑区，替换的块多、整篇重画）：后面的段落不被吞进公式块，$$ 变成空公式块', async () => {
+  await open('replace-all.md')
+  await caret(editor(), 'aaa')
+  await page.keyboard.press('Meta+Alt+F')
+  const bar = page.getByRole('search', { name: '查找和替换' })
+  await bar.getByRole('textbox', { name: '查找' }).fill('foo')
+  await bar.getByRole('textbox', { name: '替换为' }).fill('bar')
+  await expect(bar.getByRole('status')).toHaveText('1/25')
+  await caret(editor(), 'aaa')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('$$')
+  await expect(pendingDollars()).toHaveText('$$')
+  // 点按钮时焦点留在编辑区（FindBar 的 keepFocus），没有失去焦点
+  await bar.getByRole('button', { name: '全部替换' }).click()
+  await expect(bar.getByRole('status')).toHaveText('已替换 25 处')
+  await expect(editor().locator('p', { hasText: /^bar 24$/ })).toHaveCount(1)
+  await expect(pendingDollars()).toHaveCount(0)
+  await expect(mathBlocks()).toHaveCount(1)
+  await expect(mathBlocks().locator('code[data-type="math-block"]')).toHaveText(/^\s*$/)
+  await saved('replace-all.md', `aaa\n\n$$\n\n\n$$\n\n${Array.from({ length: 25 }, (_, i) => `bar ${i}`).join('\n\n')}\n`)
+  await bar.getByRole('textbox', { name: '查找' }).press('Escape')
+  await expect(bar).toHaveCount(0)
+})
+
+test('$$ 后面的字没经过正常的按键进来（输入法直接上屏的 “，拖进来的字）：一样变成公式块，存下来没有 $$“ 这样的行', async () => {
+  await dollarsAfter('ime-quote.md', 'aaa')
+  // 输入法直接上屏标点：keydown 是 229，没有输入法的组合事件；Vditor 看到 “ ‘ 《 不重画
+  await editor().evaluate((el) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Process', keyCode: 229, bubbles: true, cancelable: true })))
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Input.insertText', { text: '“' })
+  await expect(mathBlocks()).toHaveCount(1)
+  await expect(mathBlocks().locator('code[data-type="math-block"]')).toHaveText('“')
+  await editor().getByText('bbb').click()
+  await saved('ime-quote.md', 'aaa\n\n$$\n“\n$$\n\nbbb\n')
+  // 从别的程序拖进来的纯文字（insertFromDrop，Vditor 也不重画）
+  await dollarsAfter('drop.md', 'aaa')
+  await editor().evaluate((el) => {
+    getSelection()?.getRangeAt(0).insertNode(document.createTextNode('x'))
+    el.dispatchEvent(new InputEvent('input', { inputType: 'insertFromDrop', bubbles: true }))
+  })
+  await expect(mathBlocks()).toHaveCount(1)
+  await expect(mathBlocks().locator('code[data-type="math-block"]')).toHaveText('x')
+  await editor().getByText('bbb').click()
+  await saved('drop.md', 'aaa\n\n$$\nx\n$$\n\nbbb\n')
+})
+
+/** 打开 name、在 aaa 后面回车打 $$，切到 tab-b.md 再切回来，焦点回到编辑区（不是点进来的：放回记着的光标）：光标在空公式块里，不在藏起来的 $$ 里 */
+async function backFromTab(name: string): Promise<void> {
+  await open('tab-b.md')
+  await dollarsAfter(name, 'aaa')
+  await page.getByRole('tab', { name: 'tab-b.md', exact: true }).click()
+  await expect(editor()).toHaveText('bbb')
+  await page.getByRole('tab', { name, exact: true }).click()
+  await expect(mathBlocks()).toHaveCount(1)
+  await editor().focus()
+  expect(
+    await page.evaluate(() => {
+      const at = getSelection()?.getRangeAt(0).startContainer
+      return !!(at instanceof Element ? at : at?.parentElement)?.closest('code[data-type="math-block"]')
+    })
+  ).toBe(true)
+}
+
+test('还只有 $$ 时切到别的标签再回来、焦点回到编辑区：光标在空公式块里，回车、退格、⇧↵ 再打字和原来一样', async () => {
+  await backFromTab('refocus-enter.md')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('k')
+  await saved('refocus-enter.md', 'aaa\n\n$$\nk\n$$\n\nccc\n')
+  // 退格：空公式块去掉，字打在空了的那一段里（不是上一段的最后）
+  await backFromTab('refocus-back.md')
+  await page.keyboard.press('Backspace')
+  await page.keyboard.type('k')
+  await expect(editor().locator('p').first()).toHaveText('aaa')
+  await saved('refocus-back.md', 'aaa\n\nk\n\nccc\n')
+  await backFromTab('refocus-break.md')
+  await page.keyboard.press('Shift+Enter')
+  await page.keyboard.type('k')
+  await saved('refocus-break.md', 'aaa\n\n$$\nk\n$$\n\nccc\n')
+})
+
+test('⇧↵ 换出的 $$ 还没变成公式块时回到上一行改字：还是两个 $，离开这一段后变成空公式块，别处打的字不会跳进公式块', async () => {
+  await open('break-up.md')
+  await caret(editor(), 'aaa')
+  await page.keyboard.press('Shift+Enter')
+  await page.keyboard.type('$$')
+  await page.keyboard.press('ArrowUp')
+  await page.keyboard.type('b')
+  await expect(pendingDollars()).toHaveCount(1)
+  await expect(mathBlocks()).toHaveCount(0)
+  await editor().getByText('ccc').click()
+  await page.keyboard.press('End')
+  await page.keyboard.type('ZW')
+  await expect(editor().locator('p').last()).toHaveText('cccZW')
+  await expect(mathBlocks()).toHaveCount(1)
+  expect(await editor().evaluate((el) => el.querySelectorAll('wbr').length)).toBe(0)
+  await saved('break-up.md', 'aaba\n\n$$\n\n\n$$\n\ncccZW\n')
 })
