@@ -9,6 +9,7 @@
 // 记打开时的样子带着的光标（base、Vditor 第一次按键时的 recordFirstPosition）都用编辑区的复制品记（caretCopy），不动编辑区本身。
 // 用到 Vditor 的私有字段和内部做法（撤销、重做栈，ir.processTimeoutId，记撤销时编辑区里有 <wbr> 就拿它当光标），vditor 固定在 3.11.3（安装包指纹里有它），升级时要重新核对
 import type Vditor from 'vditor'
+import { isMod } from './editorKeys'
 
 type Editor = Vditor['vditor']
 
@@ -19,9 +20,8 @@ const stacksOf = (v: Editor): { undoStack: unknown[]; redoStack: unknown[] } =>
 /** 第一次改动之前会先来的事件（在编辑器外层的捕获阶段听，先于编辑器里所有的处理） */
 const BEFORE_EDIT = ['keydown', 'beforeinput', 'paste', 'cut', 'drop', 'click', 'compositionstart']
 
-/** ⌘Z（Windows 上 Ctrl+Z）撤销，不是 ⇧⌘Z */
-export const isUndoKey = (e: { key: string; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean }): boolean =>
-  (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z'
+/** ⌘Z（Windows 上 Ctrl+Z）撤销，不是 ⇧⌘Z。和 Vditor 认的一样（isMod）：macOS 上的 Ctrl+Z、Windows 上的 Win+Z 不撤销，也就不能把正在打的一段截成一步 */
+export const isUndoKey = (e: KeyboardEvent): boolean => isMod(e) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z'
 
 /**
  * 光标在编辑区 root 里时：root 复制一份、在光标处放一个 <wbr>；不在时是 null。Vditor 记撤销时看到编辑区里有 <wbr> 就拿它当光标，自己不插光标标记、记完也不重设选区。
@@ -94,11 +94,13 @@ export function keepUndo(v: Editor, target: EventTarget): UndoKeeper {
     }
   }
   // Vditor 每次按键都来给打开时的样子补上光标：只在撤销栈里只有打开时的样子、没有能重做的、之后还没改过（内容和记下的一样）时记得上，
-  // 别的时候它什么都不做，也就不复制编辑区（长文件每次按键都复制一遍太慢）
+  // 别的时候它什么都不做，也就不复制编辑区（长文件每次按键都复制一遍太慢）。
+  // 这个按键里 base 刚记下打开时的样子（basedOn）：记下的就是现在的光标，不用再记一遍（又要复制两遍编辑区）
   const first = undo.recordFirstPosition.bind(undo)
+  let basedOn: Event | null = null
   undo.recordFirstPosition = (vd, e) => {
     const { undoStack, redoStack } = stacksOf(v)
-    if (undoStack.length === 1 && !redoStack.length && ir.processTimeoutId === seen) onCopy(() => first(vd, e))
+    if (e !== basedOn && undoStack.length === 1 && !redoStack.length && ir.processTimeoutId === seen) onCopy(() => first(vd, e))
   }
 
   const base = (): void => {
@@ -108,6 +110,7 @@ export function keepUndo(v: Editor, target: EventTarget): UndoKeeper {
     if (ir.processTimeoutId === opening) clearTimeout(opening)
   }
   const onEvent = (e: Event): void => {
+    if (!stacksOf(v).undoStack.length) basedOn = e
     base()
     // 撤销栈里只有打开时的样子时，Vditor 的撤销按钮是灰的，⌘Z 什么都不做：先记下这一步，Vditor 接着处理这个 ⌘Z 时就能撤销
     const key = e as KeyboardEvent

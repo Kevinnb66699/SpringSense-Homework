@@ -2,10 +2,13 @@
 // 每次改动后 Vditor 重新定一次计时（ir.processTimeoutId 换了），停够 800ms 时到时记一步；撤销、重做自己也定一次计时，到时不记。
 // 刚打完字就撤销：先把还没记下的这一段记成一步，只撤掉它，重做还回来；撤销后打了字再重做：字不丢；没有新改动时撤销、重做不多记一步；
 // 第一次改动之前（按键、点击、粘贴…）还没记下打开时的样子就马上记下、清掉打开时的那次计时；Vditor 给打开时的样子补光标只在它记得上时交给它；
-// ⌘Z 的按键先记下（撤销按钮灰着时 Vditor 不调撤销）
+// ⌘Z 的按键先记下（撤销按钮灰着时 Vditor 不调撤销），macOS 上的 Ctrl+Z（不撤销）不记；base 刚在这个按键里记下时 Vditor 补光标不再记一遍
 import type Vditor from 'vditor'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isUndoKey, keepUndo } from '../../src/renderer/src/components/workspace/markdownUndo'
+
+// editorKeys.ts（isMod）一加载就读 navigator 看是不是 macOS：在 macOS 上（node 里没有 navigator）
+vi.hoisted(() => vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)' }))
 
 /** Vditor 撤销的小模型：栈里放整篇的字（真的是补丁），记一步、撤销、重做和它一样 */
 function fakeEditor(text = 'start') {
@@ -59,9 +62,10 @@ function fakeEditor(text = 'start') {
 }
 
 /** 编辑器外层收到的事件（node 里没有 KeyboardEvent：带上要看的几个字段） */
-function fire(target: EventTarget, type: string, key: Partial<KeyboardEvent> = {}): void {
+function fire(target: EventTarget, type: string, key: Partial<KeyboardEvent> = {}): KeyboardEvent {
   const e = Object.assign(new Event(type), { key: '', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, isComposing: false, ...key })
   target.dispatchEvent(e)
+  return e as unknown as KeyboardEvent
 }
 
 beforeEach(() => {
@@ -205,6 +209,32 @@ describe('Vditor 给打开时的样子补上光标（recordFirstPosition）', ()
     press()
     expect(first).toHaveBeenCalledTimes(1)
   })
+
+  it('base 刚在这个按键里记下打开时的样子（光标就是现在的）：同一个按键里不再交给它（长文件少复制两遍编辑区）；下一个按键照常交给它', () => {
+    const ed = fakeEditor()
+    const first = ed.v.undo!.recordFirstPosition as ReturnType<typeof vi.fn>
+    const target = new EventTarget()
+    keepUndo(ed.v, target)
+    const key = fire(target, 'keydown', { key: 'PageDown' })
+    expect(ed.stack.undoStack).toEqual(['start'])
+    ed.v.undo!.recordFirstPosition(ed.v, key)
+    expect(first).not.toHaveBeenCalled()
+    const next = fire(target, 'keydown', { key: 'PageDown' })
+    ed.v.undo!.recordFirstPosition(ed.v, next)
+    expect(first).toHaveBeenCalledTimes(1)
+    expect(first).toHaveBeenCalledWith(ed.v, next)
+  })
+
+  it('点击时记下的（不是按键）：之后第一次按键照常交给它', () => {
+    const ed = fakeEditor()
+    const first = ed.v.undo!.recordFirstPosition as ReturnType<typeof vi.fn>
+    const target = new EventTarget()
+    keepUndo(ed.v, target)
+    fire(target, 'click')
+    const key = fire(target, 'keydown', { key: 'ArrowLeft' })
+    ed.v.undo!.recordFirstPosition(ed.v, key)
+    expect(first).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('⌘Z 的按键', () => {
@@ -218,7 +248,7 @@ describe('⌘Z 的按键', () => {
     expect(ed.stack.undoStack).toEqual(['start', 'start fast'])
   })
 
-  it('输入法正在输入、⇧⌘Z、别的键：不记', () => {
+  it('输入法正在输入、⇧⌘Z、别的键、macOS 上的 Ctrl+Z（Vditor 不撤销）：不记，打了一半的一段不被截成一步', () => {
     const ed = fakeEditor()
     const target = new EventTarget()
     keepUndo(ed.v, target)
@@ -227,17 +257,35 @@ describe('⌘Z 的按键', () => {
     fire(target, 'keydown', { key: 'z', metaKey: true, isComposing: true })
     fire(target, 'keydown', { key: 'z', metaKey: true, shiftKey: true })
     fire(target, 'keydown', { key: 'b', metaKey: true })
+    fire(target, 'keydown', { key: 'z', ctrlKey: true })
     expect(ed.stack.undoStack).toEqual(['start'])
   })
+})
 
-  it('isUndoKey：⌘Z、Ctrl+Z（大小写都算）；⇧⌘Z、⌥⌘Z、Z 不算', () => {
-    const k = (key: string, mods: Partial<Record<'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey', boolean>> = {}) =>
-      isUndoKey({ key, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, ...mods })
+type Mods = Partial<Record<'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey', boolean>>
+const keyOf = (key: string, mods: Mods = {}): KeyboardEvent => ({ key, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, ...mods }) as KeyboardEvent
+
+describe('isUndoKey（和 Vditor 认的撤销键一样）', () => {
+  it('macOS：⌘Z（大小写都算）；Ctrl+Z、⌃⌘Z、⇧⌘Z、⌥⌘Z、Z 不算', () => {
+    const k = (key: string, mods?: Mods): boolean => isUndoKey(keyOf(key, mods))
     expect(k('z', { metaKey: true })).toBe(true)
-    expect(k('Z', { ctrlKey: true })).toBe(true)
+    expect(k('Z', { metaKey: true })).toBe(true)
+    expect(k('z', { ctrlKey: true })).toBe(false)
+    expect(k('z', { metaKey: true, ctrlKey: true })).toBe(false)
     expect(k('z', { metaKey: true, shiftKey: true })).toBe(false)
     expect(k('z', { metaKey: true, altKey: true })).toBe(false)
     expect(k('z')).toBe(false)
     expect(k('y', { metaKey: true })).toBe(false)
+  })
+
+  it('Windows：Ctrl+Z（大小写都算）；Win+Z、Ctrl+⇧Z 不算', async () => {
+    vi.resetModules()
+    vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' })
+    const win = await import('../../src/renderer/src/components/workspace/markdownUndo')
+    const k = (key: string, mods?: Mods): boolean => win.isUndoKey(keyOf(key, mods))
+    expect(k('z', { ctrlKey: true })).toBe(true)
+    expect(k('Z', { ctrlKey: true })).toBe(true)
+    expect(k('z', { metaKey: true })).toBe(false)
+    expect(k('z', { ctrlKey: true, shiftKey: true })).toBe(false)
   })
 })

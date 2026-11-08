@@ -1,7 +1,8 @@
 // Markdown 编辑器的撤销（离线，markdownUndo.ts）：Vditor 停顿 800ms 才记一步，打开后也要 800ms 才记下打开时的样子。
 // 刚打完字（还不到 800ms）就 ⌘Z：只撤掉刚打的这一段，前面的字还在，⇧⌘Z 还回来（以前两段一起没了，刚打的再也回不来）；
 // 撤销后打了字马上 ⇧⌘Z：打的字不丢；打开后马上打字、粘贴、点工具条：⌘Z 回到打开时的样子（以前撤不回去）；
-// ⇧↵、粘贴、工具条、全部替换、行首 $$ 变成公式块之后马上 ⌘Z 撤回这一步、⇧⌘Z 重做；离开作业再回来（标签记着）打开的文件一样；
+// ⇧↵（接着打了字的、什么都没打的）、粘贴、工具条（列表、公式、标题）、全部替换、行首 $$ 变成公式块之后马上 ⌘Z 撤回这一步、⇧⌘Z 重做；离开作业再回来（标签记着）打开的文件一样；
+// 全部替换后打了字马上在查找框里 ⌘Z：⇧⌘Z（查找框里的、编辑区里的）重做回来光标在刚打的字后面（以前在所有段落外面，接着打的字到了最前面）；
 // 打开后第一次按键记光标时不改编辑区（以前停够了再在表格格子里 ⇧↵，换行没了）。
 // 一步有多大不变：停顿够了的每一段各是一步。每一项都看编辑区里的字和保存后的文件
 import { readFileSync } from 'node:fs'
@@ -23,9 +24,14 @@ const FILES = {
   'first-list.md': 'start\n',
   'bursts.md': 'start\n',
   'break.md': 'start\n',
+  'break-bare.md': 'start\n',
   'paste.md': 'start\n',
   'list.md': 'start\n',
+  'math.md': 'start\n',
+  'heading.md': 'start\n',
   'replace.md': 'foo one\n\nfoo two\n',
+  'replace-typed.md': 'foo one\n\nfoo two\n',
+  'replace-redo.md': 'foo one\n\nfoo two\n',
   'dollars.md': 'aaa\n',
   'tabs.md': 'start\n',
   'table.md': '| a | b |\n| - | - |\n| x | y |\n'
@@ -116,6 +122,19 @@ async function shows(expected: string, stay = 0): Promise<void> {
 async function saved(name: string, expected: string): Promise<void> {
   await page.keyboard.press('Meta+S')
   await expect.poll(() => file(name)).toBe(expected)
+}
+
+/** 打开查找栏，把 foo 全部替换成 bar（文件里有两处），返回查找栏 */
+async function replaceAll(): Promise<Locator> {
+  await page.keyboard.press('Meta+Alt+F')
+  const bar = page.getByRole('search', { name: '查找和替换' })
+  await bar.getByRole('textbox', { name: '查找' }).fill('foo')
+  await bar.getByRole('textbox', { name: '替换为' }).fill('bar')
+  await expect(bar.getByRole('status')).toHaveText('1/2')
+  await bar.getByRole('button', { name: '全部替换' }).click()
+  await expect(bar.getByRole('status')).toHaveText('已替换 2 处')
+  await shows('bar one\nbar two')
+  return bar
 }
 
 test.beforeAll(async () => {
@@ -282,6 +301,30 @@ test('⇧↵ 换行接着打字、马上 ⌘Z：撤回这一步（换行和字�
   await saved('break.md', 'start AAA  \nx\n')
 })
 
+test('⇧↵ 换行后什么都没打、马上 ⌘Z：撤回换行，前面的字还在；⇧⌘Z 重做回到新的一行，接着打的字在那一行', async () => {
+  await open('break-bare.md')
+  await settle()
+  await caretEnd()
+  await type(' AAA')
+  await settle()
+  const p = editor().locator('p').first()
+  const one = await p.evaluate((el) => el.getBoundingClientRect().height)
+  await page.keyboard.press('Shift+Enter')
+  await expect(p.locator('br')).not.toHaveCount(0)
+  await page.waitForTimeout(100)
+  await undo()
+  await shows('start AAA', 1500)
+  await expect(editor().locator('p br')).toHaveCount(0)
+  await redo()
+  // 新的一行又显示出来了（占位的 <br> 也回来了）；还没打字：不存多余的东西
+  await expect.poll(() => p.evaluate((el) => el.getBoundingClientRect().height)).toBeGreaterThan(one * 1.5)
+  await saved('break-bare.md', 'start AAA\n')
+  await type('y')
+  await shows('start AAA\ny')
+  await expect(editor().locator('p')).toHaveCount(1)
+  await saved('break-bare.md', 'start AAA  \ny\n')
+})
+
 test('粘贴后马上 ⌘Z：只撤掉粘贴的，前面打的字还在；⇧⌘Z 重做', async () => {
   await open('paste.md')
   await settle()
@@ -315,6 +358,43 @@ test('工具条变成列表后马上 ⌘Z：变回段落，前面打的字还在
   await saved('list.md', '* start AAA\n')
 })
 
+test('工具条插入公式块后马上 ⌘Z：公式块没了，前面打的字还在；⇧⌘Z 重做', async () => {
+  await open('math.md')
+  await settle()
+  await caretEnd()
+  await type(' AAA')
+  await settle()
+  await toolbar().getByRole('button', { name: '公式' }).click()
+  await expect(mathBlocks()).toHaveCount(1)
+  await page.waitForTimeout(100)
+  await undo()
+  await expect(mathBlocks()).toHaveCount(0)
+  await shows('start AAA', 1500)
+  await redo()
+  await expect(mathBlocks()).toHaveCount(1)
+  await caret('AAA', 3)
+  // 和不撤销、不重做时存的一样（空的公式块）
+  await saved('math.md', 'start AAA\n\n$$\n\n\n$$\n')
+})
+
+test('工具条变成二级标题后马上 ⌘Z：变回段落，前面打的字还在；⇧⌘Z 重做', async () => {
+  await open('heading.md')
+  await settle()
+  await caretEnd()
+  await type(' AAA')
+  await settle()
+  await toolbar().getByRole('button', { name: '标题' }).click()
+  await page.getByRole('menu', { name: '标题' }).getByRole('menuitem', { name: '二级标题' }).click()
+  await expect(editor().locator('h2')).toHaveText('## start AAA')
+  await page.waitForTimeout(100)
+  await undo()
+  await expect(editor().locator('h2')).toHaveCount(0)
+  await shows('start AAA', 1500)
+  await redo()
+  await expect(editor().locator('h2')).toHaveText('## start AAA')
+  await saved('heading.md', '## start AAA\n')
+})
+
 test('全部替换后马上 ⌘Z：一步撤回全部替换，前面打的字还在；⇧⌘Z 重做', async () => {
   await open('replace.md')
   await settle()
@@ -335,6 +415,46 @@ test('全部替换后马上 ⌘Z：一步撤回全部替换，前面打的字还
   await redo()
   await shows('bar one\nbar two AAA')
   await saved('replace.md', 'bar one\n\nbar two AAA\n')
+})
+
+test('全部替换后在编辑区打字、马上回到查找框 ⌘Z：只撤掉刚打的字；⇧⌘Z 还回来、光标在它后面，Esc 后接着打的字跟在后面', async () => {
+  await open('replace-typed.md')
+  await settle()
+  await caretEnd()
+  const bar = await replaceAll()
+  await caretEnd()
+  await type(' X')
+  await bar.getByRole('textbox', { name: '查找' }).click()
+  await undo()
+  await shows('bar one\nbar two', 1500)
+  await redo()
+  await shows('bar one\nbar two X')
+  await page.keyboard.press('Escape')
+  await expect(editor()).toBeFocused()
+  await type('!')
+  // 以前：! 打在了最前面（!bar one）
+  await shows('bar one\nbar two X!')
+  await saved('replace-typed.md', 'bar one\n\nbar two X!\n')
+})
+
+test('全部替换后打字、马上在查找框 ⌘Z 撤掉，回到编辑区 ⇧⌘Z：字回来、光标在它后面，接着打的字跟在后面', async () => {
+  await open('replace-redo.md')
+  await settle()
+  await caretEnd()
+  const bar = await replaceAll()
+  await caretEnd()
+  await type(' X')
+  await bar.getByRole('textbox', { name: '查找' }).click()
+  await undo()
+  await shows('bar one\nbar two', 1500)
+  await page.keyboard.press('Escape')
+  await expect(editor()).toBeFocused()
+  await redo()
+  await shows('bar one\nbar two X')
+  await type('Q')
+  // 以前：重做回来光标在所有段落外面（编辑区本身的开头），Q 打在了最前面（Qbar one）
+  await shows('bar one\nbar two XQ')
+  await saved('replace-redo.md', 'bar one\n\nbar two XQ\n')
 })
 
 test('行首 $$ 没接着打字、光标离开变成空公式块后马上 ⌘Z：回到打 $$ 之前；⇧⌘Z 回到空公式块', async () => {
