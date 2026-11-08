@@ -2,6 +2,7 @@
 // 高亮用 CSS Custom Highlight API（CSS.highlights + ::highlight，样式在 FindBar.module.css）：不改编辑区的 DOM，也就不进 Vditor 的撤销记录
 import type Vditor from 'vditor'
 import { motionEase, motionMs } from '../../hooks/useOpenMotion'
+import { caretLine, dropTrailingBreak } from './editorKeys'
 import { applyReplace, collectBlocks, findMatches, piecesOf, replacementFor, textOf, type Match, type Pos, type Segment } from './findReplace'
 
 type Seg = Segment<Text, HTMLElement>
@@ -364,6 +365,13 @@ export function createVditorFind(host: HTMLElement, vditor: Vditor, inset: () =>
         sel?.removeAllRanges()
         sel?.addRange(r)
       }
+      // 重画后光标在 <wbr> 处（Vditor 放的）：替换掉了 ⇧↵ 后一整行的字时，markdownBreaks 的 keepEmptyLine 在这里放回了占位的 <br>（好接着在这一行打字）。
+      // 替换完焦点回到查找栏，光标不在这一行上：和光标离开这一行一样去掉（dropTrailingBreak），不然屏幕上多一个空行、文件里没有。表格格子里的不动
+      const render = (): void => {
+        vditor.insertValue('', true)
+        const line = caretLine(el)
+        if (line && !line.matches('td, th')) dropTrailingBreak(line)
+      }
       // 让 Vditor 重画改过的块（和打字之后一样：新写的 Markdown 标记、公式交给 Lute，硬换行由 markdownBreaks 保留）。
       // insertValue('') 不插入东西，只是让 Vditor 按光标所在的块重画（列表、引用、链接引用它自己会扩大范围）；光标在编辑区本身上时重画整篇
       if (spots.size > WHOLE_DOC) {
@@ -371,7 +379,7 @@ export function createVditorFind(host: HTMLElement, vditor: Vditor, inset: () =>
         const r = document.createRange()
         r.setStart(el, 0)
         select(r)
-        vditor.insertValue('', true)
+        render()
       } else {
         // 一块一块从后往前；最后一个是第一处所在的块，这时才放 <wbr>（Vditor 重画后找的是编辑区里第一个 <wbr>）
         const list = [...spots.values()].reverse()
@@ -380,7 +388,7 @@ export function createVditorFind(host: HTMLElement, vditor: Vditor, inset: () =>
           if (!r.startContainer.isConnected || r.startContainer === el) return
           if (i === list.length - 1) mark()
           select(r)
-          vditor.insertValue('', true)
+          render()
         })
       }
       const caret = marked && sel?.rangeCount ? sel.getRangeAt(0) : null
