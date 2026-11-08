@@ -26,6 +26,8 @@ function crossFade(pane: HTMLElement): void {
   ghost.dataset.fading = ''
   ghost.style.pointerEvents = 'none'
   ghost.style.zIndex = '1'
+  // 复制出来的「即时渲染 | 源码 + 预览」不显示：新工具条上同一个位置的开关自己把选中的底色滑过去（useSegmentThumb）
+  ghost.querySelectorAll<HTMLElement>('[data-md-switch]').forEach((el) => (el.style.visibility = 'hidden'))
   pane.parentElement.appendChild(ghost)
   const from = pane.querySelectorAll('*')
   const to = ghost.querySelectorAll('*')

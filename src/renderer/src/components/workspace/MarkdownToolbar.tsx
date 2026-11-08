@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { MarkdownMode } from '../../hooks/useMarkdownPrefs'
 import { useOpenMotion } from '../../hooks/useOpenMotion'
+import { useSegmentThumb } from '../../hooks/useSegmentThumb'
 import { cx } from '../../ui/format'
 import { IconChevronDown, IconPencil, IconTable } from '../../ui/icons'
 import { IconBold, IconCode, IconHeading, IconImagePlus, IconList, IconSigma } from './icons'
@@ -194,12 +195,21 @@ const MODES: { mode: MarkdownMode; label: string; title: string; Icon: typeof Ic
 
 /** 「即时渲染 | 源码 + 预览」：放在两种编辑器工具条的最右边，所有 Markdown 标签一起换 */
 export function MarkdownModeSwitch({ mode, onChange }: { mode: MarkdownMode; onChange(mode: MarkdownMode): void }): React.JSX.Element {
+  const group = useRef<HTMLDivElement>(null)
+  // 选中的底色从原来那一格滑过来（换模式时工具条整个换成新的，见 useSegmentThumb）
+  useSegmentThumb(
+    group,
+    MODES.findIndex((m) => m.mode === mode),
+    'markdown-mode'
+  )
   return (
-    <div role="group" aria-label="编辑模式" className={s.modes}>
+    <div ref={group} role="group" aria-label="编辑模式" className={s.modes} data-md-switch="">
+      <span className={s.modeThumb} data-seg-thumb="" aria-hidden="true" />
       {MODES.map((m) => (
         <button
           key={m.mode}
           type="button"
+          data-seg=""
           data-md-mode={m.mode}
           className={cx(s.mode, m.mode === mode && s.modeOn)}
           aria-pressed={m.mode === mode}

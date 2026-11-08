@@ -508,6 +508,33 @@ test('编辑区窄时预览放到原文下面，拖动条横过来', async () =>
   await expect(source()).toBeVisible({ timeout: 20_000 })
 })
 
+test('「即时渲染 | 源码 + 预览」：选中的底色从原来那一格滑到新的一格，停在选中的按钮后面；淡出的那一层里不显示这个开关', async () => {
+  await open('long.md')
+  const thumb = (): Locator => toolbar().locator('[data-seg-thumb]')
+  /** 底色和选中的按钮左右对齐 */
+  const aligned = (name: '即时渲染' | '源码 + 预览'): Promise<boolean> =>
+    Promise.all([thumb().boundingBox(), modeButton(name).boundingBox()]).then(([t, b]) => !!t && !!b && Math.abs(t.x - b.x) < 1 && Math.abs(t.width - b.width) < 1)
+  await expect.poll(() => aligned('源码 + 预览')).toBe(true)
+  await modeButton('即时渲染').click()
+  // 新工具条上的底色在滑（CSS 过渡），淡出的那一层里的开关看不见
+  expect(await thumb().evaluate((el) => el.getAnimations().length)).toBeGreaterThan(0)
+  const ghostSwitch = page.locator('[data-fading] [data-md-switch]')
+  if (await ghostSwitch.count()) expect(await ghostSwitch.first().evaluate((el) => getComputedStyle(el).visibility)).toBe('hidden')
+  await expect.poll(() => aligned('即时渲染')).toBe(true)
+  await expect(vditor()).toBeVisible()
+  await modeButton('源码 + 预览').click()
+  expect(await thumb().evaluate((el) => el.getAnimations().length)).toBeGreaterThan(0)
+  await expect(source()).toBeVisible()
+  await expect.poll(() => aligned('源码 + 预览')).toBe(true)
+  // 减少动态效果：不滑
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  try {
+    expect(await thumb().evaluate((el) => getComputedStyle(el).transitionDuration)).toBe('0s, 0s')
+  } finally {
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+  }
+})
+
 test('减少动态效果：换模式、收起预览都没有过渡', async () => {
   await open('long.md')
   const duration = (pane: Locator): Promise<string> => pane.evaluate((el) => getComputedStyle(el).transitionDuration)

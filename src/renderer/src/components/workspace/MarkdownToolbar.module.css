@@ -3,6 +3,7 @@
 /* ---- 「即时渲染 | 源码 + 预览」（两种编辑器的工具条最右边） ---- */
 
 .modes {
+  position: relative;
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -12,7 +13,22 @@
   border-radius: 8px;
   background: var(--ss-surface-sunken);
 }
+/* 选中的底色：单独一块，从原来那一格滑到新的一格（位置和宽度由 useSegmentThumb 量好写进来） */
+.modeThumb {
+  position: absolute;
+  top: 2px;
+  left: 0;
+  height: 26px;
+  border-radius: 6px;
+  background: var(--ss-surface);
+  box-shadow: var(--ss-shadow-card);
+  pointer-events: none;
+  transition:
+    transform var(--ss-motion) var(--ss-ease),
+    width var(--ss-motion) var(--ss-ease);
+}
 .mode {
+  position: relative;
   flex: none;
   height: 26px;
   display: inline-flex;
@@ -37,9 +53,7 @@
   color: var(--ss-text);
 }
 .modeOn {
-  background: var(--ss-surface);
   color: var(--ss-text);
-  box-shadow: var(--ss-shadow-card);
 }
 .mode:focus-visible {
   outline: none;
