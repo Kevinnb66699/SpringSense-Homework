@@ -157,23 +157,27 @@ export function useFileTree(courseId: string, dir: string, opts: Options = {}) {
     if (invalid) return feedback.warning(invalid)
     setDialogBusy(true)
     try {
+      let moves: Moves = []
+      let shown: string[] = []
       if (dialog.mode === 'rename') {
         const from = dialog.node.path
         const to = joinPath(parentDir(from), name)
         if (to !== from) {
           await api.files.rename(courseId, from, to, dir)
-          if (selected && isUnder(selected.path, from)) setSelected(null)
           optsRef.current.onRenamed?.(from, to)
+          moves = [{ from, to }]
+          shown = [to]
         }
       } else {
         const { parent, mode } = dialog
         const path = joinPath(parent, name)
         await api.files.create(courseId, path, mode, dir)
-        if (parent !== dir) setExpanded((keys) => (keys.includes(parent) ? keys : [...keys, parent]))
         optsRef.current.onCreated?.(path, mode)
+        shown = [path]
       }
       setDialog(null)
-      void reload()
+      // 改好、建好的在文件栏里选中、淡入（所在的文件夹展开），弹窗关了没了的焦点放到它上面：接着能按 ⌘Z 撤销
+      void arrive(moves, shown)
     } catch (err) {
       feedback.error(err)
     } finally {
@@ -182,17 +186,19 @@ export function useFileTree(courseId: string, dir: string, opts: Options = {}) {
   }
 
   /**
-   * 移动、删除、撤销、重做之后：文件树读好后展开着的文件夹、点过的那一项跟着换路径（moves），shown（到了新位置、回到文件栏里的）所在的文件夹展开、
-   * 它们选中（在新的位置高亮）、淡入；淡出着的行（leaving）拿掉
+   * 移动、删除、撤销、重做、重命名、新建之后：文件树读好后展开着的文件夹、点过的那一项跟着换路径（moves），shown（到了新位置、回到文件栏里的）所在的文件夹展开、
+   * 它们选中（在新的位置高亮）、淡入；淡出着的行（leaving）拿掉。removed（拿走了的）：点过的那一项在它里面就不再选着（不然新建会建在拿走了的文件夹里，又把它建出来），也不再多选
    */
-  const arrive = async (moves: Moves, shown: string[] = moves.map((m) => m.to)): Promise<void> => {
+  const arrive = async (moves: Moves, shown: string[] = moves.map((m) => m.to), removed: string[] = []): Promise<void> => {
     await reload()
     setExpanded((keys) => expandedAfter(keys, moves, shown, dir))
     setSelected((n) => {
-      const path = n ? remapPath(n.path, moves) : ''
-      return n && path !== n.path ? { ...n, path, name: baseName(path) } : n
+      if (!n || removed.some((p) => isUnder(n.path, p))) return null
+      const path = remapPath(n.path, moves)
+      return path !== n.path ? { ...n, path, name: baseName(path) } : n
     })
     if (shown.length) setSelection({ paths: shown, anchor: shown[0] })
+    else if (removed.length) setSelection({ paths: null, anchor: null })
     setLeaving([])
     setLanding((l) => ({ paths: shown, seq: l.seq + 1 }))
   }
@@ -224,11 +230,7 @@ export function useFileTree(courseId: string, dir: string, opts: Options = {}) {
       feedback.error(err, '删除失败')
     }
     const removed = r?.removed ?? []
-    if (removed.length) {
-      setSelection({ paths: null, anchor: null })
-      setSelected((n) => (n && removed.some((p) => isUnder(n.path, p)) ? null : n))
-    }
-    await arrive([], [])
+    await arrive([], [], removed)
     if (r?.undoId) optsRef.current.offerUndo?.(trashMessage(removed.length), r.undoId)
     if (r?.failed.length) feedback.error(new Error(r.failed.map((f) => f.error).join('；')), `有 ${r.failed.length} 项没能删除`)
   }
@@ -273,10 +275,13 @@ export function useFileTree(courseId: string, dir: string, opts: Options = {}) {
     void reload()
   }
 
-  /** 在文件树里粘贴（⌘V）：复制到 destDir（和拖进来一样按位置算：焦点在文件夹行 = 这个文件夹，在文件行 = 它所在的文件夹，其它 = 作业文件夹） */
-  const paste = (destDir: string, files: File[]): void => {
+  /**
+   * 在文件树里粘贴（⌘V）：复制到 destDir（和拖进来一样按位置算：焦点在文件夹行 = 这个文件夹，在文件行 = 它所在的文件夹，其它 = 作业文件夹）。
+   * 复制好了才 resolve（这时按的 ⌘Z 等它，见 useFileUndo 的 wait）
+   */
+  const paste = async (destDir: string, files: File[]): Promise<void> => {
     if (!files.length) return feedback.warning('剪贴板里没有文件或图片。可以先在 Finder 里拷贝文件，或者截图到剪贴板，再到这里粘贴')
-    void importFiles(destDir, files, true)
+    return importFiles(destDir, files, true)
   }
 
   const reveal = (path: string): void => {

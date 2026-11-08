@@ -95,12 +95,83 @@ describe('文件栏的撤销 / 重做（fileHistory）', () => {
     writeFileSync(p(`${A}/笔记.md`), '新写的\n')
     const u = await undo()
     expect(u.restored).toEqual([])
-    expect(u.failed).toEqual([{ path: `${A}/笔记.md`, error: '「assignment-01」里已经有「笔记.md」了，没有覆盖它，它已经移到废纸篓' }])
+    expect(u.failed).toEqual([{ path: `${A}/笔记.md`, error: '「assignment-01」里已经有「笔记.md」了，没有覆盖它；删掉的那个「笔记.md」已经移到废纸篓，可以从废纸篓里拖回来' }])
     expect(text(`${A}/笔记.md`)).toBe('新写的\n')
     expect(ctx.trashed).toHaveLength(1)
     expect(ctx.trashed[0].endsWith(join('0', '笔记.md'))).toBe(true)
     expect(peek()).toEqual({ undo: null, redo: null })
     expect(held()).toEqual([])
+  })
+
+  it('撤销删除时原来的位置上是之后的操作顺手建出来的空文件夹（往删掉了的文件夹里新建、移动，又撤销了）：去掉空的，放回来', async () => {
+    await setup({ [`${A}/docs/mine.md`]: '我的\n' })
+    // 往删掉的文件夹里新建：建出了 docs，撤销新建后留下空的
+    await remove([`${A}/docs`])
+    await fileHistory.create(ctx, course.id, `${A}/docs/a.md`, 'file', A)
+    expect((await undo()).removed).toEqual([`${A}/docs/a.md`])
+    expect(readdirSync(p(`${A}/docs`))).toEqual([])
+    expect(await undo()).toMatchObject({ restored: [`${A}/docs`], failed: [] })
+    expect(text(`${A}/docs/mine.md`)).toBe('我的\n')
+    expect(text(`${A}/docs/readme.txt`)).toBe('docs\n')
+
+    // 往删掉的文件夹里移：移动建出了 docs，撤销移动后留下空的
+    await remove([`${A}/docs`])
+    await fileMove.move(ctx, course.id, { dir: A, paths: [`${A}/笔记.md`], dest: `${A}/docs` })
+    await undo()
+    expect(readdirSync(p(`${A}/docs`))).toEqual([])
+    expect(await undo()).toMatchObject({ restored: [`${A}/docs`], failed: [] })
+    expect(text(`${A}/docs/mine.md`)).toBe('我的\n')
+    expect(text(`${A}/笔记.md`)).toBe('我的笔记\n')
+    // 两步再重做、再撤销：照样
+    await redo()
+    await redo()
+    expect(readdirSync(p(`${A}/docs`))).toEqual(['笔记.md'])
+    await undo()
+    expect((await undo()).failed).toEqual([])
+    expect(text(`${A}/docs/mine.md`)).toBe('我的\n')
+    // 移到废纸篓的只有撤销掉的新建（又删了一次，不能再重做了）
+    expect(ctx.trashed.map((t) => t.split('/').slice(-2).join('/'))).toEqual(['0/a.md'])
+    expect(held()).toEqual([])
+  })
+
+  it('撤销时那里是文件夹但里面有东西、要放回的是文件而那里是空文件夹：照旧不覆盖、不去掉；说的是删掉的那个移到了废纸篓', async () => {
+    await setup()
+    await remove([`${A}/docs`])
+    mkdirSync(p(`${A}/docs`))
+    writeFileSync(p(`${A}/docs/新.md`), '新\n')
+    expect((await undo()).failed).toEqual([{ path: `${A}/docs`, error: '「assignment-01」里已经有「docs」了，没有覆盖它；删掉的那个「docs」已经移到废纸篓，可以从废纸篓里拖回来' }])
+    expect(readdirSync(p(`${A}/docs`))).toEqual(['新.md'])
+    expect(ctx.trashed).toHaveLength(1)
+
+    await remove([`${A}/答案.md`])
+    mkdirSync(p(`${A}/答案.md`))
+    expect((await undo()).failed).toHaveLength(1)
+    expect(readdirSync(p(`${A}/答案.md`))).toEqual([])
+    expect(ctx.trashed).toHaveLength(2)
+    expect(ctx.trashed[1].endsWith(join('0', '答案.md'))).toBe(true)
+  })
+
+  it('有项目没能撤销（不再记着）：这次的提示说整步，之后的只说留下的；替换掉的放不回去时说是被替换掉的那个', async () => {
+    await setup()
+    await remove([`${A}/笔记.md`, `${A}/答案.md`])
+    writeFileSync(p(`${A}/笔记.md`), '新写的\n')
+    const u = await undo()
+    expect(u).toMatchObject({ names: ['笔记.md', '答案.md'], restored: [`${A}/答案.md`] })
+    expect(peek().redo?.names).toEqual(['答案.md'])
+    expect((await redo()).names).toEqual(['答案.md'])
+    expect(peek().undo?.names).toEqual(['答案.md'])
+
+    // 移动时替换了 docs/重名.md；之后原来的位置又有了同名的：移不回去，替换掉的也放不回去（移过去的还占着）
+    writeLocal(course, { [`${A}/重名.md`]: '新的\n', [`${A}/docs/重名.md`]: '旧的\n' })
+    await fileMove.move(ctx, course.id, { dir: A, paths: [`${A}/重名.md`], dest: `${A}/docs`, resolutions: { [`${A}/重名.md`]: 'replace' } })
+    writeFileSync(p(`${A}/重名.md`), '又写的\n')
+    const m = await undo()
+    expect(m.failed.map((f) => f.error)).toEqual([
+      '「assignment-01」里已经有「重名.md」了，没有覆盖它',
+      '「docs」里已经有「重名.md」了，没有覆盖它；被替换掉的那个「重名.md」已经移到废纸篓，可以从废纸篓里拖回来'
+    ])
+    expect(ctx.trashed.at(-1)!.endsWith(join('0', '重名.md'))).toBe(true)
+    expect(text(`${A}/docs/重名.md`)).toBe('新的\n')
   })
 
   it('重命名：撤销改回原来的名字、重做再改过去；在别的程序里删掉 / 换掉了的不动；只改大小写的照样能撤销', async () => {

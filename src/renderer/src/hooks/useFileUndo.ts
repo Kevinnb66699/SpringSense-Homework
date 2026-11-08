@@ -7,7 +7,7 @@ import { undoneMessage } from './treeMove'
 type Moves = { from: string; to: string }[]
 
 interface Options {
-  /** 撤销 / 重做时要拿走的行先淡出（见 useFileTree 的 fadeOut） */
+  /** 撤销 / 重做时要拿走的、要换位置的行先淡出（见 useFileTree 的 fadeOut） */
   fadeOut(paths: string[]): Promise<void>
   /**
    * 交给主进程撤销 / 重做之前（moving = 会换位置的，holding = 会拿走放着的）：编辑器里的内容记好、要拿走的没保存的先存好（和它一起放着，再撤销 / 重做时回来）、
@@ -16,8 +16,8 @@ interface Options {
   beforeChange(moving: string[], holding: string[]): Promise<(moves: Moves) => void>
   /** 撤销 / 重做了：拿走的标签关掉，换了位置的标签、读到哪跟着走，提交面板刷新 */
   onChanged(r: FileUndoResult): void
-  /** 文件树读好后展开、选中、淡入 shown（换了位置的、放回来的；见 useFileTree 的 arrive） */
-  arrive(moves: Moves, shown: string[]): Promise<void>
+  /** 文件树读好后展开、选中、淡入 shown（换了位置的、放回来的）；removed（拿走了的）不再选着（见 useFileTree 的 arrive） */
+  arrive(moves: Moves, shown: string[], removed?: string[]): Promise<void>
 }
 
 /** 「已移到…  撤销」的提示停留几秒（鼠标停在上面时不走） */
@@ -41,10 +41,15 @@ export function useFileUndo(courseId: string, dir: string, opts: Options) {
     const o = optsRef.current
     let r: FileUndoResult | null = null
     try {
-      const step = (await api.files.history(courseId, dir))[back ? 'undo' : 'redo']
+      const history = await api.files.history(courseId, dir)
+      // 提示里的「撤销」点了两下：第二下时这一步已经撤销了（在重做的最上面），什么都不用做
+      if (id !== undefined && history.redo?.id === id) return
+      const step = history[back ? 'undo' : 'redo']
       if (!step) return feedback.warning(`没有可以${what}的文件操作`, { key: TOAST_KEY })
       if (id !== undefined && step.id !== id) return feedback.warning('这一步之后又改过文件了，请在文件栏里按 ⌘Z 一步一步撤销', { key: TOAST_KEY })
-      if (step.holding.length) await o.fadeOut(step.holding)
+      // 要拿走的、要换位置的行先淡出（换到的位置上淡入，见 arrive）
+      const leaving = [...step.holding, ...step.moving]
+      if (leaving.length) await o.fadeOut(leaving)
       const release = await o.beforeChange(step.moving, step.holding)
       try {
         r = await api.files[back ? 'undo' : 'redo'](courseId, dir, step.id)
@@ -57,7 +62,7 @@ export function useFileUndo(courseId: string, dir: string, opts: Options) {
       if (r === null) return void o.arrive([], [])
     }
     if (!r) return
-    await o.arrive(r.moves, [...r.moves.map((m) => m.to), ...r.restored])
+    await o.arrive(r.moves, [...r.moves.map((m) => m.to), ...r.restored], r.removed)
     if (r.failed.length) feedback.warning(undoneMessage(back, r), { key: TOAST_KEY })
     else feedback.success(undoneMessage(back, r), { key: TOAST_KEY })
   }
@@ -69,7 +74,7 @@ export function useFileUndo(courseId: string, dir: string, opts: Options) {
     undo: (id?: string) => enqueue(true, id),
     /** 重做最近撤销的一步（⇧⌘Z） */
     redo: () => enqueue(false),
-    /** 删除、移动还没做完（done）：这时按的 ⌘Z 等它做完再撤销（撤销的是它，不是它前面的那一步） */
+    /** 删除、移动、复制进来（拖进来、粘贴）还没做完（done）：这时按的 ⌘Z 等它做完再撤销（撤销的是它，不是它前面的那一步） */
     wait(done: Promise<unknown>): void {
       const settled = done.then(
         () => {},

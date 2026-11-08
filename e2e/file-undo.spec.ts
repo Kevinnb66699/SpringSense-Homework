@@ -24,7 +24,8 @@ let course: Course
 
 const item = (rel: string): Locator => page.locator(`[role="treeitem"][title="${A}/${rel}"]`)
 const tree = (): Locator => page.getByRole('tree', { name: `${A} 的文件` })
-const toast = (text: string | RegExp): Locator => page.locator('.ss-toast').filter({ hasText: text })
+/** 显示着的提示（被后来的换掉、正在收起的不算：同样的字的旧提示收起的动画放完之前还看得见） */
+const toast = (text: string | RegExp): Locator => page.locator('.ss-toast:not([class*="-leave"] *)').filter({ hasText: text })
 const inRepo = (rel: string): string => join(course.localPath, A, rel)
 const read = (rel: string): string => readFileSync(inRepo(rel), 'utf8')
 const has = (rel: string): boolean => existsSync(inRepo(rel))
@@ -149,9 +150,12 @@ test('删除不再问：提示「已移到废纸篓」，点「撤销」放回�
   expect(await trashed()).toEqual([])
   await page.screenshot({ path: 'test-results/file-undo-1-deleted.png', animations: 'disabled' })
 
-  // 提示里的「撤销」
+  // 提示里的「撤销」；「已撤销」是新出来的一条（有出来的动画），不在原来那条上原地换字，原来那条收起
+  await toast('已移到废纸篓').evaluate((el) => el.closest('.ant-message-notice')?.setAttribute('data-e2e-old', ''))
   await toast('已移到废纸篓').getByRole('button', { name: '撤销' }).click()
   await expect(toast('已撤销：删除「答案.md」')).toBeVisible()
+  expect(await toast('已撤销：删除「答案.md」').evaluate((el) => el.closest('.ant-message-notice')?.hasAttribute('data-e2e-old'))).toBe(false)
+  await expect(page.locator('.ant-message-notice[data-e2e-old]')).toHaveCount(0)
   expect(read('答案.md')).toBe('# 答案\n')
   await expect(item('答案.md')).toHaveAttribute('aria-selected', 'true')
   // 焦点回到文件栏里放回来的那一行：接着按 ⇧⌘Z 重做、⌘Z 撤销
@@ -188,7 +192,8 @@ test('移动（替换）：⌘Z 两个都回来，⇧⌘Z 再移过去（被替�
   await expect(toast(/^已移到「docs」，替换了 1 项/)).toBeVisible()
   await expect(conflictModal()).toBeHidden()
   expect(read('docs/重名.md')).toBe('新的\n')
-  await item('docs/重名.md').focus()
+  // 重名的弹窗收起了：焦点在移过去的那一行上，直接 ⌘Z
+  await expect(item('docs/重名.md')).toBeFocused()
   await undoKey()
   await expect(toast('已撤销：移动「重名.md」')).toBeVisible()
   expect(read('重名.md')).toBe('新的\n')
@@ -209,8 +214,8 @@ test('重命名、新建：⌘Z / ⇧⌘Z；撤销新建时写进去的内容一
   await contextMenu('笔记.md', '重命名')
   await nameModal('重命名').getByRole('textbox').fill('我的笔记.md')
   await nameModal('重命名').getByRole('button', { name: '确定' }).click()
-  await expect(item('我的笔记.md')).toBeVisible()
-  await item('我的笔记.md').focus()
+  // 弹窗关了：焦点在改了名的那一行上，直接 ⌘Z
+  await expect(item('我的笔记.md')).toBeFocused()
   await undoKey()
   await expect(toast('已撤销：重命名「笔记.md」')).toBeVisible()
   expect(read('笔记.md')).toBe('# 笔记\n\n第一段\n')
@@ -240,17 +245,42 @@ test('重命名、新建：⌘Z / ⇧⌘Z；撤销新建时写进去的内容一
   await expect(toast('已重做：新建「新建的.md」')).toBeVisible()
   expect(read('新建的.md')).toContain('新写的内容')
   await expect(item('新建的.md')).toHaveAttribute('aria-selected', 'true')
+
+  // 工具条「新建文件夹」：弹窗关了焦点在新建的那一行上，直接 ⌘Z
+  await item('新建的.md').click()
+  await page.getByRole('button', { name: '新建文件夹', exact: true }).click()
+  await nameModal('新建文件夹').getByRole('textbox').fill('空的')
+  await nameModal('新建文件夹').getByRole('button', { name: '确定' }).click()
+  await expect(item('空的')).toBeFocused()
+  await undoKey()
+  await expect(toast('已撤销：新建「空的」')).toBeVisible()
+  expect(has('空的')).toBe(false)
+  // 点了（选中）的文件夹被 ⌘Z 拿走了：之后的新建不再建在它里面（不会又把它建出来）
+  await page.getByRole('button', { name: '新建文件夹', exact: true }).click()
+  await nameModal('新建文件夹').getByRole('textbox').fill('幽灵')
+  await nameModal('新建文件夹').getByRole('button', { name: '确定' }).click()
+  await item('幽灵').click()
+  await undoKey()
+  await expect(toast('已撤销：新建「幽灵」')).toBeVisible()
+  await expect(item('幽灵')).toHaveCount(0)
+  await page.getByRole('button', { name: '新建文件', exact: true }).click()
+  await expect(nameModal('新建文件').locator('.ant-typography')).toHaveText(`位置：${A}/`)
+  await nameModal('新建文件').getByRole('button', { name: '取消' }).click()
+  await expect(nameModal('新建文件')).toHaveCount(0)
+  expect(has('幽灵')).toBe(false)
 })
 
 test('从 Finder 拖进来、粘贴：⌘Z 拿走、⇧⌘Z 放回来', async () => {
   await prepareFiles([join(desk, '实验.md')])
+  // 在文件栏里点过空白处（上一个测试最后关了弹窗，焦点不在文件栏里）
+  await focusTreeBlank()
   await item('docs').evaluate((el) => {
     const dt = (window as unknown as { __e2eDT: DataTransfer }).__e2eDT
     for (const type of ['dragenter', 'dragover', 'drop']) el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt }))
   })
   await expect(toast(`已复制「实验.md」到 ${A}/docs/`)).toBeVisible()
   expect(read('docs/实验.md')).toBe('# 实验\n')
-  await item('docs/实验.md').focus()
+  // 复制进来（打开了它的标签）之后焦点还在文件栏里：直接 ⌘Z
   await undoKey()
   await expect(toast('已撤销：复制「实验.md」')).toBeVisible()
   expect(has('docs/实验.md')).toBe(false)
@@ -268,9 +298,7 @@ test('从 Finder 拖进来、粘贴：⌘Z 拿走、⇧⌘Z 放回来', async ()
     const dt = (window as unknown as { __e2eDT: DataTransfer }).__e2eDT
     ;(document.activeElement ?? document.body).dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }))
   })
-  await expect(toast(`已复制「拷贝的.txt」到 ${A}/`)).toBeVisible()
-  expect(read('拷贝的.txt')).toBe('拷贝的\n')
-  await item('拷贝的.txt').focus()
+  // 马上按 ⌘Z（可能还在复制）：等复制好了，撤销的是它（不是前面那一步）
   await undoKey()
   await expect(toast('已撤销：复制「拷贝的.txt」')).toBeVisible()
   expect(has('拷贝的.txt')).toBe(false)
@@ -309,6 +337,15 @@ test('连着按几下 ⌘Z 撤销几步，⇧⌘Z 一样', async () => {
   await undoKey()
   await expect(toast('已撤销：删除「c.md」')).toBeVisible()
   expect(read('c.md')).toBe('c\n')
+  // 按住 ⌘Z 不放（自动重复的按键）：只撤销一步，松开之后不再接着撤销
+  await page.keyboard.down('Meta')
+  for (let i = 0; i < 4; i++) await page.keyboard.down('KeyZ')
+  await page.keyboard.up('KeyZ')
+  await page.keyboard.up('Meta')
+  await expect(toast('已撤销：重命名「b.md」')).toBeVisible()
+  await redoKey()
+  await expect(toast('已重做：重命名「b.md」')).toBeVisible()
+  expect([read('docs/a.md'), read('b2.md')]).toEqual(['a\n', 'b\n'])
 })
 
 test('编辑器里的 ⌘Z / ⇧⌘Z 照旧撤销、重做字，不动文件；回到文件栏里才撤销文件栏的操作', async () => {
@@ -390,14 +427,16 @@ test('重新加载页面后，焦点在文件栏里照样能 ⌘Z / ⇧⌘Z（�
 test('每份作业最多记 20 步：删了 21 个，⌘Z 只能撤销后 20 个，最早那个放着的移到废纸篓', async () => {
   for (let i = 0; i <= 20; i++) writeFileSync(inRepo(`f${String(i).padStart(2, '0')}.txt`), `${i}\n`)
   await refreshTree()
+  // 前面撤销掉、又有了新的操作不能再重做的新建已经移到废纸篓了：只看这之后的
+  const before = (await trashed()).length
   for (let i = 0; i <= 20; i++) {
     const name = `f${String(i).padStart(2, '0')}.txt`
     await contextMenu(name, '删除（移到废纸篓）')
     await expect(item(name)).toHaveCount(0)
   }
-  await expect.poll(trashed).toHaveLength(1)
-  expect((await trashed())[0]).toMatch(/move-held\/[0-9a-f-]+\/0\/f00\.txt$/)
-  expect(readFileSync(join(fakeTrash, '1-f00.txt'), 'utf8')).toBe('0\n')
+  await expect.poll(async () => (await trashed()).length).toBe(before + 1)
+  expect((await trashed())[before]).toMatch(/move-held\/[0-9a-f-]+\/0\/f00\.txt$/)
+  expect(readFileSync(join(fakeTrash, `${before + 1}-f00.txt`), 'utf8')).toBe('0\n')
   expect(heldSteps()).toHaveLength(20)
   await focusTreeBlank()
   for (let i = 20; i >= 1; i--) {

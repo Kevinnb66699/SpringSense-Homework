@@ -415,8 +415,8 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
                 onReveal={(n) => tree.reveal(n.path)}
                 onOpenExternal={(n) => tree.openExternal(n.path)}
                 onIgnore={(n) => void tree.ignore(n)}
-                onDropFiles={(d, files) => void tree.importFiles(d, files)}
-                onPaste={tree.paste}
+                onDropFiles={(d, files) => ws.fileUndo.wait(tree.importFiles(d, files))}
+                onPaste={(d, files) => ws.fileUndo.wait(tree.paste(d, files))}
                 importing={tree.importing}
                 multiSelected={tree.selection.paths}
                 onSelectRows={tree.selectRows}

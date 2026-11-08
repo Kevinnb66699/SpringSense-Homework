@@ -1481,6 +1481,20 @@ describe('文件树：从 Finder 拖进来 / 粘贴文件', () => {
     expect(feedback.warning).toHaveBeenCalledWith(expect.stringContaining('剪贴板里没有文件或图片'))
   })
 
+  it('粘贴：复制好了才 resolve（这时按的 ⌘Z 等它，见 useFileUndo 的 wait）', async () => {
+    const h = await mountTree()
+    let finish!: (r: unknown) => void
+    api.files.importData.mockImplementationOnce(() => new Promise((r) => (finish = r)))
+    let done = false
+    const pasting = h.current.paste('a1', [fakeFile('image.png', { type: 'image/png' })]).then(() => (done = true))
+    await flush()
+    expect(api.files.importData).toHaveBeenCalledTimes(1)
+    expect(done).toBe(false)
+    finish({ items: [{ path: 'a1/x.png', type: 'file' }], skipped: [] })
+    await pasting
+    expect(done).toBe(true)
+  })
+
   it('还在复制时：显示「正在复制」，再拖进来 / 粘贴的不处理（不会复制出两份），完成后恢复', async () => {
     const h = await mountTree()
     let finish!: (r: unknown) => void
@@ -1743,11 +1757,11 @@ describe('文件栏的撤销 / 重做（useFileUndo）：⌘Z / ⇧⌘Z、提示
     expect(opts.onChanged).toHaveBeenCalledWith(result({ restored: ['a1/笔记.md'] }))
     expect(release).toHaveBeenCalledWith([])
     expect(opts.onChanged.mock.invocationCallOrder[0]).toBeLessThan(release.mock.invocationCallOrder[0])
-    expect(opts.arrive).toHaveBeenCalledWith([], ['a1/笔记.md'])
+    expect(opts.arrive).toHaveBeenCalledWith([], ['a1/笔记.md'], [])
     expect(feedback.success).toHaveBeenCalledWith('已撤销：删除「笔记.md」', { key: 'ss-file-history' })
   })
 
-  it('重做删除：要拿走的先淡出、没保存的先存好；移动的撤销：换了位置的交给标签，移过去的那几项在新的位置选中', async () => {
+  it('重做删除：要拿走的先淡出、没保存的先存好，拿走的不再选着；移动的撤销：要换位置的也先淡出，换了位置的交给标签，移过去的那几项在新的位置选中', async () => {
     const { h, opts, release } = await mountUndo()
     files().history.mockResolvedValue({ undo: null, redo: step('s1', { names: ['a.md', 'b'], holding: ['a1/a.md', 'a1/b'] }) })
     files().redo.mockResolvedValue(result({ names: ['a.md', 'b'], removed: ['a1/a.md', 'a1/b'] }))
@@ -1755,16 +1769,17 @@ describe('文件栏的撤销 / 重做（useFileUndo）：⌘Z / ⇧⌘Z、提示
     expect(opts.fadeOut).toHaveBeenCalledWith(['a1/a.md', 'a1/b'])
     expect(opts.beforeChange).toHaveBeenCalledWith([], ['a1/a.md', 'a1/b'])
     expect(files().redo).toHaveBeenCalledWith('c1', 'a1', 's1')
-    expect(opts.arrive).toHaveBeenCalledWith([], [])
+    expect(opts.arrive).toHaveBeenCalledWith([], [], ['a1/a.md', 'a1/b'])
     expect(feedback.success).toHaveBeenLastCalledWith('已重做：删除 2 项', { key: 'ss-file-history' })
 
     const moves = [{ from: 'a1/docs/x.md', to: 'a1/x.md' }]
     files().history.mockResolvedValue({ undo: step('s2', { kind: 'move', names: ['x.md'], moving: ['a1/docs/x.md'] }), redo: null })
     files().undo.mockResolvedValue(result({ kind: 'move', names: ['x.md'], moves, restored: ['a1/docs/x.md'] }))
     await h.current.undo()
+    expect(opts.fadeOut).toHaveBeenLastCalledWith(['a1/docs/x.md'])
     expect(opts.beforeChange).toHaveBeenLastCalledWith(['a1/docs/x.md'], [])
     expect(release).toHaveBeenLastCalledWith(moves)
-    expect(opts.arrive).toHaveBeenLastCalledWith(moves, ['a1/x.md', 'a1/docs/x.md'])
+    expect(opts.arrive).toHaveBeenLastCalledWith(moves, ['a1/x.md', 'a1/docs/x.md'], [])
     expect(feedback.success).toHaveBeenLastCalledWith('已撤销：移动「x.md」', { key: 'ss-file-history' })
   })
 
@@ -1811,13 +1826,29 @@ describe('文件栏的撤销 / 重做（useFileUndo）：⌘Z / ⇧⌘Z、提示
     expect(opts.beforeChange).not.toHaveBeenCalled()
   })
 
+  it('提示里的「撤销」点了两下：第二下时那一步已经撤销了，什么都不做、不提示（不换掉「已撤销」）', async () => {
+    const { h, opts } = await mountUndo()
+    files().history.mockResolvedValueOnce({ undo: step('s1'), redo: null }).mockResolvedValueOnce({ undo: null, redo: step('s1') })
+    files().undo.mockResolvedValue(result({ restored: ['a1/笔记.md'] }))
+    await Promise.all([h.current.undo('s1'), h.current.undo('s1')])
+    expect(files().undo).toHaveBeenCalledTimes(1)
+    expect(opts.beforeChange).toHaveBeenCalledTimes(1)
+    expect(feedback.success).toHaveBeenCalledTimes(1)
+    expect(feedback.success).toHaveBeenLastCalledWith('已撤销：删除「笔记.md」', { key: 'ss-file-history' })
+    expect(feedback.warning).not.toHaveBeenCalled()
+    // 按键的 ⌘Z（不带 id）照常：没有可以撤销的
+    files().history.mockResolvedValueOnce({ undo: null, redo: step('s1') })
+    await h.current.undo()
+    expect(feedback.warning).toHaveBeenLastCalledWith('没有可以撤销的文件操作', { key: 'ss-file-history' })
+  })
+
   it('有做不成的：做成了的照样跟着走，提示说哪些没做成；主进程出错时等着的保存照样放开、文件树重新读', async () => {
     const { h, opts, release } = await mountUndo()
     files().history.mockResolvedValue({ undo: step('s1', { names: ['a.md', 'b.md'] }), redo: null })
-    files().undo.mockResolvedValueOnce(result({ names: ['a.md', 'b.md'], restored: ['a1/b.md'], failed: [{ path: 'a1/a.md', error: '「a1」里已经有「a.md」了，没有覆盖它，它已经移到废纸篓' }] }))
+    files().undo.mockResolvedValueOnce(result({ names: ['a.md', 'b.md'], restored: ['a1/b.md'], failed: [{ path: 'a1/a.md', error: '「a1」里已经有「a.md」了，没有覆盖它；删掉的那个「a.md」已经移到废纸篓，可以从废纸篓里拖回来' }] }))
     await h.current.undo()
     expect(opts.onChanged).toHaveBeenCalledTimes(1)
-    expect(feedback.warning).toHaveBeenLastCalledWith('已撤销：删除 2 项，但有 1 项没能撤销：「a1」里已经有「a.md」了，没有覆盖它，它已经移到废纸篓', { key: 'ss-file-history' })
+    expect(feedback.warning).toHaveBeenLastCalledWith('已撤销：删除 2 项，但有 1 项没能撤销：「a1」里已经有「a.md」了，没有覆盖它；删掉的那个「a.md」已经移到废纸篓，可以从废纸篓里拖回来', { key: 'ss-file-history' })
 
     files().undo.mockResolvedValueOnce(result({ failed: [{ path: 'a1/笔记.md', error: '「笔记.md」已经不在了（可能在别的程序里移动或删除了）' }] }))
     await h.current.undo()
@@ -1910,6 +1941,27 @@ describe('文件树里删除（useFileTree 的 trash / trashMany）：不问，�
     await h.current.trashMany(['a1/c.md'])
     expect(files().remove).not.toHaveBeenCalled()
     expect(feedback.error).toHaveBeenLastCalledWith(expect.objectContaining({ message: '没能先存好' }), '删除失败')
+  })
+
+  it('撤销 / 重做拿走了点过的那一项（或它所在的文件夹）：不再选着、不再多选，新建不会建到拿走了的文件夹里（又把它建出来）', async () => {
+    const { h } = await mountTree()
+    h.current.select({ name: '幽灵', path: 'a1/幽灵', type: 'dir' })
+    h.current.selectRows('a1/幽灵', 'toggle', ['a1/幽灵', 'a1/x.md'], [])
+    await flush()
+    await h.current.arrive([], [], ['a1/幽灵'])
+    await flush()
+    expect(h.current.selected).toBeNull()
+    expect(h.current.selection).toEqual({ paths: null, anchor: null })
+    h.current.openCreate('file')
+    await flush()
+    expect(h.current.dialog).toEqual({ mode: 'file', parent: 'a1' })
+    // 拿走的在别处：点过的照旧；重做替换（拿走那里原来的、移过去）：先看拿走的，再跟着换路径
+    h.current.select({ name: 'a.md', path: 'a1/a.md', type: 'file' })
+    await flush()
+    await h.current.arrive([{ from: 'a1/a.md', to: 'a1/docs/a.md' }], ['a1/docs/a.md'], ['a1/docs/a.md'])
+    await flush()
+    expect(h.current.selected).toMatchObject({ path: 'a1/docs/a.md', name: 'a.md' })
+    expect(h.current.selection).toEqual({ paths: ['a1/docs/a.md'], anchor: 'a1/docs/a.md' })
   })
 })
 
@@ -2096,6 +2148,9 @@ describe('文件树：手动刷新、右键新建 / 添加到 .gitignore、不�
   })
 
   it('右键文件夹「新建文件」：建在这个文件夹里、展开它；工具条的新建照旧按选中的位置', async () => {
+    // 建好、改好后的淡入按 --ss-motion 算多久（见 useOpenMotion 的 motionMs）
+    vi.stubGlobal('document', { documentElement: {} })
+    vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '0ms' }))
     const files = api.files as typeof api.files & Record<'create', ReturnType<typeof vi.fn>>
     files.create = vi.fn(async () => {})
     const onCreated = vi.fn()
@@ -2119,6 +2174,38 @@ describe('文件树：手动刷新、右键新建 / 添加到 .gitignore、不�
     h.current.openCreate('dir', 'a1')
     await flush()
     expect(h.current.dialog).toEqual({ mode: 'dir', parent: 'a1' })
+  })
+
+  it('重命名、新建好了：在文件栏里选中、淡入（弹窗关了焦点放到它上面，接着能 ⌘Z）；改了名的点过的那一项、展开着的跟着换路径', async () => {
+    // 建好、改好后的淡入按 --ss-motion 算多久，淡入完了才清掉（见 useOpenMotion 的 motionMs）
+    vi.stubGlobal('document', { documentElement: {} })
+    vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '200ms' }))
+    const files = api.files as typeof api.files & Record<'create' | 'rename', ReturnType<typeof vi.fn>>
+    files.create = vi.fn(async () => {})
+    files.rename = vi.fn(async () => {})
+    const onRenamed = vi.fn()
+    const h = await mountTree({ onRenamed })
+    h.current.openCreate('dir', 'a1/sub')
+    await flush()
+    await h.current.submitDialog('图')
+    await flush()
+    expect(h.current.landing).toEqual({ paths: ['a1/sub/图'], seq: 1 })
+    expect(h.current.selection).toEqual({ paths: ['a1/sub/图'], anchor: 'a1/sub/图' })
+    expect(h.current.expanded).toEqual(['a1/sub'])
+
+    const data = { name: 'data', path: 'a1/data', type: 'dir' as const }
+    h.current.select(data)
+    h.current.setExpanded(['a1/sub', 'a1/data'])
+    h.current.openRename(data)
+    await flush()
+    await h.current.submitDialog('资料')
+    await flush()
+    expect(files.rename).toHaveBeenCalledWith('c1', 'a1/data', 'a1/资料', 'a1')
+    expect(onRenamed).toHaveBeenCalledWith('a1/data', 'a1/资料')
+    expect(h.current.selected).toMatchObject({ path: 'a1/资料', name: '资料' })
+    expect(h.current.expanded).toEqual(['a1/sub', 'a1/资料'])
+    expect(h.current.landing).toEqual({ paths: ['a1/资料'], seq: 2 })
+    expect(h.current.dialog).toBe(null)
   })
 
   it('右键「添加到 .gitignore」：提示加好了，刷新文件树和提交面板；本来就被忽略的说一声；提交过的显示主进程的说明', async () => {

@@ -185,6 +185,15 @@ const folderOf = (to: Place): string => {
   return parent ? posix.basename(parent) : '作业文件夹'
 }
 
+/**
+ * 要放过去的是文件夹、to 那里是个空文件夹：去掉空的那个，返回 true。空的多半是之后的操作顺手建出来的上级文件夹、撤销后留下的
+ * （删掉的文件夹在树里还显示着，又往里移了、新建了东西）；rmdir 只删空的，这时里面又有了东西就失败（不覆盖）
+ */
+async function clearEmptyDir(src: string, dst: string): Promise<boolean> {
+  if (!(await fsp.lstat(src).catch(() => null))?.isDirectory()) return false
+  return fsp.rmdir(dst).then(() => true, () => false)
+}
+
 /** 把一项从 from 挪到 to（仓库里的路径或这一步放着的地方），返回它到了那里之后是哪一个（见 idOf）。从仓库里拿走的认 id；不覆盖 to 那里已有的 */
 async function transfer(w: Where, from: Place, to: Place, id: string | null): Promise<string | null> {
   if (isPath(from)) checkPath(w, from.path)
@@ -197,12 +206,18 @@ async function transfer(w: Where, from: Place, to: Place, id: string | null): Pr
   if (isPath(from) && id && cur !== id) throw new UserError(`「${nameOf(from)}」已经被换掉了（在别的程序里替换过，或者之后又移动、替换过），没有动它`)
   const there = await idOf(dst)
   // 不区分大小写的磁盘上只改大小写时，那里就是它自己
-  if (there && there !== cur) throw new UserError(`「${folderOf(to)}」里已经有「${nameOf(to)}」了，没有覆盖它`)
+  if (there && there !== cur && !(await clearEmptyDir(src, dst))) throw new UserError(`「${folderOf(to)}」里已经有「${nameOf(to)}」了，没有覆盖它`)
   await fsp.mkdir(dirname(dst), { recursive: true })
   if (isPath(from) && isPath(to)) await fsp.rename(src, dst)
   else await moveEntry(src, dst)
   return idOf(dst)
 }
+
+/** 放着的放不回去时说的是哪一个（不和那里已经有的那个混在一起） */
+const HELD_WHAT: Record<FileActionKind, string> = { delete: '删掉的那个', move: '被替换掉的那个', create: '新建的那个', import: '复制进来的那个', rename: '放着的那个' }
+
+/** 这一步的名字（提示「删除 2 项」用）：每一项原来的名字；移动只算移动了的，不算替换掉的 */
+const namesOf = (kind: FileActionKind, steps: Step[]): string[] => steps.filter((s) => kind !== 'move' || (isPath(s.a) && isPath(s.b))).map((s) => nameOf(s.a))
 
 /**
  * 撤销（back）/ 重做这一步：倒着（重做时顺着）一项一项挪回去 / 再挪一次。做不成的说原因、不再记着它（放着的放不回去就移到废纸篓，不会丢），
@@ -224,13 +239,17 @@ async function apply(ctx: AppContext, w: Where, entry: Entry, back: boolean): Pr
       // 放着的放不回去（那里已经有同名的了等）：不再记着它，现在就移到废纸篓（不会丢）
       const held = isPath(from) ? null : absOf(w, from)
       if (held && existsNoFollow(held)) {
+        const which = `${HELD_WHAT[entry.kind]}「${nameOf(from)}」`
         const trashed = await ctx.shell.trash(held).then(() => true, () => false)
-        error += trashed ? '，它已经移到废纸篓' : '，它还放在应用的数据文件夹里，退出应用时会移到废纸篓'
+        error += trashed ? `；${which}已经移到废纸篓，可以从废纸篓里拖回来` : `；${which}还放在应用的数据文件夹里，退出应用时会移到废纸篓`
       }
       out.failed.push({ path: isPath(from) ? from.path : isPath(to) ? to.path : '', error })
     }
   }
-  entry.steps = entry.steps.filter((s) => ok.has(s))
+  const kept = entry.steps.filter((s) => ok.has(s))
+  // 有不再记着的：之后的提示只说留下的（这次的提示 out 还是说整步）
+  if (kept.length !== entry.steps.length) entry.names = namesOf(entry.kind, kept)
+  entry.steps = kept
   await prune(ctx, w.held)
   return out
 }

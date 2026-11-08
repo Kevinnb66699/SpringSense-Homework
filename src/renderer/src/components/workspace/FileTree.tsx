@@ -169,8 +169,9 @@ export default function FileTree(props: Props): React.JSX.Element {
   const lastHint = useRef({ text: '', denied: false })
   if (hint) lastHint.current = hint
 
-  // 刚移过来、放回来的：滚到看得见。焦点没了（拿起来的那一行移走了、删掉了，点过的右键菜单、「撤销」的提示收起了）或者还在文件栏里：
-  // 放到移过来的第一行上，没有的话留在文件栏的空白处，键盘（方向键、⌘Z）接着能用（在编辑器、输入框里等别处时不抢）
+  // 刚移过来、放回来、改了名、新建的：滚到看得见。焦点没了（拿起来的那一行移走了、删掉了，点过的右键菜单、「撤销」的提示收起了，
+  // 名字的弹窗关了、重名的弹窗正在收起）或者还在文件栏里：放到移过来的第一行上，没有的话留在文件栏的空白处，键盘（方向键、⌘Z）接着能用
+  // （在编辑器、输入框里等别处时不抢）
   useEffect(() => {
     if (!props.landing.seq) return
     const first = props.landing.paths[0]
@@ -178,7 +179,7 @@ export default function FileTree(props: Props): React.JSX.Element {
     wrap?.scrollIntoView({ block: 'nearest' })
     const now = document.activeElement
     const inPane = !!now && !!paneRef.current?.contains(now)
-    if (now && now !== document.body && !inPane && !now.closest('.ant-dropdown, .ss-toast')) return
+    if (now && now !== document.body && !inPane && !now.closest('.ant-dropdown, .ss-toast, .ant-modal.ant-zoom-leave')) return
     const row = wrap?.querySelector<HTMLElement>('[role="treeitem"]')
     if (row) row.focus({ preventScroll: true })
     else if (!inPane) scrollRef.current?.focus({ preventScroll: true })
@@ -377,6 +378,8 @@ export default function FileTree(props: Props): React.JSX.Element {
             if (history) {
               e.preventDefault()
               e.stopPropagation()
+              // 按住不放时的自动重复不算（一步要等淡出、读文件树，重复的会排着队，松开之后还在一步一步撤销）
+              if (e.repeat) return
               if (history === 'undo') props.onUndo()
               else props.onRedo()
               return

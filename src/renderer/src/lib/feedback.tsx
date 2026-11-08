@@ -19,7 +19,7 @@ export interface ToastOptions {
   duration?: number
   /** 提示到时间收起了：如「撤销」不再能点之后做的事（点了按钮、点 ✕ 关掉、被后来的提示挤掉时不会调用） */
   onClose?(): void
-  /** 同一个 key 的提示只有一条：新的换掉还显示着的那条；dismiss(key) 收起它 */
+  /** 同一个 key 的提示只有一条：新的出来时还显示着的那条收起（各有出来、收起的动画，不在原地换字）；dismiss(key) 收起它 */
   key?: string
 }
 
@@ -202,13 +202,20 @@ function confirmIcon(o: ConfirmOptions): React.ReactNode {
 // ---------------- useFeedback ----------------
 
 let toastSeq = 0
+/** 带 key 的提示（见 ToastOptions.key）：每个 key 现在显示着的是哪一条 */
+const keyedToasts = new Map<string, string>()
 
 /** 统一的用户反馈：轻提示（成功 / 警告 / 错误）、错误详情、危险操作确认 */
 export function useFeedback(): Feedback {
   const { message, modal } = App.useApp()
   return useMemo(() => {
     const toast = (type: ToastType, text: React.ReactNode, opts: ToastOptions = {}): void => {
-      const key = opts.key ?? `ss-toast-${++toastSeq}`
+      const key = `ss-toast-${++toastSeq}`
+      if (opts.key) {
+        const old = keyedToasts.get(opts.key)
+        if (old) message.destroy(old)
+        keyedToasts.set(opts.key, key)
+      }
       const close = (): void => message.destroy(key)
       void message.open({
         key,
@@ -280,7 +287,11 @@ export function useFeedback(): Feedback {
             onCancel: () => resolve(false)
           })
         }),
-      dismiss: (key) => message.destroy(key)
+      dismiss(key) {
+        const shown = keyedToasts.get(key)
+        if (shown) message.destroy(shown)
+        keyedToasts.delete(key)
+      }
     }
   }, [message, modal])
 }
