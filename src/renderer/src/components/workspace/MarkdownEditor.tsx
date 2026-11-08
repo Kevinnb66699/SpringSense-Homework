@@ -13,6 +13,7 @@ import { IconImagePlus } from './icons'
 import { useLute } from './lute'
 import { keepSourceBlocks } from './markdownBlocks'
 import { keepHardBreaks } from './markdownBreaks'
+import { closeDollarLines, holdDollars, watchDollars, type HeldDollars } from './markdownDollars'
 import { linkRefDest, resolveLink } from './markdownLinks'
 import { mathOptions } from './markdownMath'
 import MarkdownToolbar from './MarkdownToolbar'
@@ -97,6 +98,8 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
     const initial = latest.current.value
     // 打开后才有：取内容时只重写改了的块，别的块照原文；内容回到打开时的样子时就是原文，Vditor 的格式规范化不会被当成修改（markdownBlocks.ts）
     let save: ((html: string, md?: string) => string) | null = null
+    // 打开后才有：行首打的 $$ 先不变成公式块（markdownDollars.ts）
+    let held: HeldDollars | null = null
     let disposed = false
     let isReady = false
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -115,7 +118,13 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
     let caretFrame = 0
 
     const irHtml = (): string => vditor.vditor.ir?.element.innerHTML ?? ''
-    const current = (): string => save?.(irHtml()) ?? vditor.getValue()
+    // 取内容：行首打了 $$、还没变成公式块的按空公式块算（markdownDollars.ts）；这时 Vditor 转出的整篇（v）里是落单的 $$ 行，不能用
+    const content = (v?: string): string | undefined => {
+      const html = irHtml()
+      const closed = held ? closeDollarLines(html, held.spin) : html
+      return save?.(closed, closed === html ? v : undefined)
+    }
+    const current = (): string => content() ?? vditor.getValue()
 
     const vditor: Vditor = new Vditor(el, {
       mode: 'ir',
@@ -175,7 +184,7 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
       },
       // v 是 Vditor 刚从编辑区转出的整篇，传进去省一次转换。卸载之后不报告：Vditor 销毁时不停掉它延迟的回调，
       // 报上来的是销毁前的旧内容（换成源码模式、从磁盘重新载入之后会把新内容盖掉）
-      input: (v) => !disposed && latest.current.onChange(save?.(irHtml(), v) ?? v),
+      input: (v) => !disposed && latest.current.onChange(content(v) ?? v),
       after: () => {
         if (disposed) {
           vditor.destroy()
@@ -185,6 +194,8 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
         // 段落里的硬换行（⇧↵ 插入的、文件里原有的）保存时不变成软换行（markdownBreaks.ts）
         keepHardBreaks(vditor.vditor.lute, initial)
         save = keepSourceBlocks(vditor.vditor.lute, initial, irHtml())
+        // 行首打的 $$ 先不变成公式块，接着打字才变（markdownDollars.ts）；要在 keepHardBreaks 之后换
+        held = holdDollars(vditor.vditor.lute)
         isReady = true
         vditorRef.current = vditor
         setReady(true)
@@ -224,6 +235,12 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
 
     // KaTeX 渲染不了的公式：预览换成 MathJax 的结果（mathFallback.ts，只动预览，保存的内容、光标、撤销不变）
     const stopMathFallback = watchMathFallback(el, './vditor', { box: md.mathjax, fadeIn: md.mathjaxIn })
+    // 行首打的 $$：接着打字时变成公式块，光标离开、编辑区失去焦点、⌘S 时变成空公式块（markdownDollars.ts）。按键要在下面的 handleEditorKey 之前看
+    const stopDollars = watchDollars(el, () => {
+      const root = vditor.vditor.ir?.element
+      const math = vditor.vditor.options.preview?.math
+      return isReady && !disposed && held && root ? { root, held, render: (p) => Vditor.mathRender(p, { cdn: './vditor', math }) } : null
+    })
 
     // 原始输入立即标记为未保存；停顿后再报告一次实际内容（有的按键并没有改动内容，Vditor 也不会回调）
     const onRaw = (e: Event): void => {
@@ -327,6 +344,7 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
       document.removeEventListener('selectionchange', onSelection)
       tableObserver.disconnect()
       stopMathFallback()
+      stopDollars()
       clearTimeout(timer)
       clearTimeout(savedTimer.current)
       vditorRef.current = null
