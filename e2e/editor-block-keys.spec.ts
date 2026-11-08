@@ -1,7 +1,9 @@
 // 编辑器在块的开头按退格、回车，⌘B / ⌘I / ⌘K（离线）：每一项都看保存后的文件（逐字节）。
 // 代码块（公式块）原文的最开头按退格：有内容时什么都不做（``` 和语言、代码都不变），空的代码块照旧删掉；
-// 标题最开头按回车：标题前面多一个空行，标题不变、光标还在标题的字前面；子列表里空的一项按回车：减少一级缩进，列表还是紧凑的，最外层的照旧退出列表；
-// ⌘B / ⌘I 没选中文字、光标在词中间：加在整个词上（连着的汉字算一个词），光标不动，再按一次去掉；在词的边上照旧插一对空记号，没打字就离开、保存时不存；
+// 标题最开头按回车：标题前面多一个空行，标题不变、光标还在标题的字前面（下一行是 === 的标题也是；它的字最后按回车是后面新的一段）；
+// 子列表里空的一项按回车：减少一级缩进，列表还是紧凑的，最外层的照旧退出列表；
+// ⌘B / ⌘I 没选中文字、光标在词中间：加在整个词上（连着的汉字算一个词），光标不动，再按一次去掉；在词的边上照旧插一对空记号，
+// 没打字就离开、按了回车、退格、Tab、⌥⌘2 等别的键、保存时不存；
 // ⌘K 选中了文字：选中地址的占位 https://，打字、粘贴网址就换掉它；选中的是网址时直接当地址；
 // 「源码 + 预览」里 ⌘B 的词、⌘K 一样
 import { readFileSync } from 'node:fs'
@@ -19,6 +21,9 @@ const FILES: Record<string, string> = {
   'math.md': 'para\n\n$$\nx^2\n$$\n',
   'heading.md': 'para\n\n## Title\n',
   'heading-first.md': '## Title\n\nbody\n',
+  'setext.md': 'para\n\nIntro\n=====\n',
+  'setext-end.md': 'para\n\nIntro\n=====\n',
+  'setext-long.md': 'Long title\n---\n\nbody\n',
   'nested.md': '- a\n  - b\n- c\n',
   'nested-mid.md': '- a\n  - b\n  - c\n',
   'nested-deep.md': '- a\n  - b\n    - c\n',
@@ -32,6 +37,10 @@ const FILES: Record<string, string> = {
   'marks-leave.md': 'one two three\n',
   'marks-save.md': 'one two three\n',
   'marks-twice.md': 'one two three\n',
+  'marks-enter.md': 'one two three\n',
+  'marks-backspace.md': 'one two three\n',
+  'marks-tab.md': '- a\n- b\n',
+  'marks-heading.md': 'one two three\n',
   'toolbar.md': 'one two three\n',
   'link.md': 'one two three\n',
   'link-paste.md': 'alpha beta gamma\n',
@@ -129,10 +138,10 @@ test.afterAll(async () => {
   removeDir(root)
 })
 
-test('代码块原文的最开头按退格（⌥⌫、⌘⌫ 也是）：什么都不做，``` 和语言、代码一个字都不变', async () => {
+test('代码块原文的最开头按退格（⌥⌫、⌘⌫、Ctrl+⌫ 也是）：什么都不做，``` 和语言、代码一个字都不变', async () => {
   await open('code.md')
   const code = editor().locator('.vditor-ir__node[data-type="code-block"] pre.vditor-ir__marker--pre code')
-  for (const key of ['Backspace', 'Alt+Backspace', 'Meta+Backspace']) {
+  for (const key of ['Backspace', 'Alt+Backspace', 'Meta+Backspace', 'Control+Backspace']) {
     await caretStart(code)
     await page.keyboard.press(key)
     await expect(editor().locator('.vditor-ir__node[data-type="code-block"]')).toHaveCount(1)
@@ -184,6 +193,33 @@ test('第一行的标题、光标在「## 」前面按回车：一样，接着�
   await expect(editor().locator('h2')).toHaveCount(1)
   await page.keyboard.type('X')
   await saved('heading-first.md', '## XTitle\n\nbody\n')
+})
+
+test('下一行是 === 的标题（setext）最开头按回车：一样，标题前面多一个空行，接着打的字在标题的开头', async () => {
+  await open('setext.md')
+  await caret(editor().locator('h1'), 'Intro', 0)
+  await page.keyboard.press('Enter')
+  await expect(editor().locator('h1')).toHaveCount(1)
+  await expect(editor().locator(':scope > p')).toHaveCount(2)
+  await page.keyboard.type('X')
+  // 下面的线 Lute 改成和标题一样长
+  await saved('setext.md', 'para\n\nXIntro\n======\n')
+  await page.keyboard.press('ArrowUp')
+  await page.keyboard.type('Y')
+  await saved('setext.md', 'para\n\nY\n\nXIntro\n======\n')
+})
+
+test('setext 标题的字最后按回车：后面新的一段，标题不变；标题比下面的线长时，前几个字中间按回车照旧从光标处分开', async () => {
+  await open('setext-end.md')
+  await caret(editor().locator('h1'), 'Intro', 5)
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('X')
+  await saved('setext-end.md', 'para\n\nIntro\n=====\n\nX\n')
+  await open('setext-long.md')
+  await caret(editor().locator('h2'), 'Long', 2)
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('X')
+  await saved('setext-long.md', 'Lo\n--\n\nXng title\n---------\n\nbody\n')
 })
 
 test('子列表里空的一项按回车：减少一级缩进，成为上一级的一项，列表还是紧凑的', async () => {
@@ -290,6 +326,45 @@ test('空记号中间再按一次 ⌘B：去掉', async () => {
   await expect.poll(() => shown(p)).toBe('one two three')
   await page.keyboard.type('X')
   await saved('marks-twice.md', 'one two threeX\n')
+})
+
+test('空记号还没打字就按回车：先去掉记号，新的一段里不带「**」', async () => {
+  await open('marks-enter.md')
+  await caret(editor(), 'three', 5)
+  await page.keyboard.press('Meta+B')
+  await expect.poll(() => shown(editor().locator('p'))).toBe('one two three****')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('X')
+  await saved('marks-enter.md', 'one two three\n\nX\n')
+})
+
+test('空记号还没打字就按退格：只去掉记号（和没按 ⌘B 一样），前面的字不删', async () => {
+  await open('marks-backspace.md')
+  const p = editor().locator('p')
+  await caret(editor(), 'three', 5)
+  await page.keyboard.press('Meta+B')
+  await expect.poll(() => shown(p)).toBe('one two three****')
+  await page.keyboard.press('Backspace')
+  await expect.poll(() => shown(p)).toBe('one two three')
+  await page.keyboard.type('X')
+  await saved('marks-backspace.md', 'one two threeX\n')
+})
+
+test('空记号还没打字就按 Tab（列表里缩进）、⌥⌘2（变成标题）：先去掉记号，重画之后不留「****」', async () => {
+  await open('marks-tab.md')
+  await caret(editor(), 'b', 1)
+  await page.keyboard.press('Meta+B')
+  await page.keyboard.press('Tab')
+  await saved('marks-tab.md', '- a\n  - b\n')
+  await page.keyboard.type('X')
+  await saved('marks-tab.md', '- a\n  - bX\n')
+  await open('marks-heading.md')
+  await caret(editor(), 'three', 5)
+  await page.keyboard.press('Meta+B')
+  await page.keyboard.press('Meta+Alt+Digit2')
+  await saved('marks-heading.md', '## one two three\n')
+  await page.keyboard.type('X')
+  await saved('marks-heading.md', '## one two threeX\n')
 })
 
 test('工具条的「加粗」和 ⌘B 一样：光标在词里加整个词，空的 ** 没打字就离开不存', async () => {

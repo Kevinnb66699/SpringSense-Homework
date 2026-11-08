@@ -6,7 +6,8 @@ import { LINK_PLACEHOLDER, linkUrl, wordAt } from './markdownFormat'
  * - ⌘B / ⌘I 没选中文字、光标在一个词中间（markdownFormat.ts 的 wordAt：连着的汉字、连着的字母数字）：先选中整个词，Vditor 照选中了文字那样加，
  *   之后光标放回词里原来那个字前面（原来 Vditor 在光标处插一对空的 **，把词拆开、存成「t****wo」）。光标在加粗的词里再按一次 Vditor 自己去掉；
  * - 在词的开头、结尾、空格旁边照旧插一对空的记号（**** / ** / ~~~~）接着打字。没打字光标就离开了（点别处、方向键……）时去掉它们；
- *   还在记号中间时再按一次同样的键也去掉；保存、取内容时还在的不算（strip）：文件里不会存下落单的「****」；
+ *   还在记号中间时再按一次同样的键也去掉；按了回车、Tab、退格、⌥⌘1–6 等别的键（typing 以外的）先去掉（退格、Delete 就只是去掉它们）；
+ *   保存、取内容时还在的不算（strip）：文件里不会存下落单的「****」；
  * - ⌘K 选中了文字：Vditor 写成 [字](https://)、光标在 https:// 后面，接着粘贴网址就成了 https://https://…。现在选中占位的 https://，
  *   打字、粘贴就换掉它（地址里选中了字再粘贴，就是换掉选中的字）；选中的字本身是网址时直接当地址（[网址](网址)），选中链接的字（可以接着打字换个说法）。没选中文字时照旧（光标在 [] 里先写字）
  * 选区、光标是一下子换的（和 Vditor 自己放光标一样），没有过渡
@@ -25,6 +26,16 @@ const NOT_WORD = '.vditor-ir__marker, .vditor-ir__marker--pre, code, .vditor-ir_
 const LINE = 'p, li, h1, h2, h3, h4, h5, h6, td, th'
 
 const elementOf = (n: Node): Element | null => (n instanceof Element ? n : n.parentElement)
+
+/**
+ * 空记号中间按这个键是接着打字：看得见的字、空格、输入法，粘贴、保存，只按下修饰键（⌘S 之前的 ⌘），挪光标（光标离开时 onSelection 去掉）。
+ * 别的键（回车、Tab、退格、⌥⌘1–6……）Vditor 会把这一段分开、重画，记号就认不出来了（光标不在中间、这一段换成了新的节点），「****」留下、存进文件
+ */
+const typing = (e: KeyboardEvent): boolean =>
+  e.isComposing ||
+  e.keyCode === 229 ||
+  /^(Shift|Meta|Control|Alt|CapsLock|Dead|Arrow|Page|Home|End)/.test(e.key) ||
+  (isMod(e) ? !e.altKey && /^[sv]$/i.test(e.key) : e.key.length === 1 && !e.ctrlKey && !e.metaKey)
 
 /** el 开头到 (node, offset) 有几个字（UTF-16） */
 function offsetIn(el: Node, node: Node, offset: number): number {
@@ -184,6 +195,15 @@ export function watchFormatKeys(el: HTMLElement, ctx: () => FormatCtx | null): F
 
   const onKey = (e: KeyboardEvent): void => {
     const type = !e.isComposing && isMod(e) && !e.shiftKey && !e.altKey ? TYPES[e.key.toLowerCase()] : undefined
+    if (!type && pending && !typing(e) && alive(pending) && inMarks(pending)) {
+      // 空记号中间按了别的键：先去掉记号再交给 Vditor；退格、Delete 就只是去掉它们（和没按 ⌘B 一样）
+      drop(pending)
+      if (e.key === 'Backspace' || e.key === 'Delete') {
+        e.preventDefault()
+        e.stopPropagation()
+      }
+      return
+    }
     const then = type ? before(type) : null
     if (then === 'done') {
       e.preventDefault()

@@ -1,7 +1,7 @@
 // Markdown 编辑器（Vditor 即时渲染）的按键，在 Vditor 之前处理（#16）：
 // Tab 缩进列表、加粗等不跨段、加粗等两头的标点挪到外面（#35）、⇧⌘Z 重做、⌥⌘7/8/9 不切换编辑模式、⇧↵ 换行不分段、
-// 代码块开头的退格、标题开头和子列表里空的一项按回车（editorBlocks.ts）
-import { blockKey, lineAbove } from './editorBlocks'
+// 代码块开头的退格、标题开头（setext 标题的最后）和子列表里空的一项按回车（editorBlocks.ts）
+import { blockKey, lineAbove, lineBelow } from './editorBlocks'
 import { emphasisSpan, PUNCT_ONLY_TIP, type LineCell } from './markdownEmphasis'
 // ⇧↵ 不换行时的提示和「源码 + 预览」模式的一样
 import { BREAK_ACROSS_TIP, HEADING_BREAK_TIP } from './markdownSource'
@@ -357,11 +357,12 @@ export function handleEditorKey(e: KeyboardEvent, host: Element, tip: (text: str
     }
     return
   }
-  // 代码块开头的退格、标题开头的回车、子列表里空的一项按回车（editorBlocks.ts）
+  // 代码块开头的退格、标题开头（setext 标题的最后）的回车、子列表里空的一项按回车（editorBlocks.ts）
   const atStart = sel?.rangeCount ? blockKey(e, sel.getRangeAt(0)) : null
   if (atStart) {
     stop()
     if (atStart.kind === 'above') edit(() => (lineAbove(atStart.heading), 'break'))
+    else if (atStart.kind === 'below') edit(() => (lineBelow(atStart.heading), 'break'))
     else if (atStart.kind === 'outdent') clickTool(host, 'outdent', true)
     return
   }
