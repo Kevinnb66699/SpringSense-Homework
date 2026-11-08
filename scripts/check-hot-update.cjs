@@ -1,6 +1,6 @@
 // 发布热更新前后的实测（打包好的应用、隐藏窗口、临时数据目录，不碰你自己的应用数据）：
 // 用 release/mac-arm64 里的 0.2.0 安装包，按真的更新流程一路更新上去，再检查更新本身和各版的功能：
-// 编辑器（任务列表、⇧↵、$$、#39 公式块）、文件栏拖动 / ⌘Z / 删除撤销、头像、多启动、PDF、加粗、MathJax、源码 + 预览、菜单栏图标（测试状态）；之后「已是最新」。
+// 编辑器（任务列表、⇧↵、$$、#39 公式块、表格里的 |、⌘B 整个词、代码块开头退格）、文件栏拖动 / ⌘Z / 删除撤销、头像、多启动、PDF、加粗、MathJax、源码 + 预览、菜单栏图标（测试状态）；之后「已是最新」。
 //
 // 用法（见 docs/DEVLOG.md 里的发布步骤）：
 //   npm run release:hot -- --version x.y.z --dry-run --out /tmp/hot-x.y.z --notes "…"   先只生成更新包
@@ -147,6 +147,9 @@ function fixtures(dir) {
   writeFileSync(join(A, 'brk.md'), 'para one\n\nnext\n')
   writeFileSync(join(A, 'dol.md'), 'aaa\n\nbbb\n')
   writeFileSync(join(A, 'm39.md'), '1. asdfasdf\n    > $$asdfasdf$$\n2. asdf\n')
+  writeFileSync(join(A, 'tbl.md'), '| a | b |\n| - | - |\n| x | y |\n')
+  writeFileSync(join(A, 'word.md'), 'one two three\n')
+  writeFileSync(join(A, 'code.md'), 'intro\n\n```py\ndef f():\n    return 1\n```\n')
   git(teacher, 'add', '-A')
   git(teacher, 'commit', '-qm', 'Publish assignment 01')
   git(teacher, 'push', '-q', 'origin', 'HEAD:main')
@@ -441,7 +444,11 @@ async function typeRightOfFormula(page, fx) {
       tasks: await editFile(page, fx, 'tasks.md', 'task one', 8, ['Z']),
       brk: await editFile(page, fx, 'brk.md', 'para one', 8, [{ key: 'Shift+Enter' }, 'X', { key: 'Backspace' }, 'Y']),
       dollar: await editFile(page, fx, 'dol.md', 'aaa', 3, [{ key: 'Enter' }, '$$', { key: 'ArrowLeft' }, 'x']),
-      m39: await typeRightOfFormula(page, fx)
+      m39: await typeRightOfFormula(page, fx),
+      // 0.2.32：表格格子里打 |、光标在词中间按 ⌘B、代码块开头按退格
+      table: await editFile(page, fx, 'tbl.md', 'x', 1, ['p|q']),
+      word: await editFile(page, fx, 'word.md', 'two', 1, [{ key: 'Meta+KeyB' }]),
+      code: await editFile(page, fx, 'code.md', 'def f', 0, [{ key: 'Backspace' }, 'X'])
     }
     const ok =
       out.editor.tasks === '- [ ] task oneZ\n- [x] task two\n' &&
@@ -449,7 +456,11 @@ async function typeRightOfFormula(page, fx) {
       out.editor.dollar.includes('$x$') &&
       !out.editor.dollar.includes('$$') &&
       out.editor.m39.includes('$$asdfasdf$$') &&
-      /> X\n/.test(out.editor.m39)
+      /> X\n/.test(out.editor.m39) &&
+      out.editor.table.includes('xp\\|q') &&
+      out.editor.table.includes('y') &&
+      out.editor.word.includes('one **two** three') &&
+      out.editor.code.includes('```py')
     if (!ok) throw new Error('编辑器不对：' + JSON.stringify(out.editor))
 
     // 源码 + 预览：切过去再切回来
