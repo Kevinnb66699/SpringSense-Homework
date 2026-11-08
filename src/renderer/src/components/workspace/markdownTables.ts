@@ -4,9 +4,12 @@
  * - 格子里打的「|」在原文里是分隔格子的竖线：这一格从那里断开，后面的格子往右挪，最后一格被挤掉（字没了）。
  *   keepCellPipes：重画、转回 Markdown 之前把格子里没转义的「|」写成「\|」（GitHub 上也显示成 |；编辑器里光标不在旁边时 \ 不显示）。
  *   Lute 把行内代码里的 `a\|b` 画成 a|b、转回 Markdown 时写成 `a|b`（改了这张表格的别处再保存，这一格就断开了），也一起写回 \|。
+ *   打的「|」又删掉（Backspace、Delete）、选中换成别的字时，Lute 画的 \| 只剩下「\」（dropLostEscapes）：一起去掉，不然格子里多出一个「\」，存进文件。
+ * - Lute 转出的 Markdown 里表格前面总多一个空行（`段落\n\n\n| a |`，引用里多一行「>」）：keepCellPipes 换的转换里去掉（oneGapBeforeTables）。
  * - 粘贴多行的字：换行在原文里是表格的下一行，这一格断成两行、后面的格子挪到下一行；粘贴几段、网页上的表格时整块插到表格后面。
  *   格子里粘贴的字都当成纯文字（cellPasteText）：一行一行之间放 <br>（和格子里按回车一样，存成 <br />，GitHub 上格子里也换行），Tab 换成空格。
- *   粘贴图片、只有一行的字（网页上复制的一个链接、加粗的字）照旧交给 Vditor。
+ *   粘贴图片、只有一行的字（网页上复制的一个链接、加粗的字）照旧交给 Vditor；Lute 读成块的一行（「1. 步骤」「- 项」「# 标题」「> 引用」「---」）
+ *   Vditor 也整块插到表格后面，当成纯文字放进这一格（格子里的字只按行内的读，存成 `| - 项 |`）。
  * - Tab / ⇧Tab：Vditor 选中下一格 / 上一格里的字，接着打的字把它们换掉；改成光标放到那一格的字的最后（moveToCell）。
  * - 回车、⇧↵（照旧插入 <br>）：打开文件后第一次修改就是它、马上接着打字时，字跑到上一行、换的行没了（freshCaret）。
  * 依赖 Vditor 内部的 `vditor.vditor.lute`、`undo.recordFirstPosition` 和 IR 的 input 事件（vditor 固定在 3.11.3，升级时要重新核对）。
@@ -65,12 +68,73 @@ export function escapeCellPipes(html: string): string {
 /** 有表格格子、有「|」的才要看 */
 const mayHavePipes = (html: string): boolean => html.includes('|') && /<t[dh][\s>]/i.test(html)
 
-/** 给编辑器的 Lute 换上：重画、转回 Markdown 之前格子里的「|」写成「\|」（见文件开头）。要在 keepSourceBlocks 之前换（它记下的打开时的样子也要这样转） */
+/** 一个表格格子（格子里不会再有格子） */
+const CELL_HTML = /<(t[dh])\b[^>]*>[\s\S]*?<\/\1>/gi
+/** Lute 画的转义：<span data-type="backslash"><span class="vditor-ir__marker">\</span>|</span>，光标 <wbr> 可能在「\」后面、「|」前后 */
+const ESCAPE = /<span data-type="backslash"[^>]*><span class="vditor-ir__marker[^"]*">\\(<wbr>)?<\/span>((?:<wbr>|[^<])*)<\/span>/g
+/** 能转义的字（ASCII 标点；& < > " ' 在 HTML 里写成 &amp; 等） */
+const ESCAPABLE = /^(?:&(?:amp|lt|gt|quot|#39);|[\x21-\x25\x27-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e])/
+
+/**
+ * html 里表格格子中转义的「\」后面的字被删掉、换成了不能转义的字（格子里打的「|」又按了 Backspace、Delete，选中它打了别的字）：
+ * 「\」一起去掉，光标留着。不然 Lute 把它当成格子里的字「\」，显示出来、存进文件（`x\q`）
+ */
+export function dropLostEscapes(html: string): string {
+  if (!html.includes('data-type="backslash"')) return html
+  return html.replace(CELL_HTML, (cell) =>
+    cell.replace(ESCAPE, (all, wbr: string | undefined, rest: string) => (ESCAPABLE.test(rest.replace(/<wbr>/g, '')) ? all : (wbr ?? '') + rest))
+  )
+}
+
+/** 一行开头的引用、列表项标记和空格（和 markdownMathLines.ts 的一样） */
+const PREFIX = /^(?:[ \t]*(?:>[ \t]?|(?:[-+*]|\d{1,9}[.)])(?=[ \t]|$)[ \t]*))*[ \t]*/
+/** 代码块（``` 或 ~~~）、公式块（单独一行的 $$）的开头、结尾 */
+const FENCE = /^(`{3,}|~{3,}|\$\$(?=[ \t]*$))/
+/** 只有空格、「>」的一行（引用里的空行） */
+const BLANK = /^[ \t>]*$/
+/** Lute 写的表格的第一行、分隔行（| - | :-: |），前面可以有「>」、缩进 */
+const TABLE_ROW = /^[ \t>]*\|/
+const DELIMITER = /^[ \t>]*\|(?:[ \t]*:?-+:?[ \t]*\|)+[ \t]*$/
+
+/**
+ * Lute 转出的 Markdown（md）里，表格（以 | 开头的一行，下一行是分隔行）前面连着两行一样的空行时去掉一行：
+ * Lute 在段落、标题、代码块、公式块、另一张表格……后面的表格前面都写两个空行（`段落\n\n\n| a |`），引用里是两行「>」。代码块、公式块里的不动
+ */
+export function oneGapBeforeTables(md: string): string {
+  if (!/\n[ \t>]*\n[ \t>]*\n[ \t>]*\|/.test(md)) return md
+  const lines = md.split('\n')
+  let fence = ''
+  return lines
+    .filter((line, i) => {
+      const inner = line.slice(PREFIX.exec(line)?.[0].length ?? 0)
+      const f = FENCE.exec(inner)?.[1]
+      if (fence) {
+        if (f && f[0] === fence[0] && f.length >= fence.length && !inner.slice(f.length).trim()) fence = ''
+        return true
+      }
+      if (f) {
+        fence = f
+        return true
+      }
+      return !(i && BLANK.test(line) && line.trimEnd() === lines[i - 1].trimEnd() && TABLE_ROW.test(lines[i + 1] ?? '') && DELIMITER.test(lines[i + 2] ?? ''))
+    })
+    .join('\n')
+}
+
+/**
+ * 给编辑器的 Lute 换上：重画、转回 Markdown 之前格子里的「|」写成「\|」，丢了字的「\」去掉；转出的 Markdown 里表格前面只空一行（见文件开头）。
+ * 要在 keepSourceBlocks 之前换（它记下的打开时的样子也要这样转）
+ */
 export function keepCellPipes(lute: CellLute): void {
   const spin = lute.SpinVditorIRDOM.bind(lute)
   const toMd = lute.VditorIRDOM2Md.bind(lute)
-  lute.SpinVditorIRDOM = (html) => spin(mayHavePipes(html) ? escapeCellPipes(html) : html)
-  lute.VditorIRDOM2Md = (html) => toMd(mayHavePipes(html) ? escapeCellPipes(html) : html)
+  // 先去掉丢了字的「\」再转义：不然它后面的「|」被当成转义了的，去掉「\」后这一格从那里断开
+  const fix = (html: string): string => {
+    const h = dropLostEscapes(html)
+    return mayHavePipes(h) ? escapeCellPipes(h) : h
+  }
+  lute.SpinVditorIRDOM = (html) => spin(fix(html))
+  lute.VditorIRDOM2Md = (html) => oneGapBeforeTables(toMd(fix(html)))
 }
 
 /** 块级的 HTML（网页、Excel 里复制的表格、列表、标题……）：Vditor 会把它们插成表格后面的新块 */
@@ -86,18 +150,28 @@ function htmlText(html: string): string {
   return doc.body.textContent ?? ''
 }
 
+/** 编辑器的 Lute 里粘贴时要用的 */
+export interface PasteLute {
+  Md2VditorIRDOM(md: string): string
+}
+
 /**
- * 粘贴到格子里的字：有好几行、或者是块级的 HTML 时返回要插进去的纯文字（\r\n 换成 \n、Tab 换成空格、去掉前后的空白）；
- * 有图片、只有一行的字返回 null，照旧交给 Vditor（图片存到 assets/，网页上的链接、加粗照样保留）
+ * Vditor 粘贴一行字（text）时会不会插在光标处：Lute 画成一个段落的才是（insertHTML 只把这样的拆开），
+ * 别的（「1. 步骤」「- 项」「# 标题」「> 引用」「---」「$$…$$」……）整块插到表格后面
  */
-function cellPasteText(data: DataTransfer): string | null {
+export const pastesInline = (lute: PasteLute, text: string): boolean => lute.Md2VditorIRDOM(text).startsWith('<p data-block="0">')
+
+/**
+ * 粘贴到格子里的字：有好几行、是块级的 HTML、Lute 读成块的一行时返回要插进去的纯文字（\r\n 换成 \n、Tab 换成空格、去掉前后的空白）；
+ * 有图片、只有一行的字返回 null，照旧交给 Vditor（图片存到 assets/，网页上的链接、加粗照样保留）。
+ * 有 HTML 时 Vditor 转的是 HTML，也按纯文字看：别的编辑器复制的「1. 步骤」HTML 里也是这几个字
+ */
+function cellPasteText(data: DataTransfer, lute: PasteLute): string | null {
   if (data.files.length) return null
   const html = data.getData('text/html')
-  const text = (data.getData('text/plain') || (html ? htmlText(html) : ''))
-    .replace(/\r\n?/g, '\n')
-    .replace(/\t/g, ' ')
-    .trim()
-  return text.includes('\n') || BLOCK_HTML.test(html) ? text : null
+  const raw = data.getData('text/plain') || (html ? htmlText(html) : '')
+  const text = raw.replace(/\r\n?/g, '\n').replace(/\t/g, ' ').trim()
+  return text.includes('\n') || BLOCK_HTML.test(html) || (text && !pastesInline(lute, raw)) ? text : null
 }
 
 const elementOf = (n: Node): Element | null => (n instanceof Element ? n : n.parentElement)
@@ -167,6 +241,8 @@ function freshCaret(): void {
 export interface TableEditor {
   /** 编辑区（.vditor-reset） */
   root: HTMLElement
+  /** 编辑器的 Lute：看粘贴的一行字会不会被 Vditor 插成块 */
+  lute: PasteLute
   /** 直接改了编辑区的内容：change 之前替 Vditor 记下撤销用的光标，change 返回 true 时让 Vditor 重画这张表格、记一步撤销、报告新内容 */
   edit(change: () => boolean): void
 }
@@ -191,7 +267,7 @@ export function watchTableCells(el: HTMLElement, editor: () => TableEditor | nul
     const ed = editor()
     // 选区跨了几格时照旧交给 Vditor
     if (!ed || e.defaultPrevented || !e.clipboardData || !selectedCell(ed.root, true)) return
-    const text = cellPasteText(e.clipboardData)
+    const text = cellPasteText(e.clipboardData, ed.lute)
     if (text === null) return
     e.preventDefault()
     e.stopPropagation()

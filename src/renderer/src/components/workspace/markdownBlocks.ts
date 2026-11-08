@@ -276,8 +276,8 @@ export function keepSourceBlocks(lute: BlockLute, source: string, html: string):
     // Lute 转出的换行是 \n：原文大多是 \r\n 的（Windows 上写的）放进去的也用 \r\n，不然一个文件里两种换行
     const crlf = (source.match(/\r\n/g)?.length ?? 0) * 2 > (source.match(/\n/g)?.length ?? 0)
     const eol = (s: string): string => (crlf ? s.replace(/\n/g, '\r\n') : s)
-    /** Lute 转出的整篇里现在第 j 块前面的空白（j = m：结尾的）。Lute 在表格前面写两个空行（`段落\n\n\n| a |`）：连着的几个空行只留一个 */
-    const vGap = (j: number): string => eol(md.slice(j ? segs[j - 1].end : 0, j < m ? segs[j].start : md.length).replace(/\n(?:[ \t]*\n){2,}/g, '\n\n'))
+    /** Lute 转出的整篇里现在第 j 块前面的空白（j = m：结尾的） */
+    const vGap = (j: number): string => eol(md.slice(j ? segs[j - 1].end : 0, j < m ? segs[j].start : md.length))
 
     /** safe：改了的块前后的空行用 Lute 的 */
     const build = (safe: boolean): string => {

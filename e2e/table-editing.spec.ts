@@ -1,7 +1,8 @@
 // 表格格子里的编辑（离线，markdownTables.ts）：格子里打的「|」存成「\|」，这一格不断开、后面的格子不挪、最后一格不丢；原来就有的「\|」（字里的、行内代码里的）改了别的格子还在；
-// 粘贴几行字、几段、Excel / 网页上的表格到格子里：留在这一格，行和行之间是 <br />（和格子里按回车一样），可以撤销；只有一行的照旧；
+// 格子里打了「|」又删掉、换掉：不多出一个「\」；
+// 粘贴几行字、几段、Excel / 网页上的表格到格子里：留在这一格，行和行之间是 <br />（和格子里按回车一样），可以撤销；只有一行的照旧，Markdown 读成块的一行（「- 项」「# 标题」）也留在这一格；
 // Tab / ⇧Tab 光标到下一格 / 上一格的字的最后（不选中，接着打的字接在后面），跨行、跨表头，最后一格不动；
-// 打开一会儿后第一次修改就是在格子里回车 / ⇧↵、马上接着打字：换的行还在；在文件最后打「| a | b |」回车建的表格，前面只空一行。每一项都看保存后的文件
+// 打开一会儿后第一次修改就是在格子里回车 / ⇧↵、马上接着打字：换的行还在；在文件最后（空文件、引用里也一样）打「| a | b |」回车建的表格，前面只空一行。每一项都看保存后的文件
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
@@ -16,12 +17,17 @@ const TABLE3 = '| a | b | c |\n| - | - | - |\n| x | y | z |\n'
 const FILES = {
   'pipe.md': TABLE3,
   'pipe-edge.md': TABLE3,
+  'pipe-bs.md': TABLE,
+  'pipe-del.md': TABLE,
+  'pipe-over.md': TABLE,
   'pipe-kept.md': '| a | b |\n| - | - |\n| p\\|q | `x\\|y` |\n| 1 | 2 |\n',
   'code.md': '| a | b |\n| - | - |\n| `ab` | `cd` |\n',
   'paste-lines.md': TABLE,
   'paste-paras.md': TABLE,
   'paste-excel.md': TABLE,
   'paste-one.md': TABLE,
+  'paste-block.md': TABLE3,
+  'paste-block-html.md': TABLE,
   'paste-undo.md': TABLE,
   'tab.md': TABLE,
   'tab-back.md': TABLE,
@@ -31,7 +37,9 @@ const FILES = {
   'tab-last.md': TABLE,
   'enter.md': TABLE,
   'enter-shift.md': TABLE,
-  'end.md': 'start\n'
+  'end.md': 'start\n',
+  'end-empty.md': '',
+  'end-quote.md': '> q\n'
 }
 
 const root = makeTempDir('table-editing-')
@@ -50,10 +58,10 @@ async function open(name: string): Promise<void> {
   await expect(editor()).toBeVisible()
 }
 
-/** 光标放到 scope 里含 text 的文字第 offset 个字前 */
-async function caret(scope: Locator, text: string, offset: number): Promise<void> {
+/** 光标放到 scope 里含 text 的文字第 offset 个字前；length：从那里往后选中几个字 */
+async function caret(scope: Locator, text: string, offset: number, length = 0): Promise<void> {
   await scope.evaluate(
-    (el, [t, o]) => {
+    (el, [t, o, l]) => {
       ;(el.closest('.vditor-reset') as HTMLElement).focus()
       const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
       for (let n = walker.nextNode(); n; n = walker.nextNode()) {
@@ -61,13 +69,14 @@ async function caret(scope: Locator, text: string, offset: number): Promise<void
         if (i < 0) continue
         const range = document.createRange()
         range.setStart(n, i + (o as number))
+        if (l) range.setEnd(n, i + (o as number) + (l as number))
         getSelection()?.removeAllRanges()
         getSelection()?.addRange(range)
         return
       }
       throw new Error(`找不到 ${t}`)
     },
-    [text, offset] as const
+    [text, offset, length] as const
   )
 }
 
@@ -137,6 +146,35 @@ test('格子开头、最后打「|」，连打两个', async () => {
   await saved('pipe-edge.md', '| a | b   | c     |\n| - | --- | ----- |\n| x | \\|y | z\\|\\| |\n')
 })
 
+test('格子里打了「|」又按 Backspace 删掉：「\\」也一起删掉，接着打的字前面没有「\\」', async () => {
+  await open('pipe-bs.md')
+  await caret(cell('x'), 'x', 1)
+  await page.keyboard.type('|')
+  await page.keyboard.press('Backspace')
+  await page.keyboard.type('q')
+  await expect(editor().locator('tbody td').first()).toHaveText('xq')
+  await saved('pipe-bs.md', '| a  | b |\n| -- | - |\n| xq | y |\n')
+})
+
+test('格子里打的「|」用 Delete 删掉、选中换成别的字：也不留「\\」', async () => {
+  await open('pipe-del.md')
+  await caret(cell('x'), 'x', 1)
+  await page.keyboard.type('|')
+  // 光标在「\」和「|」中间
+  await caret(cell('x'), '|', 0)
+  await page.keyboard.press('Delete')
+  await page.keyboard.type('q')
+  await expect(editor().locator('tbody td').first()).toHaveText('xq')
+  await saved('pipe-del.md', '| a  | b |\n| -- | - |\n| xq | y |\n')
+  await open('pipe-over.md')
+  await caret(cell('x'), 'x', 1)
+  await page.keyboard.type('|')
+  await caret(cell('x'), '|', 0, 1)
+  await page.keyboard.type('q')
+  await expect(editor().locator('tbody td').first()).toHaveText('xq')
+  await saved('pipe-over.md', '| a  | b |\n| -- | - |\n| xq | y |\n')
+})
+
 test('原来就有的「\\|」（字里的、行内代码里的）：改了别的格子，保存后还是「\\|」', async () => {
   await open('pipe-kept.md')
   await caret(cell('2'), '2', 1)
@@ -192,6 +230,28 @@ test('只有一行的字照旧交给 Vditor', async () => {
   await caret(cell('x'), 'x', 1)
   await paste({ 'text/plain': 'hello' })
   await saved('paste-one.md', '| a      | b |\n| ------ | - |\n| xhello | y |\n')
+})
+
+test('粘贴一行 Markdown 读成块的字（「- 项」「# 标题」「---」）：留在这一格，表格后面不多出列表、标题', async () => {
+  await open('paste-block.md')
+  await caret(cell('x'), 'x', 1)
+  // 编辑器里复制的列表项：纯文字是一行 Markdown，HTML 是空的
+  await paste({ 'text/plain': '- item', 'text/html': '' })
+  await caret(cell('y'), 'y', 1)
+  await paste({ 'text/plain': '# T' })
+  await caret(cell('z'), 'z', 1)
+  await paste({ 'text/plain': '---' })
+  await expect(editor().locator('table')).toHaveCount(1)
+  await expect(editor().locator('ul, h1, [data-type="yaml-front-matter"]')).toHaveCount(0)
+  await saved('paste-block.md', '| a       | b    | c    |\n| ------- | ---- | ---- |\n| x- item | y# T | z--- |\n')
+})
+
+test('网页、别的编辑器里复制的一行（HTML 里的字是「1. 步骤」）：也留在这一格', async () => {
+  await open('paste-block-html.md')
+  await caret(cell('x'), 'x', 1)
+  await paste({ 'text/html': '<meta charset="utf-8"><div><span>1. step</span></div>', 'text/plain': '1. step' })
+  await expect(editor().locator('ol')).toHaveCount(0)
+  await saved('paste-block-html.md', '| a        | b |\n| -------- | - |\n| x1. step | y |\n')
 })
 
 test('粘贴到格子里的可以撤销', async () => {
@@ -291,4 +351,27 @@ test('在文件最后打「| a | b |」回车建表格：前面只空一行', as
   await expect(editor().locator('table')).toHaveCount(1)
   await page.keyboard.type('x')
   await saved('end.md', 'start\n\n| a | b |\n| - | - |\n| x |   |\n')
+})
+
+test('新建的空文件里打一段、再打「| a | b |」回车建表格：前面也只空一行', async () => {
+  await open('end-empty.md')
+  await editor().click()
+  await page.keyboard.type('start')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('| a | b |', { delay: 20 })
+  await page.keyboard.press('Enter')
+  await expect(editor().locator('table')).toHaveCount(1)
+  await page.keyboard.type('x')
+  await saved('end-empty.md', 'start\n\n| a | b |\n| - | - |\n| x |   |\n')
+})
+
+test('引用里打「| a | b |」回车建表格：前面只有一行「>」', async () => {
+  await open('end-quote.md')
+  await caret(editor().locator('blockquote p').first(), 'q', 1)
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('| a | b |', { delay: 20 })
+  await page.keyboard.press('Enter')
+  await expect(editor().locator('blockquote table')).toHaveCount(1)
+  await page.keyboard.type('x')
+  await saved('end-quote.md', '> q\n>\n> | a | b |\n> | - | - |\n> | x |   |\n')
 })
