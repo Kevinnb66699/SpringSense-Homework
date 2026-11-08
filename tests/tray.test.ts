@@ -183,10 +183,14 @@ describe.runIf(process.platform === 'darwin')('菜单栏图标（macOS）', () =
     expect(open).toHaveBeenLastCalledWith({ open: { courseId: ID, dir: 'a' } })
     t.handlers.get('right-click')!()
     expect(t.popped).toHaveLength(2)
-    // 退出：去掉图标和角标
+    // 退出：清掉角标，菜单栏图标不自己拿掉（自己拿掉的话 macOS 会忘掉用户拖好的位置，进程退出时它自己就没了）；之后不再重算
     tray!.stop()
-    expect(t.destroyed).toBe(true)
+    expect(t.destroyed).toBe(false)
     expect(e.setBadge).toHaveBeenLastCalledWith('')
+    const titles = t.title
+    await vi.advanceTimersByTimeAsync(24 * 3600e3)
+    expect(t.title).toBe(titles)
+    expect(e.FakeTray.all).toHaveLength(1)
   })
 
   it('设置：关掉菜单栏图标就去掉（角标还在），关掉角标就清掉；再打开都回来；都关了不扫描', async () => {

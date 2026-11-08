@@ -222,7 +222,9 @@ export function createDeadlineTray(opts: DeadlineTrayOptions): DeadlineTray {
     stop() {
       stopped = true
       clear()
-      render()
+      // 退出时不自己拿掉菜单栏图标：自己拿掉（removeStatusItem）的话 macOS 会把用户 ⌘ 拖好的位置一起删掉，
+      // 下次打开（包括热更新后的重启）图标就排到最后。进程退出时图标自己就没了。Dock 角标照样清掉
+      setBadge('')
     },
     onEvent(e) {
       if (e.type === 'refresh-state' && !e.state.running) later(SOON_MS)
