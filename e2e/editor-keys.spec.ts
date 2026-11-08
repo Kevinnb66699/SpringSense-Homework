@@ -3,7 +3,7 @@
 // ⇧↵ 在段落、列表项、引用里换行不分段（存成行尾两个空格），代码块里是普通的换行，输入法输入时不管，可以撤销，文件里原有的硬换行、软换行改了别的段落后不变；
 // 光标在加粗等开头的标记里换在它前面，挨着软换行时把它变成硬换行，新的一行开头没有空格，连按两次马上分段，离开时不留空行，加粗不跨换行；
 // 一行最后 ⇧↵ 换出来的新一行删光了字（退格、⌦、⌥⌫、⌘⌫、选中了删掉、剪切）空行还在、光标在那一行，再退格连回上一行，可以撤销、重做；
-// 任务列表里打字、打勾、⇧↵、回车新建空的任务项：勾选框后面一个空格，没改的项照原文（markdownTasks.ts）。每一项都看保存后的文件
+// 任务列表里打字、打勾、⇧↵、回车新建空的任务项：勾选框后面一个空格，没改的项照原文（markdownTasks.ts；勾选框后面是标题的、字一样的项、代码块里像任务的行也是）。每一项都看保存后的文件
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
@@ -60,7 +60,9 @@ const FILES = {
   'tk-nested.md': '1. [ ] first `code`\n   - [x] **nested** item\n2. [X] second\n',
   'tk-tick.md': '- [ ] task one\n- [x] task two\n',
   'tk-break.md': '- [ ] task one\n- [x] task two\n',
-  'tk-enter.md': '- [ ] task one\n'
+  'tk-enter.md': '- [ ] task one\n',
+  'tk-head.md': '- [ ] # 第一题\n- [ ] other\n',
+  'tk-dup.md': '```md\n- [ ]  code\n- [X] done\n```\n\n- [ ] code\n- [x] done\n- [X] same\n- [x] same\n- [ ] edit\n'
 }
 
 const root = makeTempDir('editor-keys-')
@@ -785,4 +787,25 @@ test('任务最后按回车新建的空任务项：存成「- [ ] 」，接着�
   await saved('tk-enter.md', '- [ ] task one\n- [ ] \n')
   await page.keyboard.type('new')
   await saved('tk-enter.md', '- [ ] task one\n- [ ] new\n')
+})
+
+test('勾选框后面是标题的任务项（「- [ ] # 第一题」）：改了、打勾别的项，标题还在勾选框后面', async () => {
+  await open('tk-head.md')
+  await caret(editor().locator('li').filter({ hasText: 'other' }), 'other', 5)
+  await page.keyboard.type('Z')
+  await saved('tk-head.md', '- [ ] # 第一题\n- [ ] otherZ\n')
+  await checkbox('otherZ').click()
+  await expect(checkbox('otherZ')).toBeChecked()
+  await saved('tk-head.md', '- [ ] # 第一题\n- [x] otherZ\n')
+})
+
+test('字一样的项、代码块里像任务的行：改了、打勾别的项，没改的项照原文', async () => {
+  await open('tk-dup.md')
+  await caret(editor().locator('li').filter({ hasText: 'edit' }), 'edit', 4)
+  await page.keyboard.type('Z')
+  const doc = FILES['tk-dup.md']
+  await saved('tk-dup.md', doc.replace('- [ ] edit', '- [ ] editZ'))
+  await checkbox('editZ').click()
+  await expect(checkbox('editZ')).toBeChecked()
+  await saved('tk-dup.md', doc.replace('- [ ] edit', '- [x] editZ'))
 })

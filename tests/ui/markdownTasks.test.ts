@@ -94,7 +94,13 @@ describe('打开再转回 Markdown：原样不变', () => {
     // 空的任务项（Lute 画成字「[ ]」）：后面的空格照原文
     '- [ ] 前面\n- [ ] \n',
     '- [ ] 前面\n- [ ]\n',
-    '- [ ] 3.1 $A_n$ 单调递增（方法 A：注意 $k=0,1$ 项不变）\n- [x] 练习：e^y + x = y，求 dy/dx（2026-10-28 完成）\n'
+    '- [ ] 3.1 $A_n$ 单调递增（方法 A：注意 $k=0,1$ 项不变）\n- [x] 练习：e^y + x = y，求 dy/dx（2026-10-28 完成）\n',
+    // 勾选框后面紧接着标题的
+    '- [ ] # 第一题\n- [ ] other\n',
+    '- [ ] ###### 六级标题\n',
+    // 字一样的项、代码块里像任务的行
+    '- [X] same\n- [x] same\n- [ ]  same\n',
+    '```md\n- [ ]  code\n- [X] done\n```\n\n- [ ] code\n- [x] done\n'
   ]
   for (const md of CASES)
     it(JSON.stringify(md), () => {
@@ -240,13 +246,108 @@ describe('别的不动', () => {
     expect(lute.VditorIRDOM2Md(ir)).toBe('- [ ]  \uE001奇怪的字\n')
   })
 
-  it('restoreTasks：没有标记的原样；原文里的任务按字找', () => {
+  it('restoreTasks：没有标记的原样；原文里的任务按字找，字一样的按先后都记下，代码块里的不算', () => {
     expect(restoreTasks('- [X]  x\n', sourceTasks('- [x] x\n'))).toBe('- [X]  x\n')
-    const tasks = sourceTasks('- [x] a\n> 1. [X]\tb  \n- [ ]c\n```\n')
+    const tasks = sourceTasks('- [x] a\n> 1. [X]\tb  \n- [ ]c\n- [ ]  a\n```\n- [ ] a\n')
     expect([...tasks]).toEqual([
-      ['a', { mark: 'x', gap: ' ' }],
-      ['b', { mark: 'X', gap: '\t' }]
+      ['a', [{ mark: 'x', gap: ' ' }, { mark: ' ', gap: '  ' }]],
+      ['b', [{ mark: 'X', gap: '\t' }]]
     ])
+    // ``` / ~~~ 的代码块（列表、引用里的也算；结束的要一样的字、不比开始的短）里的不算，后面的照常算
+    const fenced = sourceTasks('- [ ] a\n~~~\n- [x] a\n```\n- [X] a\n~~~~\n- [ ]  a\n- ````md\n  - [x] b\n  ```\n  ````\n> ```\n> - [X] b\n> ```\n- [x] b\n')
+    expect([...fenced]).toEqual([
+      ['a', [{ mark: ' ', gap: ' ' }, { mark: ' ', gap: '  ' }]],
+      ['b', [{ mark: 'x', gap: ' ' }]]
+    ])
+  })
+})
+
+describe('勾选框后面紧接着标题等块的项（「- [ ] # 第一题」）', () => {
+  it('Lute 画成勾选框后面跟着标题：不标记号（标了的话标题跑到下一行），Lute 原来就写成一个空格；改了、打勾别的项也照原文', () => {
+    for (const level of ['#', '##', '######']) {
+      const md = `- [ ] ${level} 第一题\n- [ ] other\n`
+      const { lute, ir } = open(md)
+      expect(ir).toContain('<li data-marker="-"><input type="checkbox"> <h')
+      expect(lute.VditorIRDOM2Md(ir), level).toBe(md)
+      expect(lute.VditorIRDOM2Md(type(lute, ir, 'other', 'Z')), level).toBe(`- [ ] ${level} 第一题\n- [ ] otherZ\n`)
+      const at = ir.indexOf(' other')
+      const box = ir.lastIndexOf('<input', at)
+      expect(lute.VditorIRDOM2Md(`${ir.slice(0, box)}<input type="checkbox" checked="checked">${ir.slice(ir.indexOf('>', box) + 1)}`), level).toBe(
+        `- [ ] ${level} 第一题\n- [x] other\n`
+      )
+      // 给这一项打勾：Lute 原来的写法（大写的 X），还在一行上
+      const first = ir.indexOf('<input')
+      expect(lute.VditorIRDOM2Md(`${ir.slice(0, first)}<input type="checkbox" checked="checked">${ir.slice(ir.indexOf('>', first) + 1)}`), level).toBe(
+        `- [X] ${level} 第一题\n- [ ] other\n`
+      )
+    }
+  })
+
+  it('勾选框后面（空格、光标后面）是标题、子列表、引用、代码块、公式块、HTML 块、表格的不标；段落照常标（工具栏把松散列表切换成任务列表时是 <input> <p>）', () => {
+    for (const block of ['<h1 data-block="0">', '<h6>', '<ul data-block="0">', '<ol>', '<blockquote>', '<div data-type="code-block">', '<pre>', '<table>'])
+      for (const between of [' ', '', '&nbsp;', '<wbr> ', ' <wbr>']) {
+        const html = `<ul><li data-marker="-"><input type="checkbox">${between}${block}x</li></ul>`
+        expect(markTasks(html), html).toBe(html)
+      }
+    const { lute, ir } = open('- alpha\n\n- beta\n')
+    const toggled = ir.replace(/<li data-marker="-">/g, '<li data-marker="-" class="vditor-task"><input type="checkbox"> ')
+    expect(toggled).toContain('<input type="checkbox"> <p data-block="0">alpha</p>')
+    expect(markTasks(toggled)).not.toBe(toggled)
+    expect(lute.VditorIRDOM2Md(toggled)).toBe('- [ ] alpha\n- [ ] beta\n')
+  })
+})
+
+describe('代码块里像任务的行（如教任务列表写法的 README）', () => {
+  it('不算原文的任务项：没改的项不照代码块里的空格、x / X', () => {
+    const md = '```md\n- [ ]  code\n- [X] done\n```\n\n- [ ] code\n- [x] done\n- [ ] edit\n'
+    const { lute, ir } = open(md)
+    expect(lute.VditorIRDOM2Md(type(lute, ir, ' edit', 'Z'))).toBe(md.replace('- [ ] edit', '- [ ] editZ'))
+  })
+
+  it('打了勾的照原文里多数的写法时也不算代码块里的', () => {
+    const md = '```md\n- [X] a\n- [X] b\n- [X] c\n```\n\n- [x] a\n- [x] b\n- [ ] other\n'
+    const { lute, ir } = open(md)
+    const at = ir.indexOf(' other')
+    const box = ir.lastIndexOf('<input', at)
+    const ticked = `${ir.slice(0, box)}<input type="checkbox" checked="checked">${ir.slice(ir.indexOf('>', box) + 1)}`
+    expect(lute.VditorIRDOM2Md(ticked)).toBe(md.replace('- [ ] other', '- [x] other'))
+  })
+})
+
+describe('字一样的项（「同上」、空的任务项）', () => {
+  const tick = (ir: string, nth: number, on: boolean): string => {
+    let box = -1
+    for (let k = 0; k <= nth; k++) box = ir.indexOf('<input', box + 1)
+    return ir.slice(0, box) + (on ? '<input type="checkbox" checked="checked">' : '<input type="checkbox">') + ir.slice(ir.indexOf('>', box) + 1)
+  }
+
+  it('改了别的项：字一样的项一项对一项照原文（x / X、空格不串到别的项上）', () => {
+    for (const md of ['- [X] same\n- [x] same\n- [ ] edit\n', '- [ ]  dup\n\n---\n\n- [ ] dup\n- [ ] edit\n', '- [ ] \n- [x]\n- [ ] edit\n', '- [x]\n- [ ] \n- [ ] edit\n']) {
+      const { lute, ir } = open(md)
+      expect(lute.VditorIRDOM2Md(type(lute, ir, 'edit', 'Z')), md).toBe(md.replace('edit', 'editZ'))
+    }
+  })
+
+  it('给其中一项打勾、取消打勾：别的项照原文', () => {
+    const gap = open('- [ ]  同上\n- [x] 同上\n')
+    expect(gap.lute.VditorIRDOM2Md(tick(gap.ir, 0, true))).toBe('- [x]  同上\n- [x] 同上\n')
+    expect(gap.lute.VditorIRDOM2Md(tick(gap.ir, 1, false))).toBe('- [ ]  同上\n- [ ] 同上\n')
+    const three = open('- [ ] a\n- [x] a\n- [X] a\n')
+    expect(three.lute.VditorIRDOM2Md(tick(three.ir, 0, true))).toBe('- [x] a\n- [x] a\n- [X] a\n')
+    expect(three.lute.VditorIRDOM2Md(tick(three.ir, 1, false))).toBe('- [ ] a\n- [ ] a\n- [X] a\n')
+  })
+
+  it('删了其中一项：剩下的找勾没勾一样的那一项', () => {
+    const { lute, ir } = open('- [x] same\n- [ ]  same\n- [ ] other\n')
+    const first = ir.indexOf('<li')
+    expect(lute.VditorIRDOM2Md(ir.slice(0, first) + ir.slice(ir.indexOf('</li>', first) + 5))).toBe('- [ ]  same\n- [ ] other\n')
+  })
+
+  it('原文里有只有 [ ] 的项时回车新建的空任务项：新的「- [ ] 」，原来的照原文', () => {
+    const { lute, ir } = open('- [ ] a\n- [ ]\n')
+    const added = '<li class="vditor-task" data-marker="-"><input type="checkbox"> </li>'
+    expect(lute.VditorIRDOM2Md(ir.replace('</li></ul>', `</li>${added}</ul>`))).toBe('- [ ] a\n- [ ]\n- [ ] \n')
+    expect(lute.VditorIRDOM2Md(ir.replace(' a</li>', ` a</li>${added}`))).toBe('- [ ] a\n- [ ] \n- [ ]\n')
   })
 })
 
@@ -274,6 +375,12 @@ describe('保存（keepSourceBlocks）：只有改了的那一行变了', () => 
     const box = ir.lastIndexOf('<input', at)
     const ticked = ir.slice(0, box) + '<input type="checkbox" checked="checked">' + ir.slice(ir.indexOf('>', box) + 1)
     expect(save(ticked)).toBe(DOC.replace('- [ ] 没做完的', '- [x] 没做完的'))
+  })
+
+  it('勾选框后面是标题的列表、字一样的项、代码块里像任务的行：改了别的项只有这一行变了', () => {
+    const md = '# 作业\n\n- [ ] # 第一题\n- [X] 同上\n- [x] 同上\n- [ ]  旧的\n- [ ] 改这项\n\n```md\n- [X]  同上\n```\n'
+    const { lute, ir, save } = openSave(md)
+    expect(save(type(lute, ir, '改这项', 'Z'))).toBe(md.replace('改这项', '改这项Z'))
   })
 
   it('任务项里行首打的 $$（markdownDollars.ts）：按空公式块存，勾选框后面一个空格', () => {
