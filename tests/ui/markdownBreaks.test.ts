@@ -1,7 +1,7 @@
 // 段落里的硬换行（⇧↵ 换行不分段，存成行尾两个空格）：用应用里同一个 Lute（Vditor 自带）。
 // 打开文件（Md2VditorIRDOM）→ 转回 Markdown（VditorIRDOM2Md）原样不变；改了这一段（SpinVditorIRDOM 重画）硬换行还在；⇧↵ 插入的 <br> 存成「两个空格 + 换行」
 import { beforeAll, describe, expect, it } from 'vitest'
-import { keepHardBreaks, markBreaks, restoreBreaks, spinBreaks } from '../../src/renderer/src/components/workspace/markdownBreaks'
+import { keepEmptyLine, keepHardBreaks, markBreaks, restoreBreaks, spinBreaks } from '../../src/renderer/src/components/workspace/markdownBreaks'
 import { mathOptions } from '../../src/renderer/src/components/workspace/markdownMath'
 
 interface LuteEngine {
@@ -186,6 +186,88 @@ describe('⇧↵ 插入的 <br>（editorKeys.ts 的 insertLineBreak）存成行�
     expect(save('abc\n', '<p data-block="0">a<br>b<br>c</p>')).toBe('a  \nb  \nc\n')
     expect(save('ab\n', '<p data-block="0">a<br><br>b</p>')).toBe('a\n\nb\n')
     expect(save('ab\n', '<p data-block="0">a<br><br><br></p>')).toBe('a\n')
+  })
+})
+
+describe('一行最后 ⇧↵ 换出来的新一行删光了字：重画后把占位的 <br> 放回去，光标还在空的新一行上（keepEmptyLine）', () => {
+  const spin = (html: string, source = ''): string => {
+    const lute = newLute()
+    keepHardBreaks(lute, source)
+    return lute.SpinVditorIRDOM(html)
+  }
+  const L = '<ul data-tight="true" data-marker="-" data-block="0">'
+
+  it('Lute 自己重画时去掉了浏览器放的占位 <br>：只剩一个 <br>，浏览器不显示成新的一行', () => {
+    expect(newLute().SpinVditorIRDOM(spinBreaks('<p data-block="0">para one<br><wbr><br></p>'))).toBe('<p data-block="0">para one<br /><wbr></p>')
+  })
+
+  it('段落、列表项、编号、任务、套着的列表项、后面有子列表的列表项、引用、加粗后面：和一行最后按 ⇧↵ 时一样（换行、光标、占位的 <br>）', () => {
+    // 浏览器删完字放了占位的 <br>（退格、⌦、⌥⌫、选中了删掉、剪切）；没放的、光标前面有零宽空格的也一样
+    for (const html of ['<p data-block="0">para one<br><wbr><br></p>', '<p data-block="0">para one<br><wbr></p>', '<p data-block="0">para one<br>​<wbr></p>'])
+      expect(spin(html), html).toBe('<p data-block="0">para one<br /><wbr><br></p>')
+    expect(spin(`${L}<li data-marker="-">item one<br><wbr><br></li><li data-marker="-">item two</li></ul>`)).toBe(
+      `${L}<li data-marker="-">item one<br /><wbr><br></li><li data-marker="-">item two</li></ul>`
+    )
+    expect(spin('<ol data-tight="true" data-marker="1." data-block="0"><li data-marker="1.">item one<br><wbr><br></li><li data-marker="2.">item two</li></ol>')).toBe(
+      '<ol data-tight="true" data-marker="1." data-block="0"><li data-marker="1.">item one<br /><wbr><br></li><li data-marker="2.">item two</li></ol>'
+    )
+    expect(spin(`${L}<li data-marker="-" class="vditor-task"><input type="checkbox"> task one<br><wbr><br></li></ul>`)).toMatch(/task one<br \/><wbr><br><\/li><\/ul>$/)
+    expect(spin(`${L}<li data-marker="-">top${L}<li data-marker="-">sub one<br><wbr><br></li></ul></li></ul>`)).toBe(
+      `${L}<li data-marker="-">top${L}<li data-marker="-">sub one<br /><wbr><br></li></ul></li></ul>`
+    )
+    // 占位的 <br> 在子列表前面（⇧↵ 时也放在那里）
+    expect(spin(`${L}<li data-marker="-">item one<br><wbr><br>${L}<li data-marker="-">sub</li></ul></li></ul>`)).toBe(
+      `${L}<li data-marker="-">item one<br /><wbr><br>${L}<li data-marker="-">sub</li></ul></li></ul>`
+    )
+    expect(spin('<blockquote data-block="0"><p data-block="0">quote here<br><wbr><br></p></blockquote>')).toBe(
+      '<blockquote data-block="0"><p data-block="0">quote here<br /><wbr><br></p></blockquote>'
+    )
+    const bold = (inner: string): string =>
+      `<span data-type="strong" class="vditor-ir__node"><span class="vditor-ir__marker vditor-ir__marker--bi">**</span><strong data-newline="1">${inner}</strong><span class="vditor-ir__marker vditor-ir__marker--bi">**</span></span>`
+    for (const html of [`<p data-block="0">aa ${bold('bold')}<br><wbr><br></p>`, `<p data-block="0">aa ${bold('bold<br><wbr><br>')}</p>`])
+      expect(spin(html), html).toBe(`<p data-block="0">aa ${bold('bold')}<br /><wbr><br></p>`)
+    // 换了几行
+    expect(spin('<p data-block="0">x<br>y<br><wbr><br></p>')).toBe('<p data-block="0">x<br />y<br /><wbr><br></p>')
+  })
+
+  it('转回 Markdown：空的新一行不存（和 ⇧↵ 后没打字一样）；接着打的字存成两个空格的硬换行', () => {
+    const md = 'para one\n\nnext\n'
+    const lute = newLute()
+    keepHardBreaks(lute, md)
+    const p = lute.SpinVditorIRDOM('<p data-block="0">para one<br><wbr><br></p>').replace('<wbr>', '')
+    expect(lute.VditorIRDOM2Md(`${p}<p data-block="0">next</p>`)).toBe(md)
+    expect(lute.VditorIRDOM2Md(`${p.replace('<br></p>', 'Y</p>')}<p data-block="0">next</p>`)).toBe('para one  \nY\n\nnext\n')
+  })
+
+  it('光标在占位的 <br> 前面（空的新一行上再按退格，删的是换行）、后面还有字或另一行、连按两次 ⇧↵ 分段时不放：和原来重画的一样', () => {
+    const plain = newLute()
+    for (const html of [
+      '<p data-block="0">para one<wbr><br></p>',
+      '<p data-block="0">ccc<br><wbr><br>more</p>',
+      '<p data-block="0">ccc<br><br><wbr><br></p>',
+      '<p data-block="0">a<br>b<wbr></p>',
+      // 表格格子里 Lute 自己放了占位的 <br>，不多放
+      '<table data-block="0" data-type="table"><thead><tr><th>a</th></tr></thead><tbody><tr><td>x<br><wbr><br></td></tr></tbody></table>'
+    ])
+      expect(spin(html), html).toBe(plain.SpinVditorIRDOM(spinBreaks(html)))
+  })
+
+  it('只看光标紧跟着的 <br>：后面这一行有字、图片、别的 <br> 时不放；表格格子、代码、预览里不动', () => {
+    expect(keepEmptyLine('<p>a<br /><wbr></p>')).toBe('<p>a<br /><wbr><br></p>')
+    expect(keepEmptyLine('<p>a<br><wbr>\n</p>')).toBe('<p>a<br><wbr><br>\n</p>')
+    expect(keepEmptyLine('<li>a<br /><wbr><ul><li>b</li></ul></li>')).toBe('<li>a<br /><wbr><br><ul><li>b</li></ul></li>')
+    for (const html of [
+      '<p>a<br /><wbr>b</p>',
+      '<p>a<br /><wbr><img src="x.png"></p>',
+      '<p>a<br /><wbr><br /></p>',
+      '<p>a<wbr><br /></p>',
+      '<p>a<br />b<wbr></p>',
+      '<p>a<br /></p>',
+      '<table><tbody><tr><td>x<br /><wbr></td></tr></tbody></table>',
+      '<pre class="vditor-ir__marker--pre"><code>a<br><wbr></code></pre>',
+      '<span class="vditor-ir__preview"><span>x<br><wbr></span></span>'
+    ])
+      expect(keepEmptyLine(html), html).toBe(html)
   })
 })
 
