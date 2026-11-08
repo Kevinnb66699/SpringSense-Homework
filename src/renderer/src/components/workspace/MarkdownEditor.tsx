@@ -16,6 +16,7 @@ import { keepHardBreaks } from './markdownBreaks'
 import { closeDollarLines, holdDollars, watchDollars, type HeldDollars } from './markdownDollars'
 import { linkRefDest, resolveLink } from './markdownLinks'
 import { mathOptions } from './markdownMath'
+import { keepTaskMarkers } from './markdownTasks'
 import MarkdownToolbar from './MarkdownToolbar'
 import { watchMathFallback } from './mathFallback'
 import { followLink } from './openLink'
@@ -191,6 +192,8 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
           return
         }
         markTableCells(el)
+        // 任务列表存成勾选框后面一个空格，没改的项照原文（markdownTasks.ts）；要在 keepHardBreaks 之前换
+        keepTaskMarkers(vditor.vditor.lute, initial)
         // 段落里的硬换行（⇧↵ 插入的、文件里原有的）保存时不变成软换行（markdownBreaks.ts）
         keepHardBreaks(vditor.vditor.lute, initial)
         save = keepSourceBlocks(vditor.vditor.lute, initial, irHtml())
