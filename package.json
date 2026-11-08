@@ -15,7 +15,8 @@
     "postinstall": "install-electron && node scripts/copy-vditor.mjs && node scripts/lute-cjk.mjs",
     "test:e2e": "electron-vite build && playwright test",
     "release:keygen": "node scripts/release-keygen.mjs",
-    "release:hot": "node scripts/release-hot.mjs"
+    "release:hot": "node scripts/release-hot.mjs",
+    "release:check": "node scripts/check-hot-update.cjs"
   },
   "dependencies": {
     "dugite": "3.2.3"
