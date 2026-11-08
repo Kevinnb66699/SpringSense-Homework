@@ -1,0 +1,307 @@
+/**
+ * 从飞书、Google 文档等复制的内容粘贴（或者拖）进即时渲染的编辑器：Vditor 把剪贴板里的 HTML 交给 Lute 转成 Markdown 之前，先把所有 style 属性删掉，
+ * 而这些地方的加粗、斜体是写在样式里的（`<span style="font-weight:700">`），外面还包着一层 `<b style="font-weight:normal">`（Google 文档），
+ * 结果整段都成了加粗、斜体没了，包着几段的 ** 被拆开，结尾的 ** 单独成了一段、显示成星号。所以在 Vditor 之前先把 HTML 理一遍（normalizePasteHtml）：
+ * - font-weight 是 normal / 400 的 <b>、<strong>（font-style 是 normal 的 <i>、<em>）不算加粗（斜体），去掉这一层
+ * - 样式里写的加粗（600 以上、bold）、斜体（italic）、删除线（line-through）换成 <strong>、<em>、<s>；标题、表头里本来就是粗的，不再加粗
+ * - 包着几段（列表、表格）的加粗等拆进每一段里，紧挨着的两个加粗并成一个（不然是 `**a****b**`）
+ * - 两头的空白挪到外面；中文标点照 ⌘B 的规则挪到外面（markdownEmphasis.ts 的 emphasisSpan）：`<strong>重点：</strong>说明` 存成 `**重点**：说明`，GitHub 上也是加粗
+ * 代码（<pre>、<code>，VS Code 复制的等宽字体的一整块）不动，交给 Vditor 照原来的路子粘贴。
+ * 另外：光标在空的一段里（回车后）粘贴好几段时，Vditor 把它们插在这一段后面，留下一个空行，存出来多一个空行；粘贴完这一段还空着就去掉（watchPaste）
+ */
+import { emphasisSpan, type LineCell } from './markdownEmphasis'
+
+type Kind = 'bold' | 'italic' | 'strike'
+
+/** 加粗、斜体、删除线的标签（Lute 转成 **、*、~~） */
+const EMPHASIS: Record<string, Kind> = { B: 'bold', STRONG: 'bold', I: 'italic', EM: 'italic', S: 'strike', DEL: 'strike', STRIKE: 'strike' }
+const EMPHASIS_SELECTOR = 'b, strong, i, em, s, del, strike'
+const KIND_SELECTOR: Record<Kind, string> = { bold: 'b, strong', italic: 'i, em', strike: 's, del, strike' }
+const TAG: Record<Kind, string> = { bold: 'strong', italic: 'em', strike: 's' }
+/** 块：段落、标题、列表、引用、表格…（飞书的每一段是 <div>） */
+const BLOCK = new Set([
+  'ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'DD', 'DETAILS', 'DIV', 'DL', 'DT', 'FIELDSET', 'FIGCAPTION', 'FIGURE', 'FOOTER', 'FORM', 'H1', 'H2', 'H3',
+  'H4', 'H5', 'H6', 'HEADER', 'HR', 'LI', 'MAIN', 'NAV', 'OL', 'P', 'PRE', 'SECTION', 'SUMMARY', 'TABLE', 'TBODY', 'TD', 'TFOOT', 'TH', 'THEAD', 'TR', 'UL'
+])
+/** 本来就是粗体显示的：里面不再加 ** */
+const BOLD_ALREADY = 'h1, h2, h3, h4, h5, h6, th'
+/** 样式里写的格式只在这些「没有意思」的元素上直接换成标签，别的（段落、链接…）把里面的内容包起来 */
+const PLAIN_INLINE = new Set(['SPAN', 'FONT'])
+const ZWSP = '​'
+
+const isBlock = (n: Node): boolean => n instanceof Element && BLOCK.has(n.tagName)
+const inCode = (n: Node): boolean => Boolean((n instanceof Element ? n : n.parentElement)?.closest('pre, code'))
+
+function weight(v: string): boolean | null {
+  if (!v) return null
+  if (v === 'bold' || v === 'bolder') return true
+  if (v === 'normal' || v === 'lighter') return false
+  const n = Number(v)
+  return Number.isFinite(n) ? n >= 600 : null
+}
+function slant(v: string): boolean | null {
+  if (!v) return null
+  if (/^(italic|oblique)/.test(v)) return true
+  return v === 'normal' ? false : null
+}
+/** 元素自己的样式说它是不是加粗 / 斜体 / 删除线（没写是 null） */
+function styled(el: HTMLElement, kind: Kind): boolean | null {
+  if (kind === 'bold') return weight(el.style.fontWeight)
+  if (kind === 'italic') return slant(el.style.fontStyle)
+  const line = el.style.textDecorationLine || el.style.textDecoration
+  return line ? /line-through/.test(line) : null
+}
+
+/** 去掉这一层，里面的东西留在原处 */
+function unwrap(el: Element): void {
+  el.replaceWith(...Array.from(el.childNodes))
+}
+
+/** 里面有块（<b> 包着几段时） */
+const hasBlock = (el: Element): boolean => Array.from(el.querySelectorAll('*')).some((d) => BLOCK.has(d.tagName))
+/** 有看得见的东西（字、图片） */
+const visible = (nodes: readonly Node[]): boolean => nodes.some((n) => (n.textContent ?? '').replace(new RegExp(ZWSP, 'g'), '').trim() || (n instanceof Element && (n.tagName === 'IMG' || n.querySelector('img'))))
+
+/** 包着块的加粗等（el）：拆进每一块里，每一块里连着的行内内容各包一层同样的标签，el 自己去掉 */
+function distribute(el: Element): void {
+  const doc = el.ownerDocument
+  const kind = EMPHASIS[el.tagName]
+  const wrapRuns = (parent: Element): void => {
+    let run: ChildNode[] = []
+    const flush = (): void => {
+      if (visible(run)) {
+        const w = doc.createElement(el.tagName)
+        run[0].before(w)
+        w.append(...run)
+      }
+      run = []
+    }
+    for (const c of Array.from(parent.childNodes)) {
+      if (c instanceof Element && (isBlock(c) || hasBlock(c))) {
+        flush()
+        if (!(kind === 'bold' && c.matches(BOLD_ALREADY))) wrapRuns(c)
+      } else run.push(c)
+    }
+    flush()
+  }
+  wrapRuns(el)
+  unwrap(el)
+}
+
+/** 最近的块（算这个元素前后挨着什么字用） */
+function blockOf(el: Element): Element {
+  let b = el.parentElement
+  while (b && !isBlock(b) && b.tagName !== 'BODY') b = b.parentElement
+  return b ?? el.ownerDocument.body
+}
+
+/** 从 el 里开头（end 为 false）或结尾挪出 count 个字（码位）放到 el 外面；挪空了的行内元素一起去掉 */
+function peel(el: Element, count: number, end: boolean): void {
+  if (count <= 0) return
+  const doc = el.ownerDocument
+  const texts: Text[] = []
+  const walker = doc.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) texts.push(n as Text)
+  if (end) texts.reverse()
+  let moved = ''
+  for (const t of texts) {
+    if (count <= 0) break
+    const chars = Array.from(t.data)
+    const take = Math.min(count, chars.length)
+    const part = end ? chars.slice(chars.length - take) : chars.slice(0, take)
+    moved = end ? part.join('') + moved : moved + part.join('')
+    t.data = (end ? chars.slice(0, chars.length - take) : chars.slice(take)).join('')
+    count -= take
+    // 挪空了：这个字和只包着它的行内元素（el 自己除外）去掉
+    let gone: Node = t
+    while (gone.parentNode && gone.parentNode !== el && !gone.parentNode.textContent && !(gone.parentNode as Element).querySelector?.('img, br')) gone = gone.parentNode
+    if (!gone.textContent) gone.parentNode?.removeChild(gone)
+  }
+  if (moved) (end ? el.after.bind(el) : el.before.bind(el))(doc.createTextNode(moved))
+}
+
+/** 加粗等两头的空白挪到外面；里面挨着标点、外面挨着字（GitHub 上不算加粗）时把两头的标点也挪出去（emphasisSpan）；只剩标点、空白时整个去掉 */
+function fitEdges(el: Element): void {
+  if (!visible([el])) return unwrap(el)
+  const doc = el.ownerDocument
+  const inner: LineCell[] = []
+  const walker = doc.createTreeWalker(el, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT)
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (n instanceof Element) {
+      if (n.tagName === 'BR') inner.push(null)
+      else if (n.tagName === 'IMG') inner.push({ ch: '￼', fixed: true })
+    } else if (n instanceof Text) {
+      const fixed = inCode(n)
+      for (const ch of n.data) inner.push({ ch, fixed })
+    }
+  }
+  const block = blockOf(el)
+  const range = doc.createRange()
+  range.selectNodeContents(block)
+  range.setEndBefore(el)
+  const prev = Array.from(range.toString()).pop()
+  range.selectNodeContents(block)
+  range.setStartAfter(el)
+  const next = Array.from(range.toString())[0]
+  const cells: LineCell[] = [...(prev ? [{ ch: prev, fixed: false }] : []), ...inner, ...(next ? [{ ch: next, fixed: false }] : [])]
+  const start = prev ? 1 : 0
+  const span = emphasisSpan(cells, start, start + inner.length)
+  if (!span) return unwrap(el)
+  peel(el, start + inner.length - span.end, true)
+  peel(el, span.start - start, false)
+}
+
+/** Vditor 认成代码粘贴的（它看 style，我们也别动）：VS Code 复制的是一整块等宽字体的 <div>，Xcode 的以 <p class="p1"> 开头 */
+function looksLikeCode(body: HTMLElement, html: string): boolean {
+  const only = body.childElementCount === 1 ? (body.firstElementChild as HTMLElement) : null
+  return Boolean(only && (only.style.fontFamily.includes('monospace') || only.tagName === 'PRE')) || html.startsWith('\n<p class="p1">')
+}
+
+/** 剪贴板里的 HTML 理好给 Vditor（见文件开头）；不用改时返回 null */
+export function normalizePasteHtml(html: string): string | null {
+  if (!html.trim()) return null
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  const body = doc.body
+  if (!body || looksLikeCode(body, html)) return null
+  const before = body.innerHTML
+  const each = (selector: string, fn: (el: HTMLElement) => void, reverse = false): void => {
+    const list = Array.from(body.querySelectorAll<HTMLElement>(selector))
+    for (const el of reverse ? list.reverse() : list) if (el.isConnected && !inCode(el)) fn(el)
+  }
+  // 1. 写着不加粗的 <b>（Google 文档包在最外面的那层）、写着不斜体的 <i>：去掉这一层
+  each('b, strong, i, em', (el) => {
+    const kind = EMPHASIS[el.tagName]
+    if (styled(el, kind) === false) unwrap(el)
+  })
+  // 2. 样式里写的格式换成标签（已经在同样的格式里的不再加）
+  each('[style]', (el) => {
+    const kinds = (['bold', 'italic', 'strike'] as const).filter(
+      (k) => styled(el, k) && !el.closest(KIND_SELECTOR[k]) && !(k === 'bold' && el.closest(BOLD_ALREADY))
+    )
+    if (!kinds.length) return
+    // 一层套一层：<strong><em>…</em></strong>，原来的内容放进最里面那层
+    let inner: Element | null = null
+    let outer: Element | null = null
+    for (const k of kinds) {
+      const t = doc.createElement(TAG[k])
+      if (inner) inner.append(t)
+      else outer = t
+      inner = t
+    }
+    if (!inner || !outer) return
+    inner.append(...Array.from(el.childNodes))
+    if (PLAIN_INLINE.has(el.tagName) && !hasBlock(inner)) el.replaceWith(outer)
+    else el.append(outer)
+  })
+  // 3. 包着几段的加粗等：拆进每一段（里面的先拆）
+  each(EMPHASIS_SELECTOR, (el) => hasBlock(el) && distribute(el), true)
+  // 4. 紧挨着的同一种并成一个：<strong>a</strong><strong>b</strong> → <strong>ab</strong>
+  each(EMPHASIS_SELECTOR, (el) => {
+    let prev = el.previousSibling
+    while (prev instanceof Text && !prev.data) prev = prev.previousSibling
+    if (prev instanceof Element && EMPHASIS[prev.tagName] === EMPHASIS[el.tagName]) {
+      prev.append(...Array.from(el.childNodes))
+      el.remove()
+    }
+  })
+  // 5. 两头的空白、标点
+  each(EMPHASIS_SELECTOR, fitEdges)
+  const after = body.innerHTML
+  return after === before ? null : after
+}
+
+/** 光标所在的那一段：是空的（只有换行、零宽空格）、在编辑区最上层的 <p> 时返回它 */
+function emptyLine(root: HTMLElement): HTMLElement | null {
+  const sel = getSelection()
+  if (!sel?.rangeCount) return null
+  const at = sel.getRangeAt(0).startContainer
+  const el = at instanceof Element ? at : at.parentElement
+  const p = el?.closest('p')
+  if (!p || p.parentElement !== root || p.hasAttribute('data-math-gap')) return null
+  return isEmpty(p) ? p : null
+}
+const isEmpty = (p: HTMLElement): boolean => !(p.textContent ?? '').replace(/[\s​]/g, '') && !p.querySelector(':not(br):not(wbr)')
+
+/**
+ * 粘贴前光标所在的空段 empty：Vditor 把内容插在它后面、光标到了后面时去掉它；内容放进了这一段（只粘贴了一段字）就不管。
+ * Vditor 插入内容都在这次粘贴的任务里（同步，或者紧跟着的微任务里），所以编辑区里一有变化就看（赶在之后的按键、⌘S、Vditor 记撤销之前），
+ * 只看到下一个任务、下一次按键为止（按键比定时器先处理，紧跟着的按键可能排在下一个任务前面）：粘贴什么也没插进去时（Word 里带图片的内容，Vditor 读图片时出错），
+ * 之后自己按回车新起的一段不会被当成粘贴进来的、把空行去掉
+ */
+function dropWhenPasted(root: HTMLElement, empty: HTMLElement): () => void {
+  // 插进来的块紧跟在它后面：后面换了东西才算
+  const next = empty.nextElementSibling
+  const check = (): void => {
+    if (!empty.isConnected || !isEmpty(empty)) return stop()
+    const sel = getSelection()
+    const inside = sel?.rangeCount ? empty.contains(sel.getRangeAt(0).startContainer) : true
+    if (inside || !empty.nextElementSibling || empty.nextElementSibling === next) return
+    empty.remove()
+    stop()
+  }
+  const observer = new MutationObserver(check)
+  const timer = setTimeout(() => stop(), 0)
+  const stop = (): void => {
+    observer.disconnect()
+    clearTimeout(timer)
+    document.removeEventListener('keydown', stop, true)
+  }
+  observer.observe(root, { childList: true, subtree: true, characterData: true })
+  document.addEventListener('keydown', stop, true)
+  return stop
+}
+
+/** Vditor 在编辑器里开始拖动选中的字时记上的类型（Constants.DROP_EDITOR） */
+const DROP_EDITOR = 'application/editor'
+const elementOf = (t: EventTarget | null): Element | null => (t instanceof Element ? t : t instanceof Node ? t.parentElement : null)
+
+/** HTML 要理时：拦下这次粘贴 / 拖放，换成理好的 HTML 再发一个同样的事件给 Vditor（别的内容、文件照原样） */
+function redispatch(e: ClipboardEvent | DragEvent, data: DataTransfer, at: Element, ours: WeakSet<Event>): void {
+  const fixed = normalizePasteHtml(data.getData('text/html'))
+  if (fixed === null) return
+  e.preventDefault()
+  e.stopPropagation()
+  const dt = new DataTransfer()
+  for (const type of data.types) if (type !== 'Files') dt.setData(type, type === 'text/html' ? fixed : data.getData(type))
+  for (const f of Array.from(data.files)) dt.items.add(f)
+  const init = { bubbles: true, cancelable: true }
+  const again =
+    e instanceof DragEvent ? new DragEvent('drop', { ...init, dataTransfer: dt, clientX: e.clientX, clientY: e.clientY }) : new ClipboardEvent('paste', { ...init, clipboardData: dt })
+  ours.add(again)
+  at.dispatchEvent(again)
+}
+
+/**
+ * 编辑器 el 上听粘贴、拖放（捕获阶段，在 Vditor 之前）：要理的 HTML 换成理好的（redispatch）。从网页、飞书、Google 文档拖进来的字 Vditor 也当粘贴处理（拖进来的文件、
+ * 编辑器里拖动选中的字不管）。粘贴前光标在空的一段里、粘贴完它还空着（内容插在了它后面）就去掉它。ctx 返回编辑区，没准备好时返回 null。返回停止函数
+ */
+export function watchPaste(el: HTMLElement, ctx: () => { root: HTMLElement } | null): () => void {
+  const ours = new WeakSet<Event>()
+  let stopEmpty: (() => void) | null = null
+  const onPaste = (e: ClipboardEvent): void => {
+    const c = ctx()
+    const data = e.clipboardData
+    // 粘贴在代码里（行内代码、代码块）：Vditor 只放纯文字。编辑区本身是 <pre>，所以只看 <code>
+    const at = elementOf(e.target)
+    if (!c || !data || ours.has(e) || !at || !c.root.contains(at) || at.closest('code')) return
+    const empty = emptyLine(c.root)
+    stopEmpty?.()
+    stopEmpty = empty ? dropWhenPasted(c.root, empty) : null
+    redispatch(e, data, at, ours)
+  }
+  const onDrop = (e: DragEvent): void => {
+    const c = ctx()
+    const data = e.dataTransfer
+    const at = elementOf(e.target)
+    if (!c || !data || ours.has(e) || !at || !c.root.contains(at) || at.closest('code')) return
+    if (data.types.includes('Files') || data.getData(DROP_EDITOR)) return
+    redispatch(e, data, at, ours)
+  }
+  el.addEventListener('paste', onPaste, true)
+  el.addEventListener('drop', onDrop, true)
+  return () => {
+    stopEmpty?.()
+    el.removeEventListener('paste', onPaste, true)
+    el.removeEventListener('drop', onDrop, true)
+  }
+}

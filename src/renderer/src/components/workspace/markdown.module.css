@@ -5,9 +5,10 @@
 
 .typo :global(.vditor-reset) {
   color: var(--ss-text);
-  font-family: var(--ss-font);
-  font-size: 15px;
-  line-height: 26px;
+  /* 开了「自定义字体」时是界面字体、字号、行高、代码字体（--md-*，wallpaper.css 里设）；标题、表格的字号、行高跟着正文的字号按比例变（15px 时和原来一样） */
+  font-family: var(--md-font, var(--ss-font));
+  font-size: var(--md-size, 15px);
+  line-height: var(--md-line, 26px);
   word-break: break-word;
 }
 
@@ -25,32 +26,32 @@
   padding: 0;
   border: 0;
   color: var(--ss-text);
-  font-family: var(--ss-font);
+  font-family: var(--md-font, var(--ss-font));
 }
 .typo :global(.vditor-reset) h1 {
   margin: 24px 0 18px;
-  font-size: 24px;
-  line-height: 32px;
+  font-size: calc(var(--md-size, 15px) * 24 / 15);
+  line-height: calc(var(--md-size, 15px) * 32 / 15);
   font-weight: 700;
 }
 .typo :global(.vditor-reset) h2 {
   margin: 22px 0 8px;
-  font-size: 18px;
-  line-height: 26px;
+  font-size: calc(var(--md-size, 15px) * 18 / 15);
+  line-height: calc(var(--md-size, 15px) * 26 / 15);
   font-weight: 600;
 }
 .typo :global(.vditor-reset) h3 {
   margin: 18px 0 6px;
-  font-size: 16px;
-  line-height: 24px;
+  font-size: calc(var(--md-size, 15px) * 16 / 15);
+  line-height: calc(var(--md-size, 15px) * 24 / 15);
   font-weight: 600;
 }
 .typo :global(.vditor-reset) h4,
 .typo :global(.vditor-reset) h5,
 .typo :global(.vditor-reset) h6 {
   margin: 16px 0 6px;
-  font-size: 15px;
-  line-height: 24px;
+  font-size: var(--md-size, 15px);
+  line-height: calc(var(--md-size, 15px) * 24 / 15);
   font-weight: 600;
 }
 
@@ -83,12 +84,16 @@
   border-radius: 4px;
   background: var(--ss-hover);
   color: var(--ss-text);
-  font-family: var(--ss-font-mono);
-  font-size: 13px;
+  font-family: var(--md-code-font, var(--ss-font-mono));
+  font-size: var(--md-code-size, 13px);
 }
 
 .typo :global(.vditor-reset) pre {
   margin: 0 0 14px;
+}
+/* 编辑器里块级公式、HTML 块的预览也是 <pre>（.vditor-ir__preview）：用正文的字体（不用浏览器给 <pre> 的等宽字体），和只读预览里一样 */
+.typo :global(.vditor-reset) pre:global(.vditor-ir__preview) {
+  font-family: inherit;
 }
 .typo :global(.vditor-reset) pre > code,
 .typo :global(.vditor-reset) pre > code:not(.hljs):not(.highlight-chroma) {
@@ -97,8 +102,9 @@
   border-radius: 8px;
   background: var(--ss-surface-muted);
   border: 1px solid var(--ss-divider);
-  font-size: 13px;
-  line-height: 21px;
+  font-size: var(--md-code-size, 13px);
+  /* 自定义的代码字号大了时行距跟着大，行和行不叠在一起（13px 时还是 21px） */
+  line-height: max(21px, 1.5em);
   overflow-x: auto;
 }
 
@@ -124,8 +130,8 @@
   overflow-y: hidden;
   margin: 0 0 20px;
   border-collapse: collapse;
-  font-size: 14px;
-  line-height: 22px;
+  font-size: calc(var(--md-size, 15px) - 1px);
+  line-height: calc(var(--md-size, 15px) * 22 / 15);
 }
 .typo :global(.vditor-reset) table tr,
 .typo :global(.vditor-reset) table tbody tr:nth-child(2n) {
@@ -332,8 +338,9 @@ div.mathjax {
   }
 }
 
-/* 版本历史里的小号排版 */
+/* 版本历史里的小号排版（不跟自定义的字号走：没写的标题等按 15px 的比例算，和原来一样） */
 .compact :global(.vditor-reset) {
+  --md-size: 15px;
   font-size: 14px;
   line-height: 25px;
 }
