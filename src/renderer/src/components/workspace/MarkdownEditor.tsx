@@ -7,6 +7,7 @@ import { useFindReplace } from '../../hooks/useFindReplace'
 import { useFeedback } from '../../lib/feedback'
 import { cx } from '../../ui/format'
 import { IconCheckCircle } from '../../ui/icons'
+import { watchFormatKeys, type FormatKeys } from './editorFormat'
 import { caretLine, clampToLine, dropTrailingBreak, fitEmphasis, handleEditorKey, isMod, type LineBreak } from './editorKeys'
 import FindBar from './FindBar'
 import { IconImagePlus } from './icons'
@@ -73,6 +74,7 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
   const wrapRef = useRef<HTMLDivElement>(null)
   const hostRef = useRef<HTMLDivElement>(null)
   const vditorRef = useRef<Vditor | null>(null)
+  const formatRef = useRef<FormatKeys | null>(null)
   const latest = useRef(props)
   latest.current = props
   const { linkBase } = props
@@ -107,6 +109,8 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
     let held: HeldDollars | null = null
     // 打开后才有：撤销前先记下还没记下的改动、第一次改动前先记下打开时的样子（markdownUndo.ts）
     let undo: UndoKeeper | null = null
+    // ⌘B / ⌘I / ⌘K（editorFormat.ts）：没打字的空 ** 取内容时不算
+    let format: FormatKeys | null = null
     let disposed = false
     let isReady = false
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -127,9 +131,10 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
     const irHtml = (): string => vditor.vditor.ir?.element.innerHTML ?? ''
     // 取内容：行首打了 $$、还没变成公式块的按空公式块算（markdownDollars.ts）；这时 Vditor 转出的整篇（v）里是落单的 $$ 行，不能用
     const content = (v?: string): string | undefined => {
-      const html = irHtml()
+      const raw = irHtml()
+      const html = format?.strip(raw) ?? raw
       const closed = held ? closeDollarLines(html, held.spin) : html
-      return save?.(closed, closed === html ? v : undefined)
+      return save?.(closed, closed === raw ? v : undefined)
     }
     const current = (): string => content() ?? vditor.getValue()
 
@@ -295,6 +300,12 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
       }
     })
 
+    // ⌘B / ⌘I 光标在词里时加在整个词上，没选中文字时插的空记号没打字就离开时去掉，⌘K 选中地址的占位（editorFormat.ts）。按键要在下面的 handleEditorKey 之前看
+    format = formatRef.current = watchFormatKeys(el, () => {
+      const root = vditor.vditor.ir?.element
+      return isReady && !disposed && root ? { root } : null
+    })
+
     // 原始输入立即标记为未保存；停顿后再报告一次实际内容（有的按键并没有改动内容，Vditor 也不会回调）
     const onRaw = (e: Event): void => {
       if (!isReady || disposed || !(e.target instanceof Element) || !e.target.closest('.vditor-reset')) return
@@ -304,7 +315,7 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
       timer = setTimeout(() => !disposed && latest.current.onChange(current()), 1000)
     }
     for (const type of ['input', 'keydown', 'paste', 'drop', 'cut']) el.addEventListener(type, onRaw, true)
-    // editorKeys.ts 直接改了内容（⇧↵）：改之前替 Vditor 记下撤销用的光标（它在自己的 keydown 里记，这个键没交给它）；
+    // editorKeys.ts 直接改了内容（⇧↵、标题开头的回车）：改之前替 Vditor 记下撤销用的光标（它在自己的 keydown 里记，这个键没交给它）；
     // 改了之后让它记一步撤销、报告新内容。preventInput：插入换行时不重画这一段（重画会去掉一行最后占位的 <br>，光标回到上一行）；
     // 连按两次 ⇧↵ 要分段时让它重画，马上分成两段
     const edit = (e: KeyboardEvent, change: () => LineBreak): void => {
@@ -401,6 +412,8 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
       stopTables()
       stopDollars()
       undo?.stop()
+      format?.stop()
+      if (formatRef.current === format) formatRef.current = null
       clearTimeout(timer)
       clearTimeout(savedTimer.current)
       vditorRef.current = null
@@ -441,11 +454,16 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
     const btn = hostRef.current?.querySelector<HTMLElement>('.vditor-toolbar [data-type="headings"]')
     if (btn?.classList.contains('vditor-menu--current')) native('[data-type="headings"]')
   }
-  // 选区跨了几段、跨了换行时不加粗，给个提示（见 clampToLine）；两头的标点挪到 ** 外面（见 fitEmphasis）
+  // 选区跨了几段、跨了换行时不加粗，给个提示（见 clampToLine）；两头的标点挪到 ** 外面（见 fitEmphasis）；光标在词里加整个词，和 ⌘B 一样（editorFormat.ts）
   const bold = (): void => {
-    const why = hostRef.current ? (clampToLine(hostRef.current) ?? fitEmphasis(hostRef.current, 'bold')) : null
-    if (why) return vditorRef.current?.tip(why, 3000)
-    native('[data-type="bold"]')
+    const run = (): boolean => {
+      const why = hostRef.current ? (clampToLine(hostRef.current) ?? fitEmphasis(hostRef.current, 'bold')) : null
+      if (why) vditorRef.current?.tip(why, 3000)
+      else native('[data-type="bold"]')
+      return !why
+    }
+    if (formatRef.current) formatRef.current.apply('bold', run)
+    else run()
   }
   const insertMath = (): void => vditorRef.current?.insertMD('$$\n\n$$')
   const pickImage = (): void => hostRef.current?.querySelector<HTMLInputElement>('.vditor-toolbar [data-type="upload"] input')?.click()

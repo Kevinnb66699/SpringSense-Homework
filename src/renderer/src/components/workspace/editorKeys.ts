@@ -1,5 +1,7 @@
 // Markdown 编辑器（Vditor 即时渲染）的按键，在 Vditor 之前处理（#16）：
-// Tab 缩进列表、加粗等不跨段、加粗等两头的标点挪到外面（#35）、⇧⌘Z 重做、⌥⌘7/8/9 不切换编辑模式、⇧↵ 换行不分段
+// Tab 缩进列表、加粗等不跨段、加粗等两头的标点挪到外面（#35）、⇧⌘Z 重做、⌥⌘7/8/9 不切换编辑模式、⇧↵ 换行不分段、
+// 代码块开头的退格、标题开头（setext 标题的最后）和子列表里空的一项按回车（editorBlocks.ts）
+import { blockKey, lineAbove, lineBelow } from './editorBlocks'
 import { emphasisSpan, PUNCT_ONLY_TIP, type LineCell } from './markdownEmphasis'
 // ⇧↵ 不换行时的提示和「源码 + 预览」模式的一样
 import { BREAK_ACROSS_TIP, HEADING_BREAK_TIP } from './markdownSource'
@@ -325,7 +327,7 @@ function clickTool(host: Element, type: string, force = false): void {
 
 /**
  * 编辑器的 keydown（捕获阶段，先于 Vditor）。host：Vditor 挂载的元素；tip：Vditor 的小提示；
- * edit：这里直接改内容（⇧↵）时用它包着 change（返回改了什么），让 Vditor 记撤销、报告新内容
+ * edit：这里直接改内容（⇧↵、标题开头的回车）时用它包着 change（返回改了什么），让 Vditor 记撤销、报告新内容
  */
 export function handleEditorKey(e: KeyboardEvent, host: Element, tip: (text: string) => void, edit: (change: () => LineBreak) => void): void {
   // 输入法正在输入时（拼音还没上屏）的按键不管
@@ -353,6 +355,15 @@ export function handleEditorKey(e: KeyboardEvent, host: Element, tip: (text: str
       stop()
       tip(why)
     }
+    return
+  }
+  // 代码块开头的退格、标题开头（setext 标题的最后）的回车、子列表里空的一项按回车（editorBlocks.ts）
+  const atStart = sel?.rangeCount ? blockKey(e, sel.getRangeAt(0)) : null
+  if (atStart) {
+    stop()
+    if (atStart.kind === 'above') edit(() => (lineAbove(atStart.heading), 'break'))
+    else if (atStart.kind === 'below') edit(() => (lineBelow(atStart.heading), 'break'))
+    else if (atStart.kind === 'outdent') clickTool(host, 'outdent', true)
     return
   }
   // ⇧↵：段落、列表项、引用里换行不分段（insertLineBreak）。Vditor 的回车都不管 ⇧↵，交给浏览器时插入的换行存成软换行（GitHub 上两行连成一行），
