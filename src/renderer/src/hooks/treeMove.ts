@@ -1,5 +1,6 @@
-// 文件树里多选、拖动移动（#38）的纯函数：选中模型、能不能放、重名时一个一个问、移动 / 撤销之后路径怎么跟着变、拖到两头时滚多快、拖到编辑区上在哪一栏打开
-import type { FileNode, MoveChoice, MoveConflict } from '@shared/types'
+// 文件树里多选、拖动移动（#38）的纯函数：选中模型、能不能放、重名时一个一个问、移动 / 撤销之后路径怎么跟着变、拖到两头时滚多快、拖到编辑区上在哪一栏打开；
+// 文件栏的撤销 / 重做（⌘Z / ⇧⌘Z）：哪个键、提示怎么说
+import type { FileActionKind, FileNode, FileUndoResult, MoveChoice, MoveConflict } from '@shared/types'
 import { baseName, isUnder, parentDir } from './fileKind'
 import type { Group } from './useEditorTabs'
 
@@ -145,6 +146,32 @@ export function moveMessage(moved: { from: string; to: string }[], dest: string,
     replaced ? `替换了 ${replaced} 项（原来的会移到废纸篓）` : ''
   ].filter(Boolean)
   return notes.length ? `${head}，${notes.join('，')}` : head
+}
+
+/** 删好了的提示：已移到废纸篓 / 已把 3 项移到废纸篓（先放着，不再能撤销时才真的移过去） */
+export const trashMessage = (n: number): string => (n === 1 ? '已移到废纸篓' : `已把 ${n} 项移到废纸篓`)
+
+/** 焦点在文件栏里时按的 ⌘Z / ⇧⌘Z（Windows 上 Ctrl）：撤销 / 重做文件栏里的操作；别的键是 null。输入法正在输入时不管 */
+export function historyKeyOf(e: { key: string; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; isComposing?: boolean }): 'undo' | 'redo' | null {
+  if (e.isComposing || e.altKey || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'z') return null
+  return e.shiftKey ? 'redo' : 'undo'
+}
+
+const VERB: Record<FileActionKind, string> = { move: '移动', delete: '删除', rename: '重命名', create: '新建', import: '复制' }
+
+/** 撤销历史里的一步怎么说：移动「笔记.md」、删除 3 项 */
+export function stepLabel(kind: FileActionKind, names: string[]): string {
+  return VERB[kind] + (names.length === 1 ? `「${names[0]}」` : names.length ? ` ${names.length} 项` : '')
+}
+
+/** 撤销（back）/ 重做了一步之后的提示：已撤销：移动「笔记.md」；有做不成的说原因，都没做成时说「没能撤销」 */
+export function undoneMessage(back: boolean, r: FileUndoResult): string {
+  const what = back ? '撤销' : '重做'
+  const label = stepLabel(r.kind, r.names)
+  if (!r.failed.length) return `已${what}：${label}`
+  const why = r.failed.map((f) => f.error).join('；')
+  if (!r.moves.length && !r.restored.length && !r.removed.length) return `没能${what}：${label}。${why}`
+  return `已${what}：${label}，但有 ${r.failed.length} 项没能${what}：${why}`
 }
 
 /** 拖到文件栏上下两头 edge 像素以内时每一帧滚多少（越靠边越快，最多 max；往上是负数）；不在两头是 0 */

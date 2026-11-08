@@ -43,9 +43,9 @@ export function pathForFile(file: File): string {
   return window.bridge.pathForFile(file)
 }
 
-/** 把拖进来 / 粘贴的本地文件和文件夹（有本地路径的 File）复制到课程仓库的 destDir */
-export async function importFiles(courseId: string, destDir: string, files: File[]): Promise<ImportResult> {
-  const r = await window.bridge.importFiles(courseId, destDir, files)
+/** 把拖进来 / 粘贴的本地文件和文件夹（有本地路径的 File）复制到课程仓库的 destDir（在作业文件夹 dir 里，记到它的撤销历史里） */
+export async function importFiles(courseId: string, destDir: string, files: File[], dir: string): Promise<ImportResult> {
+  const r = await window.bridge.importFiles(courseId, destDir, files, dir)
   if (!r.ok) throw new ApiError(r.error, r.detail)
   return r.value as ImportResult
 }

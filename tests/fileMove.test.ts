@@ -1,11 +1,12 @@
-// 文件树里拖动移动（#38）：主进程的 move / undoMove / finishMove。路径只能在作业文件夹里、不经过符号链接，
-// 重名时先问（替换 / 保留两者 / 不移动），替换掉的先放在应用数据目录里，撤销时放回，之后移到废纸篓；移到一半出错时说清楚哪些移了
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from 'node:fs'
+// 文件树里拖动移动（#38）：主进程的 move，撤销 / 重做走文件栏的撤销历史（fileHistory.undo / redo）。路径只能在作业文件夹里、不经过符号链接，
+// 重名时先问（替换 / 保留两者 / 不移动），替换掉的先放在应用数据目录里，撤销时放回，不再能撤销时（退出应用等）移到废纸篓；移到一半出错时说清楚哪些移了
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { keepBothName } from '@shared/fileMove'
 import type { Course, MoveResult } from '@shared/types'
 import { withWorktreeLock } from '../src/main/core/context'
+import * as fileHistory from '../src/main/core/fileHistory'
 import * as fileMove from '../src/main/core/fileMove'
 import { cloneFixtureCourse, createCourseFixture, DEFAULT_COURSE_FILES, makeTempDir, removeDir, testContext, writeLocal, type TestContext } from './helpers/fixtures'
 
@@ -43,14 +44,14 @@ describe('keepBothName：保留两者时的名字（和 Finder 一样）', () =>
   })
 })
 
-describe('files.move / undoMove / finishMove on a fixture course', () => {
+describe('files.move（撤销 / 重做走 fileHistory）on a fixture course', () => {
   let root = ''
   let ctx: TestContext
   let course: Course
 
   afterEach(async () => {
     exdev.on = false
-    await fileMove.trashHeldMoves(ctx)
+    await fileHistory.trashHeldFiles(ctx)
     removeDir(root)
   })
 
@@ -74,8 +75,11 @@ describe('files.move / undoMove / finishMove on a fixture course', () => {
   const move = (paths: string[], dest: string, resolutions?: Record<string, 'replace' | 'keepBoth' | 'skip'>): Promise<MoveResult> =>
     fileMove.move(ctx, course.id, { dir: A, paths, dest, resolutions })
   const held = (): string[] => (existsSync(join(ctx.paths.userData, 'move-held')) ? readdirSync(join(ctx.paths.userData, 'move-held')) : [])
+  const undo = (id: unknown, courseId = course.id) => fileHistory.undo(ctx, courseId, A, id)
+  const redo = (id: unknown) => fileHistory.redo(ctx, course.id, A, id)
+  const moves = (list: [string, string][]) => list.map(([from, to]) => ({ from: `${A}/${from}`, to: `${A}/${to}` }))
 
-  it('一个文件移到文件夹里，撤销后放回原处；仓库变了会通知', async () => {
+  it('一个文件移到文件夹里，撤销后放回原处、重做再移过去；仓库变了会通知', async () => {
     await setup()
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const r = await move([`${A}/笔记.md`], `${A}/images`)
@@ -87,13 +91,15 @@ describe('files.move / undoMove / finishMove on a fixture course', () => {
     vi.useRealTimers()
     await vi.waitFor(() => expect(ctx.events.some((e) => e.type === 'assignments-changed')).toBe(true))
 
-    const u = await fileMove.undoMove(ctx, course.id, r.undoId)
-    expect(u).toEqual({ restored: [{ from: `${A}/images/笔记.md`, to: `${A}/笔记.md` }], failed: [] })
+    expect(fileHistory.peek(ctx, course.id, A).undo).toEqual({ id: r.undoId, kind: 'move', names: ['笔记.md'], moving: [`${A}/images/笔记.md`], holding: [] })
+    const u = await undo(r.undoId)
+    expect(u).toEqual({ kind: 'move', names: ['笔记.md'], moves: moves([['images/笔记.md', '笔记.md']]), restored: [], removed: [], failed: [] })
     expect(text(`${A}/笔记.md`)).toBe('我的笔记\n')
     expect(existsSync(p(`${A}/images/笔记.md`))).toBe(false)
-    // 撤销过了不能再撤销；finishMove 什么都不做
-    await expect(fileMove.undoMove(ctx, course.id, r.undoId)).rejects.toThrow('已经过了能撤销的时候')
-    await fileMove.finishMove(ctx, course.id, r.undoId)
+    // 撤销过了不能再撤销；能重做
+    await expect(undo(r.undoId)).rejects.toThrow('这一步已经撤销过了，或者之后又有了别的操作')
+    expect((await redo(r.undoId)).moves).toEqual(moves([['笔记.md', 'images/笔记.md']]))
+    expect(text(`${A}/images/笔记.md`)).toBe('我的笔记\n')
     expect(ctx.trashed).toEqual([])
   })
 
@@ -109,13 +115,12 @@ describe('files.move / undoMove / finishMove on a fixture course', () => {
     // 移到作业文件夹本身（树的根）
     const up = await move([`${A}/docs/images/old`], A)
     expect(up.moved).toEqual([{ from: `${A}/docs/images/old`, to: `${A}/old`, type: 'dir' }])
-    await fileMove.undoMove(ctx, course.id, up.undoId)
-    const u = await fileMove.undoMove(ctx, course.id, r.undoId)
+    // 后移动的先撤销
+    await expect(undo(r.undoId)).rejects.toThrow('这一步已经撤销过了')
+    await undo(up.undoId)
+    const u = await undo(r.undoId)
     expect(u.failed).toEqual([])
-    expect(u.restored).toEqual([
-      { from: `${A}/docs/答案.md`, to: `${A}/答案.md` },
-      { from: `${A}/docs/images`, to: `${A}/images` }
-    ])
+    expect(u.moves).toEqual(moves([['docs/答案.md', '答案.md'], ['docs/images', 'images']]))
     expect(text(`${A}/images/old/b.png`)).toBe('png-b')
     expect(readdirSync(p(`${A}/docs`))).toEqual(['readme.txt'])
   })
@@ -138,7 +143,7 @@ describe('files.move / undoMove / finishMove on a fixture course', () => {
     await expect(move([], A)).rejects.toThrow('一次最多移动')
     await expect(fileMove.move(ctx, course.id, { dir: A, paths: [`${A}/笔记.md`], dest: A, resolutions: { [`${A}/笔记.md`]: 'merge' } })).rejects.toThrow('参数不对')
     await expect(fileMove.move(ctx, course.id, null)).rejects.toThrow('参数不对')
-    await expect(fileMove.undoMove(ctx, course.id, 42)).rejects.toThrow('参数不对')
+    await expect(undo(42)).rejects.toThrow('参数不对')
     // 两个同名的放不进同一个文件夹
     writeLocal(course, { [`${A}/docs/笔记.md`]: 'x' })
     await expect(move([`${A}/笔记.md`, `${A}/docs/笔记.md`], `${A}/images`)).rejects.toThrow('要移动的里面不止一个叫「笔记.md」')
@@ -191,7 +196,7 @@ describe('files.move / undoMove / finishMove on a fixture course', () => {
     expect(text(`${A}/images/笔记.md`)).toBe('旧笔记\n')
     expect(text(`${A}/images/笔记 3.md`)).toBe('我的笔记\n')
     expect(text(`${A}/答案.md`)).toBe('答案\n')
-    await fileMove.undoMove(ctx, course.id, r.undoId)
+    await undo(r.undoId)
     expect(text(`${A}/笔记.md`)).toBe('我的笔记\n')
     expect(existsSync(p(`${A}/images/笔记 3.md`))).toBe(false)
   })
@@ -211,22 +216,31 @@ describe('files.move / undoMove / finishMove on a fixture course', () => {
     expect(text(`${A}/docs/笔记.md`)).toBe('旧笔记\n')
   })
 
-  it('撤销认的是移过去的那一个：之后又被替换掉了（换成了别的），不把别的放回原处，说清楚原因', async () => {
+  it('撤销认的是移过去的那一个：在别的程序里被换掉了，不把别的放回原处，说清楚原因；之后又移过来替换掉它的，按顺序撤销两个都回来', async () => {
     await setup({ [`${A}/x/a.md`]: 'A 原来的\n', [`${A}/y/a.md`]: 'B 别的\n' })
     const first = await move([`${A}/x/a.md`], `${A}/docs`)
-    // 第一次的提示还在的时候：另一个 a.md 移过去、替换掉了第一次移过去的那个
+    // 另一个 a.md 移过去、替换掉了第一次移过去的那个；按顺序撤销：两个都回到原来的位置
     const second = await move([`${A}/y/a.md`], `${A}/docs`, { [`${A}/y/a.md`]: 'replace' })
     expect(second.replaced).toEqual([`${A}/docs/a.md`])
-    const u = await fileMove.undoMove(ctx, course.id, first.undoId)
-    expect(u.restored).toEqual([])
-    expect(u.failed).toEqual([{ path: `${A}/x/a.md`, error: '移过去的那个已经被换掉了（之后又移动或替换过）' }])
-    expect(existsSync(p(`${A}/x/a.md`))).toBe(false)
-    expect(text(`${A}/docs/a.md`)).toBe('B 别的\n')
-    // 第二次照样能撤销：两个都回到原来的位置
-    const u2 = await fileMove.undoMove(ctx, course.id, second.undoId)
-    expect(u2.failed).toEqual([])
+    const u2 = await undo(second.undoId)
+    expect(u2).toMatchObject({ moves: moves([['docs/a.md', 'y/a.md']]), restored: [`${A}/docs/a.md`], failed: [] })
     expect(text(`${A}/y/a.md`)).toBe('B 别的\n')
     expect(text(`${A}/docs/a.md`)).toBe('A 原来的\n')
+    await redo(second.undoId)
+    await undo(second.undoId)
+    expect((await undo(first.undoId)).failed).toEqual([])
+    expect(text(`${A}/x/a.md`)).toBe('A 原来的\n')
+
+    // 在别的程序里删掉再建了一个同名的（不是移过去的那一个了）：不动它，这一步不再记着
+    const again = await move([`${A}/x/a.md`], `${A}/docs`)
+    rmSync(p(`${A}/docs/a.md`))
+    writeFileSync(p(`${A}/docs/a.md`), '别的程序写的\n')
+    const u = await undo(again.undoId)
+    expect(u.moves).toEqual([])
+    expect(u.failed).toEqual([{ path: `${A}/docs/a.md`, error: '「a.md」已经被换掉了（在别的程序里替换过，或者之后又移动、替换过），没有动它' }])
+    expect(existsSync(p(`${A}/x/a.md`))).toBe(false)
+    expect(text(`${A}/docs/a.md`)).toBe('别的程序写的\n')
+    expect(fileHistory.peek(ctx, course.id, A).redo).toBeNull()
     expect(ctx.trashed).toEqual([])
   })
 
@@ -235,13 +249,13 @@ describe('files.move / undoMove / finishMove on a fixture course', () => {
     const r = await move([`${A}/笔记.md`, `${A}/images`], `${A}/docs`)
     writeFileSync(p(`${A}/docs/笔记.md`), '改过的笔记\n')
     writeFileSync(p(`${A}/docs/images/新的.png`), 'new')
-    const u = await fileMove.undoMove(ctx, course.id, r.undoId)
+    const u = await undo(r.undoId)
     expect(u.failed).toEqual([])
     expect(text(`${A}/笔记.md`)).toBe('改过的笔记\n')
     expect(text(`${A}/images/新的.png`)).toBe('new')
   })
 
-  it('替换：被替换的先放在应用数据目录里，撤销时放回；提示收起后（finishMove）以原来的名字移到废纸篓，暂存文件夹删掉', async () => {
+  it('替换：被替换的先放在应用数据目录里，撤销时放回、重做时再放进去；提示收起也不移到废纸篓，退出应用时才以原来的名字移过去，暂存文件夹删掉', async () => {
     await setup({ [`${A}/images/笔记.md`]: '旧笔记\n', [`${A}/images/docs/old.txt`]: '旧文件夹\n' })
     const res = { [`${A}/笔记.md`]: 'replace', [`${A}/docs`]: 'replace' } as const
     const r = await move([`${A}/笔记.md`, `${A}/docs`], `${A}/images`, res)
@@ -250,24 +264,28 @@ describe('files.move / undoMove / finishMove on a fixture course', () => {
     expect(readdirSync(p(`${A}/images/docs`))).toEqual(['readme.txt'])
     expect(held()).toEqual([r.undoId])
     expect(ctx.trashed).toEqual([])
+    expect(fileHistory.peek(ctx, course.id, A).undo).toMatchObject({ moving: [`${A}/images/笔记.md`, `${A}/images/docs`], holding: [] })
 
-    const u = await fileMove.undoMove(ctx, course.id, r.undoId)
+    const u = await undo(r.undoId)
     expect(u.failed).toEqual([])
+    expect(u.restored).toEqual([`${A}/images/docs`, `${A}/images/笔记.md`])
     expect(text(`${A}/笔记.md`)).toBe('我的笔记\n')
     expect(text(`${A}/images/笔记.md`)).toBe('旧笔记\n')
     expect(text(`${A}/images/docs/old.txt`)).toBe('旧文件夹\n')
     expect(text(`${A}/docs/readme.txt`)).toBe('docs\n')
     expect(held()).toEqual([])
+    // 重做：被替换的又放进去（重做前看得到会拿走它们）
+    expect(fileHistory.peek(ctx, course.id, A).redo).toMatchObject({ moving: [`${A}/笔记.md`, `${A}/docs`], holding: [`${A}/images/笔记.md`, `${A}/images/docs`] })
+    const again = await redo(r.undoId)
+    expect(again).toMatchObject({ removed: [`${A}/images/笔记.md`, `${A}/images/docs`], failed: [] })
+    expect(text(`${A}/images/笔记.md`)).toBe('我的笔记\n')
+    expect(held()).toEqual([r.undoId])
 
-    // 再替换一次，这次不撤销：提示收起后移到废纸篓
-    const again = await move([`${A}/笔记.md`], `${A}/images`, { [`${A}/笔记.md`]: 'replace' })
-    await fileMove.finishMove(ctx, course.id, again.undoId)
-    expect(ctx.trashed).toHaveLength(1)
-    expect(ctx.trashed[0]).toContain(join(ctx.paths.userData, 'move-held'))
-    expect(ctx.trashed[0].endsWith(`${join('0', '笔记.md')}`)).toBe(true)
-    expect(held()).toEqual([])
+    // 这次不撤销：退出应用时移到废纸篓
+    await fileHistory.trashHeldFiles(ctx)
+    expect(ctx.trashed.map((t) => t.slice(t.indexOf('move-held')))).toEqual([join('move-held', r.undoId!, '0', '笔记.md'), join('move-held', r.undoId!, '1', 'docs')])
     expect(existsSync(join(ctx.paths.userData, 'move-held'))).toBe(false)
-    await expect(fileMove.undoMove(ctx, course.id, again.undoId)).rejects.toThrow('已经过了能撤销的时候')
+    await expect(undo(r.undoId)).rejects.toThrow('这一步已经撤销过了')
   })
 
   it('文件替换文件夹（和 Finder 一样整个替换，撤销时文件夹回来）；已有的那个是要移动的项目所在的文件夹时不能替换', async () => {
@@ -289,7 +307,7 @@ describe('files.move / undoMove / finishMove on a fixture course', () => {
     const r = await move([`${A}/docs/notes`], `${A}/images`, { [`${A}/docs/notes`]: 'replace' })
     expect(r.replaced).toEqual([`${A}/images/notes`])
     expect(text(`${A}/images/notes`)).toBe('文件\n')
-    await fileMove.undoMove(ctx, course.id, r.undoId)
+    await undo(r.undoId)
     expect(text(`${A}/images/notes/1.md`)).toBe('文件夹里的\n')
     expect(text(`${A}/docs/notes`)).toBe('文件\n')
   })
@@ -310,7 +328,7 @@ describe('files.move / undoMove / finishMove on a fixture course', () => {
     expect(r.moved).toEqual([{ from: `${A}/Notes.md`, to: `${A}/images/Notes.md`, type: 'file' }])
     expect(readdirSync(p(`${A}/images`))).toContain('Notes.md')
     expect(readdirSync(p(`${A}/images`))).not.toContain('notes.md')
-    await fileMove.undoMove(ctx, course.id, r.undoId)
+    await undo(r.undoId)
     expect(readdirSync(p(A))).toContain('Notes.md')
     expect(readdirSync(p(`${A}/images`))).toContain('notes.md')
     expect(text(`${A}/images/notes.md`)).toBe('旧的\n')
@@ -330,21 +348,24 @@ describe('files.move / undoMove / finishMove on a fixture course', () => {
       expect(r.replaced).toEqual([])
       expect(text(`${A}/images/y.md`)).toBe('旧 y')
       expect(text(`${A}/z.md`)).toBe('z')
-      const u = await fileMove.undoMove(ctx, course.id, r.undoId)
-      expect(u).toEqual({ restored: [{ from: `${A}/images/笔记.md`, to: `${A}/笔记.md` }], failed: [] })
+      const u = await undo(r.undoId)
+      expect(u).toMatchObject({ moves: moves([['images/笔记.md', '笔记.md']]), restored: [], failed: [] })
     } finally {
       chmodSync(p(`${A}/ro`), 0o755)
     }
   })
 
-  it('撤销时原来的位置又有了同名的：这一项留在新位置并说原因，别的照常放回', async () => {
+  it('撤销时原来的位置又有了同名的：这一项留在新位置并说原因（不覆盖），别的照常放回；重做只管放回去了的', async () => {
     await setup()
     const r = await move([`${A}/笔记.md`, `${A}/答案.md`], `${A}/docs`)
     writeFileSync(p(`${A}/笔记.md`), '新写的\n')
-    const u = await fileMove.undoMove(ctx, course.id, r.undoId)
-    expect(u.restored).toEqual([{ from: `${A}/docs/答案.md`, to: `${A}/答案.md` }])
-    expect(u.failed).toEqual([{ path: `${A}/笔记.md`, error: '原来的位置又有了同名的' }])
+    const u = await undo(r.undoId)
+    expect(u.moves).toEqual(moves([['docs/答案.md', '答案.md']]))
+    expect(u.failed).toEqual([{ path: `${A}/docs/笔记.md`, error: '「assignment-01」里已经有「笔记.md」了，没有覆盖它' }])
     expect(text(`${A}/docs/笔记.md`)).toBe('我的笔记\n')
+    expect(text(`${A}/笔记.md`)).toBe('新写的\n')
+    expect(fileHistory.peek(ctx, course.id, A).redo).toMatchObject({ names: ['笔记.md', '答案.md'], moving: [`${A}/答案.md`] })
+    expect((await redo(r.undoId)).moves).toEqual(moves([['答案.md', 'docs/答案.md']]))
     expect(text(`${A}/笔记.md`)).toBe('新写的\n')
   })
 
@@ -354,28 +375,28 @@ describe('files.move / undoMove / finishMove on a fixture course', () => {
     const r = await move([`${A}/docs`], `${A}/images`, { [`${A}/docs`]: 'replace' })
     expect(r.replaced).toEqual([`${A}/images/docs`])
     expect(readdirSync(join(ctx.paths.userData, 'move-held', r.undoId!, '0', 'docs'))).toEqual(['old.txt'])
-    await fileMove.undoMove(ctx, course.id, r.undoId)
+    await undo(r.undoId)
     expect(text(`${A}/images/docs/old.txt`)).toBe('旧文件夹\n')
     expect(text(`${A}/docs/readme.txt`)).toBe('docs\n')
     expect(held()).toEqual([])
     expect(exdev.refused).toBe(2)
   })
 
-  it('撤销只认这门课；退出应用时（trashHeldMoves）还放着的替换掉的、上次留下的都移到废纸篓', async () => {
+  it('撤销只认这门课；退出应用时（trashHeldFiles）还放着的替换掉的、上次留下的都移到废纸篓', async () => {
     await setup({ [`${A}/images/笔记.md`]: '旧笔记\n' })
     const r = await move([`${A}/笔记.md`], `${A}/images`, { [`${A}/笔记.md`]: 'replace' })
-    await expect(fileMove.undoMove(ctx, 'someone__else', r.undoId)).rejects.toThrow()
+    await expect(undo(r.undoId, 'someone__else')).rejects.toThrow()
     // 上次运行（崩溃了）留下的
     mkdirSync(join(ctx.paths.userData, 'move-held', 'old-run', '0'), { recursive: true })
     writeFileSync(join(ctx.paths.userData, 'move-held', 'old-run', '0', '旧.md'), 'x')
-    expect(fileMove.hasHeldMoves(ctx)).toBe(true)
-    await fileMove.trashHeldMoves(ctx)
+    expect(fileHistory.hasHeldFiles(ctx)).toBe(true)
+    await fileHistory.trashHeldFiles(ctx)
     expect(ctx.trashed.map((t) => t.slice(t.indexOf('move-held')))).toEqual([
       join('move-held', r.undoId!, '0', '笔记.md'),
       join('move-held', 'old-run', '0', '旧.md')
     ])
-    expect(fileMove.hasHeldMoves(ctx)).toBe(false)
-    await expect(fileMove.undoMove(ctx, course.id, r.undoId)).rejects.toThrow('已经过了能撤销的时候')
+    expect(fileHistory.hasHeldFiles(ctx)).toBe(false)
+    await expect(undo(r.undoId)).rejects.toThrow('这一步已经撤销过了')
   })
 
   it('等工作区锁（不和同步、提交撞车）', async () => {

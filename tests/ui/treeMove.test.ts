@@ -1,4 +1,5 @@
-// 文件树里多选、拖动移动（#38）渲染层的纯函数：选中模型、能不能放（不能放进自己里面）、重名时一个一个问、移动 / 撤销之后路径跟着变、提示、自动滚动、拖到编辑区上开在哪
+// 文件树里多选、拖动移动（#38）渲染层的纯函数：选中模型、能不能放（不能放进自己里面）、重名时一个一个问、移动 / 撤销之后路径跟着变、提示、自动滚动、拖到编辑区上开在哪；
+// 文件栏的撤销 / 重做：哪个键、提示怎么说
 import { describe, expect, it } from 'vitest'
 import type { FileNode, MoveConflict } from '@shared/types'
 import {
@@ -10,6 +11,7 @@ import {
   expandedAfter,
   groupOfZone,
   hasTreeFiles,
+  historyKeyOf,
   isGoneNode,
   isTreeDrag,
   moveMessage,
@@ -18,10 +20,13 @@ import {
   remapPath,
   selectHowOf,
   selectRows,
+  stepLabel,
   topLevel,
+  trashMessage,
   TREE_DRAG_TYPE,
   TREE_FILES_TYPE,
   treeDragItems,
+  undoneMessage,
   visibleSelection,
   type TreeSelection
 } from '../../src/renderer/src/hooks/treeMove'
@@ -239,5 +244,38 @@ describe('文件栏里的小判断：点的时候按着哪个键、哪些拖不�
     expect(dropHintOf({ dir: 'a/images/old', ok: false }, null)).toEqual({ text: '不能把文件夹移到它自己里面', denied: true })
     expect(dropHintOf(null, 'a/docs')).toEqual({ text: '松开鼠标，复制到「docs」文件夹', denied: false })
     expect(dropHintOf(null, null)).toBeNull()
+  })
+})
+
+describe('文件栏的撤销 / 重做：⌘Z / ⇧⌘Z、提示怎么说', () => {
+  const key = (k: string, mods: Partial<Record<'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'isComposing', boolean>> = {}) =>
+    historyKeyOf({ key: k, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, ...mods })
+
+  it('historyKeyOf：⌘Z 撤销、⇧⌘Z 重做（Windows 上 Ctrl）；别的键、⌥、输入法正在输入时不管', () => {
+    expect(key('z', { metaKey: true })).toBe('undo')
+    expect(key('Z', { metaKey: true, shiftKey: true })).toBe('redo')
+    expect(key('z', { ctrlKey: true })).toBe('undo')
+    expect(key('z')).toBeNull()
+    expect(key('z', { shiftKey: true })).toBeNull()
+    expect(key('z', { metaKey: true, altKey: true })).toBeNull()
+    expect(key('y', { metaKey: true })).toBeNull()
+    expect(key('z', { metaKey: true, isComposing: true })).toBeNull()
+  })
+
+  it('stepLabel / undoneMessage / trashMessage', () => {
+    expect(stepLabel('move', ['笔记.md'])).toBe('移动「笔记.md」')
+    expect(stepLabel('delete', ['a', 'b', 'c'])).toBe('删除 3 项')
+    expect(stepLabel('rename', ['旧.md'])).toBe('重命名「旧.md」')
+    expect(stepLabel('create', ['新.md'])).toBe('新建「新.md」')
+    expect(stepLabel('import', ['图.png', '资料'])).toBe('复制 2 项')
+    expect(stepLabel('move', [])).toBe('移动')
+    const r = { kind: 'move' as const, names: ['笔记.md'], moves: [{ from: 'a/d/笔记.md', to: 'a/笔记.md' }], restored: [], removed: [], failed: [] }
+    expect(undoneMessage(true, r)).toBe('已撤销：移动「笔记.md」')
+    expect(undoneMessage(false, { ...r, kind: 'delete', names: ['a', 'b', 'c'], moves: [], removed: ['a/a'] })).toBe('已重做：删除 3 项')
+    const failed = [{ path: 'a/x', error: '「a」里已经有「x」了，没有覆盖它' }]
+    expect(undoneMessage(true, { ...r, names: ['笔记.md', 'x'], failed })).toBe('已撤销：移动 2 项，但有 1 项没能撤销：「a」里已经有「x」了，没有覆盖它')
+    expect(undoneMessage(false, { ...r, moves: [], failed })).toBe('没能重做：移动「笔记.md」。「a」里已经有「x」了，没有覆盖它')
+    expect(trashMessage(1)).toBe('已移到废纸篓')
+    expect(trashMessage(3)).toBe('已把 3 项移到废纸篓')
   })
 })

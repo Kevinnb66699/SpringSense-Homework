@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Course, FileNode } from '@shared/types'
 import { withWorktreeLock } from '../src/main/core/context'
+import * as fileHistory from '../src/main/core/fileHistory'
 import * as files from '../src/main/core/files'
 import { statusEntries } from '../src/main/core/repo'
 import { submit } from '../src/main/core/submit'
@@ -136,7 +137,7 @@ describe('files on a fixture course', () => {
     await vi.waitFor(() => expect(ctx.events.some((e) => e.type === 'course-status')).toBe(true))
   })
 
-  it('create, rename and trash', async () => {
+  it('create, rename and remove (removed items are held, not trashed)', async () => {
     await setup()
     await files.create(ctx, course.id, 'assignment-01/sub/new.md', 'file')
     await files.create(ctx, course.id, 'assignment-01/空文件夹', 'dir')
@@ -154,10 +155,12 @@ describe('files on a fixture course', () => {
     await files.rename(ctx, course.id, 'assignment-01/template.md', 'assignment-01/Template.md')
     expect(readdirSync(join(course.localPath, 'assignment-01'))).toContain('Template.md')
 
-    await files.trash(ctx, course.id, 'assignment-01/moved')
-    expect(ctx.trashed).toEqual([join(course.localPath, 'assignment-01/moved')])
-    await expect(files.trash(ctx, course.id, 'assignment-01/moved')).rejects.toThrow('文件不存在')
-    await expect(files.trash(ctx, course.id, '')).rejects.toThrow('非法路径')
+    const remove = (paths: string[]) => fileHistory.remove(ctx, course.id, { dir: 'assignment-01', paths })
+    expect(await remove(['assignment-01/moved'])).toMatchObject({ removed: ['assignment-01/moved'], failed: [] })
+    expect(existsSync(join(course.localPath, 'assignment-01/moved'))).toBe(false)
+    expect(ctx.trashed).toEqual([])
+    expect((await remove(['assignment-01/moved'])).failed).toEqual([{ path: 'assignment-01/moved', error: '「moved」已经不在了（可能在别的程序里移动或删除了）' }])
+    await expect(remove([''])).rejects.toThrow('非法路径')
   })
 
   it('saveImage: naming and paths relative to the markdown file', async () => {
@@ -208,7 +211,7 @@ describe('files on a fixture course', () => {
     expect(await files.read(ctx, course.id, 'assignment-01/inside.md')).toEqual({ kind: 'text', content: DEFAULT_COURSE_FILES['assignment-01/README.md'] })
   })
 
-  it('write, create, rename, trash and saveImage wait for the worktree lock (no interleaving with sync)', async () => {
+  it('write, create, rename, remove and saveImage wait for the worktree lock (no interleaving with sync)', async () => {
     await setup()
     writeLocal(course, { 'assignment-01/old.md': 'x', 'assignment-01/bye.md': 'x' })
     let release!: () => void
@@ -217,7 +220,7 @@ describe('files on a fixture course', () => {
       files.write(ctx, course.id, 'assignment-01/w.md', 'w'),
       files.create(ctx, course.id, 'assignment-01/c.md', 'file'),
       files.rename(ctx, course.id, 'assignment-01/old.md', 'assignment-01/new.md'),
-      files.trash(ctx, course.id, 'assignment-01/bye.md'),
+      fileHistory.remove(ctx, course.id, { dir: 'assignment-01', paths: ['assignment-01/bye.md'] }),
       files.saveImage(ctx, course.id, 'assignment-01/README.md', 'shot.png', new Uint8Array([1]))
     ]
     await new Promise((r) => setTimeout(r, 50))
@@ -241,7 +244,7 @@ describe('files on a fixture course', () => {
     expect(existsSync(p('assignment-01/bye.md'))).toBe(false)
   })
 
-  it('write, create, rename, trash and saveImage do not wait for the course lock', async () => {
+  it('write, create, rename, remove and saveImage do not wait for the course lock', async () => {
     await setup()
     writeLocal(course, { 'assignment-01/old.md': 'x', 'assignment-01/bye.md': 'x' })
     let release!: () => void
@@ -249,7 +252,7 @@ describe('files on a fixture course', () => {
     await files.write(ctx, course.id, 'assignment-01/w.md', 'w')
     await files.create(ctx, course.id, 'assignment-01/c.md', 'file')
     await files.rename(ctx, course.id, 'assignment-01/old.md', 'assignment-01/new.md')
-    await files.trash(ctx, course.id, 'assignment-01/bye.md')
+    await fileHistory.remove(ctx, course.id, { dir: 'assignment-01', paths: ['assignment-01/bye.md'] })
     await files.saveImage(ctx, course.id, 'assignment-01/README.md', 'shot.png', new Uint8Array([1]))
     expect(existsSync(join(course.localPath, 'assignment-01/assets/shot.png'))).toBe(true)
     release()
@@ -284,7 +287,7 @@ describe('files on a fixture course', () => {
     expect((await git(course.localPath, ['show', 'HEAD:assignment-01/answer.md'])).toString()).toBe('v1')
   })
 
-  it.runIf(process.platform !== 'win32')('symlinks that point outside the repo or nowhere can still be renamed and trashed', async () => {
+  it.runIf(process.platform !== 'win32')('symlinks that point outside the repo or nowhere can still be renamed and removed', async () => {
     await setup()
     const outside = join(root, 'outside')
     mkdirSync(outside)
@@ -295,15 +298,16 @@ describe('files on a fixture course', () => {
 
     await files.rename(ctx, course.id, 'assignment-01/shared', 'assignment-01/shared-old')
     expect(lstatSync(join(a1, 'shared-old')).isSymbolicLink()).toBe(true)
-    await files.trash(ctx, course.id, 'assignment-01/shared-old')
-    await files.trash(ctx, course.id, 'assignment-01/dangling.csv')
-    expect(ctx.trashed).toEqual([join(a1, 'shared-old'), join(a1, 'dangling.csv')])
+    const remove = (paths: string[]) => fileHistory.remove(ctx, course.id, { dir: 'assignment-01', paths })
+    expect((await remove(['assignment-01/shared-old', 'assignment-01/dangling.csv'])).removed).toEqual(['assignment-01/shared-old', 'assignment-01/dangling.csv'])
     expect(readdirSync(a1)).not.toContain('dangling.csv')
+    expect(readdirSync(a1)).not.toContain('shared-old')
     expect(existsSync(outside)).toBe(true) // 只移走链接本身
     // 父目录经链接指到仓库外的仍然拒绝
     symlinkSync(outside, join(a1, 'shared'))
     writeFileSync(join(outside, 'inner.md'), 'x')
-    await expect(files.trash(ctx, course.id, 'assignment-01/shared/inner.md')).rejects.toThrow('非法路径')
+    expect((await remove(['assignment-01/shared/inner.md'])).failed).toEqual([{ path: 'assignment-01/shared/inner.md', error: '不能经过符号链接（替身）移动' }])
+    expect(readdirSync(outside)).toContain('inner.md')
     await expect(files.rename(ctx, course.id, 'assignment-01/README.md', 'assignment-01/shared/README.md')).rejects.toThrow('非法路径')
   })
 })

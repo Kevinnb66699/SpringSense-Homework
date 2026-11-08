@@ -19,6 +19,8 @@ export interface ToastOptions {
   duration?: number
   /** 提示到时间收起了：如「撤销」不再能点之后做的事（点了按钮、点 ✕ 关掉、被后来的提示挤掉时不会调用） */
   onClose?(): void
+  /** 同一个 key 的提示只有一条：新的换掉还显示着的那条；dismiss(key) 收起它 */
+  key?: string
 }
 
 export interface ErrorOptions {
@@ -54,6 +56,8 @@ export interface Feedback {
   error(err: unknown, title?: string, opts?: ErrorOptions): void
   /** 危险操作确认：焦点默认在「取消」，Esc 取消，点遮罩不关 */
   confirm(opts: ConfirmOptions): Promise<boolean>
+  /** 收起 key 的那条提示（见 ToastOptions.key；已经收起了就什么都不做） */
+  dismiss(key: string): void
 }
 
 // ---------------- 错误详情 ----------------
@@ -204,7 +208,7 @@ export function useFeedback(): Feedback {
   const { message, modal } = App.useApp()
   return useMemo(() => {
     const toast = (type: ToastType, text: React.ReactNode, opts: ToastOptions = {}): void => {
-      const key = `ss-toast-${++toastSeq}`
+      const key = opts.key ?? `ss-toast-${++toastSeq}`
       const close = (): void => message.destroy(key)
       void message.open({
         key,
@@ -275,7 +279,8 @@ export function useFeedback(): Feedback {
             onOk: () => resolve(true),
             onCancel: () => resolve(false)
           })
-        })
+        }),
+      dismiss: (key) => message.destroy(key)
     }
   }, [message, modal])
 }

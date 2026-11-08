@@ -29,17 +29,18 @@ describe('IPC 通道', () => {
     })
     ipc.registerFileImport(importPaths)
     const handle = handlers.get('import-files')!
-    expect(await handle(fromMain, 'c1', 'assignment-01', ['/Users/me/a.md'])).toEqual({
+    // 最后一个参数：作业文件夹（复制进来的记到它的撤销历史里）
+    expect(await handle(fromMain, 'c1', 'assignment-01/data', ['/Users/me/a.md'], 'assignment-01')).toEqual({
       ok: true,
       value: { items: [{ path: 'assignment-01/a.md', type: 'file' }], skipped: [] }
     })
-    expect(importPaths).toHaveBeenCalledWith('c1', 'assignment-01', ['/Users/me/a.md'])
-    expect(await handle(fromMain, 'c1', 'assignment-01', [])).toMatchObject({ ok: false, error: '没有文件' })
+    expect(importPaths).toHaveBeenCalledWith('c1', 'assignment-01/data', ['/Users/me/a.md'], 'assignment-01')
+    expect(await handle(fromMain, 'c1', 'assignment-01', [], 'assignment-01')).toMatchObject({ ok: false, error: '没有文件' })
 
     // 壁纸等子 frame、参数不对：不调用
     importPaths.mockClear()
-    expect(await handle(fromSubframe, 'c1', 'assignment-01', ['/Users/me/a.md'])).toMatchObject({ ok: false, error: '仅允许应用主页面调用接口' })
-    for (const args of [[1, 'd', []], ['c1', null, []], ['c1', 'd', '/etc/passwd'], ['c1', 'd', [1]]])
+    expect(await handle(fromSubframe, 'c1', 'assignment-01', ['/Users/me/a.md'], 'assignment-01')).toMatchObject({ ok: false, error: '仅允许应用主页面调用接口' })
+    for (const args of [[1, 'd', [], 'd'], ['c1', null, [], 'd'], ['c1', 'd', '/etc/passwd', 'd'], ['c1', 'd', [1], 'd'], ['c1', 'd', []], ['c1', 'd', [], 1]])
       expect(await handle(fromMain, ...args)).toMatchObject({ ok: false, error: '无效的调用' })
     expect(importPaths).not.toHaveBeenCalled()
   })

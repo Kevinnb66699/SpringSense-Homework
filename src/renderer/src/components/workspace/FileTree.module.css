@@ -144,6 +144,10 @@
 .dragged {
   opacity: 0.45;
 }
+/* 要拿走的行（删除、撤销新建等）：淡出之后再拿走 */
+.rowOut {
+  opacity: 0;
+}
 /* 刚展开的文件夹里的行：从上面一点淡入 */
 .rowIn {
   animation: ftRowIn var(--ss-motion) var(--ss-ease);

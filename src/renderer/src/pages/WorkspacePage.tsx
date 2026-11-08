@@ -410,7 +410,7 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
                 refreshing={tree.refreshing}
                 onCollapse={() => setPanelOpen('left', false)}
                 onRename={tree.openRename}
-                onDelete={(n) => void tree.trash(n)}
+                onDelete={(n) => ws.fileUndo.wait(tree.trash(n))}
                 onHistory={(n) => fileHistory.open(n.path)}
                 onReveal={(n) => tree.reveal(n.path)}
                 onOpenExternal={(n) => tree.openExternal(n.path)}
@@ -421,9 +421,12 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
                 multiSelected={tree.selection.paths}
                 onSelectRows={tree.selectRows}
                 onClearSelection={tree.clearSelection}
-                onMove={(items, d) => void ws.mover.move(items, d)}
-                onDeleteMany={(paths) => void tree.trashMany(paths)}
-                arrived={ws.mover.arrived}
+                onMove={(items, d) => ws.fileUndo.wait(ws.mover.move(items, d))}
+                onDeleteMany={(paths) => ws.fileUndo.wait(tree.trashMany(paths))}
+                landing={tree.landing}
+                leaving={tree.leaving}
+                onUndo={() => void ws.fileUndo.undo()}
+                onRedo={() => void ws.fileUndo.redo()}
               />
             </div>
           ) : (

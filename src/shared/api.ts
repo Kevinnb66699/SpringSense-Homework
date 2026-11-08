@@ -29,7 +29,9 @@ import type {
   OpenTabs,
   ReadingPosition,
   FileContent,
+  FileHistoryStep,
   FileNode,
+  FileUndoResult,
   FolderScan,
   GitSource,
   ImportResult,
@@ -37,6 +39,7 @@ import type {
   MoveResult,
   RefreshState,
   ReminderSettings,
+  RemoveResult,
   SettingsView,
   SshKeyInfo,
   SubmitResult,
@@ -44,7 +47,6 @@ import type {
   TeacherFeedback,
   TeacherFeedbackContent,
   TerminalSession,
-  UndoMoveResult,
   UpdateState
 } from './types'
 
@@ -273,26 +275,33 @@ export interface Api {
     tree(courseId: string, dir: string): Promise<FileNode>
     read(courseId: string, path: string): Promise<FileContent>
     write(courseId: string, path: string, content: string): Promise<void>
-    create(courseId: string, path: string, type: 'file' | 'dir'): Promise<void>
-    rename(courseId: string, from: string, to: string): Promise<void>
-    trash(courseId: string, path: string): Promise<void>
+    /**
+     * 文件栏里的操作（新建、重命名、删除、移动、复制进来）都只能在作业文件夹 dir 里，做好后记到这份作业的撤销历史里（最近 20 步，只记在主进程的内存里，退出应用就没了）：
+     * ⌘Z / 提示里的「撤销」用 undo 撤销、⇧⌘Z 用 redo 重做。删掉的、替换掉的先放在应用数据目录里，不再能撤销时才移到废纸篓
+     */
+    create(courseId: string, path: string, type: 'file' | 'dir', dir: string): Promise<void>
+    rename(courseId: string, from: string, to: string, dir: string): Promise<void>
+    /** 文件栏里删除（不再问）：一次删几项算一步；删不了的说原因，别的照常删 */
+    remove(courseId: string, input: { dir: string; paths: string[] }): Promise<RemoveResult>
     /**
      * 文件树里拖动移动：把 paths（文件、文件夹）移到 dest 文件夹里，都只能在作业文件夹 dir 里。不跟随符号链接，已经在 dest 里的不动。
      * 和 dest 里已有的重名时先一项都不移动、返回 conflicts，问过用户后带上 resolutions（按要移动的项目）再调一次。
-     * 替换掉的先放着：undoMove 撤销时连同移动了的一起放回原处，提示收起后 finishMove 把它们移到废纸篓（退出应用时也会）
+     * 替换掉的先放着：撤销时连同移动了的一起放回原处
      */
     move(courseId: string, input: { dir: string; paths: string[]; dest: string; resolutions?: Record<string, MoveChoice> }): Promise<MoveResult>
-    /** 撤销一次拖动移动（move 返回的 undoId）：移动了的放回原处，替换掉的放回来 */
-    undoMove(courseId: string, undoId: string): Promise<UndoMoveResult>
-    /** 不再能撤销了（提示收起）：这次替换掉的移到废纸篓 */
-    finishMove(courseId: string, undoId: string): Promise<void>
+    /** 这份作业的撤销历史：接下来撤销 / 重做的是哪一步（没有是 null） */
+    history(courseId: string, dir: string): Promise<{ undo: FileHistoryStep | null; redo: FileHistoryStep | null }>
+    /** 撤销最近的一步（id = history 里看到的那一步，已经不是最近的一步了就不做）；做不了的项目说原因，别的照常撤销 */
+    undo(courseId: string, dir: string, id: string): Promise<FileUndoResult>
+    /** 重做最近撤销的一步（同 undo） */
+    redo(courseId: string, dir: string, id: string): Promise<FileUndoResult>
     /** 图片存到 `<作业文件夹>/assets/`，返回相对于 md 文件所在目录的路径 */
     saveImage(courseId: string, mdPath: string, fileName: string, data: Uint8Array): Promise<{ relativePath: string; path: string }>
     /**
-     * 没有本地路径的文件（截图、从网页拖进来的图片等）按内容存到 destDir，重名改名为「名字（2）.png」。
+     * 没有本地路径的文件（截图、从网页拖进来的图片等）按内容存到 destDir（在作业文件夹 dir 里），重名改名为「名字（2）.png」。
      * 有本地路径的文件和文件夹走 bridge.importFiles（路径只由 preload 从 File 取得，这里没有按路径复制的接口）
      */
-    importData(courseId: string, destDir: string, fileName: string, data: Uint8Array): Promise<ImportResult>
+    importData(courseId: string, destDir: string, fileName: string, data: Uint8Array, dir: string): Promise<ImportResult>
     /**
      * 右键「添加到 .gitignore」：在仓库根目录的 .gitignore 里加一条只匹配这个文件 / 文件夹的规则（提交作业时一起提交）。
      * already：本来就被忽略了，没有加；已经提交过的文件不能忽略（报错说明）
@@ -346,9 +355,9 @@ export interface Bridge {
   pathForFile(file: File): string
   /**
    * 把拖进来 / 粘贴的本地文件和文件夹复制到课程仓库的 destDir（结果是 ImportResult）。路径由 preload 从 File 取得：
-   * 渲染进程只能交出用户真的拖进来、粘贴的 File，不能自己指定复制电脑上的哪个文件
+   * 渲染进程只能交出用户真的拖进来、粘贴的 File，不能自己指定复制电脑上的哪个文件。dir：作业文件夹（destDir 在它里面，复制进来的记到它的撤销历史里）
    */
-  importFiles(courseId: string, destDir: string, files: File[]): ReturnType<Bridge['invoke']>
+  importFiles(courseId: string, destDir: string, files: File[], dir: string): ReturnType<Bridge['invoke']>
   /** 告诉主进程当前是否有未保存的编辑（关闭窗口/退出时据此询问） */
   setUnsaved(unsaved: boolean): void
   /** 主进程在关闭前请求"全部保存"；handler 返回是否全部保存成功 */

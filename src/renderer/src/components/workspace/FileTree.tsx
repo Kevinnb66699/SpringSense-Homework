@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Dropdown, type MenuProps } from 'antd'
 import type { FileNode } from '@shared/types'
 import { baseName, isUnder, parentDir } from '../../hooks/fileKind'
-import { dragItemsOf, dropHintOf, isGoneNode, selectHowOf, topLevel, visibleSelection, type SelectHow, type TreeDragItem } from '../../hooks/treeMove'
+import { dragItemsOf, dropHintOf, historyKeyOf, isGoneNode, selectHowOf, topLevel, visibleSelection, type SelectHow, type TreeDragItem } from '../../hooks/treeMove'
 import { useFileDrop, usePasteFiles } from '../../hooks/useFileDrop'
 import { motionMs, useOpenMotion } from '../../hooks/useOpenMotion'
 import { useTreeDrag } from '../../hooks/useTreeDrag'
@@ -61,8 +61,16 @@ interface Props {
   onMove(items: TreeDragItem[], dir: string): void
   /** 多选时右键「删除 N 项（移到废纸篓）」 */
   onDeleteMany(paths: string[]): void
-  /** 刚移过来的：在新的位置淡入、滚到看得见 */
-  arrived: string[]
+  /**
+   * 刚在文件栏里移动、删除、撤销、重做过（seq 每次加一）：paths = 到了新位置、回到文件栏里的，淡入、滚到看得见，焦点放到第一个上；
+   * 一个都没有时焦点留在文件栏里（接着按 ⌘Z）
+   */
+  landing: { paths: string[]; seq: number }
+  /** 要拿走的行（删除、撤销新建等）：先淡出 */
+  leaving: string[]
+  /** 焦点在文件栏里（行上、空白处）时按 ⌘Z / ⇧⌘Z：撤销 / 重做文件栏里的操作（编辑器、输入框、对话框里的照旧是它们自己的撤销） */
+  onUndo(): void
+  onRedo(): void
 }
 
 interface Row {
@@ -119,9 +127,11 @@ export default function FileTree(props: Props): React.JSX.Element {
     const n = byPath.get(path)
     return !!n && isGoneNode(n)
   }
-  // 刚移过来的行（和它们里面展开着的）淡入；一下子太多时不动画
-  const arrivedIn = (path: string): boolean => props.arrived.some((a) => isUnder(path, a))
-  const animateArrived = props.arrived.length > 0 && order.filter(arrivedIn).length <= MAX_ANIMATED_ROWS
+  // 刚移过来、放回来的行（和它们里面展开着的）淡入；一下子太多时不动画。要拿走的行淡出
+  const arrived = props.landing.paths
+  const arrivedIn = (path: string): boolean => arrived.some((a) => isUnder(path, a))
+  const animateArrived = arrived.length > 0 && order.filter(arrivedIn).length <= MAX_ANIMATED_ROWS
+  const leavingIn = (path: string): boolean => props.leaving.some((a) => isUnder(path, a))
   // 已经显示着的行再加上淡入的 class 会重放一遍（整个文件夹闪一下）：所以放不放只在点开时定，之后行数怎么变都不改
   const rowIn = (n: FileNode): boolean => (!!opened?.animate && n.path.startsWith(`${opened.path}/`)) || (animateArrived && arrivedIn(n.path))
   useEffect(() => {
@@ -159,15 +169,20 @@ export default function FileTree(props: Props): React.JSX.Element {
   const lastHint = useRef({ text: '', denied: false })
   if (hint) lastHint.current = hint
 
-  // 刚移过来的：滚到看得见。焦点没了（拿起来的那一行移走了、点过「撤销」的提示收起了）或者还在文件栏里：放到移过来的第一行上，键盘接着能用（在编辑器里等别处时不抢）
+  // 刚移过来、放回来的：滚到看得见。焦点没了（拿起来的那一行移走了、删掉了，点过的右键菜单、「撤销」的提示收起了）或者还在文件栏里：
+  // 放到移过来的第一行上，没有的话留在文件栏的空白处，键盘（方向键、⌘Z）接着能用（在编辑器、输入框里等别处时不抢）
   useEffect(() => {
-    const first = props.arrived[0]
+    if (!props.landing.seq) return
+    const first = props.landing.paths[0]
     const wrap = first ? scrollRef.current?.querySelector(`[data-tree-path="${CSS.escape(first)}"]`) : null
-    if (!wrap) return
-    wrap.scrollIntoView({ block: 'nearest' })
+    wrap?.scrollIntoView({ block: 'nearest' })
     const now = document.activeElement
-    if (!now || now === document.body || paneRef.current?.contains(now)) wrap.querySelector<HTMLElement>('[role="treeitem"]')?.focus({ preventScroll: true })
-  }, [props.arrived])
+    const inPane = !!now && !!paneRef.current?.contains(now)
+    if (now && now !== document.body && !inPane && !now.closest('.ant-dropdown, .ss-toast')) return
+    const row = wrap?.querySelector<HTMLElement>('[role="treeitem"]')
+    if (row) row.focus({ preventScroll: true })
+    else if (!inPane) scrollRef.current?.focus({ preventScroll: true })
+  }, [props.landing.seq])
 
   const menuOf = (n: FileNode): MenuProps => {
     // 在多选着的一行上右键：只有能对几项一起做的
@@ -283,7 +298,7 @@ export default function FileTree(props: Props): React.JSX.Element {
           >
             {/* 行的右键菜单不再冒泡到外面空白处的菜单（不然会同时打开两个） */}
             <div
-              className={cx(styles.rowWrap, rowIn(n) && styles.rowIn, dragged(n.path) && styles.dragged)}
+              className={cx(styles.rowWrap, rowIn(n) && styles.rowIn, dragged(n.path) && styles.dragged, leavingIn(n.path) && styles.rowOut)}
               data-drop-dir={n.type === 'dir' ? n.path : parentDir(n.path) || props.dir}
               data-tree-path={n.path}
               onContextMenu={(e) => e.stopPropagation()}
@@ -355,8 +370,19 @@ export default function FileTree(props: Props): React.JSX.Element {
           className={cx(styles.scroll, (drop.target === props.dir || (target?.ok && target.dir === props.dir)) && styles.dropRoot)}
           tabIndex={-1}
           onKeyDown={(e) => {
-            // Esc 不再多选：焦点在文件栏里哪里都行（行上、点过的空白处）；右键菜单等浮层里的不算（它们在 React 里也算这里面）
-            if (e.key !== 'Escape' || !multi || !e.currentTarget.contains(e.target as Node)) return
+            // 焦点在文件栏里哪里都行（行上、点过的空白处）；右键菜单等浮层里的不算（它们在 React 里也算这里面）
+            if (!e.currentTarget.contains(e.target as Node)) return
+            // ⌘Z / ⇧⌘Z：撤销 / 重做文件栏里的操作；不再交给菜单栏的「撤销」（它会撤销编辑器里的字）
+            const history = historyKeyOf(e.nativeEvent)
+            if (history) {
+              e.preventDefault()
+              e.stopPropagation()
+              if (history === 'undo') props.onUndo()
+              else props.onRedo()
+              return
+            }
+            // Esc 不再多选
+            if (e.key !== 'Escape' || !multi) return
             e.preventDefault()
             props.onClearSelection()
           }}

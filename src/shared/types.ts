@@ -288,23 +288,54 @@ export interface MoveResult {
   conflicts: MoveConflict[]
   /** 移动了的（按移动的顺序；保留两者的 to 是改过的名字） */
   moved: { from: string; to: string; type: 'file' | 'dir' }[]
-  /** 被替换掉的：先放在应用数据目录里，撤销时放回原处，提示收起后（finishMove）移到废纸篓 */
+  /** 被替换掉的：先放在应用数据目录里，撤销时放回原处，不再能撤销时（挤出撤销历史、退出应用）移到废纸篓 */
   replaced: string[]
   /** 重名时选了「取消」、留在原处的 */
   skipped: string[]
   /** 移到一半出错：出错的那一项和原因；它和排在它后面的（notMoved）都没有移动，前面移动了的照样能撤销 */
   failed: { from: string; error: string } | null
   notMoved: string[]
-  /** 撤销用（undoMove / finishMove）；什么都没有移动时是 null */
+  /** 撤销历史里的这一步（提示里的「撤销」用 files.undo 撤销它）；什么都没有移动时是 null */
   undoId: string | null
 }
 
-/** 撤销拖动移动的结果 */
-export interface UndoMoveResult {
-  /** 放回去了的：from = 移动后的位置，to = 原来的位置 */
-  restored: { from: string; to: string }[]
-  /** 放不回去的（原来的位置又有了同名的、移动后的那个已经不在了等）：路径（原来的位置）和原因 */
+/** 文件栏里能撤销 / 重做的操作：移动、删除、重命名、新建、复制进来（从 Finder 拖进来、粘贴） */
+export type FileActionKind = 'move' | 'delete' | 'rename' | 'create' | 'import'
+
+/** 文件栏的撤销 / 重做历史里接下来要撤销（或重做）的那一步 */
+export interface FileHistoryStep {
+  id: string
+  kind: FileActionKind
+  /** 这一步的项目（名字，提示「已撤销：移动「笔记.md」」「已重做：删除 3 项」用） */
+  names: string[]
+  /** 撤销 / 重做时会换位置的（仓库内路径）：编辑器里的内容先记好、等正在进行的保存写完 */
+  moving: string[]
+  /** 撤销 / 重做时会从文件栏里拿走、先放着的：没保存的先存好（和它一起放着，再撤销 / 重做时回来） */
+  holding: string[]
+}
+
+/** 撤销 / 重做了一步 */
+export interface FileUndoResult {
+  kind: FileActionKind
+  names: string[]
+  /** 换了位置的（from → to，按做的顺序） */
+  moves: { from: string; to: string }[]
+  /** 放回文件栏里的 */
+  restored: string[]
+  /** 从文件栏里拿走、先放着的 */
+  removed: string[]
+  /** 没做成的（那里已经有同名的了、在别的程序里换掉 / 删掉了等）：路径和原因（一句完整的话） */
   failed: { path: string; error: string }[]
+}
+
+/** 文件栏里删除（不再问）的结果 */
+export interface RemoveResult {
+  /** 删掉了的：先放在应用数据目录里，撤销时放回来，不再能撤销时才移到废纸篓 */
+  removed: string[]
+  /** 删不了的：路径和原因 */
+  failed: { path: string; error: string }[]
+  /** 撤销历史里的这一步（提示里的「撤销」用 files.undo 撤销它）；一项都没删掉时是 null */
+  undoId: string | null
 }
 
 /**
