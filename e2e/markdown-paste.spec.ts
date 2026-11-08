@@ -1,6 +1,6 @@
 // 粘贴进即时渲染的编辑器（离线，markdownPaste.ts）：从 Google 文档、飞书复制的 HTML 加粗、斜体写在样式里，外面还包着一层不加粗的 <b>，
-// 原来整段变成加粗、斜体没了、结尾的 ** 单独一段（显示成星号）；回车后在空的一段里粘贴好几段，原来前面多一个空行。
-// 每种都看存下来的文件（逐字节）。剪贴板用合成的粘贴事件（DataTransfer），不碰系统剪贴板
+// 原来整段变成加粗、斜体没了、结尾的 ** 单独一段（显示成星号）；拖进来的也一样（Vditor 当粘贴处理）；回车后在空的一段里粘贴好几段，原来前面多一个空行。
+// 每种都看存下来的文件（逐字节）。剪贴板用合成的粘贴、拖放事件（DataTransfer），不碰系统剪贴板
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
@@ -39,6 +39,8 @@ interface Case {
   data: Record<string, string>
   /** 粘贴前在 start 后面回车（在空的一段里粘贴）；false：光标在 start 后面直接粘贴 */
   enter?: boolean
+  /** 拖进来（drop 事件）而不是粘贴 */
+  drop?: boolean
   /** 存下来的文件 */
   saved: string
 }
@@ -87,6 +89,12 @@ const CASES: Record<string, Case> = {
   '空的一段里粘贴一段字：照原来放在这一段里': {
     data: { 'text/html': '<p>pic <b>bold</b></p>', 'text/plain': 'pic bold' },
     saved: 'start\n\npic **bold**\n'
+  },
+  '从 Google 文档拖进来：和粘贴一样': {
+    enter: false,
+    drop: true,
+    data: { 'text/html': GOOGLE_DOCS, 'text/plain': 'Lab report\nGoal: measure g in the lab.\n\nSecond boldboth and struck.\nfirst item\nsecond item' },
+    saved: 'start\n\n## Lab report\n\n**Goal:** measure *g* in the lab.\n\nSecond **bold*both*** and ~~struck~~.\n\n* first item\n* **second** item\n'
   }
 }
 
@@ -103,7 +111,7 @@ test.beforeAll(async () => {
   const ctx = testContext(root)
   const fixture = await createCourseFixture(root, { 'assignment-01/README.md': '# 粘贴\n\n截止时间：2099 年 1 月 1 日 21:00\n' })
   course = await cloneFixtureCourse(ctx, fixture)
-  writeLocal(course, Object.fromEntries([...names, 'undo.md'].map((n) => [`assignment-01/${n}`, 'start\n'])))
+  writeLocal(course, Object.fromEntries([...names, 'undo.md', 'enter.md', 'nothing.md'].map((n) => [`assignment-01/${n}`, 'start\n'])))
   launched = await launchApp({ userData: ctx.paths.userData, env: { SPRINGSENSE_NO_AUTO_REFRESH: '1', SPRINGSENSE_GITHUB_API_BASE: 'http://127.0.0.1:9' } })
   page = launched.page
   page.on('pageerror', (e) => console.log('[pageerror]', e.message))
@@ -115,44 +123,70 @@ test.afterAll(async () => {
   removeDir(root)
 })
 
-/** 在光标处粘贴 data（和 ⌘V 一样发给光标所在的元素） */
-async function paste(data: Record<string, string>): Promise<void> {
-  await editor().evaluate((el, d) => {
-    const dt = new DataTransfer()
-    for (const [type, value] of Object.entries(d)) dt.setData(type, value)
-    const node = getSelection()?.anchorNode
-    const target = (node instanceof Element ? node : node?.parentElement) ?? el
-    target.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
-  }, data)
+/** 在光标处粘贴 data（和 ⌘V 一样发给光标所在的元素）；drop：拖进来（拖放事件） */
+async function paste(data: Record<string, string>, opts: { drop?: boolean } = {}): Promise<void> {
+  await editor().evaluate(
+    (el, [d, o]) => {
+      const dt = new DataTransfer()
+      for (const [type, value] of Object.entries(d)) dt.setData(type, value)
+      const node = getSelection()?.anchorNode
+      const target = (node instanceof Element ? node : node?.parentElement) ?? el
+      const init = { bubbles: true, cancelable: true }
+      target.dispatchEvent(o.drop ? new DragEvent('drop', { ...init, dataTransfer: dt }) : new ClipboardEvent('paste', { ...init, clipboardData: dt }))
+    },
+    [data, opts] as const
+  )
+}
+
+/** 打开 name，光标放到 start 后面 */
+async function openAtStart(name: string): Promise<void> {
+  await page.getByRole('tree').getByText(name, { exact: true }).click()
+  await expect(page.getByRole('tab', { name, exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(editor()).toContainText('start')
+  await editor().evaluate((el) => {
+    ;(el as HTMLElement).focus()
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const i = n.textContent?.indexOf('start') ?? -1
+      if (i < 0) continue
+      const range = document.createRange()
+      range.setStart(n, i + 5)
+      getSelection()?.removeAllRanges()
+      getSelection()?.addRange(range)
+      return
+    }
+  })
 }
 
 Object.entries(CASES).forEach(([title, c], i) => {
   test(title, async () => {
     const name = names[i]
-    await page.getByRole('tree').getByText(name, { exact: true }).click()
-    await expect(page.getByRole('tab', { name, exact: true })).toHaveAttribute('aria-selected', 'true')
-    await expect(editor()).toContainText('start')
-    // 光标放到 start 后面
-    await editor().evaluate((el) => {
-      ;(el as HTMLElement).focus()
-      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
-      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-        const i = n.textContent?.indexOf('start') ?? -1
-        if (i < 0) continue
-        const range = document.createRange()
-        range.setStart(n, i + 5)
-        getSelection()?.removeAllRanges()
-        getSelection()?.addRange(range)
-        return
-      }
-    })
+    await openAtStart(name)
     if (c.enter !== false) await page.keyboard.press('Enter')
-    await paste(c.data)
+    await paste(c.data, { drop: c.drop })
     // 编辑区里没有落单的 **（原来结尾的 ** 单独一段）
     await expect(editor().locator(':scope > p').filter({ hasText: /^\*\*$/ })).toHaveCount(0)
     await page.keyboard.press('Meta+S')
     await expect.poll(() => file(name)).toBe(c.saved)
   })
+})
+
+test('空的一段里粘贴了什么也没插进去，马上回车：和没粘贴时一样新起一行（原来 2 秒内回车新起的一段被当成粘贴进来的，空行被去掉，回车像没按）', async () => {
+  // 对照：不粘贴，回车两次再打字
+  await openAtStart('enter.md')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('x')
+  await expect(editor().locator(':scope > p').last()).toHaveText('x')
+  const lines = await editor().locator(':scope > p').count()
+  // Word、Pages 复制的带图片的内容（剪贴板里还有 RTF）：Vditor 读图片时出错（没设 base64ToLink），什么也没插进去
+  await openAtStart('nothing.md')
+  await page.keyboard.press('Enter')
+  await paste({ 'text/html': '<p>pic <img src="data:image/png;base64,iVBORw0KGgo="></p>', 'text/plain': 'pic', 'text/rtf': '{\\rtf1 pic}' })
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('x')
+  await expect(editor().locator(':scope > p').last()).toHaveText('x')
+  await expect(editor().locator(':scope > p')).toHaveCount(lines)
 })
 
 test('粘贴之后 ⌘Z：回到粘贴之前', async () => {

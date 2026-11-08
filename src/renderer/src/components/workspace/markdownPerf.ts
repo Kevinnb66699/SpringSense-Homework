@@ -10,10 +10,10 @@
 
 /** 编辑区（.vditor-ir）的高度写进它的 --ss-ir-height（px），给「滚过末尾」的留白用；返回停止函数 */
 export function trackEditorHeight(box: HTMLElement): () => void {
-  const ro = new ResizeObserver((entries) => {
-    const h = entries[entries.length - 1]?.contentRect.height ?? 0
-    box.style.setProperty('--ss-ir-height', `${h}px`)
-  })
+  const set = (h: number): void => box.style.setProperty('--ss-ir-height', `${h}px`)
+  const ro = new ResizeObserver((entries) => set(entries[entries.length - 1]?.contentRect.height ?? 0))
+  // 先量一次：ResizeObserver 第一次回调要等下一帧排完版，在那之前还原「读到哪」（滚到末尾的留白里）时滚动位置会被截短、闪一下。只在打开时排这一次版
+  set(box.clientHeight)
   ro.observe(box)
   return () => ro.disconnect()
 }

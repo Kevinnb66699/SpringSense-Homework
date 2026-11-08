@@ -1,5 +1,5 @@
 /**
- * 从飞书、Google 文档等复制的内容粘贴进即时渲染的编辑器：Vditor 把剪贴板里的 HTML 交给 Lute 转成 Markdown 之前，先把所有 style 属性删掉，
+ * 从飞书、Google 文档等复制的内容粘贴（或者拖）进即时渲染的编辑器：Vditor 把剪贴板里的 HTML 交给 Lute 转成 Markdown 之前，先把所有 style 属性删掉，
  * 而这些地方的加粗、斜体是写在样式里的（`<span style="font-weight:700">`），外面还包着一层 `<b style="font-weight:normal">`（Google 文档），
  * 结果整段都成了加粗、斜体没了，包着几段的 ** 被拆开，结尾的 ** 单独成了一段、显示成星号。所以在 Vditor 之前先把 HTML 理一遍（normalizePasteHtml）：
  * - font-weight 是 normal / 400 的 <b>、<strong>（font-style 是 normal 的 <i>、<em>）不算加粗（斜体），去掉这一层
@@ -221,12 +221,12 @@ function emptyLine(root: HTMLElement): HTMLElement | null {
   return isEmpty(p) ? p : null
 }
 const isEmpty = (p: HTMLElement): boolean => !(p.textContent ?? '').replace(/[\s​]/g, '') && !p.querySelector(':not(br):not(wbr)')
-/** 粘贴最多等这么久（Word 带图片时 Vditor 要先读图片）；一般在同一个任务里就插好了 */
-const PASTE_WAIT_MS = 2000
 
 /**
- * 粘贴前光标所在的空段 empty：Vditor 把内容插在它后面、光标到了后面时（编辑区里一有变化就看，和插入在同一个任务里，
- * 赶在之后的按键、⌘S、Vditor 记撤销之前）去掉它；内容放进了这一段（只粘贴了一段字）就不管
+ * 粘贴前光标所在的空段 empty：Vditor 把内容插在它后面、光标到了后面时去掉它；内容放进了这一段（只粘贴了一段字）就不管。
+ * Vditor 插入内容都在这次粘贴的任务里（同步，或者紧跟着的微任务里），所以编辑区里一有变化就看（赶在之后的按键、⌘S、Vditor 记撤销之前），
+ * 只看到下一个任务、下一次按键为止（按键比定时器先处理，紧跟着的按键可能排在下一个任务前面）：粘贴什么也没插进去时（Word 里带图片的内容，Vditor 读图片时出错），
+ * 之后自己按回车新起的一段不会被当成粘贴进来的、把空行去掉
  */
 function dropWhenPasted(root: HTMLElement, empty: HTMLElement): () => void {
   // 插进来的块紧跟在它后面：后面换了东西才算
@@ -240,47 +240,68 @@ function dropWhenPasted(root: HTMLElement, empty: HTMLElement): () => void {
     stop()
   }
   const observer = new MutationObserver(check)
-  const timer = setTimeout(() => stop(), PASTE_WAIT_MS)
+  const timer = setTimeout(() => stop(), 0)
   const stop = (): void => {
     observer.disconnect()
     clearTimeout(timer)
+    document.removeEventListener('keydown', stop, true)
   }
   observer.observe(root, { childList: true, subtree: true, characterData: true })
+  document.addEventListener('keydown', stop, true)
   return stop
 }
 
+/** Vditor 在编辑器里开始拖动选中的字时记上的类型（Constants.DROP_EDITOR） */
+const DROP_EDITOR = 'application/editor'
+const elementOf = (t: EventTarget | null): Element | null => (t instanceof Element ? t : t instanceof Node ? t.parentElement : null)
+
+/** HTML 要理时：拦下这次粘贴 / 拖放，换成理好的 HTML 再发一个同样的事件给 Vditor（别的内容、文件照原样） */
+function redispatch(e: ClipboardEvent | DragEvent, data: DataTransfer, at: Element, ours: WeakSet<Event>): void {
+  const fixed = normalizePasteHtml(data.getData('text/html'))
+  if (fixed === null) return
+  e.preventDefault()
+  e.stopPropagation()
+  const dt = new DataTransfer()
+  for (const type of data.types) if (type !== 'Files') dt.setData(type, type === 'text/html' ? fixed : data.getData(type))
+  for (const f of Array.from(data.files)) dt.items.add(f)
+  const init = { bubbles: true, cancelable: true }
+  const again =
+    e instanceof DragEvent ? new DragEvent('drop', { ...init, dataTransfer: dt, clientX: e.clientX, clientY: e.clientY }) : new ClipboardEvent('paste', { ...init, clipboardData: dt })
+  ours.add(again)
+  at.dispatchEvent(again)
+}
+
 /**
- * 编辑器 el 上听粘贴（捕获阶段，在 Vditor 之前）：要理的 HTML 换成理好的，再发一个同样的粘贴事件给 Vditor（剪贴板里的别的内容、文件照原样）；
- * 粘贴前光标在空的一段里、粘贴完它还空着（内容插在了它后面）就去掉它。ctx 返回编辑区，没准备好时返回 null。返回停止函数
+ * 编辑器 el 上听粘贴、拖放（捕获阶段，在 Vditor 之前）：要理的 HTML 换成理好的（redispatch）。从网页、飞书、Google 文档拖进来的字 Vditor 也当粘贴处理（拖进来的文件、
+ * 编辑器里拖动选中的字不管）。粘贴前光标在空的一段里、粘贴完它还空着（内容插在了它后面）就去掉它。ctx 返回编辑区，没准备好时返回 null。返回停止函数
  */
 export function watchPaste(el: HTMLElement, ctx: () => { root: HTMLElement } | null): () => void {
   const ours = new WeakSet<Event>()
-  let stopDrop: (() => void) | null = null
+  let stopEmpty: (() => void) | null = null
   const onPaste = (e: ClipboardEvent): void => {
     const c = ctx()
     const data = e.clipboardData
-    const target = e.target
     // 粘贴在代码里（行内代码、代码块）：Vditor 只放纯文字。编辑区本身是 <pre>，所以只看 <code>
-    const at = target instanceof Element ? target : target instanceof Node ? target.parentElement : null
+    const at = elementOf(e.target)
     if (!c || !data || ours.has(e) || !at || !c.root.contains(at) || at.closest('code')) return
     const empty = emptyLine(c.root)
-    stopDrop?.()
-    stopDrop = empty ? dropWhenPasted(c.root, empty) : null
-    const fixed = normalizePasteHtml(data.getData('text/html'))
-    if (fixed !== null) {
-      e.preventDefault()
-      e.stopPropagation()
-      const dt = new DataTransfer()
-      for (const type of data.types) if (type !== 'Files') dt.setData(type, type === 'text/html' ? fixed : data.getData(type))
-      for (const f of Array.from(data.files)) dt.items.add(f)
-      const again = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })
-      ours.add(again)
-      at.dispatchEvent(again)
-    }
+    stopEmpty?.()
+    stopEmpty = empty ? dropWhenPasted(c.root, empty) : null
+    redispatch(e, data, at, ours)
+  }
+  const onDrop = (e: DragEvent): void => {
+    const c = ctx()
+    const data = e.dataTransfer
+    const at = elementOf(e.target)
+    if (!c || !data || ours.has(e) || !at || !c.root.contains(at) || at.closest('code')) return
+    if (data.types.includes('Files') || data.getData(DROP_EDITOR)) return
+    redispatch(e, data, at, ours)
   }
   el.addEventListener('paste', onPaste, true)
+  el.addEventListener('drop', onDrop, true)
   return () => {
-    stopDrop?.()
+    stopEmpty?.()
     el.removeEventListener('paste', onPaste, true)
+    el.removeEventListener('drop', onDrop, true)
   }
 }
