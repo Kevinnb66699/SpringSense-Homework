@@ -67,9 +67,9 @@ export function FeedbackBody({ v }: { v: Pick<FeedbackViewerState, 'current' | '
 
 /**
  * 老师的评语（只读）：作业库里的版本，不是你电脑上的文件，也不会改动它。
- * 同一个作业文件夹里有几份评语时左边可以切换。父组件在 v.open 时才渲染它
+ * 同一个作业文件夹里有几份评语时左边可以切换。父组件在 v.open 时才渲染它；关的时候 open={false}，留到关闭的动画放完（useClosingModal）
  */
-export default function FeedbackViewer({ v }: { v: FeedbackViewerState }): React.JSX.Element {
+export default function FeedbackViewer({ v, open = true, afterClose }: { v: FeedbackViewerState; open?: boolean; afterClose?(): void }): React.JSX.Element {
   const now = new Date()
   const f = v.current
   const dir = v.target?.dir ?? ''
@@ -79,7 +79,8 @@ export default function FeedbackViewer({ v }: { v: FeedbackViewerState }): React
 
   return (
     <Modal
-      open
+      open={open}
+      afterClose={afterClose}
       width={960}
       centered
       closable={false}

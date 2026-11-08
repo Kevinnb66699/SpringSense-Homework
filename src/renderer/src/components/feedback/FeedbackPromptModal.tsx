@@ -19,17 +19,22 @@ interface Props {
   all?: boolean
   onView(f: TeacherFeedback): void
   onClose(): void
+  /** false：正在放关闭的动画（父组件用 useClosingModal 留着它） */
+  open?: boolean
+  /** 关闭的动画放完了 */
+  afterClose?(): void
 }
 
 /**
  * 「老师给了新的评语」：刷新后发现的新评语，一条一条列出来（课程、作业、文件名、老师、时间），每条可以「查看」。
- * all 时是「老师的评语」：同样的列表列出全部评语。父组件在需要时才渲染它
+ * all 时是「老师的评语」：同样的列表列出全部评语。父组件在需要时才渲染它（关的时候留到关闭的动画放完，见 useClosingModal）
  */
-export default function FeedbackPromptModal({ items, all = false, onView, onClose }: Props): React.JSX.Element {
+export default function FeedbackPromptModal({ items, all = false, onView, onClose, open = true, afterClose }: Props): React.JSX.Element {
   const now = new Date()
   return (
     <Modal
-      open
+      open={open}
+      afterClose={afterClose}
       width={520}
       title={
         <span className={styles.promptTitle}>

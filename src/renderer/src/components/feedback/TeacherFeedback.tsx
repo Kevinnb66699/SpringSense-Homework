@@ -1,5 +1,6 @@
 import type { TeacherFeedback as Feedback } from '@shared/types'
 import { useFeedbackPrompt } from '../../hooks/useFeedbackPrompt'
+import { useClosingModal } from '../../hooks/useClosingModal'
 import { useFeedbackPlace, useFeedbackViewer } from '../../hooks/useFeedbackViewer'
 import FeedbackPromptModal, { type FeedbackPromptItem } from './FeedbackPromptModal'
 import FeedbackViewer from './FeedbackViewer'
@@ -13,12 +14,16 @@ export default function TeacherFeedback(): React.JSX.Element {
   const viewer = useFeedbackViewer()
   const place = useFeedbackPlace()
   const rows = (list: Feedback[]): FeedbackPromptItem[] => list.map((f) => ({ feedback: f, title: place(f.courseId, f.dir).title }))
+  // 关的时候留到关闭的动画放完，内容停在关之前的样子（useClosingModal）
+  const fresh = useClosingModal(prompt.open, rows(prompt.items))
+  const all = useClosingModal(prompt.list.open, rows(prompt.list.items))
+  const shown = useClosingModal(viewer.open, viewer)
   return (
     <>
-      {prompt.open && <FeedbackPromptModal items={rows(prompt.items)} onView={prompt.view} onClose={prompt.close} />}
-      {prompt.list.open && <FeedbackPromptModal all items={rows(prompt.list.items)} onView={prompt.view} onClose={prompt.list.close} />}
+      {fresh.mounted && <FeedbackPromptModal open={prompt.open} afterClose={fresh.afterClose} items={fresh.value} onView={prompt.view} onClose={prompt.close} />}
+      {all.mounted && <FeedbackPromptModal all open={prompt.list.open} afterClose={all.afterClose} items={all.value} onView={prompt.view} onClose={prompt.list.close} />}
       {/* 在提示后面渲染：从提示里点「查看」时盖在提示上面，关掉评语还回到提示 */}
-      {viewer.open && <FeedbackViewer v={viewer} />}
+      {shown.mounted && <FeedbackViewer v={shown.value} open={viewer.open} afterClose={shown.afterClose} />}
     </>
   )
 }

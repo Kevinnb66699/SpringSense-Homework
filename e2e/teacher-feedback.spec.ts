@@ -28,6 +28,18 @@ const card = (dir: string): ReturnType<Page['locator']> => page.locator('article
 const prompt = (): ReturnType<Page['getByRole']> => page.getByRole('dialog', { name: '老师给了新的评语' })
 const viewer = (): ReturnType<Page['getByRole']> => page.getByRole('dialog', { name: /^老师的评语 · / })
 /** 卡片上的「新评语」/「评语」（读屏的名字带着作业名） */
+/** 点了「关闭」之后：弹窗还在、在放关闭的动画（antd 加上 *-leave，放完才拿掉），内容停在关之前的样子；放完才没了（规则 6） */
+async function closesWithMotion(dialog: ReturnType<Page['getByRole']>, close: ReturnType<Page['getByRole']>, text: string): Promise<void> {
+  await close.click()
+  const during = (): Promise<{ leaving: boolean; text: string } | null> =>
+    dialog
+      .evaluate((el) => ({ leaving: /-leave/.test((el.closest('.ant-modal') ?? el).className), text: el.textContent ?? '' }), undefined, { timeout: 300 })
+      .catch(() => null)
+  await expect.poll(during, { message: '点了关闭马上就没了，或者没有关闭动画', timeout: 1000, intervals: [0, 10, 20, 40] }).toMatchObject({ leaving: true })
+  expect((await during())?.text ?? text).toContain(text)
+  await expect(dialog).toHaveCount(0)
+}
+
 const tag = (dir: string, text: '新评语' | '评语', title: string): ReturnType<Page['getByRole']> => card(dir).getByRole('button', { name: `${text}：${title}`, exact: true })
 
 /** 老师直接往作业库推一次提交 */
@@ -138,10 +150,21 @@ test('放在仓库根目录的评语（不在任何作业卡片上）：看板�
   await list.getByRole('button', { name: '查看 2026-TEST feedback.md 的评语', exact: true }).click()
   await expect(page.getByRole('dialog', { name: '老师的评语 · 仓库根目录', exact: true })).toContainText('整体不错。')
   await shot('03-root')
-  await viewer().getByRole('button', { name: '关闭', exact: true }).click()
-  await expect(viewer()).toHaveCount(0)
-  await list.locator('.ant-modal-footer').getByRole('button', { name: '关闭', exact: true }).click()
-  await expect(list).toHaveCount(0)
+  // 关掉评语窗口、「老师的评语」列表：有关闭的动画，动画里内容不变
+  await closesWithMotion(viewer(), viewer().getByRole('button', { name: '关闭', exact: true }), '整体不错。')
+  await closesWithMotion(list, list.locator('.ant-modal-footer').getByRole('button', { name: '关闭', exact: true }), '仓库根目录')
+
+  // 系统设置了「减少动态效果」：开、关都不动，点了关闭马上没了
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  try {
+    await page.getByRole('button', { name: /^老师的评语/ }).click()
+    await expect(list).toBeVisible()
+    expect(await list.evaluate((el) => (el.closest('.ant-modal-root') ?? el).getAnimations({ subtree: true }).length)).toBe(0)
+    await list.locator('.ant-modal-footer').getByRole('button', { name: '关闭', exact: true }).click()
+    await expect(list).toHaveCount(0, { timeout: 300 })
+  } finally {
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+  }
 })
 
 test('弹出后没看就关掉：再刷新不再弹，卡片上还是「新评语」；点它查看（几份评语可以切换）、打开作业', async () => {
