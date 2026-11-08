@@ -18,6 +18,7 @@ import { linkRefDest, resolveLink } from './markdownLinks'
 import { mathOptions } from './markdownMath'
 import { watchMathCaret } from './markdownMathCaret'
 import { keepMathLines, oneLineMath } from './markdownMathLines'
+import { keepCellPipes, watchTableCells } from './markdownTables'
 import { keepTaskMarkers } from './markdownTasks'
 import { keepUndo, type UndoKeeper } from './markdownUndo'
 import MarkdownToolbar from './MarkdownToolbar'
@@ -203,6 +204,8 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
         keepHardBreaks(vditor.vditor.lute, initial)
         // 公式块：原文写成一行的 $$…$$ 存回一行，列表项里的引用后面不多一行「>」，公式块前后新开的空行没打字不存（markdownMathLines.ts）
         keepMathLines(vditor.vditor.lute, initial, vditor.vditor.ir?.element)
+        // 表格格子里的「|」存成「\|」，不把这一格断开，表格前面不多空一行（markdownTables.ts）；要在 keepSourceBlocks 之前换
+        keepCellPipes(vditor.vditor.lute)
         const blocks = keepSourceBlocks(vditor.vditor.lute, initial, irHtml())
         save = (html, md) => oneLineMath(blocks(html, md), html)
         // 行首打的 $$ 先不变成公式块，接着打字才变（markdownDollars.ts）；要在 keepHardBreaks 之后换
@@ -257,6 +260,19 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
         beforeGap: () => {
           undo?.base()
           vditor.vditor.undo?.recordFirstPosition(vditor.vditor, new KeyboardEvent('keydown'))
+        }
+      }
+    })
+    // 表格格子里的 Tab / ⇧Tab 把光标放到下一格 / 上一格的最后（不选中），回车后接着打的字不跑到上一行，粘贴几行字、读成块的一行留在这一格里（markdownTables.ts）
+    const stopTables = watchTableCells(el, () => {
+      const root = vditor.vditor.ir?.element
+      if (!isReady || disposed || !root) return null
+      return {
+        root,
+        lute: vditor.vditor.lute,
+        edit: (change) => {
+          vditor.vditor.undo?.recordFirstPosition(vditor.vditor, new KeyboardEvent('keydown'))
+          if (change()) root.dispatchEvent(new Event('input', { bubbles: true }))
         }
       }
     })
@@ -382,6 +398,7 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
       tableObserver.disconnect()
       stopMathFallback()
       stopMathCaret()
+      stopTables()
       stopDollars()
       undo?.stop()
       clearTimeout(timer)
