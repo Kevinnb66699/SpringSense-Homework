@@ -19,6 +19,7 @@ import { mathOptions } from './markdownMath'
 import { watchMathCaret } from './markdownMathCaret'
 import { keepMathLines, oneLineMath } from './markdownMathLines'
 import { keepTaskMarkers } from './markdownTasks'
+import { keepUndo, type UndoKeeper } from './markdownUndo'
 import MarkdownToolbar from './MarkdownToolbar'
 import { watchMathFallback } from './mathFallback'
 import { followLink } from './openLink'
@@ -103,6 +104,8 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
     let save: ((html: string, md?: string) => string) | null = null
     // 打开后才有：行首打的 $$ 先不变成公式块（markdownDollars.ts）
     let held: HeldDollars | null = null
+    // 打开后才有：撤销前先记下还没记下的改动、第一次改动前先记下打开时的样子（markdownUndo.ts）
+    let undo: UndoKeeper | null = null
     let disposed = false
     let isReady = false
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -204,6 +207,8 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
         save = (html, md) => oneLineMath(blocks(html, md), html)
         // 行首打的 $$ 先不变成公式块，接着打字才变（markdownDollars.ts）；要在 keepHardBreaks 之后换
         held = holdDollars(vditor.vditor.lute)
+        // 听编辑器外层（工具条、查找栏也在里面）的捕获阶段，先于编辑器里所有的按键处理
+        undo = keepUndo(vditor.vditor, wrap ?? el)
         isReady = true
         vditorRef.current = vditor
         setReady(true)
@@ -247,7 +252,13 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
     const stopMathCaret = watchMathCaret(el, () => {
       const root = vditor.vditor.ir?.element
       if (!isReady || disposed || !root) return null
-      return { root, beforeGap: () => vditor.vditor.undo?.recordFirstPosition(vditor.vditor, new KeyboardEvent('keydown')) }
+      return {
+        root,
+        beforeGap: () => {
+          undo?.base()
+          vditor.vditor.undo?.recordFirstPosition(vditor.vditor, new KeyboardEvent('keydown'))
+        }
+      }
     })
     // 行首打的 $$：接着打字时变成公式块，光标离开、编辑区失去焦点、⌘S 时变成空公式块（markdownDollars.ts）。按键要在下面的 handleEditorKey 之前看。
     // 失去焦点时变成的：记着的光标（失去焦点时刚记下的）改到公式块里，焦点回来时放到那里
@@ -372,6 +383,7 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
       stopMathFallback()
       stopMathCaret()
       stopDollars()
+      undo?.stop()
       clearTimeout(timer)
       clearTimeout(savedTimer.current)
       vditorRef.current = null

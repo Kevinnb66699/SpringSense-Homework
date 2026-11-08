@@ -408,14 +408,21 @@ export function createVditorFind(host: HTMLElement, vditor: Vditor, inset: () =>
     undo(redo) {
       if (!v.undo) return
       const back = document.activeElement instanceof HTMLElement ? document.activeElement : null
-      // Vditor 撤销后把光标放回记下的位置；没记下光标时它拿当前选区来放，选区得在编辑区里
+      // Vditor 撤销后把光标放回记下的位置；没记下光标时它拿当前选区来放，选区得在编辑区里。
+      // 放在编辑区失去焦点时的光标处（Vditor 记在 ir.range）：撤销前先把刚打的、还没记下的字记成一步时（markdownUndo.ts）光标记在这里，
+      // ⇧⌘Z 重做回来时光标在刚打的字后面（放在编辑区本身的开头时，记下的光标在所有块外面，之后打的字到了最前面）
       const sel = getSelection()
       const r = document.createRange()
-      r.setStart(root(), 0)
+      const last = v.ir?.range
+      if (last && last.startContainer !== root() && root().contains(last.startContainer)) r.setStart(last.startContainer, last.startOffset)
+      else r.setStart(root(), 0)
       sel?.removeAllRanges()
       sel?.addRange(r)
       if (redo) v.undo.redo(v)
       else v.undo.undo(v)
+      // Vditor 把光标放回了记下的位置（整篇重画过，caret() 记下的已经不在了）：Esc 回到编辑区、没有匹配时放回这里（focusEditor），不是编辑区开头
+      const placed = editorRange()
+      if (placed) saved = placed.cloneRange()
       back?.focus({ preventScroll: true })
     },
     onChange(cb) {
