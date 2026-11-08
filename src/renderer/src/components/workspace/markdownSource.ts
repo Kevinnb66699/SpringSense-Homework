@@ -2,6 +2,7 @@
 // 返回把哪一段换成什么、换完之后选中哪里。和即时渲染模式的按钮效果一样，只是直接往原文里插 Markdown 记号
 
 import { emphasisSpan, PUNCT_ONLY_TIP, type LineCell } from './markdownEmphasis'
+import { LINK_PLACEHOLDER, linkUrl, wordAt } from './markdownFormat'
 
 /** 选区：anchor 是开始拖的那头，head 是光标那头（没选中文字时两个一样） */
 export interface SourceSel {
@@ -20,6 +21,8 @@ export interface SourceEdit {
 
 /** 选中的文字跨了几段（中间有空行）时不加粗：加上的 ** 管不到下一段 */
 export const BOLD_ACROSS_TIP = '选中的文字跨了几段，请一段一段分别加粗'
+/** 选中的文字跨了几段时不加链接 */
+export const LINK_ACROSS_TIP = '选中的文字跨了几段，链接只能加在同一段文字里'
 
 /** 表格的样子和即时渲染模式里插入的一样（Vditor 的表格按钮） */
 const TABLE_HEAD = 'col1'
@@ -109,7 +112,8 @@ export function listEdit(doc: string, sel: SourceSel, kind: ListKind): SourceEdi
 /**
  * 加粗：选中的文字两边加上 **（选区两头的空格留在外面：** 里面挨着空格不算加粗）；已经加粗了的（两边、或选中的里面两头是 **）去掉。
  * 两头的标点按即时渲染里 ⌘B 的规则挪到 ** 外面（「**重点**」、**重点**：，GitHub 上也是加粗，见 markdownEmphasis.ts）。
- * 没选中文字时插入 ****、光标放在中间（光标正在空的 **** 中间时去掉它）。
+ * 没选中文字、光标在一个词中间时（和即时渲染一样，见 markdownFormat.ts 的 wordAt）加粗整个词，光标还在原来那个字前面；这个词已经加粗了（两边紧挨着 **）时去掉。
+ * 在词的开头、结尾、空格旁边插入 ****、光标放在中间（光标正在空的 **** 中间时去掉它）。
  * 加不了时返回提示：选中的跨了几段（BOLD_ACROSS_TIP）、只选中了标点（PUNCT_ONLY_TIP）
  */
 export function boldEdit(doc: string, sel: SourceSel): SourceEdit | { tip: string } {
@@ -117,6 +121,13 @@ export function boldEdit(doc: string, sel: SourceSel): SourceEdit | { tip: strin
   const to = Math.max(sel.anchor, sel.head)
   if (from === to) {
     if (from >= 2 && doc.slice(from - 2, from + 2) === '****') return { from: from - 2, to: from + 2, insert: '', anchor: from - 2, head: from - 2 }
+    const word = wordAt(doc, from)
+    if (word) {
+      const [a, b] = word
+      const text = doc.slice(a, b)
+      if (doc.slice(a - 2, a) === '**' && doc.slice(b, b + 2) === '**') return { from: a - 2, to: b + 2, insert: text, anchor: from - 2, head: from - 2 }
+      return { from: a, to: b, insert: `**${text}**`, anchor: from + 2, head: from + 2 }
+    }
     return { from, to, insert: '****', anchor: from + 2, head: from + 2 }
   }
   const text = doc.slice(from, to)
@@ -134,6 +145,22 @@ export function boldEdit(doc: string, sel: SourceSel): SourceEdit | { tip: strin
   const a = offs[span.start]
   const b = offs[span.end]
   return { from: a, to: b, insert: `**${doc.slice(a, b)}**`, anchor: a + 2, head: b + 2 }
+}
+
+/**
+ * ⌘K 链接（和即时渲染一样）：选中的字写成 [字](https://)，选中占位的 https://（打字、粘贴网址就换掉它）；选中的字本身是网址时直接当地址
+ * （[网址](网址)），选中链接的字。没选中文字时插入 [](https://)、光标在 [] 里先写字。选中的跨了几段时返回提示（LINK_ACROSS_TIP）
+ */
+export function linkEdit(doc: string, sel: SourceSel): SourceEdit | { tip: string } {
+  const from = Math.min(sel.anchor, sel.head)
+  const to = Math.max(sel.anchor, sel.head)
+  const text = doc.slice(from, to)
+  if (/\n[ \t]*\n/.test(text)) return { tip: LINK_ACROSS_TIP }
+  if (!text) return { from, to, insert: `[](${LINK_PLACEHOLDER})`, anchor: from + 1, head: from + 1 }
+  const url = linkUrl(text)
+  if (url) return { from, to, insert: `[${text}](${url})`, anchor: from + 1, head: from + 1 + text.length }
+  const at = from + text.length + 3
+  return { from, to, insert: `[${text}](${LINK_PLACEHOLDER})`, anchor: at, head: at + LINK_PLACEHOLDER.length }
 }
 
 /**

@@ -10,6 +10,7 @@ import {
   fromLf,
   headingEdit,
   imageMarkdown,
+  linkEdit,
   listEdit,
   mathEdit,
   pastesImages,
@@ -82,7 +83,7 @@ function hardBreak(view: EditorView, tip: (text: string) => void): boolean {
 }
 
 /**
- * 「源码 + 预览」的逻辑部分（MarkdownSourceEditor 显示它）：编辑器里的原文和换行、CodeMirror 的扩展（自动换行、⇧↵、⌘B、⌥⌘1–6、粘贴 / 拖进来的图片）、
+ * 「源码 + 预览」的逻辑部分（MarkdownSourceEditor 显示它）：编辑器里的原文和换行、CodeMirror 的扩展（自动换行、⇧↵、⌘B、⌘K、⌥⌘1–6、粘贴 / 拖进来的图片）、
  * 工具条按钮往原文里插的记号、图片存到 assets/、停顿一下再画的预览、两边按块一起滚、拖动条调原文和预览的比例（记在本机）
  */
 export function useMarkdownSource(opts: Options) {
@@ -175,6 +176,14 @@ export function useMarkdownSource(opts: Options) {
   }
   const boldRef = useRef(bold)
   boldRef.current = bold
+  /** ⌘K 链接（和即时渲染一样选中地址的占位）：选中的跨了几段时不加，给个提示 */
+  const link = (v: EditorView): void => {
+    const edit = linkEdit(v.state.doc.toString(), v.state.selection.main)
+    if ('tip' in edit) feedbackRef.current.warning(edit.tip)
+    else apply(v, edit)
+  }
+  const linkRef = useRef(link)
+  linkRef.current = link
   /** 工具条按钮：拿编辑器里的原文和选区算出改动，放进去 */
   const edit = (make: (doc: string, sel: SourceSel) => SourceEdit): void => {
     const v = viewRef.current
@@ -227,6 +236,13 @@ export function useMarkdownSource(opts: Options) {
             key: 'Mod-b',
             run: (v) => {
               boldRef.current(v)
+              return true
+            }
+          },
+          {
+            key: 'Mod-k',
+            run: (v) => {
+              linkRef.current(v)
               return true
             }
           },

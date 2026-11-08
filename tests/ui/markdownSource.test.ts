@@ -1,4 +1,4 @@
-// 源码 + 预览模式的工具条、按键对原文的改动（markdownSource.ts）：标题、加粗、列表、公式、表格插的 Markdown 记号，改完之后的光标、选区；
+// 源码 + 预览模式的工具条、按键对原文的改动（markdownSource.ts）：标题、加粗（光标在词里时加整个词）、链接、列表、公式、表格插的 Markdown 记号，改完之后的光标、选区；
 // ⇧↵ 在段落、表格、标题、公式块里和即时渲染一样；粘贴的东西里有图片时存不存；\r\n 的文件在编辑器里是 \n、存回去还是 \r\n
 import { describe, expect, it } from 'vitest'
 import {
@@ -13,6 +13,8 @@ import {
   HEADING_BREAK_TIP,
   headingEdit,
   imageMarkdown,
+  LINK_ACROSS_TIP,
+  linkEdit,
   listEdit,
   mathEdit,
   pastesImages,
@@ -107,11 +109,26 @@ describe('加粗', () => {
     const b = at('[**重点**]')
     expect(run(b.doc, boldEdit(b.doc, b.sel))).toBe('[重点]')
   })
-  it('没选中：插入 ****，光标在中间；再按一次去掉', () => {
-    const { doc, sel } = at('一|二')
-    expect(run(doc, boldEdit(doc, sel))).toBe('一**|**二')
-    const again = at('一**|**二')
-    expect(run(again.doc, boldEdit(again.doc, again.sel))).toBe('一|二')
+  it('没选中、光标在词的边上（空格、标点旁边）：插入 ****，光标在中间；再按一次去掉', () => {
+    const { doc, sel } = at('一，|二')
+    expect(run(doc, boldEdit(doc, sel))).toBe('一，**|**二')
+    const again = at('一，**|**二')
+    expect(run(again.doc, boldEdit(again.doc, again.sel))).toBe('一，|二')
+    const end = at('one two|')
+    expect(run(end.doc, boldEdit(end.doc, end.sel))).toBe('one two**|**')
+    // 汉字和字母挨着的地方是两个词的边界
+    const mixed = at('中文|abc')
+    expect(run(mixed.doc, boldEdit(mixed.doc, mixed.sel))).toBe('中文**|**abc')
+  })
+  it('没选中、光标在词中间：加粗整个词（连着的汉字算一个词），光标还在原来那个字前面；再按一次去掉（和即时渲染一样）', () => {
+    const a = at('one t|wo three')
+    expect(run(a.doc, boldEdit(a.doc, a.sel))).toBe('one **t|wo** three')
+    const again = at('one **t|wo** three')
+    expect(run(again.doc, boldEdit(again.doc, again.sel))).toBe('one t|wo three')
+    const cjk = at('这是重|点内容，后面')
+    expect(run(cjk.doc, boldEdit(cjk.doc, cjk.sel))).toBe('**这是重|点内容**，后面')
+    const snake = at('call snake_c|ase()')
+    expect(run(snake.doc, boldEdit(snake.doc, snake.sel))).toBe('call **snake_c|ase**()')
   })
   it('跨了几段：不加', () => {
     const { doc, sel } = at('[一\n\n二]')
@@ -151,6 +168,25 @@ describe('加粗：两头的标点挪到 ** 外面（#35，和即时渲染里的
   it('emoji 等两个码元的字前后位置不乱', () => {
     const { doc, sel } = at('😀[「重点」]内容')
     expect(run(doc, boldEdit(doc, sel))).toBe('😀「**[重点]**」内容')
+  })
+})
+
+describe('链接 ⌘K（和即时渲染一样）', () => {
+  it('选中了字：写成 [字](https://)，选中占位的 https://', () => {
+    const { doc, sel } = at('one [two] three')
+    expect(run(doc, linkEdit(doc, sel))).toBe('one [two]([https://]) three')
+  })
+  it('选中的是网址：直接当地址，选中链接的字', () => {
+    const { doc, sel } = at('see [https://example.com/a?b=1] now')
+    expect(run(doc, linkEdit(doc, sel))).toBe('see [[https://example.com/a?b=1]](https://example.com/a?b=1) now')
+  })
+  it('没选中：插入 [](https://)，光标在 [] 里', () => {
+    const { doc, sel } = at('one|')
+    expect(run(doc, linkEdit(doc, sel))).toBe('one[|](https://)')
+  })
+  it('跨了几段：不加', () => {
+    const { doc, sel } = at('[一\n\n二]')
+    expect(linkEdit(doc, sel)).toEqual({ tip: LINK_ACROSS_TIP })
   })
 })
 
