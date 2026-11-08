@@ -470,3 +470,26 @@ test('动画：系统设置了「减少动态效果」时删除的淡出、放�
     await page.emulateMedia({ reducedMotion: 'no-preference' })
   }
 })
+
+test('有焦点的那一行被拿走、焦点掉到页面上时，⌘Z / ⇧⌘Z 照样算文件栏的（快速连按不丢）；点过文件栏外面就不算', async () => {
+  await page.getByRole('button', { name: '新建文件', exact: true }).click()
+  await nameModal('新建文件').getByRole('textbox').fill('焦点.md')
+  await nameModal('新建文件').getByRole('button', { name: '确定' }).click()
+  await expect(item('焦点.md')).toHaveCount(1)
+  // 焦点在文件栏的一行上，然后掉到 <body> 上（像那一行被拿走了一样）
+  await item('焦点.md').focus()
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur())
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true)
+  await undoKey()
+  await expect(toast('已撤销：新建「焦点.md」')).toBeVisible()
+  expect(has('焦点.md')).toBe(false)
+
+  // 在文件栏外面点过一下（编辑区上方的顶栏），焦点再掉到 <body> 上：⇧⌘Z 不算文件栏的，什么都不做
+  await focusTreeBlank()
+  await page.getByRole('banner').evaluate((el) => el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })))
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur())
+  await redoKey()
+  await page.waitForTimeout(800)
+  expect(has('焦点.md')).toBe(false)
+  await expect(toast('已重做：新建「焦点.md」')).toHaveCount(0)
+})

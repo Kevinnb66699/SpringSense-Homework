@@ -6,6 +6,7 @@ import { dragItemsOf, dropHintOf, historyKeyOf, isGoneNode, selectHowOf, topLeve
 import { useFileDrop, usePasteFiles } from '../../hooks/useFileDrop'
 import { motionMs, useOpenMotion } from '../../hooks/useOpenMotion'
 import { useTreeDrag } from '../../hooks/useTreeDrag'
+import { useTreeHistoryKeys } from '../../hooks/useTreeHistoryKeys'
 import FileTreeRow from '../../ui/FileTreeRow'
 import { cx } from '../../ui/format'
 import { IconChevronDown, IconExternal, IconEyeOff, IconFolder, IconFolderOpen, IconPencil, IconRefresh } from '../../ui/icons'
@@ -113,6 +114,8 @@ export default function FileTree(props: Props): React.JSX.Element {
   const ghostRef = useRef<HTMLDivElement>(null)
   const drop = useFileDrop(props.dir, props.onDropFiles)
   usePasteFiles(paneRef, props.dir, props.onPaste)
+  // 有焦点的那一行被撤销 / 重做拿走、焦点掉到 <body> 上时，⌘Z / ⇧⌘Z 照样算文件栏的
+  useTreeHistoryKeys(paneRef, (key) => (key === 'undo' ? props.onUndo() : props.onRedo()))
   const expanded = new Set(props.expandedKeys)
   const rows = root ? visibleRows(root.children ?? [], expanded, 1, []) : []
   const order = rows.map((r) => r.node.path)
