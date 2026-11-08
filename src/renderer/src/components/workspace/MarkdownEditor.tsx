@@ -18,6 +18,8 @@ import { linkRefDest, resolveLink } from './markdownLinks'
 import { mathOptions } from './markdownMath'
 import { watchMathCaret } from './markdownMathCaret'
 import { keepMathLines, oneLineMath } from './markdownMathLines'
+import { watchPaste } from './markdownPaste'
+import { skipHiddenOutline, touchedTables, trackEditorHeight } from './markdownPerf'
 import { keepTaskMarkers } from './markdownTasks'
 import MarkdownToolbar from './MarkdownToolbar'
 import { watchMathFallback } from './mathFallback'
@@ -109,6 +111,7 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
     // 读到哪（readingPosition.ts）：滚动跟着记。光标：打开时记着的、离开编辑区时的光标先不放（放进编辑区就会抢走焦点），
     // 等焦点不是点进来的时候（Tab 键、焦点放回来等）再放，滚动不动——在编辑器里点了、按了键、拖了东西进来就不放了，以那一下为准
     let stopFollow: (() => void) | null = null
+    let stopHeight: (() => void) | null = null
     let pending: ReadingPosition['caret'] | null = null
     let lastCaret: ReadingPosition['caret'] | null = null
     const dropPending = (): void => {
@@ -210,6 +213,9 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
         latest.current.registerGetter(current)
         const ir = vditor.vditor.ir
         if (!ir) return
+        // 长文档打字不卡：滚过末尾的留白按量出的高度算、藏着的大纲不生成（markdownPerf.ts）
+        if (ir.element.parentElement) stopHeight = trackEditorHeight(ir.element.parentElement)
+        skipHiddenOutline(vditor.vditor.outline)
         const saved = latest.current.position ?? null
         stopFollow = followScroll(ir.element, ir.element, 'edit', saved, (p) => latest.current.onPosition?.(p))
         // 「源码 + 预览」里记的光标（按原文里的位置数的）不放
@@ -268,6 +274,12 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
       }
     })
 
+    // 从飞书、Google 文档等粘贴：加粗、斜体按样式认；在空的一段里粘贴几段时不多留一个空行（markdownPaste.ts）
+    const stopPaste = watchPaste(el, () => {
+      const root = vditor.vditor.ir?.element
+      return isReady && !disposed && root ? { root } : null
+    })
+
     // 原始输入立即标记为未保存；停顿后再报告一次实际内容（有的按键并没有改动内容，Vditor 也不会回调）
     const onRaw = (e: Event): void => {
       if (!isReady || disposed || !(e.target instanceof Element) || !e.target.closest('.vditor-reset')) return
@@ -319,13 +331,15 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
     }
     for (const type of ['keydown', 'compositionstart', 'paste', 'cut', 'drop', 'scroll']) el.addEventListener(type, rememberScroll, true)
     // 不看属性变化：做标记本身不会再触发它
-    const tableObserver = new MutationObserver(() => {
-      markTableCells(el)
+    const tableObserver = new MutationObserver((records) => {
+      // 只重标变了的表格（markdownPerf.ts）
+      for (const t of touchedTables(records)) markTableCells(t)
       const now = tables()
       // 表格多了或少了（删掉、粘贴、插入了一张表格）：按顺序对不上了，不还原，免得别的表格被滚走
       if (now.length !== tableScroll.length) return
+      // 先看记着的：没滚过的表格不读 scrollLeft（刚改了 DOM，读它要马上排一次版）
       now.forEach((t, i) => {
-        if (!t.scrollLeft && tableScroll[i]) t.scrollLeft = Math.min(tableScroll[i], t.scrollWidth)
+        if (tableScroll[i] && !t.scrollLeft) t.scrollLeft = Math.min(tableScroll[i], t.scrollWidth)
       })
     })
     tableObserver.observe(el, { childList: true, subtree: true, characterData: true })
@@ -365,6 +379,7 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
     return () => {
       disposed = true
       stopFollow?.()
+      stopHeight?.()
       cancelAnimationFrame(caretFrame)
       for (const type of ['pointerdown', 'keydown', 'dragenter']) wrap?.removeEventListener(type, dropPending, true)
       document.removeEventListener('selectionchange', onSelection)
@@ -372,6 +387,7 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
       stopMathFallback()
       stopMathCaret()
       stopDollars()
+      stopPaste()
       clearTimeout(timer)
       clearTimeout(savedTimer.current)
       vditorRef.current = null

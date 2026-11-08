@@ -51,6 +51,9 @@ html[data-wallpaper=true][data-liquid~=cards] :is([data-glass=cards], [data-glas
 /* Paint each widget once; inner surfaces must not add another tint or blur. */
 html[data-wallpaper=true] [data-glass=content] :is(.ant-table-container,.cm-scroller,.vditor-content,.vditor-ir,.vditor-wysiwyg,.vditor-sv) { background:transparent !important; backdrop-filter:none; }
 html[data-custom-font=true] [data-glass=content] { font-family:var(--custom-font);font-size:var(--custom-size);font-weight:var(--custom-weight);line-height:var(--custom-line);color:var(--custom-text); }
-html[data-custom-font=true] :is(.cm-content,.vditor-sv,pre,code) { font-family:var(--custom-code-font);font-size:var(--custom-code-size);caret-color:var(--custom-caret); }
+/* 代码字体只给代码：CodeMirror、代码块、行内代码。即时渲染的编辑区本身也是 <pre class="vditor-reset">，不算（不然正文、列表、引用都成了代码字体、代码字号） */
+html[data-custom-font=true] :is(.cm-content,.vditor-sv,pre:not(.vditor-reset),code) { font-family:var(--custom-code-font);font-size:var(--custom-code-size);caret-color:var(--custom-caret); }
+/* Markdown（编辑器、预览）的排版自己写了字体、字号（markdown.module.css 的 --md-*）：正文、标题用界面字体，代码用代码字体 */
+html[data-custom-font=true] { --md-font:var(--custom-font); --md-size:var(--custom-size); --md-code-font:var(--custom-code-font); --md-code-size:var(--custom-code-size); }
 @media(prefers-reduced-motion:reduce) { .wallpaper-media { transition:none; } }
 html[data-custom-font=true] :is(input,textarea,[contenteditable=true]) { caret-color:var(--custom-caret); }

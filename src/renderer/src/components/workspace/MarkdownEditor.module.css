@@ -194,16 +194,12 @@
 .host :global(.vditor-ir) {
   background: var(--ss-surface);
 }
-/* 编辑区的高度给下面的「滚过末尾」用（cqh） */
-.host :global(.vditor-ir) {
-  container-type: size;
-}
-
 .host :global(.vditor-ir pre.vditor-reset) {
   /* 查找栏开着时上面多留出它挡住的高度（vditorFind.ts 的 space），第一行的匹配也能滚到查找栏下面 */
   padding-top: calc(28px + var(--ss-find-space, 0px)) !important;
-  /* 滚过末尾（和 Cursor、VS Code 一样）：滚到底时最后一行停在上面，下面是空白，不再一直被内容占满 */
-  padding-bottom: max(56px, calc(100cqh - 96px)) !important;
+  /* 滚过末尾（和 Cursor、VS Code 一样）：滚到底时最后一行停在上面，下面是空白，不再一直被内容占满。
+     编辑区的高度由 markdownPerf.ts 量出来写进 --ss-ir-height（不用 size 容器的 cqh：size 容器里每次排版都要重算整篇的样式，长文档打字很卡） */
+  padding-bottom: max(56px, calc(var(--ss-ir-height, 0px) - 96px)) !important;
   /* 正文最宽 580px 居中（Vditor 只在窗口大小变化时重算左右留白，收起左右栏时靠这里跟上） */
   padding-right: max(40px, calc((100% - 580px) / 2)) !important;
   padding-left: max(40px, calc((100% - 580px) / 2)) !important;

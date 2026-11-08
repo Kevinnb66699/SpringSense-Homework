@@ -5,8 +5,9 @@
 
 .typo :global(.vditor-reset) {
   color: var(--ss-text);
-  font-family: var(--ss-font);
-  font-size: 15px;
+  /* 开了「自定义字体」时是界面字体、字号、代码字体（--md-*，wallpaper.css 里设） */
+  font-family: var(--md-font, var(--ss-font));
+  font-size: var(--md-size, 15px);
   line-height: 26px;
   word-break: break-word;
 }
@@ -25,7 +26,7 @@
   padding: 0;
   border: 0;
   color: var(--ss-text);
-  font-family: var(--ss-font);
+  font-family: var(--md-font, var(--ss-font));
 }
 .typo :global(.vditor-reset) h1 {
   margin: 24px 0 18px;
@@ -83,8 +84,8 @@
   border-radius: 4px;
   background: var(--ss-hover);
   color: var(--ss-text);
-  font-family: var(--ss-font-mono);
-  font-size: 13px;
+  font-family: var(--md-code-font, var(--ss-font-mono));
+  font-size: var(--md-code-size, 13px);
 }
 
 .typo :global(.vditor-reset) pre {
@@ -97,8 +98,9 @@
   border-radius: 8px;
   background: var(--ss-surface-muted);
   border: 1px solid var(--ss-divider);
-  font-size: 13px;
-  line-height: 21px;
+  font-size: var(--md-code-size, 13px);
+  /* 自定义的代码字号大了时行距跟着大，行和行不叠在一起（13px 时还是 21px） */
+  line-height: max(21px, 1.5em);
   overflow-x: auto;
 }
 
