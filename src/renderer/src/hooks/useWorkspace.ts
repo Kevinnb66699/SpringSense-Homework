@@ -146,8 +146,9 @@ export function useWorkspace(courseId: string, dir: string, openPath?: string) {
     onWritten: (path) => {
       void tree.reload()
       void submit.reload()
-      void tabs.reloadFromDisk([path], false)
-    }
+      return tabs.reloadFromDisk([path], false)
+    },
+    unsaved: (path) => tabs.tabs.some((t) => t.path === path && isDirty(t))
   })
   // 在这份作业里实际花的时间
   useActiveTime(`${courseId}/${dir}`, !!info)

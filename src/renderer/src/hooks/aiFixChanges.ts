@@ -1,4 +1,4 @@
-// AI 一键订正的纯逻辑（useAiFix、AiFixSection 用）：应用一处订正（编辑器里 / 磁盘上）、按文件分组、数一数还剩几处、原来那一段里被改掉的字
+// AI 一键订正的纯逻辑（useAiFix、AiFixSection 用）：应用一处订正（编辑器里 / 磁盘上）、同一个文件的一处一处来、按文件分组、数一数还剩几处、原来那一段里被改掉的字
 import { diff } from '@codemirror/merge'
 import { replaceOnce } from '@shared/aiFix'
 import type { FileContent } from '@shared/types'
@@ -42,6 +42,21 @@ export async function applyFixChange(target: FixTarget, change: Pick<FixChange, 
   return { kind: 'applied', inEditor: false }
 }
 
+/**
+ * 同一个 id 的任务一个接一个地跑（id = 文件）：前一个完成了（成功、失败都算）才开始下一个。
+ * 应用订正用：同一个文件的几处很快地接连点「应用」时，后一处要等前一处写完了再读，不然两处都读到旧的内容，后写的把先写的盖掉
+ */
+export function serially<T>(queues: Map<string, Promise<void>>, id: string, run: () => Promise<T>): Promise<T> {
+  const next = (queues.get(id) ?? Promise.resolve()).then(run)
+  const noop = (): void => {}
+  const tail = next.then(noop, noop)
+  queues.set(id, tail)
+  void tail.then(() => {
+    if (queues.get(id) === tail) queues.delete(id)
+  })
+  return next
+}
+
 /** 应用了、跳过了的不再列出（收起来） */
 export const isDone = (c: Pick<FixChange, 'status'>): boolean => c.status === 'applied' || c.status === 'skipped'
 
@@ -62,17 +77,18 @@ export interface FixCounts {
   left: number
   applied: number
   skipped: number
-  /** 应用了、改在打开着的编辑器里的（还没保存） */
+  /** 应用了、改在打开着的编辑器里、那个文件现在还没保存的 */
   inEditor: number
 }
 
-export function fixCounts(changes: FixChange[]): FixCounts {
+/** unsaved：这个文件开着编辑器、有没保存的修改（存好了、撤回到和文件里一样、标签关了之后就不算了） */
+export function fixCounts(changes: FixChange[], unsaved: (path: string) => boolean): FixCounts {
   const applied = changes.filter((c) => c.status === 'applied')
   return {
     left: changes.filter((c) => !isDone(c)).length,
     applied: applied.length,
     skipped: changes.filter((c) => c.status === 'skipped').length,
-    inEditor: applied.filter((c) => c.inEditor).length
+    inEditor: applied.filter((c) => c.inEditor && unsaved(c.file)).length
   }
 }
 

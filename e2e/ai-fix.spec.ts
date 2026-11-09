@@ -1,8 +1,8 @@
-// AI 一键订正（工作区右栏「AI 检查」里，离线）：第一次要同意（和 AI 检查共用）；只列出要改的地方，按文件分组，AI 给的不对的去掉并说有几处；
+// AI 一键订正（工作区右栏「AI 检查」里，离线）：第一次要同意（和 AI 检查共用）；只列出要改的地方（原文所在的整行），按文件分组，AI 给的不对的去掉并说有几处；
 // 改了「订正后」再应用 → 存下来的字节一个不差；跳过的不改文件；\r\n 的文件照样是 \r\n；应用前文件在磁盘上改过 → 「内容已经变了，没法应用」；
-// 开着 Markdown 编辑器、又有没保存的修改时改到编辑器里（磁盘不动），⌘Z 只撤回这处订正、刚打的字还在；重新订正时附上 AI 检查的结果；
-// 开着代码编辑器时一样改到编辑器里，⌘Z 撤回；取消；
-// 处理过的收起来（有过渡），系统设置了「减少动态效果」时过渡是 0。
+// 开着 Markdown 编辑器、又有没保存的修改时改到编辑器里（磁盘不动），⌘Z 只撤回这处订正、刚打的字还在，存好了「还没保存」的提醒就收起；重新订正时附上 AI 检查的结果；
+// 开着代码编辑器时一样改到编辑器里，⌘Z 撤回（和文件一样了，提醒收起）；取消；
+// 处理过的收起来（有过渡），后来才出现的块有出现的动画（切走再回来之后也是），系统设置了「减少动态效果」时过渡、动画都是 0。
 // AI 是本机的假接口（http://127.0.0.1 允许用 http），课程是本地裸仓库（直接写进配置，不同步），GitHub API 指向不可达的本地地址
 import { readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -145,7 +145,7 @@ test('AI 一键订正：只列出改动，改了再应用、跳过、\\r\\n、�
     // ---- 第一次：同意并一键订正 ----
     await fix.getByRole('button', { name: '同意并一键订正' }).click()
     await expect(fix.getByText('AI 列出了 5 处订正。')).toBeVisible()
-    await expect(fix.getByText('另外有 4 处在文件里找不到对应的原文（或者那个文件不能改），已经去掉了。')).toBeVisible()
+    await expect(fix.getByText('另外有 4 处没有用上，已经去掉了（原文在文件里找不到或不止一处、和别的订正重叠、没有改动、不是能订正的文件，或者超过了 30 处）。')).toBeVisible()
     await expect(fix.getByText('还剩 5 处')).toBeVisible()
     await page.screenshot({ path: 'test-results/ai-fix-list.png' })
     const sent = seen.filter((s) => s.kind === 'fix')
@@ -168,12 +168,17 @@ test('AI 一键订正：只列出改动，改了再应用、跳过、\\r\\n、�
     await expect(change(5)).toContainText('标出订正')
     await expect(change(2).getByLabel('原来')).toHaveText('2. r = 4.2 × 10⁷ m')
     await expect(change(2).getByLabel('订正后')).toHaveValue('2. r ≈ 4.2 × 10⁷ m')
-    await expect(fix).not.toContainText('由万有引力提供向心力推出')
+    // 改的是一行里的一小段：原来、订正后都带上这一行里前后的字（输入框里只有要改的那一段）
+    await expect(change(1).getByLabel('原来')).toHaveText('1. 由万有引力提供向心力推出 T² ∝ a³')
+    await expect(change(1).getByLabel('订正后')).toHaveValue('T² ∝ r³')
+    await expect(change(1).getByLabel('订正后').locator('..')).toContainText('1. 由万有引力提供向心力推出 ')
     await expect(fix).not.toContainText('print(x)')
     await expect(fix).not.toContainText('# 答案')
     // 每处订正的外框有过渡（处理过的收起来）
     const durations = (n: number): Promise<string> => change(n).evaluate((el) => getComputedStyle(el.closest('[data-reveal]')!).transitionDuration)
     expect(await durations(1)).not.toMatch(/^0s(, 0s)*$/)
+    /** 这个块出现时放的动画（外框上的） */
+    const appearing = (l: Locator): Promise<string> => l.evaluate((el) => getComputedStyle(el.closest('[data-reveal]')!).animationName)
 
     // ---- 跳过：文件不动，这一处收起来 ----
     await change(1).getByRole('button', { name: '跳过' }).click()
@@ -189,10 +194,14 @@ test('AI 一键订正：只列出改动，改了再应用、跳过、\\r\\n、�
     expect(file('answer.md')).toBe(ANSWER.replace('2. r = 4.2 × 10⁷ m', mine))
     await expect(fix.getByText('还剩 3 处')).toBeVisible()
 
-    // ---- 应用之前文件在磁盘上改过了：原文找不到，不改 ----
+    // ---- 应用之前文件在磁盘上改过了：原文找不到，不改。先切走再回来（这一节重新画出来时已经有结果了）：后来才出现的提示照样有出现的动画 ----
+    await page.getByRole('tab', { name: '历史' }).click()
+    await page.getByRole('tab', { name: 'AI 检查' }).click()
+    await expect(change(3)).toBeVisible()
     writeFileSync(inRepo('calc.py'), 'x = 3\nprint(x)\n')
     await change(3).getByRole('button', { name: '应用' }).click()
     await expect(change(3).getByText('内容已经变了，没法应用')).toBeVisible()
+    expect(await appearing(change(3).getByText('内容已经变了，没法应用'))).toMatch(/revealIn/)
     expect(file('calc.py')).toBe('x = 3\nprint(x)\n')
     await change(3).getByRole('button', { name: '跳过' }).click()
     await expect(change(3)).toHaveCount(0)
@@ -214,14 +223,17 @@ test('AI 一键订正：只列出改动，改了再应用、跳过、\\r\\n、�
     await expect(unsaved()).toBeVisible()
     await expect(fix.getByText('都处理完了', { exact: true })).toBeVisible()
     await expect(fix.getByText('这些订正都处理完了：应用了 3 处，跳过了 2 处。')).toBeVisible()
-    await expect(fix.getByText(/改在打开着的文件里的还没保存/)).toBeVisible()
+    await expect(fix.getByText(/订正改到了打开着的文件里，文件还没保存/)).toBeVisible()
     await page.screenshot({ path: 'test-results/ai-fix-done.png' })
     await caretAfter('第二段内容。补')
     await page.keyboard.press('Meta+Z')
     await expect.poll(editorText).toMatch(/草稿\n第一段内容。\n第二段内容。补$/)
+    // 撤回了订正、刚打的字还没保存：还提醒；存好了就收起
+    await expect(fix.getByText(/文件还没保存/)).toBeVisible()
     await page.keyboard.press('Meta+S')
     await expect.poll(() => file('open.md')).toBe('# 草稿\n\n第一段内容。\n\n第二段内容。补\n')
     await expect(unsaved()).toHaveCount(0)
+    await expect(fix.getByText(/文件还没保存/)).toHaveCount(0)
 
     // ---- 先 AI 检查（不用再同意），重新订正时附上检查的结果；已经改掉了的原文找不到了，去掉 ----
     await panel.getByRole('button', { name: '开始检查' }).click()
@@ -229,7 +241,7 @@ test('AI 一键订正：只列出改动，改了再应用、跳过、\\r\\n、�
     writeFileSync(inRepo('calc.py'), CALC)
     await fix.getByRole('button', { name: '重新订正' }).click()
     await expect(fix.getByText('AI 列出了 3 处订正（参考了上一次 AI 检查的结果）。')).toBeVisible()
-    await expect(fix.getByText('另外有 6 处在文件里找不到对应的原文（或者那个文件不能改），已经去掉了。')).toBeVisible()
+    await expect(fix.getByText('另外有 6 处没有用上，已经去掉了（原文在文件里找不到或不止一处、和别的订正重叠、没有改动、不是能订正的文件，或者超过了 30 处）。')).toBeVisible()
     const second = seen.filter((s) => s.kind === 'fix')
     expect(second).toHaveLength(2)
     expect(second[1].body.messages[1].content).toContain('上一次 AI 检查的结果（请优先订正这里指出的问题）：')
@@ -248,28 +260,42 @@ test('AI 一键订正：只列出改动，改了再应用、跳过、\\r\\n、�
     await expect(change(2)).toHaveCount(0)
     await expect(code).toContainText('x = 2')
     await expect(unsaved()).toBeVisible()
+    await expect(fix.getByText(/文件还没保存/)).toBeVisible()
     expect(file('calc.py')).toBe(CALC)
     await code.click()
     await page.keyboard.press('Meta+Z')
     await expect(code).toContainText('x = 1')
     await expect(unsaved()).toHaveCount(0)
+    await expect(fix.getByText(/文件还没保存/)).toHaveCount(0)
 
     // ---- 取消：请求被中止，回到原来的结果，不报错 ----
     fixMode = 'hang'
     await fix.getByRole('button', { name: '重新订正' }).click()
     await expect(fix.getByText(/AI 正在写订正/)).toBeVisible()
+    expect(await appearing(fix.getByText(/AI 正在写订正/))).toMatch(/revealIn/)
     await expect(panel.getByRole('button', { name: '重新检查' })).toBeDisabled()
+    // 提交面板里的「AI 检查」也不会在订正进行中开始检查
+    await page.getByRole('tab', { name: /^提交/ }).click()
+    await page.getByRole('button', { name: 'AI 检查', exact: true }).click()
+    await expect(fix.getByText(/AI 正在写订正/)).toBeVisible()
+    await expect(panel.getByText(/AI 正在对照作业要求检查/)).toHaveCount(0)
     await expect.poll(() => seen.filter((s) => s.kind === 'fix').length).toBe(3)
     await fix.getByRole('button', { name: '取消订正' }).click()
     await expect(fix.getByRole('button', { name: '重新订正' })).toBeVisible()
     await expect.poll(() => seen.filter((s) => s.kind === 'fix').at(-1)?.aborted).toBe(true)
     await expect(fix.getByText('订正没有完成')).toHaveCount(0)
     await expect(change(1)).toBeVisible()
+    // 标题里的「还剩 N 处」订正进行中不显示，回来时淡入
+    expect(await fix.getByText('还剩 2 处').evaluate((el) => getComputedStyle(el).animationName)).toMatch(/fadeIn/)
+    expect(seen.filter((s) => s.kind === 'check')).toHaveLength(1)
 
     // ---- 减少动态效果：过渡是 0，跳过之后直接没了 ----
     await page.emulateMedia({ reducedMotion: 'reduce' })
     try {
       await expect.poll(() => durations(1)).toMatch(/^0s(, 0s)*$/)
+      expect(await appearing(change(1))).toMatch(/revealIn/)
+      expect(await change(1).evaluate((el) => getComputedStyle(el.closest('[data-reveal]')!).animationDuration)).toBe('0s')
+      expect(await fix.getByText('还剩 2 处').evaluate((el) => `${getComputedStyle(el).transitionDuration} ${getComputedStyle(el).animationDuration}`)).toBe('0s 0s')
       await change(1).getByRole('button', { name: '跳过' }).click()
       await expect(fix.getByRole('group', { name: /^第 \d 处订正$/ })).toHaveCount(1)
       expect(file('answer.md')).toBe(ANSWER.replace('2. r = 4.2 × 10⁷ m', mine))

@@ -3,7 +3,7 @@
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { eolOf, FIX_EDITS_MAX, locateOnce, matchEol, overlaps, replaceOnce, sameText } from '@shared/aiFix'
+import { eolOf, FIX_CONTEXT_MAX, FIX_EDITS_MAX, lineContext, locateOnce, matchEol, overlaps, replaceOnce, sameText } from '@shared/aiFix'
 import type { AiFixCheck, Course } from '@shared/types'
 import { runAiCheck } from '../src/main/core/aiCheck'
 import { buildFixMessages, cancelAiFix, checkLines, editableTexts, normalizeFixEdits, runAiFix } from '../src/main/core/aiFix'
@@ -66,6 +66,49 @@ describe('按原文找到要改的那一段', () => {
     // 改完之后原文出现了两次：不知道是哪一处，不改
     expect(replaceOnce('x = 1\ny = 2\n', 'y = 2', 'x = 1')).toBe('x = 1\nx = 1\n')
     expect(replaceOnce('x = 1\nx = 1\n', 'x = 1', 'x = 3')).toBeNull()
+  })
+})
+
+describe('原文所在那一行（界面上显示整行）', () => {
+  const ctx = (content: string, find: string): ReturnType<typeof lineContext> => lineContext(content, locateOnce(content, find)!)
+
+  it('同一行里原文前面、后面的字；从行首开始、到行尾为止的那一边是空的；文件开头、结尾也行', () => {
+    expect(ctx(ANSWER, 'T² ∝ a³')).toEqual({ before: '1. 由万有引力提供向心力推出 ', after: '' })
+    expect(ctx(ANSWER, '万有引力')).toEqual({ before: '1. 由', after: '提供向心力推出 T² ∝ a³' })
+    expect(ctx(ANSWER, '2. r = 4.2 × 10⁷ m')).toEqual({ before: '', after: '' })
+    expect(ctx(ANSWER, '# 答')).toEqual({ before: '', after: '案' })
+    expect(ctx('abc', 'b')).toEqual({ before: 'a', after: 'c' })
+    expect(ctx('\nabc', 'a')).toEqual({ before: '', after: 'bc' })
+  })
+
+  it('原文跨几行：前面带第一行的、后面带最后一行的；原文以换行结尾时后面不带下一行；原文以换行开头时前面是上一行的', () => {
+    expect(ctx(ANSWER, 'a³\n2. r')).toEqual({ before: '1. 由万有引力提供向心力推出 T² ∝ ', after: ' = 4.2 × 10⁷ m' })
+    expect(ctx(ANSWER, '2. r = 4.2 × 10⁷ m\n')).toEqual({ before: '', after: '' })
+    expect(ctx(ANSWER, '\n2. r')).toEqual({ before: '1. 由万有引力提供向心力推出 T² ∝ a³', after: ' = 4.2 × 10⁷ m' })
+  })
+
+  it('\\r\\n、只有 \\r 的换行：不带换行符', () => {
+    const crlf = 'line one\r\nline two\r\nline three\r\n'
+    expect(ctx(crlf, 'two')).toEqual({ before: 'line ', after: '' })
+    expect(ctx(crlf, 'line two\n')).toEqual({ before: '', after: '' })
+    expect(ctx(crlf, 'one\nline')).toEqual({ before: 'line ', after: ' two' })
+    expect(ctx('a1\rb2\rc3', 'b')).toEqual({ before: '', after: '2' })
+  })
+
+  it(`一行很长时只带挨着的 ${FIX_CONTEXT_MAX} 个字，远的那头是「…」；不拆开 emoji`, () => {
+    const left = '左'.repeat(100)
+    const right = '右'.repeat(100)
+    const r = ctx(`${left}【改这里】${right}\n下一行`, '【改这里】')
+    expect(r.before).toBe(`…${'左'.repeat(FIX_CONTEXT_MAX)}`)
+    expect(r.after).toBe(`${'右'.repeat(FIX_CONTEXT_MAX)}…`)
+    // 正好 FIX_CONTEXT_MAX 个字的不加「…」
+    expect(ctx(`${'左'.repeat(FIX_CONTEXT_MAX)}X${'右'.repeat(FIX_CONTEXT_MAX)}`, 'X')).toEqual({ before: '左'.repeat(FIX_CONTEXT_MAX), after: '右'.repeat(FIX_CONTEXT_MAX) })
+    const emoji = '😀'.repeat(40)
+    const e = ctx(`${emoji}X${emoji}`, 'X')
+    expect(e.before).toBe(`…${'😀'.repeat(FIX_CONTEXT_MAX / 2)}`)
+    expect(e.after).toBe(`${'😀'.repeat(FIX_CONTEXT_MAX / 2)}…`)
+    // 截断的地方落在 emoji 中间：少带半个，不留下半个字
+    expect(ctx(`${emoji}bX b${emoji}`, 'X ')).toEqual({ before: `…${'😀'.repeat(FIX_CONTEXT_MAX / 2 - 1)}b`, after: `b${'😀'.repeat(FIX_CONTEXT_MAX / 2 - 1)}…` })
   })
 })
 
@@ -152,11 +195,12 @@ describe('校验 AI 给的订正', () => {
       { file: 'assignment-01/answer.md', find: 'T² ∝ a³', replace: 'T² ∝ r³', reason: '  用题目里的符号  ' }
     ])
     expect(r.skipped).toBe(0)
+    // 带上原文所在那一行里前后的字（界面上显示整行）
     expect(r.edits).toEqual([
-      { id: '1', file: 'assignment-01/answer.md', find: '# 答案', replace: '# 答案（万有引力）', reason: '' },
-      { id: '2', file: 'assignment-01/answer.md', find: 'T² ∝ a³', replace: 'T² ∝ r³', reason: '用题目里的符号' },
-      { id: '3', file: 'assignment-01/answer.md', find: '2. r = 4.2 × 10⁷ m', replace: '2. r ≈ 4.2 × 10⁷ m', reason: '是近似值' },
-      { id: '4', file: 'assignment-01/notes/草稿.txt', find: 'line two', replace: 'line 2', reason: '统一写法' }
+      { id: '1', file: 'assignment-01/answer.md', find: '# 答案', replace: '# 答案（万有引力）', reason: '', before: '', after: '' },
+      { id: '2', file: 'assignment-01/answer.md', find: 'T² ∝ a³', replace: 'T² ∝ r³', reason: '用题目里的符号', before: '1. 由万有引力提供向心力推出 ', after: '' },
+      { id: '3', file: 'assignment-01/answer.md', find: '2. r = 4.2 × 10⁷ m', replace: '2. r ≈ 4.2 × 10⁷ m', reason: '是近似值', before: '', after: '' },
+      { id: '4', file: 'assignment-01/notes/草稿.txt', find: 'line two', replace: 'line 2', reason: '统一写法', before: '', after: '' }
     ])
   })
 

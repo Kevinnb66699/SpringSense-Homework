@@ -1,10 +1,10 @@
-// AI 一键订正（渲染进程）：应用一处订正（编辑器里 / 磁盘上、在当时的内容里重新找、换行、出错）、按文件分组和计数、原来那一段里改掉的字、一键订正这一节的各个状态
+// AI 一键订正（渲染进程）：应用一处订正（编辑器里 / 磁盘上、在当时的内容里重新找、换行、出错、同一个文件的一处一处来）、按文件分组和计数、原来那一段里改掉的字、一键订正这一节的各个状态
 import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { ConfigProvider } from 'antd'
 import type { FileContent } from '@shared/types'
 import AiFixSection, { type AiFixSectionProps } from '../../src/renderer/src/components/workspace/AiFixSection'
-import { applyFixChange, fixCounts, groupChanges, removedSegments, type FixTarget } from '../../src/renderer/src/hooks/aiFixChanges'
+import { applyFixChange, fixCounts, groupChanges, removedSegments, serially, type FixTarget } from '../../src/renderer/src/hooks/aiFixChanges'
 import type { FixChange } from '../../src/renderer/src/store/aiFix'
 import { lightTheme } from '../../src/renderer/src/theme'
 
@@ -38,6 +38,8 @@ function target(disk: Record<string, string | Uint8Array>, editor: Record<string
 const change = (p: Partial<FixChange> & Pick<FixChange, 'id' | 'file' | 'find' | 'text'>): FixChange => ({
   replace: p.text,
   reason: '',
+  before: '',
+  after: '',
   status: 'pending',
   error: null,
   inEditor: false,
@@ -70,6 +72,44 @@ describe('应用一处订正', () => {
     expect(await applyFixChange(t, { file: 'a/gone.md', find: 'a', text: 'b' })).toEqual({ kind: 'failed', message: '文件不存在或已被删除' })
     expect(await applyFixChange(t, { file: 'a/readonly.md', find: 'b', text: 'B' })).toEqual({ kind: 'failed', message: '没能保存：EACCES: permission denied' })
   })
+
+  it('同一个文件的几处很快地接连应用：一处一处来，后一处在前一处写完之后才读，都改上了；别的文件不用等；前一处失败了也接着来', async () => {
+    const { t, disk } = target({ 'a/x.md': '一。二。三。', 'a/y.md': '四。' })
+    // 写文件要等一会儿（主进程里排队等工作区锁）；读马上就好
+    const order: string[] = []
+    const slow: FixTarget = {
+      ...t,
+      async read(path) {
+        order.push(`读 ${path}`)
+        return t.read(path)
+      },
+      async write(path, content) {
+        await new Promise((r) => setTimeout(r, path === 'a/x.md' ? 30 : 0))
+        order.push(`写 ${path}`)
+        return t.write(path, content)
+      }
+    }
+    const queues = new Map<string, Promise<void>>()
+    const apply = (file: string, find: string, text: string) => serially(queues, file, () => applyFixChange(slow, { file, find, text }))
+    const all = Promise.all([apply('a/x.md', '一。', '1。'), apply('a/x.md', '二。', '2。'), apply('a/y.md', '四。', '4。'), apply('a/x.md', '没有的', 'x'), apply('a/x.md', '三。', '3。')])
+    expect(await all).toEqual([
+      { kind: 'applied', inEditor: false },
+      { kind: 'applied', inEditor: false },
+      { kind: 'applied', inEditor: false },
+      { kind: 'stale' },
+      { kind: 'applied', inEditor: false }
+    ])
+    expect(disk['a/x.md']).toBe('1。2。3。')
+    expect(disk['a/y.md']).toBe('4。')
+    expect(order.filter((o) => o.endsWith('x.md'))).toEqual(['读 a/x.md', '写 a/x.md', '读 a/x.md', '写 a/x.md', '读 a/x.md', '读 a/x.md', '写 a/x.md'])
+    // y.md 没有等 x.md 写完
+    expect(order.indexOf('写 a/y.md')).toBeLessThan(order.indexOf('写 a/x.md'))
+    expect(queues.size).toBe(0)
+    // 出错（抛出来的）也不会卡住后面的
+    const failed = serially(queues, 'a/z.md', async () => Promise.reject(new Error('坏了')))
+    await expect(failed).rejects.toThrow('坏了')
+    expect(await serially(queues, 'a/z.md', async () => 'ok')).toBe('ok')
+  })
 })
 
 describe('分组、计数、改掉的字', () => {
@@ -86,8 +126,15 @@ describe('分组、计数、改掉的字', () => {
       ['a/x.md', ['1', '2', '4']],
       ['a/y.py', ['3', '5']]
     ])
-    expect(fixCounts(list)).toEqual({ left: 2, applied: 2, skipped: 1, inEditor: 1 })
-    expect(fixCounts([])).toEqual({ left: 0, applied: 0, skipped: 0, inEditor: 0 })
+    expect(fixCounts(list, () => true)).toEqual({ left: 2, applied: 2, skipped: 1, inEditor: 1 })
+    expect(fixCounts([], () => true)).toEqual({ left: 0, applied: 0, skipped: 0, inEditor: 0 })
+  })
+
+  it('改在编辑器里的只在那个文件还没保存时算（存好了、撤回到和文件里一样、标签关了就不算）', () => {
+    expect(fixCounts(list, (path) => path === 'a/x.md').inEditor).toBe(1)
+    expect(fixCounts(list, () => false).inEditor).toBe(0)
+    // 没保存的是别的文件：不算
+    expect(fixCounts(list, (path) => path === 'a/y.py').inEditor).toBe(0)
   })
 
   it('原来那一段里订正后没有了的字标出来：汉字一个一个比，emoji 不拆开', () => {
@@ -155,11 +202,12 @@ describe('AiFixSection', () => {
     ]
     const out = html(
       <AiFixSection
-        {...props({ result: { skipped: 2, usedCheck: true }, groups: groupChanges(changes), counts: fixCounts(changes) })}
+        {...props({ result: { skipped: 2, usedCheck: true }, groups: groupChanges(changes), counts: fixCounts(changes, () => true) })}
       />
     )
     expect(out).toContain('AI 列出了 3 处订正（参考了上一次 AI 检查的结果）')
-    expect(out).toContain('另外有 2 处在文件里找不到对应的原文')
+    // 去掉的原因不止「找不到」：都说到
+    expect(out).toContain('另外有 2 处没有用上，已经去掉了（原文在文件里找不到或不止一处、和别的订正重叠、没有改动、不是能订正的文件，或者超过了 30 处）。')
     expect(out).toContain('还剩 2 处')
     expect(out).toContain('答案.md')
     expect(out).toContain('算错了')
@@ -174,12 +222,22 @@ describe('AiFixSection', () => {
     expect(out.match(/aria-label="第 \d 处订正"/g)).toEqual(['aria-label="第 1 处订正"', 'aria-label="第 2 处订正"'])
   })
 
-  it('都处理完了：应用了几处、跳过了几处；改在编辑器里的提醒还没保存；AI 没找到要订正的地方时说一声', () => {
+  it('都处理完了：应用了几处、跳过了几处；改在编辑器里的、那个文件还没保存时提醒；AI 没找到要订正的地方时说一声', () => {
     const done = [change({ id: '1', file: 'a/x.md', find: 'a', text: 'b', status: 'applied', inEditor: true }), change({ id: '2', file: 'a/x.md', find: 'c', text: 'd', status: 'skipped' })]
-    const out = html(<AiFixSection {...props({ result: { skipped: 0, usedCheck: false }, groups: groupChanges(done), counts: fixCounts(done) })} />)
+    const out = html(<AiFixSection {...props({ result: { skipped: 0, usedCheck: false }, groups: groupChanges(done), counts: fixCounts(done, () => true) })} />)
     expect(out).toContain('都处理完了')
     expect(out).toContain('应用了 1 处，跳过了 1 处')
-    expect(out).toContain('还没保存')
+    expect(out).toContain('订正改到了打开着的文件里，文件还没保存')
+    expect(html(<AiFixSection {...props({ result: { skipped: 0, usedCheck: false }, groups: groupChanges(done), counts: fixCounts(done, () => false) })} />)).not.toContain('还没保存')
     expect(html(<AiFixSection {...props({ result: { skipped: 1, usedCheck: false } })} />)).toContain('AI 没有找到需要订正的地方')
+  })
+
+  it('原来、订正后都显示整行：原文所在那一行里前后的字（灰的，不能改）连着要改的那一段；输入框里只有要改的那一段', () => {
+    const c = change({ id: '1', file: 'assignment-04/答案.md', find: 'T² ∝ a³', text: 'T² ∝ r³', before: '1. 推出 ', after: '（开普勒）' })
+    const out = html(<AiFixSection {...props({ result: { skipped: 0, usedCheck: false }, groups: groupChanges([c]), counts: fixCounts([c], () => false) })} />)
+    const old = out.match(/<pre[^>]*aria-label="原来"[^>]*>([\s\S]*?)<\/pre>/)?.[1] ?? ''
+    expect(old.replace(/<[^>]+>/g, '')).toBe('1. 推出 T² ∝ a³（开普勒）')
+    expect(old).toMatch(/<span class="[^"]*context[^"]*">1\. 推出 <\/span>/)
+    expect(out).toMatch(/<span class="[^"]*context[^"]*">1\. 推出 <\/span><textarea[^>]*aria-label="订正后"[^>]*>T² ∝ r³<\/textarea><span class="[^"]*context[^"]*">（开普勒）<\/span>/)
   })
 })

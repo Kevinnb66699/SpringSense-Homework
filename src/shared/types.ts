@@ -252,6 +252,9 @@ export interface AiFixEdit {
   find: string
   replace: string
   reason: string
+  /** find 所在的行里它前面、后面的字（校验时的内容里的，见 shared/aiFix.ts 的 lineContext）：只用来显示整行 */
+  before: string
+  after: string
 }
 
 export interface AiFixResult {

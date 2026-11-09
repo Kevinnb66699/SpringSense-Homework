@@ -63,3 +63,29 @@ export const sameText = (a: string, b: string): boolean => toLf(a) === toLf(b)
 
 /** 两段有重叠（挨着的不算） */
 export const overlaps = (a: FixRange, b: FixRange): boolean => a.from < b.to && b.from < a.to
+
+/** 界面上原文前后最多带这么多个字（同一行里的；一行很长时，比如一整段 Markdown，只带挨着的这些） */
+export const FIX_CONTEXT_MAX = 60
+
+const isEol = (c: string | undefined): boolean => c === '\n' || c === '\r'
+const isHigh = (c: number): boolean => c >= 0xd800 && c <= 0xdbff
+const isLow = (c: number): boolean => c >= 0xdc00 && c <= 0xdfff
+
+/**
+ * 要改的那一段（r）所在的行里，它前面、后面的字（不含换行）：界面上和原文连起来显示整行，看得出改在哪一行的哪里。
+ * 原文从行首开始时前面是空的，以换行结尾时后面是空的；超过 FIX_CONTEXT_MAX 个字的只带挨着的，远的那头换成「…」（不拆开 emoji 这样占两个位置的字）
+ */
+export function lineContext(content: string, r: FixRange): { before: string; after: string } {
+  let from = r.from
+  while (from > 0 && !isEol(content[from - 1]) && r.from - from <= FIX_CONTEXT_MAX) from--
+  let to = r.to
+  if (!isEol(content[r.to - 1])) while (to < content.length && !isEol(content[to]) && to - r.to <= FIX_CONTEXT_MAX) to++
+  let before = content.slice(from, r.from)
+  let after = content.slice(r.to, to)
+  if (before.length > FIX_CONTEXT_MAX) {
+    const i = before.length - FIX_CONTEXT_MAX
+    before = '…' + before.slice(isLow(before.charCodeAt(i)) ? i + 1 : i)
+  }
+  if (after.length > FIX_CONTEXT_MAX) after = after.slice(0, isHigh(after.charCodeAt(FIX_CONTEXT_MAX - 1)) ? FIX_CONTEXT_MAX - 1 : FIX_CONTEXT_MAX) + '…'
+  return { before, after }
+}

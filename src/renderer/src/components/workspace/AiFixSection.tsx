@@ -1,7 +1,8 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef } from 'react'
+import { FIX_EDITS_MAX } from '@shared/aiFix'
 import type { AiFixResult } from '@shared/types'
 import { isDone, removedSegments, STALE_TEXT, type FixCounts, type FixGroup } from '../../hooks/aiFixChanges'
-import { useOpenMotion } from '../../hooks/useOpenMotion'
+import { useOpenMotion, type OpenMotion } from '../../hooks/useOpenMotion'
 import type { FixChange } from '../../store/aiFix'
 import { cx, splitPath } from '../../ui/format'
 import { IconFileText, IconSparkles, IconSpinner, IconXCircle } from '../../ui/icons'
@@ -39,7 +40,7 @@ export interface AiFixSectionProps {
 
 const MAC = typeof navigator !== 'undefined' && navigator.userAgent.includes('Mac')
 
-/** 这一块是不是在一键订正这一节已经显示出来之后才出现的：是才放出现的动画（切到「AI 检查」时已经在的不动） */
+/** 一键订正这一节是不是已经画出来过了：之后才挂上的块放出现的动画（切到「AI 检查」时已经在的不动） */
 const Appear = createContext(false)
 
 /** 最近一次不是 null 的值：收起的动画放着的时候，里面的字还是原来的（不先变成空的） */
@@ -49,19 +50,40 @@ function useLast<T>(value: T | null): T | null {
   return last.current
 }
 
+/**
+ * 出现 / 消失的动画状态。appear：出现时放出现的动画——这一节第一次画出来时就在的不放；之后才出现的放，
+ * 包括第一次画完之后才挂上的、和拿掉过（没显示过、收起过）又出现的（同一个块每次出现都按这一次算，不是只看挂上的那一次）
+ */
+function useAppear(open: boolean): OpenMotion & { appear: boolean } {
+  const motion = useOpenMotion(open)
+  const appear = useRef(useContext(Appear))
+  if (!motion.shown) appear.current = true
+  return { ...motion, appear: appear.current }
+}
+
 /** 出现时展开、消失时收起（高度和透明度，时长和缓动是 tokens.css 的），收起的动画放完才拿掉；系统设置了「减少动态效果」时直接变 */
 function Reveal({ open, children }: { open: boolean; children: React.ReactNode }): React.JSX.Element | null {
-  const motion = useOpenMotion(open)
-  const [appear] = useState(useContext(Appear))
+  const motion = useAppear(open)
   if (!motion.shown) return null
   return (
-    <div className={cx(styles.reveal, appear && styles.revealIn, !open && styles.revealOut)} data-reveal={open ? 'open' : 'closing'} onTransitionEnd={motion.onTransitionEnd}>
+    <div className={cx(styles.reveal, motion.appear && styles.revealIn, !open && styles.revealOut)} data-reveal={open ? 'open' : 'closing'} onTransitionEnd={motion.onTransitionEnd}>
       <div className={styles.revealInner}>{children}</div>
     </div>
   )
 }
 
-/** 一处订正：为什么改、原来（改掉的字标出来）→ 订正后（可以先改一改），应用 / 跳过 */
+/** 标题里的小字：出现时淡入、消失时淡出（放完才拿掉），什么时候放出现的动画和 Reveal 一样 */
+function Fade({ open, className, children }: { open: boolean; className?: string; children: React.ReactNode }): React.JSX.Element | null {
+  const motion = useAppear(open)
+  if (!motion.shown) return null
+  return (
+    <span className={cx(className, styles.fade, motion.appear && styles.fadeIn, !open && styles.fadeOut)} onTransitionEnd={motion.onTransitionEnd}>
+      {children}
+    </span>
+  )
+}
+
+/** 一处订正：为什么改、原来（整行，改掉的字标出来）→ 订正后（整行，中间要改的那一段可以先改一改），应用 / 跳过 */
 function ChangeCard({ c, index, p }: { c: FixChange; index: number; p: AiFixSectionProps }): React.JSX.Element {
   const segs = useMemo(() => removedSegments(c.find, c.text), [c.find, c.text])
   const applying = c.status === 'applying'
@@ -71,21 +93,27 @@ function ChangeCard({ c, index, p }: { c: FixChange; index: number; p: AiFixSect
       {c.reason && <div className={styles.reason}>{c.reason}</div>}
       <div className={styles.label}>原来</div>
       <pre className={styles.old} aria-label="原来">
+        {c.before && <span className={styles.context}>{c.before}</span>}
         {segs.map((s, i) => (
           <span key={i} className={s.removed ? styles.removed : undefined}>
             {s.text}
           </span>
         ))}
+        {c.after && <span className={styles.context}>{c.after}</span>}
       </pre>
       <div className={styles.label}>订正后（可以先改一改再应用）</div>
-      <textarea
-        className={styles.next}
-        aria-label="订正后"
-        value={c.text}
-        spellCheck={false}
-        disabled={applying}
-        onChange={(e) => p.onEdit(c.id, e.target.value)}
-      />
+      <div className={styles.nextLine}>
+        {c.before && <span className={styles.context}>{c.before}</span>}
+        <textarea
+          className={styles.next}
+          aria-label="订正后"
+          value={c.text}
+          spellCheck={false}
+          disabled={applying}
+          onChange={(e) => p.onEdit(c.id, e.target.value)}
+        />
+        {c.after && <span className={styles.context}>{c.after}</span>}
+      </div>
       <Reveal open={c.status === 'stale' || !!c.error}>
         <div className={styles.problem} role="alert">
           <IconXCircle size={13} className={styles.problemIcon} />
@@ -125,6 +153,8 @@ export default function AiFixSection(p: AiFixSectionProps): React.JSX.Element {
   const { counts } = p
   const idle = !p.running && !p.result && !p.error
   const error = useLast(p.error)
+  const chipOpen = !!p.result && !p.running && total > 0
+  const chip = useLast(chipOpen ? (counts.left ? `还剩 ${counts.left} 处` : '都处理完了') : null)
 
   return (
     <Appear.Provider value={shown.current}>
@@ -132,7 +162,9 @@ export default function AiFixSection(p: AiFixSectionProps): React.JSX.Element {
         <div className={panel.groupHead}>
           AI 一键订正
           <span className={panel.grow} />
-          {p.result && !p.running && total > 0 && <span className={panel.count}>{counts.left ? `还剩 ${counts.left} 处` : '都处理完了'}</span>}
+          <Fade open={chipOpen} className={panel.count}>
+            {chip}
+          </Fade>
         </div>
 
         <Reveal open={idle}>
@@ -174,7 +206,11 @@ export default function AiFixSection(p: AiFixSectionProps): React.JSX.Element {
                 ? `AI 列出了 ${total} 处订正${p.result?.usedCheck ? '（参考了上一次 AI 检查的结果）' : ''}。看一看每一处，可以先改一改「订正后」，再点「应用」；不要的点「跳过」。`
                 : `AI 没有找到需要订正的地方${p.result?.usedCheck ? '（参考了上一次 AI 检查的结果）' : ''}。`}
             </span>
-            {!!p.result?.skipped && <span className={styles.muted}>另外有 {p.result.skipped} 处在文件里找不到对应的原文（或者那个文件不能改），已经去掉了。</span>}
+            {!!p.result?.skipped && (
+              <span className={styles.muted}>
+                另外有 {p.result.skipped} 处没有用上，已经去掉了（原文在文件里找不到或不止一处、和别的订正重叠、没有改动、不是能订正的文件，或者超过了 {FIX_EDITS_MAX} 处）。
+              </span>
+            )}
           </div>
           {p.groups.map((g) => (
             <Reveal key={g.file} open={g.changes.some((c) => !isDone(c))}>
@@ -201,7 +237,9 @@ export default function AiFixSection(p: AiFixSectionProps): React.JSX.Element {
           </Reveal>
           <Reveal open={counts.inEditor > 0}>
             <div className={styles.body}>
-              <span className={styles.muted}>改在打开着的文件里的还没保存：{MAC ? '⌘S' : 'Ctrl+S'} 保存，{MAC ? '⌘Z' : 'Ctrl+Z'} 撤回。</span>
+              <span className={styles.muted}>
+                订正改到了打开着的文件里，文件还没保存：{MAC ? '⌘S' : 'Ctrl+S'} 保存，{MAC ? '⌘Z' : 'Ctrl+Z'} 撤回。
+              </span>
             </div>
           </Reveal>
         </Reveal>

@@ -3,7 +3,7 @@
 // 它不能直接改文件。这里校验、整理（文件得是发送过的、能改的；原文在文件里正好出现一次；不重叠；最多 FIX_EDITS_MAX 处），界面上逐条给你看，
 // 你点「应用」才改（应用时在当时的内容里重新找，见 shared/aiFix.ts）。Jupyter 笔记本（发的是转换后的文字）、不是 UTF-8 的文本（改了存回去会把字弄坏）只作参考，不订正
 import { lstat, readFile } from 'node:fs/promises'
-import { FIX_EDITS_MAX, locateOnce, overlaps, sameText, type FixRange } from '@shared/aiFix'
+import { FIX_EDITS_MAX, lineContext, locateOnce, overlaps, sameText, type FixRange } from '@shared/aiFix'
 import type { AiCheckStatus, AiFixCheck, AiFixEdit, AiFixResult, Course } from '@shared/types'
 import { buildCheckMessages, CHECK_TIMEOUT_MS, collect, consentId, explainCheckError, hasConsent, matchFile, type CheckPromptInput } from './aiCheck'
 import { activeAiProvider, decryptProviderKey } from './aiProvider'
@@ -118,7 +118,7 @@ export async function editableTexts(course: Course, paths: string[]): Promise<Ma
 /**
  * 校验并整理模型给的订正（files：能订正的文件和它们现在的完整内容，按发送的顺序）。去掉的算在 skipped 里：
  * 文件认不出或不能订正、find 不是字符串或是空白、replace 不是字符串、改了和没改一样、find 在文件里没有或不止一处、和前面留下的重叠、超出 FIX_EDITS_MAX 处。
- * 留下的按文件、在文件里的位置排好，编号从 1 开始。回复里没有 edits 列表时抛 UserError
+ * 留下的按文件、在文件里的位置排好，编号从 1 开始，带上原文所在那一行里前后的字（界面上显示整行）。回复里没有 edits 列表时抛 UserError
  */
 export function normalizeFixEdits(
   o: Record<string, unknown>,
@@ -142,10 +142,10 @@ export function normalizeFixEdits(
       continue
     }
     taken.set(file, [...mine, range])
-    kept.push({ file, find: find as string, replace: replace as string, reason: str(r.reason, 200) ?? '', at: range.from })
+    kept.push({ file, find: find as string, replace: replace as string, reason: str(r.reason, 200) ?? '', ...lineContext(text as string, range), at: range.from })
   }
   kept.sort((a, b) => paths.indexOf(a.file) - paths.indexOf(b.file) || a.at - b.at)
-  return { edits: kept.map((e, i) => ({ id: String(i + 1), file: e.file, find: e.find, replace: e.replace, reason: e.reason })), skipped }
+  return { edits: kept.map((e, i) => ({ id: String(i + 1), file: e.file, find: e.find, replace: e.replace, reason: e.reason, before: e.before, after: e.after })), skipped }
 }
 
 const running = new WeakMap<AppContext, Map<string, AbortController>>()

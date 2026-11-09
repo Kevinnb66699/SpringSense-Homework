@@ -36,6 +36,23 @@
   }
 }
 
+/* 标题里的「还剩 N 处」：淡入 / 淡出 */
+.fade {
+  transition: opacity var(--ss-motion-fast) var(--ss-ease);
+}
+.fadeIn {
+  animation: fadeIn var(--ss-motion-fast) var(--ss-ease);
+}
+.fadeOut {
+  opacity: 0;
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+}
+
 /* ---- 文字 ---- */
 
 .body {
@@ -106,6 +123,7 @@
 }
 
 .old,
+.nextLine,
 .next {
   box-sizing: border-box;
   width: 100%;
@@ -119,6 +137,10 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* 原文所在那一行里前后的字（只是让你看清改在哪，不会改）：灰一些 */
+.context {
+  color: var(--ss-text-3);
+}
 /* 原来：浅红底，订正后没有了的字加深（和版本对比 LineDiff 的配色一样） */
 .old {
   max-height: 240px;
@@ -130,23 +152,38 @@
   border-radius: 3px;
   background: var(--ss-danger-border);
 }
-/* 订正后：浅绿底，可以改；跟着内容长高 */
-.next {
-  display: block;
-  field-sizing: content;
-  min-height: 46px;
-  max-height: 320px;
-  resize: vertical;
+/* 订正后：浅绿底的整行，前后的字是灰的，中间要改的那一段是输入框（浅一些的底），跟着内容长高；一行放不下时输入框换到下一行 */
+.nextLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  padding: 4px 6px;
   border: 1px solid var(--ss-success-border);
   background: color-mix(in srgb, var(--ss-success-tint) 75%, var(--ss-surface));
-  outline: none;
   transition:
     border-color var(--ss-motion-fast) var(--ss-ease),
     box-shadow var(--ss-motion-fast) var(--ss-ease);
 }
-.next:focus {
+.nextLine:focus-within {
   border-color: var(--ss-primary);
   box-shadow: var(--ss-focus-halo);
+}
+.nextLine > .context {
+  padding: 2px;
+}
+.next {
+  display: block;
+  flex: 1 1 10em;
+  min-width: 10em;
+  field-sizing: content;
+  min-height: 23px;
+  max-height: 320px;
+  padding: 2px 4px;
+  border: none;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--ss-surface) 60%, transparent);
+  resize: vertical;
+  outline: none;
 }
 .next:disabled {
   opacity: 0.7;
