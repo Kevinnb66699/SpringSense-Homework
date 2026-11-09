@@ -370,6 +370,11 @@
   font-size: 13px;
   line-height: 20px;
   color: var(--ss-text-2);
+}
+.outsideLabel {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   cursor: pointer;
 }
 .outsideHint {

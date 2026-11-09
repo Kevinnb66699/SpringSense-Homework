@@ -225,11 +225,25 @@ function align(base: string[], mapped: number, cur: string[]): [number, number][
   return pairs
 }
 
+/** 之前的样子最多记这么多个（见 SourceBlocks 的 rebase） */
+const KNOWN_MAX = 50
+
+/** keepSourceBlocks 返回的取内容函数 */
+export interface SourceBlocks {
+  /** html 是编辑区现在的 HTML，md 是 Lute 转出的整篇（已经有了就传进来，省一次转换） */
+  (html: string, md?: string): string
+  /**
+   * 编辑区整个换成了 text（AI 订正「应用」：在原文里换掉一处，整篇重画），html 是重画后的编辑区：之后按 text 只重写改了的块——
+   * 没再改就是 text 本身，换上去的那一段也不按 Lute 重写（表格不重新对齐，后面几处订正的原文还找得到）。
+   * 换之前的样子（打开时、上一次取到的）记着：撤销回到那时照那时的原文
+   */
+  rebase(text: string, html: string): void
+}
+
 /**
- * 给编辑器换上「只重写改了的块」的取内容（见文件开头）。source：打开时的原文；html：打开后编辑区的 HTML。
- * 返回的函数：html 是编辑区现在的 HTML，md 是 Lute 转出的整篇（已经有了就传进来，省一次转换）
+ * 给编辑器换上「只重写改了的块」的取内容（见文件开头）。source：打开时的原文；html：打开后编辑区的 HTML
  */
-export function keepSourceBlocks(lute: BlockLute, source: string, html: string): (html: string, md?: string) => string {
+export function keepSourceBlocks(lute: BlockLute, source: string, html: string): SourceBlocks {
   const toMd = (h: string): string => lute.VditorIRDOM2Md(h)
   const cache = new Map<string, string>()
   /** 一块转出的 Markdown（去掉前后的换行）；转不出东西的（空段落、光标占位）是空字符串 */
@@ -244,7 +258,9 @@ export function keepSourceBlocks(lute: BlockLute, source: string, html: string):
   }
   /** Lute 读 Markdown，转出每一块（去掉空的） */
   const parse = (md: string): string[] => topBlocks(lute.Md2VditorIRDOM(md)).map(blockMd).filter(Boolean)
-  const baseline = toMd(html)
+  let baseline = toMd(html)
+  /** 换掉 source 之前的样子（见 rebase）：Lute 转出的整篇 → 那时的原文 */
+  const known = new Map<string, string>()
 
   // 原文的块和它们在原文里的位置：第一次改了内容时再找（只打开看看的文件不用找）
   let base: string[] = []
@@ -327,12 +343,29 @@ export function keepSourceBlocks(lute: BlockLute, source: string, html: string):
     return md
   }
 
-  let last: { html: string; out: string } | null = null
-  return (html, md) => {
+  let last: { html: string; md: string; out: string } | null = null
+  const save = ((html: string, md?: string): string => {
     if (last?.html === html) return last.out
     md ??= toMd(html)
-    const out = md === baseline ? source : splice(html, md)
-    last = { html, out }
+    const out = md === baseline ? source : (known.get(md) ?? splice(html, md))
+    last = { html, md, out }
     return out
+  }) as SourceBlocks
+  save.rebase = (text, html) => {
+    const remember = (md: string, out: string): void => {
+      known.delete(md)
+      known.set(md, out)
+      if (known.size > KNOWN_MAX) known.delete(known.keys().next().value!)
+    }
+    remember(baseline, source)
+    if (last) remember(last.md, last.out)
+    // 以后按 text 对齐（原文的块和位置重新找）
+    source = text
+    baseline = toMd(html)
+    base = []
+    spans = []
+    mapped = -1
+    last = null
   }
+  return save
 }

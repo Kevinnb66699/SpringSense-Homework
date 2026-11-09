@@ -66,11 +66,12 @@ export function usePlazaActions() {
       ),
     comment: (number: number, text: string): Promise<boolean> =>
       run(`comment:${number}`, async () => usePlaza.getState().setDetail(await api.plaza.comment(number, text)), '没能发表评论'),
-    object: (number: number, fields: PlazaFields, reason: string): Promise<boolean> =>
+    /** seen：打开表单时的内容（这期间这条又改过时，主进程只提自己改了的那几项） */
+    object: (number: number, fields: PlazaFields, reason: string, seen?: PlazaFields): Promise<boolean> =>
       run(
         `object:${number}`,
         async () => {
-          usePlaza.getState().setDetail(await api.plaza.object(number, { fields, reason }))
+          usePlaza.getState().setDetail(await api.plaza.object(number, { fields, reason, ...(seen ? { seen } : {}) }))
           fb.success('已提出异议，等发布的人或管理员处理')
         },
         '没能提出异议'

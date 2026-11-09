@@ -271,6 +271,7 @@ function requireItem(data: ManualData, id: unknown): ManualAssignment {
  * 改内容。改了循环规则（或一次性的截止时间）就从现在开始重新算期；以前的完成记录留着（在历史里，对得上的期还算完成）：
  * - 每周改成每周（改时间、加减几天）时，上一期过了截止时间还没完成的照样留在看板上（carried），直到点完成；一次性的改截止时间（延期了）不留旧的；
  * - 这一期已经提前完成了（还没到截止时间）：完成记录挪到新规则的第一期上（改了时间、老师延期，这一期的作业还是做完了）；
+ *   改成的一次性截止时间已经过了也挪过去（不丢）；
  * - 一次性和每周互相改：完成记录换成新规则的标识（同一个时刻还算同一期）
  */
 export function updateManualAssignment(ctx: AppContext, id: string, input: ManualAssignmentInput): ManualAssignment {
@@ -282,8 +283,8 @@ export function updateManualAssignment(ctx: AppContext, id: string, input: Manua
   return next
 }
 
-/** 改成填的内容（规则见 updateManualAssignment），不保存 */
-function revise(cur: ManualAssignment, clean: Omit<ManualAssignmentInput, 'folder'>, name: string | undefined, now: Date): ManualAssignment {
+/** 改成填的内容（规则见 updateManualAssignment），不保存。follow：跟着作业广场改（见 followPlaza） */
+function revise(cur: ManualAssignment, clean: Omit<ManualAssignmentInput, 'folder'>, name: string | undefined, now: Date, follow = false): ManualAssignment {
   const same = sameSchedule(cur.schedule, clean.schedule)
   // 规则没变：用存着的（里面可能有以后的版本加的字段）
   const next: ManualAssignment = { ...cur, ...clean, schedule: same ? cur.schedule : clean.schedule, updatedAt: now.toISOString() }
@@ -297,8 +298,11 @@ function revise(cur: ManualAssignment, clean: Omit<ManualAssignmentInput, 'folde
     if (overdue) next.carried = cycleKey(clean.schedule, new Date(overdue.deadline))
     else delete next.carried
     let marks = { ...cur.done }
-    const early = cards.find((c) => c.state === 'done' && !c.legacy && Date.parse(c.deadline) > now.getTime())
-    const first = nextDeadline(clean.schedule, now)
+    // 要挪到新规则第一期上的完成记录：提前完成的这一期；跟着作业广场改一次性作业的截止时间时，完成了的就算（截止时间过了也算：同一个作业只是改了时间）
+    const onceToOnce = follow && cur.schedule.kind === 'once' && clean.schedule.kind === 'once'
+    const early = cards.find((c) => c.state === 'done' && !c.legacy && (onceToOnce || Date.parse(c.deadline) > now.getTime()))
+    // 改成的一次性截止时间已经过了：挪到它上面（不然完成记录就没了）
+    const first = nextDeadline(clean.schedule, now) ?? (clean.schedule.kind === 'once' ? new Date(clean.schedule.deadline) : null)
     if (early) delete marks[early.cycle]
     if (cur.schedule.kind !== clean.schedule.kind)
       marks = Object.fromEntries(
@@ -324,6 +328,7 @@ export function linkManualToPlaza(ctx: AppContext, id: string, link: PlazaLink):
 
 /**
  * 作业广场上连着的那条改了：名称、说明、循环规则跟着改（和「编辑」里改一样：完成记录照旧，改了循环规则从现在开始算期），课和文件夹不动，记下跟到了哪一版。
+ * 一次性的作业已经完成了（截止时间过了也算）：完成记录跟着挪到新的截止时间上，不变回没完成。
  * 一次保存；这期间删掉了、不再连着这一条、内容不合法的跳过。返回改了几个
  */
 export function followPlaza(ctx: AppContext, changes: { id: string; title: string; note: string; schedule: ManualSchedule; link: PlazaLink }[]): number {
@@ -339,7 +344,7 @@ export function followPlaza(ctx: AppContext, changes: { id: string; title: strin
     } catch {
       continue
     }
-    next.set(cur.id, { ...revise(cur, clean, undefined, now), plaza: c.link })
+    next.set(cur.id, { ...revise(cur, clean, undefined, now, true), plaza: c.link })
   }
   if (next.size) save(ctx, { ...data, items: data.items.map((m) => next.get(m.id) ?? m) })
   return next.size

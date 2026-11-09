@@ -175,6 +175,10 @@ describe('保存和校验', () => {
     setManualDone(ctx, once.id, iso(day(3, 21)), true)
     const moved = updateManualAssignment(ctx, once.id, { title: '报告', note: '', courseId: null, schedule: { kind: 'once', deadline: iso(day(5, 21)) } })
     expect(manualCards(moved, now).map((c) => [c.state, c.deadline])).toEqual([['done', iso(day(5, 21))]])
+    // 改成的截止时间已经过了（其实是前天截止的）：完成记录挪过去，不丢
+    const earlier = updateManualAssignment(ctx, once.id, { title: '报告', note: '', courseId: null, schedule: { kind: 'once', deadline: iso(day(0, 21)) } })
+    expect(manualCards(earlier, now).map((c) => [c.state, c.deadline])).toEqual([['done', iso(day(0, 21))]])
+    expect(Object.values(earlier.done)).toEqual([iso(day(2, 10))])
   })
 
   it('一次性和每周互相改（同一个时刻）：完成过的还算完成', () => {

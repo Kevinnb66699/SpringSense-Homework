@@ -215,6 +215,19 @@ export function changedFields(a: PlazaFields, b: PlazaFields): PlazaFieldKey[] {
   return out
 }
 
+/**
+ * 提出异议的表单是按 seen（打开表单时的内容）填好的，这期间作业又改成了 current：只提自己改了的那几项（和 seen 比），别的照 current——
+ * 不把这期间别人改的又改回去（没动过的「说明」不会变成「说明：新的 → 旧的」）
+ */
+export function rebaseFields(current: PlazaFields, seen: PlazaFields, fields: PlazaFields): PlazaFields {
+  const mine = changedFields(seen, fields)
+  return {
+    title: mine.includes('title') ? fields.title : current.title,
+    note: mine.includes('note') ? fields.note : current.note,
+    schedule: mine.includes('schedule') ? fields.schedule : current.schedule
+  }
+}
+
 export const PLAZA_FIELD_LABELS: Record<PlazaFieldKey, string> = { title: '名称', schedule: '截止时间', note: '说明' }
 
 // ---------------- 隐藏块 ----------------

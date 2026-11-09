@@ -1,6 +1,7 @@
 // 作业广场（#40）：读写公开的 GitHub 仓库（一条作业 = 一个 issue，格式见 shared/plaza.ts）。
-// 读不用 Token（公开仓库）。没 Token 时 GitHub 每小时只给 60 次：响应的 ETag 记在内存里，下次带 If-None-Match，没变时回 304（不算次数）；
-// 30 秒内读过的列表、15 秒内读过的详情直接用。发布、评论、提出异议、处理异议要 Token（public_repo / repo 权限）。
+// 读不用 Token（公开仓库）。响应的 ETag 记在内存里，下次带 If-None-Match，没变时回 304（带 Token 时不算次数，不带 Token 照样算）。
+// 有 Token 时 30 秒内读过的列表、15 秒内读过的详情直接用；没 Token 时 GitHub 按网络出口每小时只给 60 次（同一个校园网、宿舍网的同学一起算），
+// 读过的 5 分钟内直接用，点开一条用列表里的那一条、只多读一次讨论。发布、评论、提出异议、处理异议要 Token（public_repo / repo 权限）。
 // 拉取到看板的那份（和自己发布的那份）和作业广场的那条连着（ManualAssignment.plaza）：读到那条改过了就跟着改（followPlaza）。
 import { createHash } from 'node:crypto'
 import type { ManualAssignment } from '@shared/manualAssignments'
@@ -19,6 +20,7 @@ import {
   plazaRawComment,
   plazaThread,
   readPlazaFields,
+  rebaseFields,
   sameCourseKey,
   samePlazaRepo,
   stripHiddenBlocks,
@@ -39,6 +41,10 @@ import { createManualAssignment, followPlaza, linkManualToPlaza, listManualAssig
 
 const LIST_FRESH_MS = 30_000
 const DETAIL_FRESH_MS = 15_000
+/** 没 Token 时：读过的列表、详情这么久内直接用（每小时只有 60 次，同一个网络出口的同学一起算，304 也算次数） */
+const ANON_FRESH_MS = 5 * 60_000
+/** 「刷新」时列表和这一条一起读：这么久之内读到的列表里的这一条就是最新的，不再单独读一次 */
+const JUST_READ_MS = 2_000
 const ADMIN_FRESH_MS = 10 * 60_000
 /** 刚改过的作业：读接口最多这么久跟不上（过了就用读到的） */
 const WRITTEN_MS = 60_000
@@ -71,6 +77,10 @@ interface State {
   written: Map<number, { item: PlazaItem; old: string[]; at: number }>
   posted: Map<number, unknown[]>
   closed: Set<number>
+  /** 正在读的列表：这期间要读列表、要读其中一条的等它，不再读一次 */
+  listing: { repo: string; done: Promise<void> } | null
+  /** 发布时没收到 GitHub 的回复（超时、读不出来），可能已经发上去了：手动作业的 id → 那一次发的隐藏块（再发布前先找它） */
+  unsure: Map<string, PlazaBlock>
 }
 
 const states = new WeakMap<AppContext, State>()
@@ -78,7 +88,18 @@ const states = new WeakMap<AppContext, State>()
 function state(ctx: AppContext): State {
   let s = states.get(ctx)
   if (!s) {
-    s = { responses: new Map(), list: null, details: new Map(), admin: null, badToken: null, written: new Map(), posted: new Map(), closed: new Set() }
+    s = {
+      responses: new Map(),
+      list: null,
+      details: new Map(),
+      admin: null,
+      badToken: null,
+      written: new Map(),
+      posted: new Map(),
+      closed: new Set(),
+      listing: null,
+      unsure: new Map()
+    }
     states.set(ctx, s)
   }
   return s
@@ -137,6 +158,14 @@ async function json(res: Response): Promise<unknown> {
 function readToken(ctx: AppContext): string | null {
   const token = getGithubToken(ctx)
   return token && state(ctx).badToken !== tokenKey(token) ? token : null
+}
+
+/** 读过的这么久内直接用：没 Token 时长一些（见文件开头） */
+const freshMs = (ctx: AppContext, ms: number): number => (readToken(ctx) ? ms : ANON_FRESH_MS)
+
+/** 连着的 Token 的用户名（没有 Token、Token 失效了为 null） */
+function myLogin(ctx: AppContext): string | null {
+  return readToken(ctx) ? ctx.config.get().github.login : null
 }
 
 /** 带 ETag 的 GET：没变（304）用上次的内容；不存在（404 / 410）返回 missing；Token 失效（401）不带 Token 再读一次 */
@@ -225,7 +254,18 @@ function follow(ctx: AppContext, repo: string, items: PlazaItem[]): void {
   }
 }
 
-async function fetchList(ctx: AppContext, repo: string): Promise<void> {
+/** 读列表；正在读的话等那一次（打开页面时、「刷新」时读这一条的也在等它，见 fetchIssue） */
+function fetchList(ctx: AppContext, repo: string): Promise<void> {
+  const st = state(ctx)
+  if (st.listing?.repo === repo) return st.listing.done
+  const done = readList(ctx, repo).finally(() => {
+    if (st.listing?.done === done) st.listing = null
+  })
+  st.listing = { repo, done }
+  return done
+}
+
+async function readList(ctx: AppContext, repo: string): Promise<void> {
   const st = state(ctx)
   const raw: unknown[] = []
   for (let page = 1; page <= LIST_PAGES; page++) {
@@ -253,7 +293,7 @@ export async function listPlaza(ctx: AppContext, opts: { force?: boolean } = {})
   const repo = plazaRepo()
   const ours = (): boolean => st.list?.repo === repo
   let stale: string | null = null
-  if (opts.force || !ours() || Date.now() - st.list!.at >= LIST_FRESH_MS) {
+  if (opts.force || !ours() || Date.now() - st.list!.at >= freshMs(ctx, LIST_FRESH_MS)) {
     try {
       await fetchList(ctx, repo)
     } catch (err) {
@@ -278,10 +318,16 @@ function requireNumber(n: unknown): number {
   return n as number
 }
 
-/** 这一条本身：列表刚读过（30 秒内）就用列表里的（没 Token 时每小时只有 60 次，点开一条只多读一次讨论）；force 或列表里没有时单独读 */
+/**
+ * 这一条本身：列表读得够近、里面有它就用列表里的（点开一条只多读一次讨论）——平时是列表的有效期内（见 freshMs）；force（「刷新」、处理之前）要列表刚读过。
+ * 列表正在读（打开页面时、「刷新」时和这一条一起读）先等它读完。列表里没有（删掉了的、太靠后的）单独读
+ */
 async function fetchIssue(ctx: AppContext, repo: string, number: number, force: boolean): Promise<PlazaItem> {
   const st = state(ctx)
-  const listed = !force && st.list?.repo === repo && Date.now() - st.list.at < LIST_FRESH_MS ? st.list.items.find((i) => i.number === number) : undefined
+  const asked = Date.now()
+  if (st.listing?.repo === repo) await st.listing.done.catch(() => undefined)
+  const since = force ? asked - JUST_READ_MS : Date.now() - freshMs(ctx, LIST_FRESH_MS)
+  const listed = st.list?.repo === repo && st.list.at >= since ? st.list.items.find((i) => i.number === number) : undefined
   if (listed) return listed
   const got = await cachedGet(ctx, `/repos/${repo}/issues/${number}`)
   if (got.missing) throw new UserError(GONE)
@@ -312,20 +358,31 @@ async function fetchDetail(ctx: AppContext, repo: string, number: number, force:
   if (st.list?.repo === repo)
     st.list.items = item.state === 'open' ? st.list.items.map((i) => (i.number === number ? st.details.get(number)!.item : i)) : st.list.items.filter((i) => i.number !== number)
   if (item.state === 'open') follow(ctx, repo, [item])
+  // 自己发布的被删掉了（管理员删的、在别的电脑上删的）：看板上的那份不再连着，改好后能重新发布（同 closePlazaItem）
+  else if (myLogin(ctx)?.toLowerCase() === item.author.toLowerCase()) {
+    try {
+      unlinkPlaza(ctx, repo, number)
+    } catch (err) {
+      console.error('[plaza] 删掉了的作业没能取消连接:', err)
+    }
+  }
 }
 
-/** 一条作业的详情和讨论。读不到时有之前读到的就用之前的（stale 说原因） */
-export async function plazaDetail(ctx: AppContext, n: number, opts: { force?: boolean } = {}): Promise<PlazaDetail> {
+/**
+ * 一条作业的详情和讨论。读不到时有之前读到的就用之前的（stale 说原因）；
+ * strict（要按读到的写：处理异议、修改、提出异议之前）时读不到最新的就报错，不按之前读到的写
+ */
+export async function plazaDetail(ctx: AppContext, n: number, opts: { force?: boolean; strict?: boolean } = {}): Promise<PlazaDetail> {
   const number = requireNumber(n)
   const st = state(ctx)
   const repo = plazaRepo()
   const ours = (): boolean => st.details.get(number)?.repo === repo
   let stale: string | null = null
-  if (opts.force || !ours() || Date.now() - st.details.get(number)!.at >= DETAIL_FRESH_MS) {
+  if (opts.force || !ours() || Date.now() - st.details.get(number)!.at >= freshMs(ctx, DETAIL_FRESH_MS)) {
     try {
       await fetchDetail(ctx, repo, number, !!opts.force)
     } catch (err) {
-      if (!ours()) throw err
+      if (opts.strict || !ours()) throw err
       stale = errText(err)
     }
   }
@@ -357,13 +414,40 @@ export async function publishToPlaza(ctx: AppContext, manualId: string): Promise
   const fields = readPlazaFields(m)
   if (!fields) throw new UserError('作业的内容格式不对，没法发布')
   const token = await writer(ctx, repo)
-  const block: PlazaBlock = { course: key, ...fields, updatedAt: ctx.now().toISOString() }
-  const res = await githubSend(ctx, 'POST', `/repos/${repo}/issues`, token, { title: plazaIssueTitle(block), body: plazaItemBody(block), labels: [key] })
-  if (!res.ok) throw await plazaFailure(res, true, 'publish')
-  const item = plazaItemFromIssue(await json(res), repo)
-  if (!item) throw new UserError('已经发布了，但 GitHub 返回的内容读不出来，请刷新作业广场看看')
   // 等网络的时候删掉了：发布了的照样在作业广场上，这里不再连
-  if (find()) linkManualToPlaza(ctx, manualId, { repo, number: item.number, updatedAt: item.updatedAt })
+  const link = (item: PlazaItem): void => {
+    if (find()) linkManualToPlaza(ctx, manualId, { repo, number: item.number, updatedAt: item.updatedAt })
+  }
+  // 上次发布没收到 GitHub 的回复（超时、读不出来），可能已经发上去了：先在作业广场上找那一次发的（自己发的，课程、名称、隐藏块里的时间都一样），
+  // 找到了就连上它，不再发一条
+  const unsure = st.unsure.get(manualId)
+  if (unsure) {
+    await fetchList(ctx, repo)
+    const login = myLogin(ctx)?.toLowerCase()
+    const same = (i: PlazaItem): boolean => i.updatedAt === unsure.updatedAt && i.title === unsure.title && sameCourseKey(i.course, unsure.course) && i.author.toLowerCase() === login
+    const sent = st.list?.repo === repo ? st.list.items.find(same) : undefined
+    if (sent) {
+      st.unsure.delete(manualId)
+      link(sent)
+      return sent
+    }
+  }
+  const block: PlazaBlock = { course: key, ...fields, updatedAt: ctx.now().toISOString() }
+  let res: Response
+  try {
+    res = await githubSend(ctx, 'POST', `/repos/${repo}/issues`, token, { title: plazaIssueTitle(block), body: plazaItemBody(block), labels: [key] })
+  } catch (err) {
+    st.unsure.set(manualId, block)
+    throw err
+  }
+  if (!res.ok) throw await plazaFailure(res, true, 'publish')
+  const item = plazaItemFromIssue(await res.json().catch(() => null), repo)
+  if (!item) {
+    st.unsure.set(manualId, block)
+    throw new UserError('已经发布了，但 GitHub 返回的内容读不出来，请刷新作业广场看看')
+  }
+  st.unsure.delete(manualId)
+  link(item)
   if (st.list?.repo === repo) st.list.items = [item, ...st.list.items.filter((i) => i.number !== item.number)]
   return item
 }
@@ -410,27 +494,33 @@ export async function commentOnPlaza(ctx: AppContext, n: number, text: string): 
   return plazaDetail(ctx, number, { force: true })
 }
 
-/** 改的内容和理由：类型、长度都要对 */
-function cleanObjection(input: unknown): { fields: PlazaFields; reason: string } {
-  const i = (input && typeof input === 'object' ? input : {}) as { fields?: unknown; reason?: unknown }
+/** 改的内容和理由（和打开表单时的内容）：类型、长度都要对 */
+function cleanObjection(input: unknown): { fields: PlazaFields; reason: string; seen: PlazaFields | null } {
+  const i = (input && typeof input === 'object' ? input : {}) as { fields?: unknown; reason?: unknown; seen?: unknown }
   const fields = readPlazaFields(i.fields)
   if (!fields) throw new UserError('内容的格式不对：名称必填、最多 200 个字，说明最多 2000 个字')
   const reason = typeof i.reason === 'string' ? i.reason.replace(/\r\n?/g, '\n').trim() : ''
   if (!reason) throw new UserError('请写一下理由（为什么要这样改）')
   if (reason.length > PLAZA_REASON_MAX) throw new UserError(`理由最多 ${PLAZA_REASON_MAX} 个字`)
-  return { fields, reason }
+  const seen = i.seen === undefined ? null : readPlazaFields(i.seen)
+  if (i.seen !== undefined && !seen) throw new UserError('格式不对')
+  return { fields, reason, seen }
 }
 
-/** 提出异议：改成 fields + 理由（和现在一样的不发） */
-export async function objectOnPlaza(ctx: AppContext, n: number, input: { fields: PlazaFields; reason: string }): Promise<PlazaDetail> {
+/**
+ * 提出异议：改成 fields + 理由（和现在一样的不发）。seen：打开表单时的内容（表单按它填好）；
+ * 这期间这条又改过的话只提自己改了的那几项，别的照现在的（不把别人刚改的又改回去，见 rebaseFields）
+ */
+export async function objectOnPlaza(ctx: AppContext, n: number, input: { fields: PlazaFields; reason: string; seen?: PlazaFields }): Promise<PlazaDetail> {
   const number = requireNumber(n)
-  const { fields, reason } = cleanObjection(input)
+  const { fields, reason, seen } = cleanObjection(input)
   const repo = plazaRepo()
   const token = await writer(ctx, repo)
-  const { item } = await plazaDetail(ctx, number, { force: true })
+  const { item } = await plazaDetail(ctx, number, { force: true, strict: true })
   if (item.state !== 'open') throw new UserError('这条作业已经从作业广场删掉了')
-  if (!changedFields(item, fields).length) throw new UserError('和现在的内容一样，没有要改的')
-  await postComment(ctx, repo, token, number, plazaObjectionBody(item, fields, reason))
+  const proposed = seen ? rebaseFields(item, seen, fields) : fields
+  if (!changedFields(item, proposed).length) throw new UserError('和现在的内容一样，没有要改的')
+  await postComment(ctx, repo, token, number, plazaObjectionBody(item, proposed, reason))
   return plazaDetail(ctx, number, { force: true })
 }
 
@@ -447,9 +537,9 @@ async function patchItem(ctx: AppContext, repo: string, token: string, cur: Plaz
   follow(ctx, repo, [item])
 }
 
-/** 要能处理这一条（发布的人或管理员），返回最新的详情 */
+/** 要能处理这一条（发布的人或管理员），返回最新的详情（读不到最新的就报错，不按之前读到的处理） */
 async function moderated(ctx: AppContext, number: number): Promise<PlazaDetail> {
-  const d = await plazaDetail(ctx, number, { force: true })
+  const d = await plazaDetail(ctx, number, { force: true, strict: true })
   if (d.item.state !== 'open') throw new UserError('这条作业已经从作业广场删掉了')
   if (!d.canModerate) throw new UserError('只有发布这条作业的人和作业广场的管理员能做这个')
   return d
@@ -516,12 +606,15 @@ export async function closePlazaItem(ctx: AppContext, n: number): Promise<void> 
   unlinkPlaza(ctx, repo, number)
 }
 
-/** 刷新（手动、定时、打开窗口时）之后：看板上有和作业广场连着的作业时读一次作业广场，那边改过的跟着改（没变时 GitHub 回 304，不算次数） */
+/**
+ * 刷新（手动、定时、打开窗口时）之后：看板上有和作业广场连着的作业时读一次作业广场，那边改过的跟着改。
+ * 有 Token 时每次都重新读（没变时 GitHub 回 304，不算次数）；没 Token 时 304 也算次数，几分钟内读过的就不再读（见 freshMs）
+ */
 export async function followPlazaAfterRefresh(ctx: AppContext): Promise<void> {
   const repo = plazaRepo()
   try {
     if (!listManualAssignments(ctx).some((m) => !!m.plaza && samePlazaRepo(m.plaza.repo, repo))) return
-    await listPlaza(ctx, { force: true })
+    await listPlaza(ctx, { force: !!readToken(ctx) })
   } catch (err) {
     console.error('[plaza] 刷新后读作业广场失败:', err)
   }

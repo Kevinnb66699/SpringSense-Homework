@@ -8,6 +8,7 @@ import { highlightParts, inlineParts, keyHit, normalize, plainText, searchGuide,
 import {
   findStep,
   placeCard,
+  scrollNeed,
   shouldAutoStart,
   shouldManualStart,
   spotlightRect,
@@ -228,6 +229,18 @@ describe('引导的状态机', () => {
 describe('引导的框和卡片放在哪', () => {
   const view = { width: 1280, height: 800 }
   const card = { width: 320, height: 160 }
+
+  it('目标没有完整露出来先滚进来：被顶栏下面的内容区挡住一截的滚到刚好露出来，完全看不见的滚到中间', () => {
+    // 内容区在 56px 高的顶栏下面
+    const box = { top: 56, bottom: 800 }
+    expect(scrollNeed({ top: 80, bottom: 112 }, box)).toBeNull()
+    // 看板往下滚了 40px：「进行中 / 历史作业」那一行还在窗口里，但被顶栏挡住了一半
+    expect(scrollNeed({ top: 40, bottom: 72 }, box)).toBe('nearest')
+    expect(scrollNeed({ top: 10, bottom: 50 }, box)).toBe('center')
+    expect(scrollNeed({ top: 900, bottom: 940 }, box)).toBe('center')
+    // 比看得见的范围还高：露出来一部分就不滚
+    expect(scrollNeed({ top: 0, bottom: 1200 }, box)).toBeNull()
+  })
 
   it('没有目标：卡片在窗口正中', () => {
     expect(placeCard(null, card, view)).toEqual({ left: 480, top: 320, side: 'center' })

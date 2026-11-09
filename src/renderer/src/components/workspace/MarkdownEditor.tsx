@@ -14,7 +14,7 @@ import { caretLine, clampToLine, dropTrailingBreak, fitEmphasis, handleEditorKey
 import FindBar from './FindBar'
 import { IconImagePlus } from './icons'
 import { useLute } from './lute'
-import { keepSourceBlocks } from './markdownBlocks'
+import { keepSourceBlocks, type SourceBlocks } from './markdownBlocks'
 import { keepHardBreaks } from './markdownBreaks'
 import { closeDollarLines, holdDollars, watchDollars, type HeldDollars } from './markdownDollars'
 import { linkRefDest, resolveLink } from './markdownLinks'
@@ -110,6 +110,7 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
     host.appendChild(el)
     const initial = latest.current.value
     // 打开后才有：取内容时只重写改了的块，别的块照原文；内容回到打开时的样子时就是原文，Vditor 的格式规范化不会被当成修改（markdownBlocks.ts）
+    let blocks: SourceBlocks | null = null
     let save: ((html: string, md?: string) => string) | null = null
     // 打开后才有：行首打的 $$ 先不变成公式块（markdownDollars.ts）
     let held: HeldDollars | null = null
@@ -136,16 +137,21 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
     let caretFrame = 0
 
     const irHtml = (): string => vditor.vditor.ir?.element.innerHTML ?? ''
-    // 取内容：行首打了 $$、还没变成公式块的按空公式块算（markdownDollars.ts）；这时 Vditor 转出的整篇（v）里是落单的 $$ 行，不能用
-    const content = (v?: string): string | undefined => {
+    // 取内容用的编辑区 HTML：行首打了 $$、还没变成公式块的按空公式块算（markdownDollars.ts）；raw 是编辑区原样的
+    const prepared = (): { raw: string; html: string } => {
       const raw = irHtml()
       const html = format?.strip(raw) ?? raw
-      const closed = held ? closeDollarLines(html, held.spin) : html
-      return save?.(closed, closed === raw ? v : undefined)
+      return { raw, html: held ? closeDollarLines(html, held.spin) : html }
+    }
+    // 取内容：有还没变成公式块的 $$ 时，Vditor 转出的整篇（v）里是落单的 $$ 行，不能用
+    const content = (v?: string): string | undefined => {
+      const { raw, html } = prepared()
+      return save?.(html, html === raw ? v : undefined)
     }
     const current = (): string => content() ?? vditor.getValue()
     // AI 订正（「应用」）：在现在的内容里换掉这一处，整篇按新的内容重画（Vditor 的 setValue）。刚打的、还没记下的字先记成一步，
-    // 订正自己马上记一步（不等停顿 800ms）：⌘Z 只撤回这处订正，刚打的字还在。没改的块取内容时照样是原文（markdownBlocks.ts），改了的那一块和打字一样由 Lute 转
+    // 订正自己马上记一步（不等停顿 800ms）：⌘Z 只撤回这处订正，刚打的字还在。取内容改成按换好的原文对齐（markdownBlocks.ts 的 rebase）：
+    // 没再改就是换好的原文本身，换上去的那一段也不由 Lute 重写（表格不重新对齐，同一张表里后面几处订正的原文还找得到，和改磁盘上的文件一样）
     const applyFix: TextApplier = (find, replace) => {
       const v = vditor.vditor
       const next = disposed || !isReady || !v.ir || !v.undo ? null : replaceOnce(current(), find, replace)
@@ -154,6 +160,7 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
       undo?.flush()
       vditor.setValue(next)
       clearTimeout(v.ir.processTimeoutId)
+      blocks?.rebase(next, prepared().html)
       latest.current.onEdited()
       latest.current.onChange(current())
       v.undo.addToUndoStack(v)
@@ -233,8 +240,9 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
         keepMathLines(vditor.vditor.lute, initial, vditor.vditor.ir?.element)
         // 表格格子里的「|」存成「\|」，不把这一格断开，表格前面不多空一行（markdownTables.ts）；要在 keepSourceBlocks 之前换
         keepCellPipes(vditor.vditor.lute)
-        const blocks = keepSourceBlocks(vditor.vditor.lute, initial, irHtml())
-        save = (html, md) => oneLineMath(blocks(html, md), html)
+        const kept = keepSourceBlocks(vditor.vditor.lute, initial, irHtml())
+        blocks = kept
+        save = (html, md) => oneLineMath(kept(html, md), html)
         // 行首打的 $$ 先不变成公式块，接着打字才变（markdownDollars.ts）；要在 keepHardBreaks 之后换
         held = holdDollars(vditor.vditor.lute)
         // 听编辑器外层（工具条、查找栏也在里面）的捕获阶段，先于编辑器里所有的按键处理

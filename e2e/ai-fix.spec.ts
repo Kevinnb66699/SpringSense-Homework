@@ -2,7 +2,8 @@
 // 改了「订正后」再应用 → 存下来的字节一个不差；跳过的不改文件；\r\n 的文件照样是 \r\n；应用前文件在磁盘上改过 → 「内容已经变了，没法应用」；
 // 开着 Markdown 编辑器、又有没保存的修改时改到编辑器里（磁盘不动），⌘Z 只撤回这处订正、刚打的字还在，存好了「还没保存」的提醒就收起；重新订正时附上 AI 检查的结果；
 // 开着代码编辑器时一样改到编辑器里，⌘Z 撤回（和文件一样了，提醒收起）；取消；
-// 处理过的收起来（有过渡），后来才出现的块有出现的动画（切走再回来之后也是），系统设置了「减少动态效果」时过渡、动画都是 0。
+// 处理过的收起来（有过渡），后来才出现的块有出现的动画（切走再回来之后也是），系统设置了「减少动态效果」时过渡、动画都是 0；
+// 开着「即时渲染」编辑器时同一张（没对齐的）表格里接连两处订正都用得上，存下来的和订正后的一字不差。
 // AI 是本机的假接口（http://127.0.0.1 允许用 http），课程是本地裸仓库（直接写进配置，不同步），GitHub API 指向不可达的本地地址
 import { readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -302,6 +303,82 @@ test('AI 一键订正：只列出改动，改了再应用、跳过、\\r\\n、�
     } finally {
       await page.emulateMedia({ reducedMotion: 'no-preference' })
     }
+  } finally {
+    await launched?.app.close()
+    server.closeAllConnections()
+    await new Promise<void>((r) => server.close(() => r()))
+    removeDir(root)
+  }
+})
+
+test('开着「即时渲染」编辑器时，同一张表格里接连应用两处订正：都用得上，存下来的和订正后的一字不差（表格不重新对齐）；之后改别处表格也不动', async () => {
+  // 老师模板那样没对齐的表格（Lute 转出来会补空格对齐）
+  const TABLE = '# 答案\n\n| 题号 | 答案 |\n|---|---|\n| 1 | 3 |\n| 2 | 5 |\n\n备注：见课本。\n'
+  const FIXED = TABLE.replace('| 1 | 3 |', '| 1 | 4 |').replace('| 2 | 5 |', '| 2 | 6 |')
+  const reply = (system: string): unknown =>
+    system.includes('作业信息提取')
+      ? { is_assignment: true, title: '万有引力', summary: '推导和计算。', requirements: ['提交 table.md'], deadline: '2099-01-01T21:00:00+08:00', deadline_text: null }
+      : system.includes('用时估计')
+        ? { minutes: 60, basis: '两道题' }
+        : system.includes('作业订正助手')
+          ? {
+              edits: [
+                { file: 'table.md', find: '| 1 | 3 |', replace: '| 1 | 4 |', reason: '第 1 题算错了' },
+                { file: 'table.md', find: '| 2 | 5 |', replace: '| 2 | 6 |', reason: '第 2 题算错了' }
+              ]
+            }
+          : null
+  const server = createServer((req, res) => {
+    let raw = ''
+    req.on('data', (c: Buffer) => (raw += c.toString()))
+    req.on('end', () => {
+      const body = (raw ? JSON.parse(raw) : { messages: [] }) as Seen['body']
+      const content = reply(body.messages[0]?.content ?? '')
+      if (!content) return void res.writeHead(404).end()
+      res.setHeader('content-type', 'application/json')
+      res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(content) }, finish_reason: 'stop' }] }))
+    })
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`
+  const root = makeTempDir('ai-fix-table-')
+  const ctx = testContext(root)
+  const course = await cloneFixtureCourse(ctx, await createCourseFixture(root, { 'assignment-01/README.md': README }), ID)
+  writeLocal(course, { 'assignment-01/table.md': TABLE })
+  const file = (): string => readFileSync(join(course.localPath, 'assignment-01', 'table.md'), 'utf8')
+  ctx.config.update((c) => {
+    c.deepseek.providers = [{ id: 'local', name: '本地 AI', baseUrl: base, model: 'local-model', apiKeyEnc: ctx.secrets.encrypt('sk-local'), jsonMode: true }]
+    c.deepseek.providerId = 'local'
+  })
+  let launched: LaunchedApp | null = null
+  try {
+    launched = await launchApp({ userData: ctx.paths.userData, env: { SPRINGSENSE_NO_AUTO_REFRESH: '1', SPRINGSENSE_GITHUB_API_BASE: 'http://127.0.0.1:9' } })
+    const { page } = launched
+    page.on('pageerror', (e) => console.log('[pageerror]', e.message))
+    await card(page, '万有引力').getByRole('button', { name: '万有引力', exact: true }).click()
+    await page.getByRole('tree').getByText('table.md', { exact: true }).click()
+    const editor = page.locator('.vditor-ir .vditor-reset').filter({ visible: true }).first()
+    await expect(editor).toContainText('备注：见课本。')
+    await page.getByRole('tab', { name: 'AI 检查' }).click()
+    const fix = page.getByRole('region', { name: 'AI 检查' }).getByRole('group', { name: 'AI 一键订正' })
+    await fix.getByRole('button', { name: '同意并一键订正' }).click()
+    await expect(fix.getByText(/^AI 列出了 2 处订正。/)).toBeVisible()
+    for (const n of [1, 2]) {
+      await fix.getByRole('group', { name: `第 ${n} 处订正` }).getByRole('button', { name: '应用' }).click()
+      await expect(fix.getByRole('group', { name: `第 ${n} 处订正` })).toHaveCount(0)
+    }
+    await expect(fix.getByText('这些订正都处理完了：应用了 2 处，跳过了 0 处。')).toBeVisible()
+    await expect(editor).toContainText('6')
+    // 改在编辑器里（磁盘不动）；⌘S 存下来的就是订正后的
+    expect(file()).toBe(TABLE)
+    await editor.getByText('备注：见课本。').click()
+    await page.keyboard.press('End')
+    await page.keyboard.press('Meta+S')
+    await expect.poll(file).toBe(FIXED)
+    // 接着在别的段落里打字再存：只有那一段变了
+    await page.keyboard.type('补', { delay: 30 })
+    await page.keyboard.press('Meta+S')
+    await expect.poll(file).toBe(FIXED.replace('备注：见课本。', '备注：见课本。补'))
   } finally {
     await launched?.app.close()
     server.closeAllConnections()

@@ -116,23 +116,26 @@ export async function editableTexts(course: Course, paths: string[]): Promise<Ma
 }
 
 /**
- * 校验并整理模型给的订正（files：能订正的文件和它们现在的完整内容，按发送的顺序）。去掉的算在 skipped 里：
+ * 校验并整理模型给的订正（files：能订正的文件和它们现在的完整内容，按发送的顺序；known：提示词里提到的所有文件——发送了的、没发送的、作业要求）。去掉的算在 skipped 里：
  * 文件认不出或不能订正、find 不是字符串或是空白、replace 不是字符串、改了和没改一样、find 在文件里没有或不止一处、和前面留下的重叠、超出 FIX_EDITS_MAX 处。
+ * 文件名先在 known 里认（AI 说的是只读的 main.c、老师的 README.md 时认出来是它、去掉，不挪到另一个同名的能订正的文件上）。
  * 留下的按文件、在文件里的位置排好，编号从 1 开始，带上原文所在那一行里前后的字（界面上显示整行）。回复里没有 edits 列表时抛 UserError
  */
 export function normalizeFixEdits(
   o: Record<string, unknown>,
-  ctx: { files: { path: string; text: string }[]; dir: string; name: string }
+  ctx: { files: { path: string; text: string }[]; known?: string[]; dir: string; name: string }
 ): { edits: AiFixEdit[]; skipped: number } {
   if (!Array.isArray(o.edits)) throw new UserError(`${ctx.name} 返回的内容无法解析`, JSON.stringify(o).slice(0, 2000))
   const paths = ctx.files.map((f) => f.path)
+  const all = [...new Set([...paths, ...(ctx.known ?? [])])]
   const texts = new Map(ctx.files.map((f) => [f.path, f.text]))
   const taken = new Map<string, FixRange[]>()
   const kept: (Omit<AiFixEdit, 'id'> & { at: number })[] = []
   let skipped = 0
   for (const item of o.edits as unknown[]) {
     const r = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>
-    const file = matchFile(str(r.file, 300), paths, ctx.dir)
+    const named = matchFile(str(r.file, 300), all, ctx.dir)
+    const file = named !== null && texts.has(named) ? named : null
     const text = file === null ? undefined : texts.get(file)
     const { find, replace } = r
     const range = text !== undefined && typeof find === 'string' && typeof replace === 'string' && !sameText(find, replace) ? locateOnce(text, find) : null
@@ -207,6 +210,7 @@ export async function runAiFix(ctx: AppContext, key: string, opts: { consent?: b
       throw new UserError(`${p.name} 的回复太长被截断了。可以先按 AI 检查的建议改掉一部分，或把不需要订正的文件移出作业文件夹，再试一次`)
     const { edits, skipped } = normalizeFixEdits(parseContent(choice?.message?.content, p.name), {
       files: [...texts].map(([path, text]) => ({ path, text })),
+      known: [...c.files.map((f) => f.path), ...(c.readmePath ? [c.readmePath] : [])],
       dir: info.dir,
       name: p.name
     })

@@ -89,7 +89,7 @@ export async function getAuthenticatedUser(ctx: AppContext, token: string): Prom
 /**
  * 只读的 GET（用传入的 token），状态码由调用方判断；连不上抛 UserError(NETWORK_UNREACHABLE)。
  * accept：如 application/vnd.github.raw+json（直接取文件内容）；timeoutMs 含读取响应体的时间，默认 15 秒；
- * 传了 signal 就由调用方自己控制超时（不再用 timeoutMs）；ifNoneMatch：上次的 ETag（没变时 GitHub 回 304，不算请求次数）
+ * 传了 signal 就由调用方自己控制超时（不再用 timeoutMs）；ifNoneMatch：上次的 ETag（没变时 GitHub 回 304：带 Token 时不算请求次数，不带 Token 照样算）
  */
 export function githubGet(
   ctx: AppContext,

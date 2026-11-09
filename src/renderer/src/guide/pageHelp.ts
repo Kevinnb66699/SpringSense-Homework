@@ -44,7 +44,7 @@ export const PAGE_HELP: Record<HelpPage, PageHelp> = {
       { keys: '`⌘J`', action: '打开 / 收起终端' },
       { keys: '`⌘\\`', action: '挪到另一栏' },
       { keys: '`⇧↵`', action: '换行不分段' },
-      { keys: '`⌘B` / `⌘I` / `⌘K`', action: '加粗 / 斜体 / 链接' },
+      { keys: '`⌘B` / `⌘K`', action: '加粗 / 链接' },
       { keys: '`⌘Z` / `⇧⌘Z`', action: '撤销 / 重做（文件栏里是文件操作）' }
     ],
     anchor: 'workspace'

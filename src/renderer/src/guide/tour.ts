@@ -78,6 +78,17 @@ export interface Rect {
   height: number
 }
 
+/**
+ * 换了一步时目标要不要先滚进来：box 是看得见的范围（窗口和外面每一层会滚动的容器露出来的部分的交集，如顶栏下面的内容区）。
+ * 完整露出来了不滚；完全在外面的滚到中间；露出一部分的（被顶栏挡住了一截）滚到刚好露出来。比看得见的范围还高的只在完全看不见时滚
+ */
+export function scrollNeed(target: { top: number; bottom: number }, box: { top: number; bottom: number }): 'center' | 'nearest' | null {
+  const outside = target.bottom <= box.top || target.top >= box.bottom
+  if (outside) return 'center'
+  const inside = target.top >= box.top - 0.5 && target.bottom <= box.bottom + 0.5
+  return inside || target.bottom - target.top > box.bottom - box.top ? null : 'nearest'
+}
+
 /** 亮出来的框：目标四周留 pad，不超出窗口 */
 export function spotlightRect(target: Rect, view: { width: number; height: number }, pad = 6): Rect {
   const left = Math.max(2, target.left - pad)

@@ -3,7 +3,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cycleKey, MANUAL_NOTE_MAX, MANUAL_TITLE_MAX, type ManualSchedule } from '@shared/manualAssignments'
+import { cycleKey, MANUAL_NOTE_MAX, MANUAL_TITLE_MAX, manualCards, type ManualSchedule } from '@shared/manualAssignments'
 import {
   canModerate,
   changedFields,
@@ -20,6 +20,7 @@ import {
   plazaThread,
   plazaWriteHint,
   readPlazaFields,
+  rebaseFields,
   stripHiddenBlocks,
   trustedDecider,
   validPlazaRepo,
@@ -222,6 +223,12 @@ function fakeGithub(opts: { tokens: Record<string, string>; admins?: string[] })
     exists: true,
     offline: false,
     rateLimited: false,
+    /** 读（GET）都回 502：写照常 */
+    failGet: false,
+    /** 下一次发布：GitHub 收到了、建好了，回复没传回来（超时） */
+    lostReply: false,
+    /** 下一次发布：建好了，回复读不出来 */
+    badBody: false,
     issues: [] as FakeIssue[],
     calls: [] as { method: string; path: string; auth: string | null; ifNoneMatch: string | null; status: number; body?: unknown }[],
     nextId: 1000
@@ -246,6 +253,7 @@ function fakeGithub(opts: { tokens: Record<string, string>; admins?: string[] })
       return new Response(status === 304 ? null : JSON.stringify(data ?? {}), { status, headers: { 'content-type': 'application/json', ...extra } })
     }
     if (gh.offline) throw new TypeError('fetch failed')
+    if (gh.failGet && method === 'GET') return send(502, { message: 'Bad Gateway' })
     if (gh.rateLimited) return send(403, { message: 'API rate limit exceeded' }, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1793000000' })
     if (token && !login) return send(401, { message: 'Bad credentials' })
     const p = url.pathname
@@ -261,6 +269,15 @@ function fakeGithub(opts: { tokens: Record<string, string>; admins?: string[] })
       const b = JSON.parse(String(init.body)) as { title: string; body: string; labels: string[] }
       const issue: FakeIssue = { number: gh.issues.length + 1, title: b.title, body: b.body, user: { login }, state: 'open', labels: (opts.admins ?? []).includes(login) ? b.labels : [], created_at: new Date().toISOString(), comments: [] }
       gh.issues.push(issue)
+      if (gh.lostReply) {
+        gh.lostReply = false
+        throw new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+      }
+      if (gh.badBody) {
+        gh.badBody = false
+        call.status = 201
+        return new Response('{"number":', { status: 201, headers: { 'content-type': 'application/json' } })
+      }
       return send(201, view(issue))
     }
     const m = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)(\/comments)?$/.exec(p)
@@ -317,7 +334,7 @@ describe('作业广场：读写 GitHub', () => {
     expect(plazaRepo({ SPRINGSENSE_PLAZA_REPO: '../../x' })).toBe(PLAZA_REPO)
   })
 
-  it('没有 Token 也能看：带 ETag 再读不算次数；仓库不存在 = 还没开放；连不上时用之前读到的', async () => {
+  it('没有 Token 也能看：带 ETag 再读（没 Token 时 304 也算次数）；仓库不存在 = 还没开放；连不上时用之前读到的', async () => {
     const { ctx, fake } = await setup(null)
     fake.gh.exists = false
     expect((await listPlaza(ctx)).state).toBe('closed')
@@ -338,13 +355,21 @@ describe('作业广场：读写 GitHub', () => {
     expect((await listPlaza(ctx, { force: true })).items).toHaveLength(2)
     expect(fake.gh.calls.at(-1)).toMatchObject({ status: 304 })
     expect(fake.gh.calls.at(-1)!.ifNoneMatch).toBeTruthy()
-    // 点开一条：列表刚读过，只多读一次讨论；force（「刷新广场」）时这一条也重新读
+    // 点开一条：列表刚读过，只多读一次讨论；force（「刷新广场」）时列表刚一起读过也用列表里的，列表是一会儿之前读的就单独读这一条
     let n = fake.gh.calls.length
     expect((await plazaDetail(ctx, 2)).item.title).toBe('别的课')
     expect(fake.gh.calls.slice(n).map((c) => c.path)).toEqual([`/repos/${PLAZA_REPO}/issues/2/comments?per_page=100&page=1`])
     n = fake.gh.calls.length
     await plazaDetail(ctx, 2, { force: true })
-    expect(fake.gh.calls.slice(n).map((c) => c.path)).toEqual([`/repos/${PLAZA_REPO}/issues/2`, `/repos/${PLAZA_REPO}/issues/2/comments?per_page=100&page=1`])
+    expect(fake.gh.calls.slice(n).map((c) => c.path)).toEqual([`/repos/${PLAZA_REPO}/issues/2/comments?per_page=100&page=1`])
+    const later = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 3000)
+    try {
+      n = fake.gh.calls.length
+      await plazaDetail(ctx, 2, { force: true })
+      expect(fake.gh.calls.slice(n).map((c) => c.path)).toEqual([`/repos/${PLAZA_REPO}/issues/2`, `/repos/${PLAZA_REPO}/issues/2/comments?per_page=100&page=1`])
+    } finally {
+      later.mockRestore()
+    }
     // 连不上：显示之前的，说原因
     fake.gh.offline = true
     const stale = await listPlaza(ctx, { force: true })
@@ -581,6 +606,163 @@ describe('作业广场：读写 GitHub', () => {
     expect(list.items).toHaveLength(1)
     expect(list.viewer).toMatchObject({ login: null, canWrite: false, writeHint: 'GitHub Token 无效或已过期，请在设置中重新设置' })
     await expect(commentOnPlaza(ctx, 1, 'hi')).rejects.toThrow('GitHub Token 无效或已过期')
+  })
+
+  it('没 Token 时省着读（304 也算次数）：5 分钟内读过的直接用；打开页面、「刷新」时列表和这一条一起读，这一条用列表里的；有 Token 时 30 秒', async () => {
+    const { ctx, fake } = await setup(null)
+    fake.seed('alice', BLOCK)
+    const paths = (from: number): string[] => fake.gh.calls.slice(from).map((c) => c.path)
+    const list = `/repos/${PLAZA_REPO}/issues?state=open&per_page=100&page=1`
+    const comments = `/repos/${PLAZA_REPO}/issues/1/comments?per_page=100&page=1`
+    // 带着 ?item=1 打开页面：列表和这一条一起读，这一条不单独读
+    let n = fake.gh.calls.length
+    await Promise.all([listPlaza(ctx), plazaDetail(ctx, 1)])
+    expect(paths(n)).toEqual([list, comments])
+    // 「刷新」：一样
+    n = fake.gh.calls.length
+    await Promise.all([listPlaza(ctx, { force: true }), plazaDetail(ctx, 1, { force: true })])
+    expect(paths(n)).toEqual([list, comments])
+    const t0 = Date.now()
+    const spy = vi.spyOn(Date, 'now')
+    try {
+      // 过了一分钟：没 Token 时还不再读；刷新之后（看板上有连着的作业）也不读
+      spy.mockReturnValue(t0 + 60_000)
+      n = fake.gh.calls.length
+      await listPlaza(ctx)
+      await plazaDetail(ctx, 1)
+      await pullFromPlaza(ctx, 1)
+      await followPlazaAfterRefresh(ctx)
+      expect(paths(n)).toEqual([])
+      // 过了 5 分钟：再读；点开一条还是只多读一次讨论
+      spy.mockReturnValue(t0 + 5 * 60_000 + 1)
+      await listPlaza(ctx)
+      await plazaDetail(ctx, 1)
+      expect(paths(n)).toEqual([list, comments])
+      // 有 Token：30 秒就重新读，刷新之后每次都读（304 不算次数）
+      switchUser(ctx, 'bob')
+      spy.mockReturnValue(t0 + 5 * 60_000 + 31_000)
+      n = fake.gh.calls.length
+      await listPlaza(ctx)
+      expect(paths(n)).toContain(list)
+      n = fake.gh.calls.length
+      await followPlazaAfterRefresh(ctx)
+      expect(paths(n)).toContain(list)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('处理异议、修改、提出异议之前要读到最新的：读不到就报错，不按之前读到的处理；只是看的时候照样显示之前读到的', async () => {
+    const { ctx, fake } = await setup('bob')
+    const item = { ...BLOCK, course: '2026-TEST' }
+    fake.seed('alice', item)
+    const d = await objectOnPlaza(ctx, 1, { fields: { ...item, title: '改个名' }, reason: '老师说的' })
+    const objection = d.comments.find((c) => c.kind === 'objection')!
+    // alice 早就打开过这一条（详情记着：待处理）；之后管理员在别的电脑上拒绝了这条异议
+    switchUser(ctx, 'alice')
+    await plazaDetail(ctx, 1, { force: true })
+    fake.gh.issues[0].comments.push({
+      id: 999,
+      user: { login: 'Kevinnb66699' },
+      author_association: 'OWNER',
+      created_at: '2026-11-03T00:00:00Z',
+      body: plazaDecisionBody(PLAZA_REPO, 1, objection.id, false, objection.objection!.fields)
+    })
+    // 这时读接口出错了：不按记着的通过、不改作业、不提异议
+    fake.gh.failGet = true
+    const before = fake.gh.calls.length
+    await expect(decideObjection(ctx, 1, objection.id, true, objection.objection!.fields)).rejects.toThrow('GitHub 暂时出错了（502）')
+    await expect(editPlazaItem(ctx, 1, { ...item, note: '改说明' })).rejects.toThrow('GitHub 暂时出错了（502）')
+    await expect(objectOnPlaza(ctx, 1, { fields: { ...item, note: '改说明' }, reason: '理由' })).rejects.toThrow('GitHub 暂时出错了（502）')
+    expect(fake.gh.calls.slice(before).filter((c) => c.method !== 'GET')).toEqual([])
+    expect(parseItemBlock(fake.gh.issues[0].body)?.title).toBe(item.title)
+    expect((await plazaDetail(ctx, 1, { force: true })).stale).toMatch(/502/)
+  })
+
+  it('提出异议时这条又改过：只提自己改了的那几项，别人刚改的不改回去', async () => {
+    expect(rebaseFields({ ...BLOCK, note: '新的' }, BLOCK, { ...BLOCK, title: '改名' })).toEqual({ title: '改名', note: '新的', schedule: BLOCK.schedule })
+    const { ctx, fake } = await setup('bob')
+    const item = { ...BLOCK, course: '2026-TEST' }
+    fake.seed('alice', item)
+    const seen = (await plazaDetail(ctx, 1)).item
+    // bob 打开「提出异议」（表单按 seen 填好），改名称、写理由的时候 alice 改了说明
+    fake.gh.issues[0].body = plazaItemBody({ ...item, note: 'alice 刚改的说明', updatedAt: '2026-11-05T08:00:00.000Z' })
+    const d = await objectOnPlaza(ctx, 1, { fields: { title: '改个名', note: seen.note, schedule: seen.schedule }, reason: '老师说的', seen })
+    const o = d.comments.find((c) => c.kind === 'objection')!.objection!
+    expect(o.fields).toEqual({ title: '改个名', note: 'alice 刚改的说明', schedule: item.schedule })
+    expect(o.base).toBe('2026-11-05T08:00:00.000Z')
+    expect(fake.gh.issues[0].comments[0].body).toContain('建议修改名称\n')
+    // 自己改的那一项 alice 已经改成一样的了：没有要改的
+    await expect(objectOnPlaza(ctx, 1, { fields: { title: seen.title, note: 'alice 刚改的说明', schedule: seen.schedule }, reason: '一样', seen })).rejects.toThrow('和现在的内容一样')
+    await expect(objectOnPlaza(ctx, 1, { fields: { ...item, title: '再改' }, reason: '理由', seen: { title: '' } as never })).rejects.toThrow('格式不对')
+  })
+
+  it('发布时没收到回复（超时、读不出来）：再点一次发布先找上次发上去的，连上它，不发第二条', async () => {
+    const { ctx, fake } = await setup('bob')
+    const linked = (id: string): unknown => listManualAssignments(ctx).find((x) => x.id === id)?.plaza
+    const m = createManualAssignment(ctx, { title: '课本 P23', note: '', courseId: 'student__2026-TEST', schedule: WEEKLY })
+    fake.gh.lostReply = true
+    await expect(publishToPlaza(ctx, m.id)).rejects.toThrow('无法连接 GitHub')
+    expect(fake.gh.issues).toHaveLength(1)
+    expect(linked(m.id)).toBeUndefined()
+    expect((await publishToPlaza(ctx, m.id)).number).toBe(1)
+    expect(fake.gh.calls.filter((c) => c.method === 'POST')).toHaveLength(1)
+    expect(linked(m.id)).toMatchObject({ number: 1 })
+    // 回复读不出来：说已经发布了；再点一次也是连上那一条
+    const m2 = createManualAssignment(ctx, { title: '实验报告', note: '', courseId: 'student__2026-TEST', schedule: WEEKLY })
+    fake.gh.badBody = true
+    await expect(publishToPlaza(ctx, m2.id)).rejects.toThrow('已经发布了，但 GitHub 返回的内容读不出来')
+    expect((await publishToPlaza(ctx, m2.id)).number).toBe(2)
+    expect(fake.gh.issues).toHaveLength(2)
+    expect(linked(m2.id)).toMatchObject({ number: 2 })
+    // 上次真的没发上去：照常发
+    const m3 = createManualAssignment(ctx, { title: '第三个', note: '', courseId: 'student__2026-TEST', schedule: WEEKLY })
+    fake.gh.offline = true
+    await expect(publishToPlaza(ctx, m3.id)).rejects.toThrow('无法连接 GitHub')
+    fake.gh.offline = false
+    expect((await publishToPlaza(ctx, m3.id)).number).toBe(3)
+    expect(fake.gh.issues).toHaveLength(3)
+  })
+
+  it('自己发布的在别处被删掉了（管理员删的、别的电脑上删的）：打开它时看板上的那份不再连着，能重新发布；拉取的那份还连着', async () => {
+    const { ctx, fake } = await setup('bob')
+    const m = createManualAssignment(ctx, { title: '课本 P23', note: '', courseId: 'student__2026-TEST', schedule: WEEKLY })
+    await publishToPlaza(ctx, m.id)
+    fake.seed('alice', { ...BLOCK, course: '2026-TEST' })
+    const pulled = await pullFromPlaza(ctx, 2)
+    fake.gh.issues[0].state = 'closed'
+    fake.gh.issues[1].state = 'closed'
+    expect((await plazaDetail(ctx, 1, { force: true })).item.state).toBe('closed')
+    expect(listManualAssignments(ctx).find((x) => x.id === m.id)?.plaza).toBeUndefined()
+    expect((await plazaDetail(ctx, 2, { force: true })).item.state).toBe('closed')
+    expect(listManualAssignments(ctx).find((x) => x.id === pulled.id)?.plaza).toMatchObject({ number: 2 })
+    expect((await publishToPlaza(ctx, m.id)).number).toBe(3)
+  })
+
+  it('跟着作业广场改一次性作业的截止时间：完成了的照样完成（改到已经过了的时间、截止之后又延期都是）', async () => {
+    let clock = Date.parse('2026-11-05T12:00:00.000Z')
+    const { ctx, fake } = await setup(null, { now: () => new Date(clock) })
+    const fri = '2026-11-06T13:00:00.000Z'
+    const item = { ...BLOCK, course: '2026-TEST', schedule: { kind: 'once', deadline: fri } as ManualSchedule }
+    fake.seed('alice', item)
+    const pulled = await pullFromPlaza(ctx, 1)
+    // 周四就做完了（提前完成）
+    const doneAt = setManualDone(ctx, pulled.id, fri, true).done[fri]
+    // 异议通过了：其实是周三截止的（已经过了）
+    const wed = '2026-11-04T13:00:00.000Z'
+    fake.gh.issues[0].body = plazaItemBody({ ...item, schedule: { kind: 'once', deadline: wed }, updatedAt: '2026-11-05T13:00:00.000Z' })
+    await listPlaza(ctx, { force: true })
+    let local = listManualAssignments(ctx).find((x) => x.id === pulled.id)!
+    expect(local.done).toEqual({ [wed]: doneAt })
+    expect(manualCards(local, new Date(clock))[0]).toMatchObject({ state: 'done', deadline: wed })
+    // 截止时间过了以后又延期到下周：还是完成的
+    clock = Date.parse('2026-11-07T12:00:00.000Z')
+    const next = '2026-11-13T13:00:00.000Z'
+    fake.gh.issues[0].body = plazaItemBody({ ...item, schedule: { kind: 'once', deadline: next }, updatedAt: '2026-11-07T13:00:00.000Z' })
+    await listPlaza(ctx, { force: true })
+    local = listManualAssignments(ctx).find((x) => x.id === pulled.id)!
+    expect(local.done).toEqual({ [next]: doneAt })
+    expect(manualCards(local, new Date(clock))[0]).toMatchObject({ state: 'done', deadline: next })
   })
 })
 

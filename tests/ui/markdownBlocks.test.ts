@@ -2,7 +2,8 @@
 // 打开一个有 YAML 头、硬换行、表格、指向中文文件名的链接、嵌套列表和列表里的代码、任务列表、公式、引用的文件，
 // 改一段 / 改表格、列表、任务、公式 / 删一段 / 加一段：保存出来的只有那一块变了（按 Lute 的格式写），别的块一个字节都不变
 import { beforeAll, describe, expect, it } from 'vitest'
-import { keepSourceBlocks, sourceChunks, topBlocks } from '../../src/renderer/src/components/workspace/markdownBlocks'
+import { replaceOnce } from '@shared/aiFix'
+import { keepSourceBlocks, sourceChunks, topBlocks, type SourceBlocks } from '../../src/renderer/src/components/workspace/markdownBlocks'
 import { keepHardBreaks } from '../../src/renderer/src/components/workspace/markdownBreaks'
 import { mathOptions } from '../../src/renderer/src/components/workspace/markdownMath'
 
@@ -31,7 +32,7 @@ beforeAll(async () => {
 })
 
 /** 编辑器打开 md（浏览器的 innerHTML 把 <br /> 写成 <br>）：返回 Lute、编辑区的 HTML 和取内容的函数 */
-function open(md: string): { lute: LuteEngine; ir: string; save: (html: string) => string } {
+function open(md: string): { lute: LuteEngine; ir: string; save: SourceBlocks } {
   const lute = newLute()
   keepHardBreaks(lute, md)
   const ir = lute.Md2VditorIRDOM(md).replace(/<br \/>/g, '<br>')
@@ -334,5 +335,31 @@ describe('topBlocks', () => {
 
   it('浏览器的编辑区：元素之间的空白不算，字算一块，注释里的标签不算', () => {
     expect(topBlocks('<p>a</p>\n<hr>\n<!-- <div> -->x<ul><li>b</li></ul>')).toEqual(['<p>a</p>', '<hr>', '\n<!-- <div> -->x', '<ul><li>b</li></ul>'])
+  })
+})
+
+describe('AI 订正「应用」之后（rebase）', () => {
+  /** 和编辑器一样：在现在的内容里换掉一处，整篇重画，取内容改成按换好的原文对齐 */
+  const apply = (lute: LuteEngine, save: SourceBlocks, html: string, find: string, replace: string): { text: string; ir: string } => {
+    const text = replaceOnce(save(html), find, replace)
+    if (text === null) throw new Error(`找不到 ${find}`)
+    const ir = lute.Md2VditorIRDOM(text).replace(/<br \/>/g, '<br>')
+    save.rebase(text, ir)
+    return { text, ir }
+  }
+
+  it('老师写的表格里接连两处订正：取到的和订正后的一字不差（表格不重新对齐），后一处的原文还找得到；之后改别的块表格不动；撤销回去照那时的原文', () => {
+    const md = '# 答案\n\n| 题号 | 答案 |\n|---|---|\n| 1 | 3 |\n| 2 | 5 |\n\n第一段。\n'
+    const { lute, ir, save } = open(md)
+    const one = apply(lute, save, ir, '| 1 | 3 |', '| 1 | 4 |')
+    expect(save(one.ir)).toBe(md.replace('| 1 | 3 |', '| 1 | 4 |'))
+    const two = apply(lute, save, one.ir, '| 2 | 5 |', '| 2 | 6 |')
+    expect(save(two.ir)).toBe('# 答案\n\n| 题号 | 答案 |\n|---|---|\n| 1 | 4 |\n| 2 | 6 |\n\n第一段。\n')
+    // 之后在别的段落里打字：只有那一段变了
+    const typed = edit(two.ir, '第一段', (b) => b.replace('第一段。', '第一段。补'))
+    expect(save(typed)).toBe('# 答案\n\n| 题号 | 答案 |\n|---|---|\n| 1 | 4 |\n| 2 | 6 |\n\n第一段。补\n')
+    // ⌘Z 撤回订正：回到应用之前、打开时的样子
+    expect(save(one.ir)).toBe(one.text)
+    expect(save(ir)).toBe(md)
   })
 })

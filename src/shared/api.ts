@@ -244,17 +244,17 @@ export interface Api {
    * 拉取的（和自己发布的）手动作业和那条连着：读到那条改过了就跟着改（发 manual-assignments-changed）
    */
   plaza: {
-    /** 作业广场上的作业（新发布的在前）：30 秒内读过的直接用；force = 马上重新读（没变时不算 GitHub 的请求次数） */
+    /** 作业广场上的作业（新发布的在前）：30 秒内读过的直接用（没 Token 时 5 分钟）；force = 马上重新读（有 Token 时没变不算 GitHub 的请求次数） */
     list(opts?: { force?: boolean }): Promise<PlazaList>
-    /** 一条作业的详情和讨论（评论、异议和处理结果）：15 秒内读过的直接用 */
+    /** 一条作业的详情和讨论（评论、异议和处理结果）：15 秒内读过的直接用（没 Token 时 5 分钟） */
     detail(number: number, opts?: { force?: boolean }): Promise<PlazaDetail>
     /** 把一个手动作业发布到作业广场（要属于某门课）；发布后它和那条连着 */
     publish(manualId: string): Promise<PlazaItem>
     /** 拉取到自己的看板：新建一个和这条连着的手动作业；已经拉取过的报错（不用 Token） */
     pull(number: number): Promise<ManualAssignment>
     comment(number: number, text: string): Promise<PlazaDetail>
-    /** 提出异议：改成 fields（名称、说明、截止时间）+ 理由 */
-    object(number: number, input: { fields: PlazaFields; reason: string }): Promise<PlazaDetail>
+    /** 提出异议：改成 fields（名称、说明、截止时间）+ 理由。seen：打开表单时的内容（这期间又改过时只提自己改了的那几项） */
+    object(number: number, input: { fields: PlazaFields; reason: string; seen?: PlazaFields }): Promise<PlazaDetail>
     /**
      * 发布的人或管理员通过 / 拒绝一条异议（objection = 那条评论的 id；通过时作业改成异议里的内容）。
      * seen：界面上看到的异议内容；提出的人刚改过（和重新读到的不一样）时报错，不处理

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
-import { placeCard, shouldAutoStart, shouldManualStart, spotlightRect, tourProgress, type Available, type Rect } from '../guide/tour'
+import { placeCard, scrollNeed, shouldAutoStart, shouldManualStart, spotlightRect, tourProgress, type Available, type Rect } from '../guide/tour'
 import { TOUR_STEPS } from '../guide/tourSteps'
 import type { TourSide, TourStep, TourTarget } from '../guide/types'
 import { api } from '../lib/api'
@@ -22,6 +22,20 @@ export function findTarget(t: TourTarget): HTMLElement | null {
     if (r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden') return el
   }
   return null
+}
+
+/** el 看得见的范围（上下）：窗口，和外面每一层能滚动的容器露出来的部分（如顶栏下面的内容区；只裁掉溢出、不能滚的不算，不去滚它） */
+function visibleBox(el: HTMLElement): { top: number; bottom: number } {
+  let top = 0
+  let bottom = window.innerHeight
+  for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+    const oy = getComputedStyle(p).overflowY
+    if (oy !== 'auto' && oy !== 'scroll') continue
+    const r = p.getBoundingClientRect()
+    top = Math.max(top, r.top + p.clientTop)
+    bottom = Math.min(bottom, r.top + p.clientTop + p.clientHeight)
+  }
+  return { top, bottom }
 }
 
 /** 这一步现在能不能放：没有目标的总能放，有目标的要页面上看得见 */
@@ -143,12 +157,13 @@ export function useTour(): TourView {
     setGeometry((g) => (sameGeo(g, next) ? g : next))
   }, [open, step, act])
 
-  // 换了一步：目标在窗口外面（看板往下滚过）先滚进来，再马上量（在画出来之前，卡片不会在旧位置闪一下）
+  // 换了一步：目标没有完整露出来（看板往下滚过，被顶栏挡住了、在窗口外面）先滚进来，再马上量（在画出来之前，卡片不会在旧位置闪一下）
   useLayoutEffect(() => {
     if (!open || !step?.target) return
     const el = findTarget(step.target)
     const r = el?.getBoundingClientRect()
-    if (el && r && (r.bottom < 0 || r.top > window.innerHeight)) el.scrollIntoView({ block: 'center' })
+    const block = el && r ? scrollNeed(r, visibleBox(el)) : null
+    if (el && block) el.scrollIntoView({ block })
   }, [open, step])
   useLayoutEffect(() => measure(), [measure])
   useEffect(() => {

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { DatePicker, Input, Modal, Segmented, TimePicker } from 'antd'
 import dayjs, { type Dayjs } from 'dayjs'
 import { MANUAL_NOTE_MAX, MANUAL_TITLE_MAX, WEEKDAY_NAMES, WEEKDAY_ORDER, type ManualSchedule } from '@shared/manualAssignments'
-import { changedFields, PLAZA_FIELD_LABELS, PLAZA_REASON_MAX, type PlazaFields } from '@shared/plaza'
+import { changedFields, PLAZA_FIELD_LABELS, PLAZA_REASON_MAX, rebaseFields, type PlazaFields } from '@shared/plaza'
 import { cx } from '../../ui/format'
 import { IconMessage, IconPencil } from '../../ui/icons'
 import form from '../dashboard/ManualAssignmentModal.module.css'
@@ -14,8 +14,8 @@ interface Props {
   /** 现在作业广场上的内容（表单里先填好它） */
   current: PlazaFields
   saving: boolean
-  /** 提交；成功了父组件关掉弹窗 */
-  onOk(fields: PlazaFields, reason: string): void
+  /** 提交；成功了父组件关掉弹窗。seen：打开弹窗时的内容（表单按它填好；提出异议时交给主进程，这期间又改过时只提自己改了的那几项） */
+  onOk(fields: PlazaFields, reason: string, seen: PlazaFields): void
   onCancel(): void
   /** 关闭的动画放完了（见 useClosingModal） */
   afterClose(): void
@@ -26,6 +26,7 @@ type Kind = ManualSchedule['kind']
 /** 提出异议 / 修改：名称、截止时间（每周循环或一次性）、说明，先填好现在的；下面实时写出改了哪几项。填过东西点外面、按 Esc 不关 */
 export default function PlazaFieldsModal({ open, mode, current, saving, onOk, onCancel, afterClose }: Props): React.JSX.Element {
   const s = current.schedule
+  const [seen] = useState<PlazaFields>(() => ({ title: current.title, note: current.note, schedule: current.schedule }))
   const [title, setTitle] = useState(current.title)
   const [note, setNote] = useState(current.note)
   const [kind, setKind] = useState<Kind>(s.kind)
@@ -48,7 +49,8 @@ export default function PlazaFieldsModal({ open, mode, current, saving, onOk, on
         ? { kind: 'once', deadline: deadline.second(0).millisecond(0).toISOString() }
         : null
   const fields: PlazaFields | null = schedule && title.trim() ? { title: title.trim(), note: note.trim(), schedule } : null
-  const changed = fields ? changedFields(current, fields) : []
+  // 提出异议：和主进程一样只算自己改了的那几项（弹窗开着时这条又改过，没动的不算）
+  const changed = fields ? changedFields(current, mode === 'objection' ? rebaseFields(current, seen, fields) : fields) : []
   const ready = !!fields && changed.length > 0 && (mode === 'edit' || !!reason.trim())
   const toggleDay = (d: number): void => {
     setDirty(true)
@@ -76,7 +78,7 @@ export default function PlazaFieldsModal({ open, mode, current, saving, onOk, on
       keyboard={!dirty}
       onCancel={onCancel}
       afterClose={afterClose}
-      onOk={() => ready && fields && onOk(fields, reason.trim())}
+      onOk={() => ready && fields && onOk(fields, reason.trim(), seen)}
     >
       <div className={form.form}>
         <p className={form.hint}>

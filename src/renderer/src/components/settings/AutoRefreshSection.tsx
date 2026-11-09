@@ -45,10 +45,11 @@ export default function AutoRefreshSection({ minutes, nextAt, waiting, lastAt, r
   return (
     <Section icon={<IconRefresh size={18} />} title="自动刷新" desc="应用开着的时候，每隔一段时间自动同步所有课程、拉取新作业。打开窗口时总会先刷新一次。">
       <div className={styles.field}>
-        <label htmlFor="auto-refresh" className={styles.label}>
-          多久刷新一次
+        {/* 「?」放在 <label> 外面：不然它的名字（「说明：…」）也算进下拉框的名字里 */}
+        <span className={styles.label}>
+          <label htmlFor="auto-refresh">多久刷新一次</label>
           <HelpHint id="autoRefresh" />
-        </label>
+        </span>
         <div className={styles.row}>
           <Select
             id="auto-refresh"

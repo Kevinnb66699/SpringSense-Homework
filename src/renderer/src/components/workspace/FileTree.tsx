@@ -337,7 +337,23 @@ export default function FileTree(props: Props): React.JSX.Element {
   }
 
   return (
-    <div ref={paneRef} className={styles.pane}>
+    <div
+      ref={paneRef}
+      className={styles.pane}
+      onKeyDown={(e) => {
+        // 焦点在文件栏里哪里都行（行上、点过的空白处、上面的按钮和「?」）；右键菜单、说明等浮层里的不算（它们在 React 里也算这里面）
+        if (!e.currentTarget.contains(e.target as Node)) return
+        // ⌘Z / ⇧⌘Z：撤销 / 重做文件栏里的操作；不再交给菜单栏的「撤销」（它会撤销编辑器里的字）
+        const history = historyKeyOf(e.nativeEvent)
+        if (!history) return
+        e.preventDefault()
+        e.stopPropagation()
+        // 按住不放时的自动重复不算（一步要等淡出、读文件树，重复的会排着队，松开之后还在一步一步撤销）
+        if (e.repeat) return
+        if (history === 'undo') props.onUndo()
+        else props.onRedo()
+      }}
+    >
       <div className={styles.toolbar}>
         <span className={styles.title}>
           <span>文件</span>
@@ -378,19 +394,8 @@ export default function FileTree(props: Props): React.JSX.Element {
           className={cx(styles.scroll, (drop.target === props.dir || (target?.ok && target.dir === props.dir)) && styles.dropRoot)}
           tabIndex={-1}
           onKeyDown={(e) => {
-            // 焦点在文件栏里哪里都行（行上、点过的空白处）；右键菜单等浮层里的不算（它们在 React 里也算这里面）
+            // 行上、点过的空白处；右键菜单等浮层里的不算（它们在 React 里也算这里面）。⌘Z / ⇧⌘Z 在外面整个文件栏上
             if (!e.currentTarget.contains(e.target as Node)) return
-            // ⌘Z / ⇧⌘Z：撤销 / 重做文件栏里的操作；不再交给菜单栏的「撤销」（它会撤销编辑器里的字）
-            const history = historyKeyOf(e.nativeEvent)
-            if (history) {
-              e.preventDefault()
-              e.stopPropagation()
-              // 按住不放时的自动重复不算（一步要等淡出、读文件树，重复的会排着队，松开之后还在一步一步撤销）
-              if (e.repeat) return
-              if (history === 'undo') props.onUndo()
-              else props.onRedo()
-              return
-            }
             // Esc 不再多选
             if (e.key !== 'Escape' || !multi) return
             e.preventDefault()

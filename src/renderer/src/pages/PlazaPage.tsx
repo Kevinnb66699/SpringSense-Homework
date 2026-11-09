@@ -148,9 +148,9 @@ export default function PlazaPage(): React.JSX.Element {
           saving={act.busy(`${modal.value.mode === 'objection' ? 'object' : 'edit'}:${modal.value.item.number}`)}
           onCancel={() => setForm(null)}
           afterClose={modal.afterClose}
-          onOk={(fields, reason) => {
+          onOk={(fields, reason, seen) => {
             const n = modal.value.item!.number
-            void (modal.value.mode === 'objection' ? act.object(n, fields, reason) : act.edit(n, fields)).then((ok) => ok && setForm(null))
+            void (modal.value.mode === 'objection' ? act.object(n, fields, reason, seen) : act.edit(n, fields)).then((ok) => ok && setForm(null))
           }}
         />
       )}

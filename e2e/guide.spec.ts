@@ -304,6 +304,8 @@ test('功能旁边的小「?」：鼠标停上去显示、移开收起；点一�
   const pop = page.locator('[data-help-hint-pop="autoRefresh"]')
   await hint.scrollIntoViewIfNeeded()
   await expect(hint).toHaveAccessibleName('说明：自动刷新')
+  // 「?」不在 <label> 里：下拉框的名字里没有「说明：…」
+  await expect(page.getByRole('combobox', { name: '多久刷新一次', exact: true })).toBeVisible()
   await hint.hover()
   await expect(pop).toBeVisible()
   await expect(pop).toContainText('电脑醒来后会补上错过的那次')
@@ -346,6 +348,9 @@ test('功能旁边的小「?」：鼠标停上去显示、移开收起；点一�
   await page.getByText('assignment-01').first().click()
   await page.locator('[data-help-hint="fileUndo"]').click()
   await expect(page.locator('[data-help-hint-pop="fileUndo"]')).toContainText('⇧⌘Z')
+  // 照说明按 ⌘Z（焦点还在「?」上，也在文件栏里）：算文件栏的（还没有文件操作：说没有可以撤销的），不交给菜单栏的「撤销」
+  await page.keyboard.press('Meta+KeyZ')
+  await expect(page.getByText('没有可以撤销的文件操作')).toBeVisible()
   await page.locator('[data-help-hint="fileUndo"]').click()
   await page.getByRole('tab', { name: 'AI 检查' }).click()
   // 等「会发送给 …」读出来（读出来之前标题短一些，「?」会挪位置）

@@ -238,6 +238,31 @@ describe('校验 AI 给的订正', () => {
     expect(r.edits.at(-1)?.find).toBe(`第${FIX_EDITS_MAX - 1}行`)
   })
 
+  it('说的是只读的、没发送的文件或作业要求：先在提示词里的所有文件里认，认出来不能订正就去掉，不挪到另一个同名的能订正的文件上', () => {
+    const two = [
+      { path: 'assignment-01/第2题/main.c', text: '#include <stdio.h>\nint main(void) { return 1; }\n' },
+      { path: 'assignment-01/sub/README.md', text: '# 我的说明\n' }
+    ]
+    const known = ['assignment-01/第1题/main.c', 'assignment-01/第2题/main.c', 'assignment-01/sub/README.md', 'assignment-01/README.md']
+    const r = normalizeFixEdits(
+      {
+        edits: [
+          // 第 1 题的 main.c 是 GBK（只读）、作业要求的 README.md：不订正
+          { file: 'assignment-01/第1题/main.c', find: '#include <stdio.h>', replace: '#include <stdlib.h>' },
+          { file: 'README.md', find: '# 我的说明', replace: '# 说明' },
+          // 只写了文件名、有两个 main.c：认不出
+          { file: 'main.c', find: 'return 1;', replace: 'return 0;' },
+          { file: '第2题/main.c', find: 'return 1;', replace: 'return 0;' }
+        ]
+      },
+      { files: two, known, dir: 'assignment-01', name: 'DeepSeek' }
+    )
+    expect(r.edits.map((e) => e.file)).toEqual(['assignment-01/第2题/main.c'])
+    expect(r.skipped).toBe(3)
+    // 没传 known（只有能订正的文件）时只写文件名照样认
+    expect(normalizeFixEdits({ edits: [{ file: 'main.c', find: 'return 1;', replace: 'return 0;' }] }, { files: two, dir: 'assignment-01', name: 'DeepSeek' }).edits).toHaveLength(1)
+  })
+
   it('回复里没有 edits 列表：解析不了；空的列表是「没有要订正的」', () => {
     expect(() => normalizeFixEdits({ changes: [] }, { files, dir: 'assignment-01', name: 'DeepSeek' })).toThrow('DeepSeek 返回的内容无法解析')
     expect(norm([])).toEqual({ edits: [], skipped: 0 })

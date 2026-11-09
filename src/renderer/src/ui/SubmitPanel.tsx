@@ -271,11 +271,14 @@ export default function SubmitPanel(p: SubmitPanelProps): React.JSX.Element {
         ) : null}
 
         {p.phase !== 'running' && (
-          <label className={styles.outsideSwitch}>
-            <Switch size="small" checked={p.showOutside} onChange={p.onShowOutsideChange} />
-            显示作业文件夹外的改动{p.outsideCount ? `（${p.outsideCount}）` : ''}
+          // 「?」放在 <label> 外面：不然它的名字（「说明：…」）也算进开关的名字里
+          <div className={styles.outsideSwitch}>
+            <label className={styles.outsideLabel}>
+              <Switch size="small" checked={p.showOutside} onChange={p.onShowOutsideChange} />
+              显示作业文件夹外的改动{p.outsideCount ? `（${p.outsideCount}）` : ''}
+            </label>
             <HelpHint id="submitOutside" />
-          </label>
+          </div>
         )}
         {p.phase !== 'running' && p.showOutside && !p.outsideCount && <span className={styles.outsideHint}>作业文件夹外没有改动</span>}
         {p.phase !== 'running' && outside.length > 0 && (
