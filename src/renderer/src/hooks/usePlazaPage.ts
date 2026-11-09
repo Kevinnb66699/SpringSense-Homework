@@ -1,16 +1,18 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { plazaCourseKey, sameCourseKey, samePlazaRepo, type PlazaItem } from '@shared/plaza'
 import { withLeaving } from '../lib/leavingRows'
 import { useCourses } from '../store/courses'
 import { useManual } from '../store/manualAssignments'
 import { usePlaza } from '../store/plaza'
+import { useRefresh } from '../store/refresh'
 
 const itemKey = (i: PlazaItem): number => i.number
 
 /**
  * 作业广场页面的数据（逻辑部分；样子在 components/plaza）：打开页面时读列表；科目筛选（自己的课 + 全部）；
  * 选中的那一条在地址里（?item=12，看板卡片上的「在作业广场查看」直接跳过来），选了就读它的讨论；哪些已经拉取到看板上了。
+ * 没有单独的「刷新广场」：顶栏的「刷新」（和定时自动刷新）一开始，作业广场也马上重新读（不等课程同步完）。
  * 列表的行：重新读到后不在了的（自己刚删掉的、别处删掉的、刷新后不在了的）先留着放完收起的动画（leave 时拿掉）
  */
 export function usePlazaPage() {
@@ -26,6 +28,20 @@ export function usePlazaPage() {
   useEffect(() => {
     if (selected) void usePlaza.getState().loadDetail(selected)
   }, [selected])
+  const reload = (): void => {
+    void usePlaza.getState().load(true)
+    if (selected) void usePlaza.getState().loadDetail(selected, true)
+  }
+  // 顶栏的「刷新」开始了一次（store 里的计数，刷新很快结束也不会漏）：作业广场一起重新读
+  const started = useRefresh((s) => s.started)
+  const seenStart = useRef(started)
+  const reloadRef = useRef(reload)
+  reloadRef.current = reload
+  useEffect(() => {
+    if (started === seenStart.current) return
+    seenStart.current = started
+    reloadRef.current()
+  }, [started])
 
   // 自己的课：课程代号相同的（同一门课添加了两次）只算一个
   const courses = useMemo(() => {
@@ -78,9 +94,7 @@ export function usePlazaPage() {
     courseName: (key: string): string | undefined => courses.find((c) => sameCourseKey(c.key, key))?.name,
     setCourse: (key: string | null) => usePlaza.getState().setCourse(key),
     select: (n: number | null) => setParams(n ? { item: String(n) } : {}, { replace: true }),
-    refresh: () => {
-      void usePlaza.getState().load(true)
-      if (selected) void usePlaza.getState().loadDetail(selected, true)
-    }
+    /** 重新读（出错时的「重试」） */
+    refresh: reload
   }
 }

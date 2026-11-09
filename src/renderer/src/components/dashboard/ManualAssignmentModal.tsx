@@ -44,6 +44,9 @@ type Kind = ManualSchedule['kind']
 /** 新建一次性作业时默认的截止时间：明天 21:00 */
 const tomorrowEvening = (): Dayjs => dayjs().add(1, 'day').hour(21).minute(0).second(0).millisecond(0)
 
+/** 没选课时「同时发布到作业广场」勾不了的原因 */
+const NEED_COURSE = '先在上面选一门课才能发布：作业广场按课程分，同学们按课程找作业、拉到自己对应的课上（选了课也不会马上建文件夹）。'
+
 /** 添加 / 修改手动作业（挂载即打开）：名称、属于哪门课（和作业库里的文件夹）、每周循环（星期几 + 时间）或一次性（一个截止时间）、说明 */
 export default function ManualAssignmentModal({ initial, courses, plaza: plazaOpt, onOpenPlaza, onOk, onCancel }: Props): React.JSX.Element {
   const now = useNow()
@@ -63,9 +66,10 @@ export default function ManualAssignmentModal({ initial, courses, plaza: plazaOp
   const [time, setTime] = useState<Dayjs>(dayjs(`2000-01-01T${s?.kind === 'weekly' ? s.time : '21:00'}`))
   const [deadline, setDeadline] = useState<Dayjs | null>(s?.kind === 'once' ? dayjs(s.deadline) : tomorrowEvening())
   const [saving, setSaving] = useState(false)
-  // 同时发布到作业广场（只在新建、选了课时有）
+  // 同时发布到作业广场（新建时都有；作业广场按课程分，没选课时勾不了，说为什么）
   const [publish, setPublish] = useState(false)
-  const canOfferPublish = !initial && !!plazaOpt && !!courseId
+  const canOfferPublish = !initial && !!plazaOpt
+  const publishBlocked = plazaOpt?.hint ?? (courseId ? null : NEED_COURSE)
   // 填过东西就不能点外面、按 Esc 关掉（不然填的都丢了）
   const [dirty, setDirty] = useState(false)
   const touch = <T,>(set: (v: T) => void) => (v: T): void => {
@@ -115,7 +119,7 @@ export default function ManualAssignmentModal({ initial, courses, plaza: plazaOp
         try {
           await onOk(
             { title: title.trim(), note, courseId: courseId || null, schedule, ...(courseId ? { folder: manualFolderName(folder) } : {}) },
-            { publish: canOfferPublish && publish && !plazaOpt?.hint }
+            { publish: canOfferPublish && publish && !publishBlocked }
           )
         } finally {
           setSaving(false)
@@ -170,7 +174,7 @@ export default function ManualAssignmentModal({ initial, courses, plaza: plazaOp
             <p className={styles.hint}>
               {created
                 ? '已经建在这门课的作业库里了，名字不能再改。'
-                : '第一次点「打开」时在这门课的作业库里建这个文件夹（里面放一个 README.md），作业写在里面，和老师的作业一样提交；重名的会加 -2。'}
+                : '不会马上建：第一次点「打开」时才在这门课的作业库里建这个文件夹（里面放一个 README.md），作业写在里面，和老师的作业一样提交；不点「打开」就不建。重名的会加 -2。'}
             </p>
           </div>
         )}
@@ -219,11 +223,11 @@ export default function ManualAssignmentModal({ initial, courses, plaza: plazaOp
         </label>
         <Reveal open={canOfferPublish}>
           <div className={styles.field}>
-            <Checkbox checked={publish && !plazaOpt?.hint} disabled={!!plazaOpt?.hint} onChange={(e) => touch(setPublish)(e.target.checked)}>
+            <Checkbox checked={publish && !publishBlocked} disabled={!!publishBlocked} onChange={(e) => touch(setPublish)(e.target.checked)}>
               同时发布到作业广场
             </Checkbox>
             <p className={plaza.publishHint}>
-              {plazaOpt?.hint ?? '发布后同学们都能看到（作业广场是公开的 GitHub 仓库），可以拉取到自己的看板、一起讨论；内容不对的可以提出异议，你来通过或拒绝。'}
+              {publishBlocked ?? '发布后同学们都能看到（作业广场是公开的 GitHub 仓库），可以拉取到自己的看板、一起讨论；内容不对的可以提出异议，你来通过或拒绝。'}
             </p>
           </div>
         </Reveal>

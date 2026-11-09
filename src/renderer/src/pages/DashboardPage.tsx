@@ -2,7 +2,7 @@ import { githubConnection } from '../lib/connection'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { manualCards, scheduleLabel, type ManualAssignment, type ManualAssignmentInput, type ManualCard } from '@shared/manualAssignments'
-import { plazaCourseKey, plazaWriteHint } from '@shared/plaza'
+import { plazaWriteHint } from '@shared/plaza'
 import type { AssignmentInfo, AssignmentOverride } from '@shared/types'
 import AssignmentCard, { type AssignmentCardAction } from '../ui/AssignmentCard'
 import ManualAssignmentCard, { type ManualCardAction } from '../ui/ManualAssignmentCard'
@@ -16,10 +16,13 @@ import DeadlineModal from '../components/dashboard/DeadlineModal'
 import EstimateModal from '../components/dashboard/EstimateModal'
 import ManualAssignmentModal from '../components/dashboard/ManualAssignmentModal'
 import OnboardingChecklist from '../components/dashboard/OnboardingChecklist'
+import PlazaPublishCourseModal from '../components/plaza/PlazaPublishCourseModal'
 import { useRestoreStash, useSyncCourse } from '../components/courses/useSyncCourse'
 import { useClassmateViewer } from '../hooks/useClassmateViewer'
+import { useClosingModal } from '../hooks/useClosingModal'
 import { useManualFolders } from '../hooks/useManualFolders'
 import { usePlazaActions } from '../hooks/usePlazaActions'
+import { usePublishToPlaza } from '../hooks/usePublishToPlaza'
 import { api, ApiError } from '../lib/api'
 import { openErrorDetail, useFeedback } from '../lib/feedback'
 import { useAssignments } from '../store/assignments'
@@ -87,6 +90,9 @@ export default function DashboardPage(): React.JSX.Element {
   const manualFolders = useManualFolders()
   // 作业广场：发布（「…」菜单、添加作业时勾选）
   const plaza = usePlazaActions()
+  // 「发布到作业广场」：还没选课的先选一门课（弹窗关的时候放完动画再拿掉）
+  const publishing = usePublishToPlaza(plaza)
+  const publishModal = useClosingModal(!!publishing.item, publishing.item)
   const classmates = useClassmates((s) => s.byCourse)
   const classmatesRefreshing = useClassmates((s) => s.refreshing > 0)
   // 正在看哪个作业的同学提交情况
@@ -202,7 +208,7 @@ export default function DashboardPage(): React.JSX.Element {
       case 'open':
         return manualFolders.open(c.item)
       case 'publish':
-        void plaza.publish(c.item, { confirm: true })
+        publishing.start(c.item)
         return
       case 'plaza':
         if (c.item.plaza) navigate(`/plaza?item=${c.item.plaza.number}`)
@@ -285,13 +291,12 @@ export default function DashboardPage(): React.JSX.Element {
     ...(filter.showHidden ? hidden.map((a): Entry => ({ kind: 'course', a })) : [])
   ]
   const courseName = (id: string | null): string | undefined => (id ? statuses.find((s) => s.course.id === id)?.course.name : undefined)
-  // 作业广场：属于某门课（课还在、认得出课程代号）、还没发布过的才能发布；刚按作业广场改过的提示一下
+  // 作业广场：还没发布过的都能发布（没选课的发布时先选一门课）；刚按作业广场改过的提示一下
   const plazaOf = (m: ManualAssignment): { linked: boolean; canPublish: boolean; followedAt: string | null } => {
-    const course = m.courseId ? statuses.find((s) => s.course.id === m.courseId)?.course : undefined
     const at = m.plaza?.changedAt
     return {
       linked: !!m.plaza,
-      canPublish: !m.plaza && !!course && !!plazaCourseKey(course),
+      canPublish: !m.plaza,
       followedAt: at && now.getTime() - Date.parse(at) < PLAZA_FOLLOWED_MS ? at : null
     }
   }
@@ -420,6 +425,18 @@ export default function DashboardPage(): React.JSX.Element {
           onOk={async (deadline) => {
             if (await save(editing, { ...editing.override, deadline }, '截止时间已更新')) setEditing(null)
           }}
+        />
+      )}
+      {publishModal.mounted && publishModal.value && (
+        <PlazaPublishCourseModal
+          key={publishModal.value.id}
+          open={!!publishing.item}
+          item={publishModal.value}
+          choices={publishing.choices}
+          saving={publishing.saving}
+          onOk={(courseId) => void publishing.confirm(courseId)}
+          onCancel={publishing.cancel}
+          afterClose={publishModal.afterClose}
         />
       )}
       {manualEditing && (

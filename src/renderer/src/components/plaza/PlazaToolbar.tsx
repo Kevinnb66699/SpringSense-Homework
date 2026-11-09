@@ -1,7 +1,7 @@
 import Btn from '../courses/Btn'
 import { courseCode, courseColorVars } from '../../ui/courseColors'
 import { cx } from '../../ui/format'
-import { IconExternal, IconRefresh } from '../../ui/icons'
+import { IconExternal } from '../../ui/icons'
 import chips from '../dashboard/DashboardFilters.module.css'
 import styles from './Plaza.module.css'
 
@@ -12,15 +12,13 @@ interface Props {
   selected: string | null
   /** 每门课（和「全部」）有几条 */
   counts: { all: number; byKey: Record<string, number> } | null
-  refreshing: boolean
   onSelect(key: string | null): void
-  onRefresh(): void
   /** 在 GitHub 上看整个作业广场；还没读到时不传 */
   onOpenRepo?(): void
 }
 
-/** 顶部一行：按科目筛选（全部 + 自己的课，一次选一个，样子同看板的课程筛选）+ 刷新、在 GitHub 上看 */
-export default function PlazaToolbar({ courses, selected, counts, refreshing, onSelect, onRefresh, onOpenRepo }: Props): React.JSX.Element {
+/** 顶部一行：按科目筛选（全部 + 自己的课，一次选一个，样子同看板的课程筛选）+ 在 GitHub 上看（刷新用顶栏的「刷新」） */
+export default function PlazaToolbar({ courses, selected, counts, onSelect, onOpenRepo }: Props): React.JSX.Element {
   const label = (text: string, n: number | undefined): string => (n === undefined ? text : `${text} ${n}`)
   return (
     <div className={styles.bar}>
@@ -53,9 +51,6 @@ export default function PlazaToolbar({ courses, selected, counts, refreshing, on
             在 GitHub 上看
           </Btn>
         )}
-        <Btn size="sm" icon={<IconRefresh size={13} />} loading={refreshing} onClick={onRefresh}>
-          刷新广场
-        </Btn>
       </div>
     </div>
   )

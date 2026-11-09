@@ -3,8 +3,10 @@
 // 已有的作业从「…」发布、删掉自己发布的再重新发布、评论、提出异议 → 换成发布的人：通过异议，拉取的那份跟着改（「已按作业广场更新」）
 // → 换成管理员：拒绝别人的异议、删除，别处删掉的刷新后拿掉 → 减少动态效果时过渡是 0。头像（github.com）一律不让加载。
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { WEEKDAY_NAMES } from '../src/shared/manualAssignments'
 import { parseItemBlock, plazaIssueTitle, plazaItemBody, plazaObjectionBody, type PlazaBlock } from '../src/shared/plaza'
@@ -233,8 +235,9 @@ test('没有 Token：按科目看、看讨论、拉取（不拉第二份）；�
   await expect(row('第 3 章习题').getByText('已拉取')).toBeVisible()
   // 没有 Token 时只读：一个写请求都没有，也没带 Token
   expect(calls.every((c) => c.method === 'GET' && c.who === null)).toBe(true)
-  // 再读一次：ETag 没变时回 304
-  await page.getByRole('button', { name: '刷新广场' }).click()
+  // 没有单独的「刷新广场」：顶栏的「刷新」也重新读作业广场（ETag 没变时回 304）
+  await expect(page.getByRole('button', { name: '刷新广场' })).toHaveCount(0)
+  await page.getByRole('banner').getByRole('button', { name: '刷新', exact: true }).click()
   await expect.poll(() => calls.some((c) => c.status === 304)).toBe(true)
 
   await nav(page, '作业看板').click()
@@ -258,12 +261,13 @@ test('没有 Token：按科目看、看讨论、拉取（不拉第二份）；�
 
 test('连上 Token：添加作业时同时发布、已有的作业从「…」发布；评论；提出异议（不能自己处理）', async () => {
   await relaunch('e2e-student')
-  // ---- 添加作业，选了课才有「同时发布到作业广场」 ----
+  // ---- 添加作业：没选课时「同时发布到作业广场」勾不了（说为什么，不会马上建文件夹），选了课才能勾 ----
   const day = (new Date().getDay() + 2) % 7
   await page.getByRole('button', { name: '添加作业' }).click()
   const dialog = page.getByRole('dialog', { name: '添加作业' })
   await dialog.getByLabel('作业名称').fill('课本 P23 习题')
-  await expect(dialog.getByRole('checkbox', { name: '同时发布到作业广场' })).toHaveCount(0)
+  await expect(dialog.getByRole('checkbox', { name: '同时发布到作业广场' })).toBeDisabled()
+  await expect(dialog.getByText(/先在上面选一门课才能发布：作业广场按课程分.*选了课也不会马上建文件夹/)).toBeVisible()
   await dialog.getByRole('combobox', { name: '属于哪门课' }).click()
   await page.locator('.ant-select-dropdown:visible .ant-select-item-option').filter({ hasText: '2026-TEST' }).click()
   await dialog.getByRole('checkbox', { name: '同时发布到作业广场' }).check()
@@ -295,6 +299,34 @@ test('连上 Token：添加作业时同时发布、已有的作业从「…」�
   await expect(page.getByRole('menuitem', { name: '在作业广场查看' })).toBeVisible()
   await expect(page.getByRole('menuitem', { name: '发布到作业广场' })).toHaveCount(0)
   await page.keyboard.press('Escape')
+
+  // ---- 没选课的作业：「…」里也有「发布到作业广场」，先选一门课（只设上课程，不建文件夹）再发布 ----
+  await page.getByRole('button', { name: '添加作业' }).click()
+  const d3 = page.getByRole('dialog', { name: '添加作业' })
+  await d3.getByLabel('作业名称').fill('课堂小测订正')
+  await d3.getByRole('radio', { name: '一次性' }).click()
+  await d3.getByRole('button', { name: '添加' }).click()
+  await expect(page.getByText('已添加「课堂小测订正」')).toBeVisible()
+  await card('课堂小测订正').getByRole('button', { name: '更多操作' }).click()
+  await page.getByRole('menuitem', { name: '发布到作业广场' }).click()
+  const pick = page.getByRole('dialog', { name: '发布到作业广场' })
+  await expect(pick).toContainText('还没选是哪门课')
+  await expect(pick).toContainText('不会在作业库里建文件夹')
+  // 只有一门能选的课：已经选好
+  await expect(pick.getByRole('combobox', { name: '属于哪门课' })).toBeVisible()
+  // 弹窗放完出现的动画再截图（给人看的）
+  await expect(page.locator('.ant-modal[class*="-appear"], .ant-modal[class*="-enter"]')).toHaveCount(0)
+  await shot('03b-publish-pick-course')
+  await pick.getByRole('button', { name: '发布', exact: true }).click()
+  await expect(page.getByText('已把「课堂小测订正」发布到作业广场')).toBeVisible()
+  await expect(pick).toHaveCount(0)
+  const fromNoCourse = issues.find((i) => i.title === '[2026-TEST] 课堂小测订正')!
+  expect(parseItemBlock(fromNoCourse.body)).toMatchObject({ course: '2026-TEST', title: '课堂小测订正' })
+  // 本地这份设上了课程、连着作业广场，没有建文件夹
+  const saved = (JSON.parse(readFileSync(join(userData, 'manual-assignments.json'), 'utf8')) as { items: { title: string; courseId: string | null; folder?: { created: boolean }; plaza?: unknown }[] }).items.find((m) => m.title === '课堂小测订正')!
+  expect(saved.courseId).toBe('student__2026-TEST')
+  expect(saved.plaza).toBeTruthy()
+  expect(saved.folder?.created ?? false).toBe(false)
 
   // ---- 作业广场：自己发布的算已拉取 ----
   await nav(page, '作业广场').click()
@@ -404,7 +436,7 @@ test('管理员：处理别人的异议（拒绝）、删除别人发布的；�
   // 在别处删掉的（别的电脑上、GitHub 网页上）：刷新后收起、拿掉
   await expect(row('课本 P23 习题')).toBeVisible()
   issues.find((i) => i.title === '[2026-TEST] 课本 P23 习题')!.state = 'closed'
-  await page.getByRole('button', { name: '刷新广场' }).click()
+  await page.getByRole('banner').getByRole('button', { name: '刷新', exact: true }).click()
   await expect(row('课本 P23 习题')).toHaveCount(0)
   await expect(row('第 3 章习题（1–12 题）')).toBeVisible()
   // 别人发布的也能修改
@@ -432,7 +464,7 @@ test('减少动态效果：出现、消失、淡入的时长都是 0；平时有
   await page.emulateMedia({ reducedMotion: 'reduce' })
   try {
     expect((await durations()).every((d) => /^0s(, 0s)*$/.test(d))).toBe(true)
-    // 选了课才出现的「同时发布到作业广场」：直接出现、消失
+    // 「同时发布到作业广场」一直在（没 Token、没选课时勾不了）：外面那层的过渡是 0
     await nav(page, '作业看板').click()
     await page.getByRole('button', { name: '添加作业' }).click()
     const dialog = page.getByRole('dialog', { name: '添加作业' })
@@ -444,7 +476,7 @@ test('减少动态效果：出现、消失、淡入的时长都是 0；平时有
     expect(await dialog.locator('[data-reveal]').evaluate((el) => getComputedStyle(el).transitionDuration)).toMatch(/^0s(, 0s)*$/)
     await dialog.getByRole('combobox', { name: '属于哪门课' }).click()
     await page.locator('.ant-select-dropdown:visible .ant-select-item-option').filter({ hasText: '不属于任何课' }).click()
-    await expect(box).toHaveCount(0)
+    await expect(box).toBeDisabled()
     await dialog.getByRole('button', { name: '取消' }).click()
   } finally {
     await page.emulateMedia({ reducedMotion: 'no-preference' })

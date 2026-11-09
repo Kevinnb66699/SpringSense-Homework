@@ -570,6 +570,18 @@ describe('全局刷新：启动时自动刷新的结果也显示在顶栏刷新�
     expect(useRefresh.getState()).toMatchObject({ state: { running: false, lastAt: 't1' }, results: next, finished: 1 })
   })
 
+  it('刷新 store：开始了几次（started）——从没在刷新变成在刷新才算，刷新中的进度事件不算（作业广场据此一起重新读）', async () => {
+    const { useRefresh } = await load('store/refresh')
+    expect(useRefresh.getState().started).toBe(0)
+    useRefresh.getState().setState({ running: true, progress: { done: 0, total: 2 }, lastAt: null })
+    useRefresh.getState().setState({ running: true, progress: { done: 1, total: 2 }, lastAt: null })
+    expect(useRefresh.getState().started).toBe(1)
+    useRefresh.getState().setState({ running: false, lastAt: 't1', results: [] })
+    useRefresh.getState().setState({ running: true, progress: { done: 0, total: 2 }, lastAt: 't1' })
+    useRefresh.getState().setState({ running: false, lastAt: 't2', results: [] })
+    expect(useRefresh.getState()).toMatchObject({ started: 2, finished: 2 })
+  })
+
   it('刷新 store：读到定时自动刷新的状态，之后跟着事件更新；读取期间先到的事件不被旧的覆盖', async () => {
     const { useRefresh } = await load('store/refresh')
     api.app.getRefreshState.mockResolvedValue({ running: false, lastAt: null })

@@ -108,9 +108,7 @@ export default function PlazaPage(): React.JSX.Element {
         courses={page.courses}
         selected={page.course}
         counts={list?.state === 'ok' ? page.counts : null}
-        refreshing={page.loading}
         onSelect={page.setCourse}
-        onRefresh={page.refresh}
         onOpenRepo={list ? () => openExternal(list.repoUrl) : undefined}
       />
       <Reveal open={!!list && list.state === 'ok' && !!list.viewer.writeHint} innerClassName={styles.gapTop}>
