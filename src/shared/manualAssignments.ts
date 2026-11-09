@@ -22,8 +22,23 @@ export interface ManualAssignment {
   done: Record<string, string>
   /** 在这门课的作业库里的文件夹（只在属于某门课时有；见 ManualFolder） */
   folder?: ManualFolder
+  /** 从作业广场拉取的、或者自己发布到作业广场的：是那里的哪一条（见 PlazaLink）。旧版本不认识，读写时原样留着 */
+  plaza?: PlazaLink
   createdAt: string
   updatedAt: string
+}
+
+/**
+ * 手动作业和作业广场上的一条（shared/plaza.ts）连着：作业广场上的那条改了（异议通过了、发布的人修改了），下次读作业广场时这里跟着改，
+ * 完成记录照旧。updatedAt：跟到了那条的哪一版（它隐藏块里的 updatedAt，不一样就再跟一次）；changedAt：上次跟着改的时间（卡片上提示「已按作业广场更新」）
+ */
+export interface PlazaLink {
+  /** 作业广场的仓库（owner/name） */
+  repo: string
+  /** issue 编号 */
+  number: number
+  updatedAt: string
+  changedAt?: string
 }
 
 /**

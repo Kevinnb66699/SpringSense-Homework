@@ -2,6 +2,7 @@ import { githubConnection } from '../lib/connection'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { manualCards, scheduleLabel, type ManualAssignment, type ManualAssignmentInput, type ManualCard } from '@shared/manualAssignments'
+import { plazaCourseKey, plazaWriteHint } from '@shared/plaza'
 import type { AssignmentInfo, AssignmentOverride } from '@shared/types'
 import AssignmentCard, { type AssignmentCardAction } from '../ui/AssignmentCard'
 import ManualAssignmentCard, { type ManualCardAction } from '../ui/ManualAssignmentCard'
@@ -18,6 +19,7 @@ import OnboardingChecklist from '../components/dashboard/OnboardingChecklist'
 import { useRestoreStash, useSyncCourse } from '../components/courses/useSyncCourse'
 import { useClassmateViewer } from '../hooks/useClassmateViewer'
 import { useManualFolders } from '../hooks/useManualFolders'
+import { usePlazaActions } from '../hooks/usePlazaActions'
 import { api, ApiError } from '../lib/api'
 import { openErrorDetail, useFeedback } from '../lib/feedback'
 import { useAssignments } from '../store/assignments'
@@ -31,6 +33,8 @@ import styles from '../components/dashboard/DashboardPage.module.css'
 
 /** 同学的提交情况多久重新看一次缓存（过期的主进程会在后台重新查） */
 const CLASSMATES_POLL_MS = 5 * 60_000
+/** 按作业广场更新过的手动作业：这么久之内卡片上提示「已按作业广场更新」 */
+const PLAZA_FOLLOWED_MS = 3 * 86_400_000
 
 /** 看板上的一张卡片：课程里的作业，或手动添加的作业的一期 */
 type Entry = { kind: 'course'; a: AssignmentInfo } | { kind: 'manual'; c: ManualCard }
@@ -81,6 +85,8 @@ export default function DashboardPage(): React.JSX.Element {
   const manualAll = useMemo(() => manualItems.flatMap((m) => manualCards(m, now)), [manualItems, now])
   // 手动作业在作业库里的文件夹：「打开」、提交状态
   const manualFolders = useManualFolders()
+  // 作业广场：发布（「…」菜单、添加作业时勾选）
+  const plaza = usePlazaActions()
   const classmates = useClassmates((s) => s.byCourse)
   const classmatesRefreshing = useClassmates((s) => s.refreshing > 0)
   // 正在看哪个作业的同学提交情况
@@ -168,12 +174,14 @@ export default function DashboardPage(): React.JSX.Element {
     }
   }
 
-  const saveManual = async (input: ManualAssignmentInput): Promise<boolean> => {
+  const saveManual = async (input: ManualAssignmentInput, opts: { publish: boolean }): Promise<boolean> => {
     const editing = manualEditing
     try {
       const saved = editing && editing !== 'new' ? await api.manual.update(editing.id, input) : await api.manual.create(input)
       useManual.getState().upsert(saved)
-      fb.success(editing && editing !== 'new' ? '已保存' : `已添加「${saved.title}」`)
+      // 勾了「同时发布到作业广场」：发布成功、失败各有提示（失败了作业照样添加好了）
+      if (opts.publish) void plaza.publish(saved, { failTitle: `已添加「${saved.title}」，但没能发布到作业广场` })
+      else fb.success(editing && editing !== 'new' ? '已保存' : `已添加「${saved.title}」`)
       setManualEditing(null)
       return true
     } catch (err) {
@@ -193,6 +201,12 @@ export default function DashboardPage(): React.JSX.Element {
         return
       case 'open':
         return manualFolders.open(c.item)
+      case 'publish':
+        void plaza.publish(c.item, { confirm: true })
+        return
+      case 'plaza':
+        if (c.item.plaza) navigate(`/plaza?item=${c.item.plaza.number}`)
+        return
       case 'delete': {
         const ok = await fb.confirm({
           title: '删除这个作业？',
@@ -271,6 +285,16 @@ export default function DashboardPage(): React.JSX.Element {
     ...(filter.showHidden ? hidden.map((a): Entry => ({ kind: 'course', a })) : [])
   ]
   const courseName = (id: string | null): string | undefined => (id ? statuses.find((s) => s.course.id === id)?.course.name : undefined)
+  // 作业广场：属于某门课（课还在、认得出课程代号）、还没发布过的才能发布；刚按作业广场改过的提示一下
+  const plazaOf = (m: ManualAssignment): { linked: boolean; canPublish: boolean; followedAt: string | null } => {
+    const course = m.courseId ? statuses.find((s) => s.course.id === m.courseId)?.course : undefined
+    const at = m.plaza?.changedAt
+    return {
+      linked: !!m.plaza,
+      canPublish: !m.plaza && !!course && !!plazaCourseKey(course),
+      followedAt: at && now.getTime() - Date.parse(at) < PLAZA_FOLLOWED_MS ? at : null
+    }
+  }
   // 手动作业的文件夹每一期共用：评语只标在最新的一张卡片上
   const latestManual = latestManualCards(manualAll)
 
@@ -350,6 +374,7 @@ export default function DashboardPage(): React.JSX.Element {
                 folder={manualFolders.folderOf(e.c, now)}
                 feedback={latestManual.has(e.c.key) ? cardFeedback(feedbackItems, e.c.item.courseId, manualDir(e.c.item)) : null}
                 onOpenFeedback={(c) => openFeedback(c.item.courseId!, manualDir(c.item)!)}
+                plaza={plazaOf(e.c.item)}
                 onAction={(action, c) => void onManualAction(action, c)}
               />
             ) : (
@@ -401,6 +426,7 @@ export default function DashboardPage(): React.JSX.Element {
         <ManualAssignmentModal
           initial={manualEditing === 'new' ? undefined : manualEditing}
           courses={statuses.map((s) => ({ id: s.course.id, name: s.course.name }))}
+          plaza={view ? { hint: plazaWriteHint(view.github) } : undefined}
           onOk={saveManual}
           onCancel={() => setManualEditing(null)}
         />

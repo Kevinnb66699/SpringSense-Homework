@@ -91,3 +91,29 @@
 .missedCard h3 {
   color: var(--ss-text-2);
 }
+
+/* 作业广场上的这条改过、这里刚跟着改了：一行小字，出现时淡入。在整张卡的点击区域之上（悬停照样显示说明） */
+.followed {
+  position: relative;
+  z-index: 2;
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ss-primary-text);
+  animation: followedIn var(--ss-motion) var(--ss-ease);
+}
+@keyframes followedIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .followed {
+    animation: none;
+  }
+}

@@ -40,6 +40,7 @@ const PAGES: PageCase[] = [
     items: ['返回看板', 'COMPUTATIONAL-PHYSICS-LAB', TITLE, /^还剩 \d+ 天/, '编辑中 · 120 个文件未提交', '终端', '在 Finder 中打开', ...RIGHT]
   },
   { name: '作业看板', route: '/', heading: '作业看板', items: ['作业看板', ...RIGHT] },
+  { name: '作业广场', route: '/plaza', heading: '作业广场', items: ['作业广场', ...RIGHT] },
   { name: '备忘录', route: '/memos', heading: '备忘录', items: ['备忘录', ...RIGHT] },
   { name: '课程管理', route: '/courses', heading: '课程管理', items: ['课程管理', ...RIGHT] },
   { name: '外观壁纸', route: '/appearance', heading: '外观与壁纸', items: ['外观与壁纸', ...RIGHT] },

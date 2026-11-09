@@ -47,6 +47,16 @@ export const IconBoard = make(
   </>
 )
 
+/** 作业广场：遮阳篷 + 小店（大家分享的作业） */
+export const IconPlaza = make(
+  <>
+    <path d="M3 9.5 4.6 4h14.8L21 9.5" />
+    <path d="M3 9.5a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0" />
+    <path d="M5 12.4V20h14v-7.6" />
+    <path d="M10 20v-4.5h4V20" />
+  </>
+)
+
 export const IconLibrary = make(
   <>
     <path d="m16 6 4 14" />

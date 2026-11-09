@@ -2,6 +2,7 @@
 // 主进程中每个 namespace 由 src/main/api/<namespace>.ts 实现。
 import type { AIProviderUpdate } from './aiProvider'
 import type { ManualAssignment, ManualAssignmentInput } from './manualAssignments'
+import type { PlazaDetail, PlazaFields, PlazaItem, PlazaList } from './plaza'
 import type { AppearanceSettings, AuthorValue, WallpaperState, WallpaperImportResult, WallpaperRuntime } from './wallpaper'
 import type {
   AddCourseInput,
@@ -217,6 +218,29 @@ export interface Api {
     openFolder(id: string): Promise<{ courseId: string; dir: string }>
     /** 已经建好的文件夹的提交状态（manualId = 哪个手动作业）；不在 assignments.list 里 */
     folders(): Promise<AssignmentInfo[]>
+  }
+  /**
+   * 作业广场（#40）：大家分享的手动作业，放在一个公开的 GitHub 仓库里（一条 = 一个 issue）。读不用 Token；发布、评论、提出异议、处理异议要 Token。
+   * 拉取的（和自己发布的）手动作业和那条连着：读到那条改过了就跟着改（发 manual-assignments-changed）
+   */
+  plaza: {
+    /** 作业广场上的作业（新发布的在前）：30 秒内读过的直接用；force = 马上重新读（没变时不算 GitHub 的请求次数） */
+    list(opts?: { force?: boolean }): Promise<PlazaList>
+    /** 一条作业的详情和讨论（评论、异议和处理结果）：15 秒内读过的直接用 */
+    detail(number: number, opts?: { force?: boolean }): Promise<PlazaDetail>
+    /** 把一个手动作业发布到作业广场（要属于某门课）；发布后它和那条连着 */
+    publish(manualId: string): Promise<PlazaItem>
+    /** 拉取到自己的看板：新建一个和这条连着的手动作业；已经拉取过的报错（不用 Token） */
+    pull(number: number): Promise<ManualAssignment>
+    comment(number: number, text: string): Promise<PlazaDetail>
+    /** 提出异议：改成 fields（名称、说明、截止时间）+ 理由 */
+    object(number: number, input: { fields: PlazaFields; reason: string }): Promise<PlazaDetail>
+    /** 发布的人或管理员通过 / 拒绝一条异议（objection = 那条评论的 id；通过时作业改成异议里的内容） */
+    decide(number: number, objection: number, approve: boolean): Promise<PlazaDetail>
+    /** 发布的人或管理员直接修改 */
+    edit(number: number, fields: PlazaFields): Promise<PlazaDetail>
+    /** 发布的人或管理员从作业广场删掉；拉取了的同学看板上的那份还在，只是不再跟着改 */
+    close(number: number): Promise<void>
   }
   /**
    * 老师的评语（只读）：老师推到你作业库里的评语文件。每次获取更新之后检查，有变化发 feedback-changed；

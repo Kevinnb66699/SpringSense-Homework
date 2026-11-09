@@ -20,8 +20,10 @@ import {
   type ManualAssignment,
   type ManualAssignmentInput,
   type ManualFolder,
-  type ManualSchedule
+  type ManualSchedule,
+  type PlazaLink
 } from '@shared/manualAssignments'
+import { validPlazaRepo } from '@shared/plaza'
 import type { Course } from '@shared/types'
 import { withWorktreeLock, type AppContext } from './context'
 import { UserError } from './errors'
@@ -106,7 +108,23 @@ function readItem(raw: unknown): ManualAssignment | null {
   const folder = readFolder(r.folder, item.courseId)
   if (folder) item.folder = folder
   else delete item.folder
+  const plaza = readPlazaLink(r.plaza)
+  if (plaza) item.plaza = plaza
+  else delete item.plaza
   return item
+}
+
+/** 和作业广场上哪一条连着：格式不对的不要（当作没连着）。里面不认识的字段（以后的版本加的）原样留着 */
+function readPlazaLink(v: unknown): PlazaLink | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null
+  const p = v as Record<string, unknown>
+  const updatedAt = isoOrNull(p.updatedAt)
+  if (!validPlazaRepo(p.repo) || !Number.isSafeInteger(p.number) || (p.number as number) <= 0 || !updatedAt) return null
+  const link = { ...p, repo: p.repo, number: p.number as number, updatedAt } as PlazaLink
+  const changedAt = isoOrNull(p.changedAt)
+  if (changedAt) link.changedAt = changedAt
+  else delete link.changedAt
+  return link
 }
 
 /** 作业库里的文件夹：不是现在这门课的（在热更新退回的旧版本里改了课，旧版本原样留着它）、名字不对的不要 */
@@ -230,12 +248,14 @@ function nextFolder(cur: ManualFolder | undefined, courseId: string | null, name
   return name ? { courseId, dir: name, created: false } : undefined
 }
 
-export function createManualAssignment(ctx: AppContext, input: ManualAssignmentInput): ManualAssignment {
+/** plaza：从作业广场拉取的（和那里的哪一条连着） */
+export function createManualAssignment(ctx: AppContext, input: ManualAssignmentInput, plaza?: PlazaLink): ManualAssignment {
   const { folder: name, ...clean } = cleanInput(ctx, input)
   const now = ctx.now().toISOString()
   const item: ManualAssignment = { id: `m-${randomUUID()}`, ...clean, since: now, done: {}, createdAt: now, updatedAt: now }
   const folder = nextFolder(undefined, clean.courseId, name)
   if (folder) item.folder = folder
+  if (plaza) item.plaza = plaza
   const data = load(ctx)
   save(ctx, { ...data, items: [...data.items, item] })
   return item
@@ -257,7 +277,13 @@ export function updateManualAssignment(ctx: AppContext, id: string, input: Manua
   const data = load(ctx)
   const cur = requireItem(data, id)
   const { folder: name, ...clean } = cleanInput(ctx, input, cur.courseId)
-  const now = ctx.now()
+  const next = revise(cur, clean, name, ctx.now())
+  save(ctx, { ...data, items: data.items.map((m) => (m.id === cur.id ? next : m)) })
+  return next
+}
+
+/** 改成填的内容（规则见 updateManualAssignment），不保存 */
+function revise(cur: ManualAssignment, clean: Omit<ManualAssignmentInput, 'folder'>, name: string | undefined, now: Date): ManualAssignment {
   const same = sameSchedule(cur.schedule, clean.schedule)
   // 规则没变：用存着的（里面可能有以后的版本加的字段）
   const next: ManualAssignment = { ...cur, ...clean, schedule: same ? cur.schedule : clean.schedule, updatedAt: now.toISOString() }
@@ -284,8 +310,39 @@ export function updateManualAssignment(ctx: AppContext, id: string, input: Manua
     if (early?.doneAt && first) marks[cycleKey(clean.schedule, first)] = early.doneAt
     next.done = marks
   }
+  return next
+}
+
+/** 发布到作业广场之后：和那里的这一条连着 */
+export function linkManualToPlaza(ctx: AppContext, id: string, link: PlazaLink): ManualAssignment {
+  const data = load(ctx)
+  const cur = requireItem(data, id)
+  const next: ManualAssignment = { ...cur, plaza: link }
   save(ctx, { ...data, items: data.items.map((m) => (m.id === cur.id ? next : m)) })
   return next
+}
+
+/**
+ * 作业广场上连着的那条改了：名称、说明、循环规则跟着改（和「编辑」里改一样：完成记录照旧，改了循环规则从现在开始算期），课和文件夹不动，记下跟到了哪一版。
+ * 一次保存；这期间删掉了、不再连着这一条、内容不合法的跳过。返回改了几个
+ */
+export function followPlaza(ctx: AppContext, changes: { id: string; title: string; note: string; schedule: ManualSchedule; link: PlazaLink }[]): number {
+  const data = load(ctx)
+  const now = ctx.now()
+  const next = new Map<string, ManualAssignment>()
+  for (const c of changes) {
+    const cur = data.items.find((m) => m.id === c.id)
+    if (!cur || cur.plaza?.number !== c.link.number || cur.plaza.repo.toLowerCase() !== c.link.repo.toLowerCase()) continue
+    let clean: ManualAssignmentInput
+    try {
+      clean = cleanInput(ctx, { title: c.title, note: c.note, courseId: cur.courseId, schedule: c.schedule }, cur.courseId)
+    } catch {
+      continue
+    }
+    next.set(cur.id, { ...revise(cur, clean, undefined, now), plaza: c.link })
+  }
+  if (next.size) save(ctx, { ...data, items: data.items.map((m) => next.get(m.id) ?? m) })
+  return next.size
 }
 
 /** 已经删掉了也算成功。作业库里建好的文件夹不删（里面可能有你写的、已经提交的东西） */
