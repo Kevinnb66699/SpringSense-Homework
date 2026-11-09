@@ -106,6 +106,15 @@
     padding: 0 8px;
   }
 }
+/* 更新提示和「N 门课需要处理」都在（最挤，右边还有「?」）：1314 以下就只留图标 */
+@container app-header-packed (max-width: 1194px) {
+  .btnLabel {
+    display: none;
+  }
+  .actions .btn {
+    padding: 0 8px;
+  }
+}
 
 /* 课程代号太长（自己起的作业库名）时截短（比作业标题留的 8 个字短），悬停看完整的代号和课程名 */
 .bar .tag {

@@ -105,6 +105,20 @@
     clip-path: inset(50%);
   }
 }
+/* 更新提示和「N 门课需要处理」都在（最挤，右边还有「?」）：1394 以下就收起 */
+@container app-header-packed (max-width: 1274px) {
+  .status:not(.statusBusy),
+  .problemsText {
+    display: none;
+  }
+  .statusBusy {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
 @container app-header-crowded (max-width: 1140px) {
   .status:not(.statusBusy),
   .problemsText {
@@ -128,6 +142,18 @@
 }
 /* 最挤的时候（工作区、显示着更新提示、1104 以下，右边还有「?」）：「N 门课需要处理」只留图标和数字，不要下拉箭头；点开照样是刷新结果 */
 @container app-header-update (max-width: 984px) {
+  .problems .chevron {
+    display: none;
+  }
+}
+/* 更新提示和「N 门课需要处理」都在（最挤）：1164 以下就这样收起 */
+@container app-header-packed (max-width: 1044px) {
+  .refreshLabel {
+    display: none;
+  }
+  .refresh {
+    padding: 0 8px;
+  }
   .problems .chevron {
     display: none;
   }

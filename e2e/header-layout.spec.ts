@@ -20,8 +20,8 @@ const OTHER_CODE = 'computational-physics-homework'
 const TYPICAL_ID = 'student__2026-PHY1'
 const TITLE = '用有限差分法和蒙特卡洛模拟两种方法分别求解二维非稳态热传导方程并比较误差与收敛速度'
 const WORKSPACE = `/assignment/${encodeURIComponent(LONG_ID)}/assignment-01`
-// 最小宽度 1024；1105、1181、1261、1271、1351、1491 是刚过各级收起点（见 AppLayout.module.css）、最挤的宽度
-const WIDTHS = [1024, 1105, 1181, 1261, 1271, 1280, 1351, 1440, 1491]
+// 最小宽度 1024；1105、1165、1181、1261、1271、1315、1351、1395、1491、1535 是刚过各级收起点（见 AppLayout.module.css）、最挤的宽度
+const WIDTHS = [1024, 1105, 1165, 1181, 1261, 1271, 1280, 1315, 1351, 1395, 1440, 1491, 1535]
 const MIN_WIDTH = 1024
 
 interface PageCase {
@@ -379,6 +379,22 @@ test('下载好了、有课冲突（「1 门课需要处理」）：每个页面
   const problems = [/^新版本 \d/, '1 门课需要处理', '刷新']
   const conflictPage = { name: '冲突页', route: `/conflicts/${encodeURIComponent(OTHER_ID)}`, heading: '解决冲突', items: ['返回', '解决冲突', OTHER_CODE, ...problems] }
   await checkAll('有课冲突', [...PAGES.map((p) => ({ ...p, items: [...p.items.filter((i) => !RIGHT.includes(i)), ...problems] })), conflictPage])
+  // 最挤（更新提示 +「1 门课需要处理」+「?」）：一般长度的内容在最小宽度以上都完整显示（右侧先收起）；
+  // 最小宽度 1024 时右边已经全是图标，倒计时后面的日期本来（加「?」之前）就截短，悬停看完整的
+  const typical: PageCase = {
+    name: '工作区（一般内容）',
+    route: `/assignment/${encodeURIComponent(TYPICAL_ID)}/assignment-01`,
+    heading: '牛顿定律实验报告',
+    items: ['返回看板', 'PHY1', '牛顿定律实验报告', /^还剩 \d+ 天/, '编辑中 · 3 个文件未提交', '终端', '在 Finder 中打开', ...problems]
+  }
+  await open(typical)
+  for (const w of WIDTHS.filter((x) => x > MIN_WIDTH)) {
+    await resize(w)
+    const what = `一般内容 · 有课冲突 · ${w}px`
+    await checkHeader(what, typical.items)
+    const truncated = await banner.locator('h1, span').evaluateAll((els) => els.filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent))
+    expect(truncated, `${what}：被截短了`).toEqual([])
+  }
   // 冲突页最窄：课程代号很长、课程名就是代号，截短成省略号，悬停看完整的代号
   await open(conflictPage)
   await resize(MIN_WIDTH)

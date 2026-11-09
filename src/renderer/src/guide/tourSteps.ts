@@ -1,6 +1,6 @@
 // 第一次打开时的引导：一步一步亮出的界面元素和说明（逻辑在 tour.ts，样子在 components/guide/GuideTour）。
 // 目标用界面上本来就有的名字找（导航栏按钮的文字、aria-label），换设计时保留这些名字；找不到的步骤自动跳过
-// （没有课程时看板上的筛选、「添加作业」；还没有的「作业广场」）。
+// （没有课程时看板上的筛选、「添加作业」）。
 import type { TourStep } from './types'
 
 /** 导航栏里叫这个名字的按钮 */
@@ -42,9 +42,9 @@ export const TOUR_STEPS: TourStep[] = [
     title: '刷新',
     body: '同步所有课程、拉取老师发布的新作业。应用开着时默认每 30 分钟自动刷新一次。'
   },
+  { id: 'nav-plaza', target: nav('作业广场'), side: 'right', title: '作业广场', body: '按科目看同学发布的作业，拉到自己的看板上，也可以评论、提异议。' },
   { id: 'nav-memos', target: nav('备忘录'), side: 'right', title: '备忘录', body: '随手记点事：可以设个时间到点提醒你，也能贴图片。只存在这台电脑上。' },
   { id: 'nav-courses', target: nav('课程管理'), side: 'right', title: '课程管理', body: '添加课程（粘贴 fork 后的作业库链接，或者选电脑上已有的文件夹）、同步、移除。' },
-  { id: 'nav-plaza', target: nav('作业广场'), side: 'right', title: '作业广场', body: '按科目看别人发布的作业，拉到自己的看板上，也可以评论、提异议。' },
   { id: 'nav-appearance', target: nav('外观壁纸'), side: 'right', title: '外观壁纸', body: '换壁纸、浅色 / 深色、强调色、玻璃效果和字体。' },
   { id: 'nav-settings', target: nav('设置'), side: 'right', title: '设置', body: '连接 GitHub（Token 或 SSH 密钥）、AI 供应商（不填 Key 也有免费 AI）、自动刷新、截止提醒。' },
   {

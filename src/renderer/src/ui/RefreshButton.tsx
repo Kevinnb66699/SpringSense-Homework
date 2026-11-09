@@ -190,6 +190,7 @@ export default function RefreshButton(p: RefreshButtonProps): React.JSX.Element 
           <button
             type="button"
             className={cx(styles.problems, open && styles.problemsOpen)}
+            data-refresh-problems
             title={next ? `${active.length} 门课需要处理 · ${next}` : `${active.length} 门课需要处理`}
             aria-label={`${active.length} 门课需要处理`}
             aria-haspopup="dialog"

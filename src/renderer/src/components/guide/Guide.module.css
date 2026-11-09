@@ -39,6 +39,11 @@
     width: 28px;
   }
 }
+@container app-header-packed (max-width: 1044px) {
+  .help {
+    width: 28px;
+  }
+}
 
 /* ---- 顶栏「?」的弹层 ---- */
 .pop {

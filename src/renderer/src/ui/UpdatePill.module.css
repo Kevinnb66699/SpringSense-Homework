@@ -48,3 +48,12 @@
     display: none;
   }
 }
+/* 还有「N 门课需要处理」（最挤，右边还有「?」）：1534 以下就只留图标和版本号 */
+@container app-header-packed (max-width: 1414px) {
+  .versionWord,
+  .sep,
+  .action,
+  .arrow {
+    display: none;
+  }
+}
