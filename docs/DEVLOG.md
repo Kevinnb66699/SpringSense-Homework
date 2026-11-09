@@ -1287,3 +1287,12 @@ UI 接入时各区域 agent 报告的四个小遗留，每项都有单元测试�
 - **检查**：Info.plist 和 app.asar 里的 package.json 都是 0.2.33、`out/main/shell.json` 指纹对；`codesign --verify --deep --strict`、`hdiutil verify` 通过；app.asar（解到 scratchpad）和安装包资源共 814 个文件里没有 DeepSeek Key、签名私钥、GitHub Token。挂载 DMG 直接运行里面的应用（独立数据目录）：「0.2.33（安装包自带）」、对线上「已是最新」（没下载热更新）、内置 git 2.53.0、免费 AI 的说明、作业广场读到真仓库；本地签了一个 0.2.34 测试包（用完删掉、没上传），新安装包下载、校验、重启后运行 0.2.34。
 - **发布**：发版仓库 [v0.2.33](https://github.com/Kevinnb66699/SpringSense-Homework-Releases/releases/tag/v0.2.33)（Latest，v0.2.12、v0.2.10 留着），附件 `SpringSense-Homework-0.2.33-arm64.dmg`，说明里写了比 0.2.12 安装包新增的、安装步骤、重装后 Token / Key 要重新填、SHA-256；CHANGELOG 的 0.2.33 下补了一行安装包。不登录从 `releases/latest/download/…` 下载回来（93 秒）SHA-256 一致。
 
+---
+
+## 2026-11-09 · 作业广场：只留一个「刷新」；没选课的作业也能发布
+
+- **用户反馈**：作业广场页上顶栏「刷新」和工具条「刷新广场」两个按钮令人费解；没有本地文件夹的作业为什么不能发布到作业广场。用户同意按建议改（main 584cc73，没发热更新）。
+- **一个刷新**：去掉「刷新广场」；顶栏「刷新」（还有定时自动刷新）一开始，作业广场页就马上重新读（不等课程同步完）。**坑**：只看 `state.running` 由假变真会漏——刷新很快结束时两个事件可能在 React 渲染前一起到，effect 只看到最后的 false。改成 refresh store 里数「开始了几次」（`started`，在 setState 里同步算），页面看到它变了就重读（`hooks/usePlazaPage.ts`）。出错时的「重试」照旧。
+- **没选课也能发布**：真正的要求是「属于哪门课」（作业广场按课程分，同学们按课程找、拉到对应的课上），不是文件夹——文件夹本来就是第一次点「打开」才建。现在：卡片「…」里每个没发布过的作业都有「发布到作业广场」；没选课（或课认不出课程代号）的先弹「发布到作业广场」选一门课（只设上课程、不建文件夹，`hooks/usePublishToPlaza.ts` + `components/plaza/PlazaPublishCourseModal.tsx`），再发布。「添加作业」里「同时发布到作业广场」一直显示，没选课时勾不了并说明原因；文件夹的说明写清楚「不会马上建，不点「打开」就不建」。使用指南、顶栏「?」的作业广场说明跟着改。
+- **测试**：`e2e/plaza.spec.ts` 改用顶栏「刷新」、检查没有「刷新广场」；新加没选课的作业从「…」发布（选课弹窗、发布后本地设上课程、没建文件夹）；`tests/rendererHooks.test.ts` 加 `started` 计数。截图坑：隐藏窗口里 antd 弹窗刚打开时还在出现动画的起点（看不见），截图前等 `.ant-modal` 没有 appear / enter 的类。全量 E2E 463 个通过，单元测试 1654 个。
+
