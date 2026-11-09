@@ -513,6 +513,24 @@ async function typeRightOfFormula(page, fx) {
       const items = await a.page.getByRole('region', { name: '作业广场的作业' }).getByRole('article').count().catch(() => 0)
       return text.includes('作业广场上还没有作业') || items > 0 ? { items } : null
     }, 30_000, '作业广场')
+
+    // 液态玻璃（0.2.35 起，仿 macOS 26）：开一张网格壁纸、材质选液态，导航栏和顶栏要有按自己大小做的透镜滤镜（三层位移），模糊在透镜后面
+    await a.app.close()
+    const grid = join(WORK, 'grid.svg')
+    writeFileSync(grid, '<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000"><defs><pattern id="g" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40" fill="none" stroke="#fff" stroke-width="3"/></pattern></defs><rect width="1600" height="1000" fill="#203050"/><rect width="1600" height="1000" fill="url(#g)"/></svg>')
+    const wid = '123e4567-e89b-12d3-a456-426614174000'
+    const liquid = { color: '#20232b', opacity: 55, blur: 6, border: 20, radius: 14, fidelity: 100, material: 'liquid' }
+    writeFileSync(join(userData, 'wallpapers.json'), JSON.stringify({ version: 1, appearance: { enabled: true, activeId: wid, theme: 'light', glass: { global: liquid } }, items: [{ id: wid, name: 'grid', kind: 'image', entry: 'grid.svg', sourcePath: grid, addedAt: '2026-11-09T00:00:00Z', hidden: false, favorite: false, properties: [], values: {} }] }))
+    a = await launch(userData, base, fxEnv)
+    out.liquid = await until(async () => {
+      return a.page.evaluate(() => {
+        const css = (s) => getComputedStyle(document.querySelector(s)).backdropFilter
+        const header = css('[data-glass=header]'), rail = css('[data-glass=rail]')
+        const id = (f) => (f.match(/url\("#(ss-lens-[^"]+)"\)/) || [])[1]
+        const ok = (f) => !!id(f) && /\) blur\([\d.]+px\) saturate\(/.test(f) && document.querySelectorAll(`filter[id="${id(f)}"] feDisplacementMap`).length === 3
+        return ok(header) && ok(rail) ? { header: id(header), rail: id(rail), liquid: document.documentElement.dataset.liquid } : null
+      })
+    }, 20_000, '液态玻璃的透镜')
   } catch (err) {
     out.error = String(err && err.message ? err.message.split('\n')[0] : err)
     if (a) await a.page.screenshot({ path: join(WORK, 'error.png') }).catch(() => {})
