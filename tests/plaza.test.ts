@@ -420,6 +420,31 @@ describe('作业广场：读写 GitHub', () => {
     await expect(publishToPlaza(ctx, m2.id)).rejects.toThrow(/public_repo/)
   })
 
+  it('刚发布的：GitHub 的列表还没有它时照样在最前面（之前没读过列表也一样）；读到了不重复；一直没出现的一分钟后不再显示', async () => {
+    const { ctx, fake } = await setup('bob')
+    fake.seed('alice', { ...BLOCK, course: '2026-TEST' })
+    const m = createManualAssignment(ctx, { title: '课本 P23', note: '', courseId: 'student__2026-TEST', schedule: WEEKLY })
+    const item = await publishToPlaza(ctx, m.id)
+    // 读接口还没跟上：列表里还没有刚发的
+    const at = fake.gh.issues.findIndex((i) => i.number === item.number)
+    const [hidden] = fake.gh.issues.splice(at, 1)
+    expect((await listPlaza(ctx, { force: true })).items.map((i) => i.number)).toEqual([2, 1])
+    // 跟上了：只有一条
+    fake.gh.issues.splice(at, 0, hidden)
+    expect((await listPlaza(ctx, { force: true })).items.map((i) => i.number)).toEqual([2, 1])
+    // 再发一条，一直没出现在列表里：一分钟后按读到的
+    const m2 = createManualAssignment(ctx, { title: '又一个', note: '', courseId: 'student__2026-TEST', schedule: WEEKLY })
+    const item2 = await publishToPlaza(ctx, m2.id)
+    fake.gh.issues.splice(fake.gh.issues.findIndex((i) => i.number === item2.number), 1)
+    expect((await listPlaza(ctx, { force: true })).items.map((i) => i.number)).toEqual([3, 2, 1])
+    const spy = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000)
+    try {
+      expect((await listPlaza(ctx, { force: true })).items.map((i) => i.number)).toEqual([2, 1])
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
   it('拉取：有同一门课的就属于那门课，不拉第二份；文件里的连接坏了当作没连着', async () => {
     const { ctx, fake } = await setup(null)
     fake.seed('alice', { ...BLOCK, course: '2026-test' })

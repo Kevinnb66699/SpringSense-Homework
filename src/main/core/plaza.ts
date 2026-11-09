@@ -77,6 +77,8 @@ interface State {
   written: Map<number, { item: PlazaItem; old: string[]; at: number }>
   posted: Map<number, unknown[]>
   closed: Set<number>
+  /** 这次运行里刚发布的（GitHub 的列表偶尔晚几秒才有它）：列表里还没有时照样放在最前面，读到了或过了一分钟就不记了 */
+  published: Map<number, { repo: string; item: PlazaItem; at: number }>
   /** 正在读的列表：这期间要读列表、要读其中一条的等它，不再读一次 */
   listing: { repo: string; done: Promise<void> } | null
   /** 发布时没收到 GitHub 的回复（超时、读不出来），可能已经发上去了：手动作业的 id → 那一次发的隐藏块（再发布前先找它） */
@@ -97,6 +99,7 @@ function state(ctx: AppContext): State {
       written: new Map(),
       posted: new Map(),
       closed: new Set(),
+      published: new Map(),
       listing: null,
       unsure: new Map()
     }
@@ -279,10 +282,14 @@ async function readList(ctx: AppContext, repo: string): Promise<void> {
     raw.push(...got.data)
     if (got.data.length < 100) break
   }
-  const items = raw
+  const read = raw
     .map((r) => plazaItemFromIssue(r, repo))
     .filter((i): i is PlazaItem => !!i && i.state === 'open' && !st.closed.has(i.number))
     .map((i) => newest(st, i))
+  // 刚发布的列表里还没有（读接口没跟上）：放在最前面；读到了、删掉了、过了一分钟就不再记着
+  const seen = new Set(read.map((i) => i.number))
+  for (const [n, p] of st.published) if (p.repo !== repo || seen.has(n) || st.closed.has(n) || Date.now() - p.at >= WRITTEN_MS) st.published.delete(n)
+  const items = [...[...st.published.values()].map((p) => p.item).sort((a, b) => b.number - a.number), ...read]
   st.list = { repo, closed: false, items, at: Date.now(), fetchedAt: ctx.now().toISOString() }
   follow(ctx, repo, items)
 }
@@ -448,6 +455,7 @@ export async function publishToPlaza(ctx: AppContext, manualId: string): Promise
   }
   st.unsure.delete(manualId)
   link(item)
+  st.published.set(item.number, { repo, item, at: Date.now() })
   if (st.list?.repo === repo) st.list.items = [item, ...st.list.items.filter((i) => i.number !== item.number)]
   return item
 }
