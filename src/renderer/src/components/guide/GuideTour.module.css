@@ -46,6 +46,7 @@
 
 .card {
   position: absolute;
+  outline: none;
   left: 0;
   top: 0;
   box-sizing: border-box;
@@ -110,14 +111,11 @@
 .grow {
   flex: 1 1 auto;
 }
-/* 「跳过」不抢眼：灰字，悬停变深 */
+/* 「跳过」是 antd 的文字按钮，颜色淡一点、左边和上面的文字对齐 */
 .actions .skip {
-  color: var(--ss-text-3);
-  font-weight: 500;
-  transition: color var(--ss-motion-fast) var(--ss-ease);
-}
-.actions .skip:hover {
-  color: var(--ss-text);
+  margin-left: -8px;
+  padding-inline: 8px;
+  color: var(--ss-text-2);
 }
 
 @media (prefers-reduced-motion: reduce) {

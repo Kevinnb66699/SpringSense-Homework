@@ -116,7 +116,6 @@ export interface TourView {
   /** 第一次放好位置之后才加过渡（不然框和卡片从左上角滑过来） */
   placed: boolean
   cardRef: React.RefObject<HTMLDivElement | null>
-  primaryRef: React.RefObject<HTMLButtonElement | null>
   next(): void
   prev(): void
   close(): void
@@ -124,7 +123,7 @@ export interface TourView {
 
 /**
  * 引导的界面逻辑（样子在 components/guide/GuideTour）：量目标的位置、放卡片，键盘（Esc 关、← → 换一步、Tab 只在卡片里转），
- * 焦点（开始时放到「下一步」，结束后回到原来的地方），目标不见了跳到下一步，弹出了别的弹窗先停下、关了接着放。
+ * 焦点（开始时放到卡片上、Enter 是下一步，结束后回到原来的地方），目标不见了跳到下一步，弹出了别的弹窗先停下、关了接着放。
  * 开、关都有淡入淡出（useOpenMotion），减少动态效果时直接没了
  */
 export function useTour(): TourView {
@@ -137,7 +136,6 @@ export function useTour(): TourView {
   if (status.running) lastIndex.current = status.index
   const step = motion.shown ? (TOUR_STEPS[lastIndex.current] ?? null) : null
   const cardRef = useRef<HTMLDivElement>(null)
-  const primaryRef = useRef<HTMLButtonElement>(null)
   const [geometry, setGeometry] = useState<Geometry | null>(null)
   const [placed, setPlaced] = useState(false)
 
@@ -201,7 +199,7 @@ export function useTour(): TourView {
     }
   }, [motion.shown])
 
-  // 焦点：开始时记下原来在哪，放好后到「下一步」上；结束后回去（被弹窗打断时不动，焦点留在弹窗里）
+  // 焦点：开始时记下原来在哪，放好后到卡片上（和 antd 的弹窗一样，按钮上不一直亮着焦点框）；结束后回去（被弹窗打断时不动，焦点留在弹窗里）
   useEffect(() => {
     if (!open) return
     const back = document.activeElement
@@ -211,7 +209,7 @@ export function useTour(): TourView {
     }
   }, [open])
   useEffect(() => {
-    if (open && placed) primaryRef.current?.focus({ preventScroll: true })
+    if (open && placed) cardRef.current?.focus({ preventScroll: true })
   }, [open, placed])
 
   useEffect(() => {
@@ -231,13 +229,17 @@ export function useTour(): TourView {
       } else if (plain && e.key === 'ArrowLeft') {
         stop()
         act('prev', stepAvailable)
+      } else if (plain && e.key === 'Enter' && document.activeElement === cardRef.current) {
+        // 焦点在卡片上（刚放出来）时 Enter = 下一步；在按钮上时按钮自己处理
+        stop()
+        act('next', stepAvailable)
       } else if (e.key === 'Tab') {
         // 焦点只在卡片的几个按钮里转
         const items = Array.from(cardRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled)') ?? [])
         if (!items.length) return
         stop()
         const i = items.indexOf(document.activeElement as HTMLElement)
-        items[i < 0 ? 0 : (i + (e.shiftKey ? -1 : 1) + items.length) % items.length].focus()
+        items[i < 0 ? (e.shiftKey ? items.length - 1 : 0) : (i + (e.shiftKey ? -1 : 1) + items.length) % items.length].focus()
       }
     }
     window.addEventListener('keydown', onKey, true)
@@ -253,7 +255,6 @@ export function useTour(): TourView {
     geometry,
     placed,
     cardRef,
-    primaryRef,
     next: () => act('next', stepAvailable),
     prev: () => act('prev', stepAvailable),
     close: () => act('close', stepAvailable)
