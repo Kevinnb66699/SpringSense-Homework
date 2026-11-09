@@ -501,6 +501,18 @@ async function typeRightOfFormula(page, fx) {
     await page.getByRole('button', { name: '检查更新' }).click()
     await page.getByText('已是最新版本').waitFor({ timeout: 30_000 })
     out.upToDate = true
+
+    // 作业广场（0.2.33 起）：最后再开一次，GitHub 接口用真的（上面为了离线指到了 127.0.0.1:9）。读得到真的仓库
+    //（这里的 Token 是假的：401 后不带 Token 再读），不是「还没开放」、不是读不了。只读，不发东西
+    await a.app.close()
+    a = await launch(userData, base, { ...fxEnv, SPRINGSENSE_GITHUB_API_BASE: 'https://api.github.com' })
+    await nav(a.page, '作业广场').click()
+    out.plaza = await until(async () => {
+      const text = await a.page.locator('main').innerText().catch(() => '')
+      if (/作业广场还没开放|作业广场读不出来|读不了作业广场|请求次数用完/.test(text)) throw new Error('作业广场读不到：' + text.replace(/\s+/g, ' ').slice(0, 120))
+      const items = await a.page.getByRole('region', { name: '作业广场的作业' }).getByRole('article').count().catch(() => 0)
+      return text.includes('作业广场上还没有作业') || items > 0 ? { items } : null
+    }, 30_000, '作业广场')
   } catch (err) {
     out.error = String(err && err.message ? err.message.split('\n')[0] : err)
     if (a) await a.page.screenshot({ path: join(WORK, 'error.png') }).catch(() => {})
