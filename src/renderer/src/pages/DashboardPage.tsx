@@ -427,6 +427,10 @@ export default function DashboardPage(): React.JSX.Element {
           initial={manualEditing === 'new' ? undefined : manualEditing}
           courses={statuses.map((s) => ({ id: s.course.id, name: s.course.name }))}
           plaza={view ? { hint: plazaWriteHint(view.github) } : undefined}
+          onOpenPlaza={(n) => {
+            setManualEditing(null)
+            navigate(`/plaza?item=${n}`)
+          }}
           onOk={saveManual}
           onCancel={() => setManualEditing(null)}
         />

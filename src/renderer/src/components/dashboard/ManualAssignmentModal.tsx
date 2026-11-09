@@ -15,8 +15,9 @@ import {
   type ManualSchedule
 } from '@shared/manualAssignments'
 import { cx, formatDeadline } from '../../ui/format'
-import { IconCalendarClock } from '../../ui/icons'
+import { IconCalendarClock, IconPlaza } from '../../ui/icons'
 import { useNow } from '../../ui/useNow'
+import Btn from '../courses/Btn'
 import Reveal from '../plaza/Reveal'
 import plaza from '../plaza/Plaza.module.css'
 import styles from './ManualAssignmentModal.module.css'
@@ -30,6 +31,8 @@ interface Props {
    * 新建时可以「同时发布到作业广场」（选了课才有）：hint = 不能发布的原因（没有 Token 等，勾选框不能点），null = 能。不传不显示
    */
   plaza?: { hint: string | null }
+  /** 修改和作业广场连着的作业时，提示里的「去作业广场」（number = 那里的哪一条）；不传不显示这个按钮 */
+  onOpenPlaza?(number: number): void
   /** 保存；成功返回 true（父组件卸载弹窗）。publish：勾了「同时发布到作业广场」 */
   onOk(input: ManualAssignmentInput, opts: { publish: boolean }): Promise<boolean>
   onCancel(): void
@@ -41,7 +44,7 @@ type Kind = ManualSchedule['kind']
 const tomorrowEvening = (): Dayjs => dayjs().add(1, 'day').hour(21).minute(0).second(0).millisecond(0)
 
 /** 添加 / 修改手动作业（挂载即打开）：名称、属于哪门课（和作业库里的文件夹）、每周循环（星期几 + 时间）或一次性（一个截止时间）、说明 */
-export default function ManualAssignmentModal({ initial, courses, plaza: plazaOpt, onOk, onCancel }: Props): React.JSX.Element {
+export default function ManualAssignmentModal({ initial, courses, plaza: plazaOpt, onOpenPlaza, onOk, onCancel }: Props): React.JSX.Element {
   const now = useNow()
   const s = initial?.schedule
   const [title, setTitle] = useState(initial?.title ?? '')
@@ -119,6 +122,19 @@ export default function ManualAssignmentModal({ initial, courses, plaza: plazaOp
       }}
     >
       <div className={styles.form}>
+        {initial?.plaza && (
+          <div className={plaza.notice} role="note">
+            <span className={plaza.noticeIcon}>
+              <IconPlaza size={15} />
+            </span>
+            <span>这个作业和作业广场连着：这里改的只在你的看板上，作业广场上的那条改了时会被替换；要改大家的那份，去作业广场修改或提出异议。</span>
+            {onOpenPlaza && (
+              <Btn size="sm" onClick={() => onOpenPlaza(initial.plaza!.number)}>
+                去作业广场
+              </Btn>
+            )}
+          </div>
+        )}
         <label className={styles.field}>
           <span className={styles.label}>作业名称</span>
           <Input autoFocus value={title} maxLength={MANUAL_TITLE_MAX} placeholder="例如：每周物理练习" onChange={(e) => touch(setTitle)(e.target.value)} />

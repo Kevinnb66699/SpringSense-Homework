@@ -75,11 +75,17 @@ export function usePlazaActions() {
         },
         '没能提出异议'
       ),
-    decide: (number: number, objection: number, approve: boolean): Promise<boolean> =>
+    /** seen：这条异议现在显示的内容（提出的人刚改过时不处理，重新读一下讨论给他看改成了什么） */
+    decide: (number: number, objection: number, approve: boolean, seen: PlazaFields): Promise<boolean> =>
       run(
         `decide:${objection}`,
         async () => {
-          usePlaza.getState().setDetail(await api.plaza.decide(number, objection, approve))
+          try {
+            usePlaza.getState().setDetail(await api.plaza.decide(number, objection, approve, seen))
+          } catch (err) {
+            void usePlaza.getState().loadDetail(number)
+            throw err
+          }
           fb.success(approve ? '已通过，作业广场上的这条已经按异议改好了' : '已拒绝这条异议')
         },
         approve ? '没能通过' : '没能拒绝'

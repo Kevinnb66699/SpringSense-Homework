@@ -78,6 +78,8 @@ export interface PlazaObjection {
   status: 'pending' | 'approved' | 'rejected'
   /** 谁处理的 */
   decidedBy: string | null
+  /** 处理之后提出的人在 GitHub 上又改过这条异议：fields 是当时处理的内容（处理结果里记着的），不是评论里现在写的；理由可能也改过 */
+  edited: boolean
 }
 
 /** 讨论里的一条：普通评论、异议、处理结果（通过 / 拒绝） */
@@ -241,9 +243,14 @@ function readBlock(body: unknown, tag: string): Record<string, unknown> | null {
   }
 }
 
-/** 去掉所有隐藏块（普通评论显示的文字） */
+/** 去掉所有隐藏块（普通评论显示的文字）：一直去到没有为止（嵌套着写的，去掉里面那个后外面的会拼成一个完整的） */
 export function stripHiddenBlocks(body: string): string {
-  return body.replace(/<!-- springsense-plaza[a-z-]* v\d+ [^\n]*? -->/g, '').trim()
+  let out = body
+  for (let prev = ''; prev !== out; ) {
+    prev = out
+    out = out.replace(/<!-- springsense-plaza[a-z-]* v\d+ [^\n]*? -->/g, '')
+  }
+  return out.trim()
 }
 
 /** issue 正文里的作业；没有、不对的返回 null（这一条不显示） */
@@ -271,12 +278,13 @@ export function parseObjection(body: unknown): ParsedObjection | null {
   return { fields, reason, base: plazaIso(raw.base) }
 }
 
-/** 评论里的处理结果（通过 / 拒绝哪条异议）；不是返回 null */
-export function parseDecision(body: unknown): { objection: number; approve: boolean } | null {
+/** 评论里的处理结果（通过 / 拒绝哪条异议，处理的是什么内容）；不是返回 null */
+export function parseDecision(body: unknown): { objection: number; approve: boolean; fields: PlazaFields } | null {
   const raw = readBlock(body, DECISION_TAG)
   if (!raw || !Number.isSafeInteger(raw.objection) || (raw.objection as number) <= 0) return null
   if (raw.decision !== 'approved' && raw.decision !== 'rejected') return null
-  return { objection: raw.objection as number, approve: raw.decision === 'approved' }
+  const fields = readPlazaFields(raw.fields)
+  return fields ? { objection: raw.objection as number, approve: raw.decision === 'approved', fields } : null
 }
 
 // ---------------- 写到 GitHub 上的正文 ----------------
@@ -331,12 +339,12 @@ export function plazaObjectionBody(current: PlazaFields & { updatedAt: string },
   ].join('\n')
 }
 
-/** 处理结果的评论（不 @ 提出的人，只给那条异议的链接） */
-export function plazaDecisionBody(repo: string, issue: number, objection: number, approve: boolean): string {
+/** 处理结果的评论（不 @ 提出的人，只给那条异议的链接）。fields：处理的是异议里的什么内容（提出的人之后在 GitHub 上改了异议也看得出来） */
+export function plazaDecisionBody(repo: string, issue: number, objection: number, approve: boolean, fields: PlazaFields): string {
   const url = plazaCommentUrl(repo, issue, objection)
   return [
     approve ? `已通过这条异议：${url}，作业已经按它修改。` : `没有通过这条异议：${url}`,
-    hiddenBlock(DECISION_TAG, { objection, decision: approve ? 'approved' : 'rejected' })
+    hiddenBlock(DECISION_TAG, { objection, decision: approve ? 'approved' : 'rejected', fields: { title: fields.title, note: fields.note, schedule: fields.schedule } })
   ].join('\n')
 }
 
@@ -369,23 +377,28 @@ export function plazaRawComment(raw: unknown): { id: number; author: string; ass
   return { id: raw.id as number, author: raw.user.login, association: typeof raw.author_association === 'string' ? raw.author_association : 'NONE', createdAt, body: raw.body }
 }
 
-/** 一条作业下面的评论 → 讨论（异议带上处理结果：发布的人或管理员最后一次的通过 / 拒绝）。普通评论的文字最多留 PLAZA_COMMENT_MAX 的两倍 */
+/**
+ * 一条作业下面的评论 → 讨论（异议带上处理结果：发布的人或管理员最后一次的通过 / 拒绝）。普通评论的文字最多留 PLAZA_COMMENT_MAX 的两倍。
+ * 处理之后提出的人在 GitHub 上又改了异议（和处理结果里记着的内容不一样）：显示当时处理的内容，标上 edited
+ */
 export function plazaThread(rawComments: unknown[], issueAuthor: string): PlazaComment[] {
   const list = rawComments.map(plazaRawComment).filter((c): c is NonNullable<typeof c> => !!c)
-  const decided = new Map<number, { approve: boolean; by: string }>()
+  const decided = new Map<number, { approve: boolean; by: string; fields: PlazaFields }>()
   for (const c of list) {
     const d = parseDecision(c.body)
-    if (d && trustedDecider(c, issueAuthor)) decided.set(d.objection, { approve: d.approve, by: c.author })
+    if (d && trustedDecider(c, issueAuthor)) decided.set(d.objection, { approve: d.approve, by: c.author, fields: d.fields })
   }
   return list.map((c): PlazaComment => {
     const base = { id: c.id, author: c.author, createdAt: c.createdAt }
     const o = parseObjection(c.body)
     if (o) {
       const d = decided.get(c.id)
-      return { ...base, kind: 'objection', text: o.reason, objection: { ...o, status: d ? (d.approve ? 'approved' : 'rejected') : 'pending', decidedBy: d?.by ?? null } }
+      const edited = !!d && changedFields(d.fields, o.fields).length > 0
+      const status = d ? (d.approve ? 'approved' : 'rejected') : 'pending'
+      return { ...base, kind: 'objection', text: o.reason, objection: { ...o, fields: edited ? d.fields : o.fields, status, decidedBy: d?.by ?? null, edited } }
     }
     const d = parseDecision(c.body)
-    if (d && trustedDecider(c, issueAuthor)) return { ...base, kind: 'decision', text: '', decision: d }
+    if (d && trustedDecider(c, issueAuthor)) return { ...base, kind: 'decision', text: '', decision: { objection: d.objection, approve: d.approve } }
     return { ...base, kind: 'comment', text: Array.from(stripHiddenBlocks(c.body)).slice(0, PLAZA_COMMENT_MAX * 2).join('') }
   })
 }

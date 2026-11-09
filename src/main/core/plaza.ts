@@ -35,11 +35,13 @@ import {
 import { getGithubToken, githubTokenUnreadable, type AppContext } from './context'
 import { UserError } from './errors'
 import { githubGet, githubSend, TOKEN_INVALID } from './githubApi'
-import { createManualAssignment, followPlaza, linkManualToPlaza, listManualAssignments } from './manualAssignments'
+import { createManualAssignment, followPlaza, linkManualToPlaza, listManualAssignments, unlinkPlaza } from './manualAssignments'
 
 const LIST_FRESH_MS = 30_000
 const DETAIL_FRESH_MS = 15_000
 const ADMIN_FRESH_MS = 10 * 60_000
+/** 刚改过的作业：读接口最多这么久跟不上（过了就用读到的） */
+const WRITTEN_MS = 60_000
 /** 列表最多读这么多页（每页 100 条） */
 const LIST_PAGES = 5
 /** 一条作业的评论最多读这么多页（每页 100 条） */
@@ -63,10 +65,10 @@ interface State {
   /** 读的时候 401 了的 Token（之后读不带它；发布、评论前要在设置里重新设置） */
   badToken: string | null
   /**
-   * 这次运行里刚写上去的（GitHub 的读接口偶尔晚几秒才跟上）：读到的比它旧时用它，读到的跟上了就不记了。
-   * written：改过的作业；posted：发的评论（原始 JSON）；closed：删掉的作业
+   * 这次运行里刚写上去的（GitHub 的读接口偶尔晚几秒才跟上）：读到的还是写之前的版本时用它，读到的跟上了就不记了。
+   * written：改过的作业（item）、改之前是哪几版（old：隐藏块里的 updatedAt）、什么时候改的；posted：发的评论（原始 JSON）；closed：删掉的作业
    */
-  written: Map<number, PlazaItem>
+  written: Map<number, { item: PlazaItem; old: string[]; at: number }>
   posted: Map<number, unknown[]>
   closed: Set<number>
 }
@@ -189,15 +191,17 @@ async function viewer(ctx: AppContext, repo: string, force = false): Promise<Pla
   return { login, canWrite: !hint, writeHint: hint, admin }
 }
 
-/** 刚写上去的比读到的新：用写上去的（评论数用读到的） */
+/**
+ * 读到的还是改之前的那几版（读接口还没跟上）：用刚写上去的（评论数用读到的）。读到写上去的这一版：用读到的，接着记着（读接口有时一会儿新一会儿旧）；
+ * 读到别的版本（别人之后又改的）、或者改了已经一分钟了：用读到的，不再记着。不比较隐藏块里的时间（那是各人电脑上的时间，钟不一样准）
+ */
 function newest(st: State, item: PlazaItem): PlazaItem {
   const w = st.written.get(item.number)
   if (!w) return item
-  if (Date.parse(item.updatedAt) >= Date.parse(w.updatedAt)) {
-    st.written.delete(item.number)
-    return item
-  }
-  return { ...w, comments: Math.max(item.comments, w.comments), state: item.state }
+  const fresh = Date.now() - w.at < WRITTEN_MS
+  if (fresh && w.old.includes(item.updatedAt)) return { ...w.item, comments: Math.max(item.comments, w.item.comments), state: item.state }
+  if (!fresh || item.updatedAt !== w.item.updatedAt) st.written.delete(item.number)
+  return item
 }
 
 /**
@@ -437,7 +441,8 @@ async function patchItem(ctx: AppContext, repo: string, token: string, cur: Plaz
   const res = await githubSend(ctx, 'PATCH', `/repos/${repo}/issues/${cur.number}`, token, { title: plazaIssueTitle(block), body: plazaItemBody(block) })
   if (!res.ok) throw await plazaFailure(res, true, 'moderate')
   const item = plazaItemFromIssue(await res.json().catch(() => null), repo) ?? { ...cur, ...block }
-  st.written.set(cur.number, item)
+  // cur 可能就是上一次刚写上去的（读接口还没跟上）：那之前的版本也还算旧的
+  st.written.set(cur.number, { item, old: [...(st.written.get(cur.number)?.old ?? []), cur.updatedAt], at: Date.now() })
   if (st.list?.repo === repo) st.list.items = st.list.items.map((i) => (i.number === cur.number ? item : i))
   follow(ctx, repo, [item])
 }
@@ -450,18 +455,32 @@ async function moderated(ctx: AppContext, number: number): Promise<PlazaDetail> 
   return d
 }
 
-/** 通过 / 拒绝一条异议：通过时把作业改成异议里的内容，再在讨论里记下结果（改好了但没记下时再点一次就行） */
-export async function decideObjection(ctx: AppContext, n: number, objection: number, approve: boolean): Promise<PlazaDetail> {
+/**
+ * 通过 / 拒绝一条异议：通过时把作业改成异议里的内容，再在讨论里记下结果和处理的内容（改好了但没记下时再点一次就行）。
+ * seen：点的时候界面上看到的异议内容；和重新读到的不一样（提出的人刚在 GitHub 上改过评论）就不处理，不按没看过的内容改
+ */
+export async function decideObjection(ctx: AppContext, n: number, objection: number, approve: boolean, seen: PlazaFields): Promise<PlazaDetail> {
   const number = requireNumber(n)
   if (typeof approve !== 'boolean') throw new UserError('格式不对')
+  const shown = readPlazaFields(seen)
+  if (!shown) throw new UserError('格式不对')
   const repo = plazaRepo()
   const token = await writer(ctx, repo)
   const d = await moderated(ctx, number)
   const c = d.comments.find((x) => x.id === objection && x.kind === 'objection')
   if (!c?.objection) throw new UserError('找不到这条异议，可能已经删掉了')
   if (c.objection.status !== 'pending') throw new UserError('这条异议已经处理过了')
-  if (approve && changedFields(d.item, c.objection.fields).length) await patchItem(ctx, repo, token, d.item, c.objection.fields)
-  await postComment(ctx, repo, token, number, plazaDecisionBody(repo, number, objection, approve), approve ? '作业已经按异议改好了，但没能在讨论里记下「已通过」，请再点一次「通过」' : undefined)
+  const fields = c.objection.fields
+  if (changedFields(shown, fields).length) throw new UserError('这条异议刚被提出的人改过，请重新看一下改成了什么再处理')
+  if (approve && changedFields(d.item, fields).length) await patchItem(ctx, repo, token, d.item, fields)
+  await postComment(
+    ctx,
+    repo,
+    token,
+    number,
+    plazaDecisionBody(repo, number, objection, approve, fields),
+    approve ? '作业已经按异议改好了，但没能在讨论里记下「已通过」，请再点一次「通过」' : undefined
+  )
   return plazaDetail(ctx, number, { force: true })
 }
 
@@ -478,7 +497,10 @@ export async function editPlazaItem(ctx: AppContext, n: number, input: PlazaFiel
   return plazaDetail(ctx, number, { force: true })
 }
 
-/** 发布的人或管理员从作业广场删掉（GitHub 上关掉这个 issue）。拉取了的同学看板上的那份还在，只是不再跟着改 */
+/**
+ * 发布的人或管理员从作业广场删掉（GitHub 上关掉这个 issue）。拉取了的同学看板上的那份还在，只是不再跟着改；
+ * 自己看板上和它连着的那份（自己发布的、拉取的）不再连着：发布的人改好后能重新发布
+ */
 export async function closePlazaItem(ctx: AppContext, n: number): Promise<void> {
   const number = requireNumber(n)
   const repo = plazaRepo()
@@ -491,6 +513,7 @@ export async function closePlazaItem(ctx: AppContext, n: number): Promise<void> 
   st.written.delete(number)
   st.details.delete(number)
   if (st.list?.repo === repo) st.list.items = st.list.items.filter((i) => i.number !== number)
+  unlinkPlaza(ctx, repo, number)
 }
 
 /** 刷新（手动、定时、打开窗口时）之后：看板上有和作业广场连着的作业时读一次作业广场，那边改过的跟着改（没变时 GitHub 回 304，不算次数） */

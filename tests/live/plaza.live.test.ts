@@ -68,7 +68,7 @@ describe.skipIf(!enabled)('作业广场：真实 GitHub（测试仓库）', () =
     const d = await objectOnPlaza(ctx, item.number, { fields: { title: `${m.title}（改）`, note: m.note, schedule: m.schedule }, reason: '冒烟测试的异议' })
     const objection = d.comments.find((c) => c.kind === 'objection')!
     expect(objection.objection?.status).toBe('pending')
-    const after = await decideObjection(ctx, item.number, objection.id, true)
+    const after = await decideObjection(ctx, item.number, objection.id, true, objection.objection!.fields)
     expect(after.item.title).toBe(`${m.title}（改）`)
     expect(listManualAssignments(ctx).find((x) => x.id === m.id)?.title).toBe(`${m.title}（改）`)
     await closePlazaItem(ctx, item.number)

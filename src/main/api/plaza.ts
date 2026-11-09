@@ -24,7 +24,7 @@ export function createPlazaApi(ctx: AppContext): Api['plaza'] {
     pull: (number) => pullFromPlaza(ctx, number),
     comment: (number, text) => commentOnPlaza(ctx, number, text),
     object: (number, input) => objectOnPlaza(ctx, number, input),
-    decide: (number, objection, approve) => decideObjection(ctx, number, objection, approve),
+    decide: (number, objection, approve, seen) => decideObjection(ctx, number, objection, approve, seen),
     edit: (number, fields) => editPlazaItem(ctx, number, fields),
     close: (number) => closePlazaItem(ctx, number)
   }

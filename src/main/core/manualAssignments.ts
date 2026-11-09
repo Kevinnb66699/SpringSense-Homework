@@ -345,6 +345,24 @@ export function followPlaza(ctx: AppContext, changes: { id: string; title: strin
   return next.size
 }
 
+/** 作业广场上的那条删掉了：和它连着的不再连着（作业本身、完成记录照旧）。返回改了几个 */
+export function unlinkPlaza(ctx: AppContext, repo: string, number: number): number {
+  const data = load(ctx)
+  const linked = (m: ManualAssignment): boolean => m.plaza?.number === number && m.plaza.repo.toLowerCase() === repo.toLowerCase()
+  const hit = data.items.filter(linked).length
+  if (!hit) return 0
+  save(ctx, {
+    ...data,
+    items: data.items.map((m) => {
+      if (!linked(m)) return m
+      const next = { ...m }
+      delete next.plaza
+      return next
+    })
+  })
+  return hit
+}
+
 /** 已经删掉了也算成功。作业库里建好的文件夹不删（里面可能有你写的、已经提交的东西） */
 export function deleteManualAssignment(ctx: AppContext, id: string): void {
   const data = load(ctx)

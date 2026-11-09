@@ -15,7 +15,8 @@ interface Props {
   canModerate: boolean
   /** 这条异议正在通过 / 拒绝 */
   deciding(id: number): boolean
-  onDecide(id: number, approve: boolean): void
+  /** seen：这条异议现在显示的内容（提出的人刚改过时主进程不处理） */
+  onDecide(id: number, approve: boolean, seen: PlazaFields): void
 }
 
 const STATUS = { pending: '待处理', approved: '已通过', rejected: '没通过' } as const
@@ -56,7 +57,7 @@ export function PlazaDiff({ from, to, now, same = '和现在的一样' }: { from
 
 /**
  * 讨论：从早到晚。普通评论（头像、名字、时间、文字，纯文本）；异议是一张小卡片（「原来 → 改为」、理由、待处理 / 已通过 / 没通过，
- * 发布的人或管理员在待处理的下面有「通过」「拒绝」）；处理结果是一行小字。新出来的淡入
+ * 发布的人或管理员在待处理的下面有「通过」「拒绝」；处理之后又被改过的显示当时处理的内容，不显示理由）；处理结果是一行小字。新出来的淡入
  */
 export default function PlazaThread({ item, comments, now, canModerate, deciding, onDecide }: Props): React.JSX.Element {
   const byId = new Map(comments.map((c) => [c.id, c]))
@@ -93,14 +94,18 @@ export default function PlazaThread({ item, comments, now, canModerate, deciding
               {o ? (
                 <div className={cx(styles.objection, o.status === 'approved' && styles.objectionApproved, o.status === 'rejected' && styles.objectionRejected)}>
                   <PlazaDiff from={item} to={o.fields} now={now} same={o.status === 'approved' ? '已经按它改好了' : '和现在的内容一样'} />
-                  <p className={styles.reason}>理由：{o.reason}</p>
+                  {o.edited ? (
+                    <p className={styles.outdated}>处理之后提出的人在 GitHub 上又改过这条异议，上面是当时处理的内容。</p>
+                  ) : (
+                    <p className={styles.reason}>理由：{o.reason}</p>
+                  )}
                   {o.status === 'pending' && o.base && o.base !== item.updatedAt && <p className={styles.outdated}>提出之后这条作业又改过，上面按现在的内容对比。</p>}
                   <Reveal open={canModerate && o.status === 'pending'}>
                     <div className={styles.decide}>
-                      <Btn size="sm" variant="success" icon={<IconCheck size={13} />} loading={deciding(c.id)} onClick={() => onDecide(c.id, true)} aria-label={`通过 ${c.author} 的异议`}>
+                      <Btn size="sm" variant="success" icon={<IconCheck size={13} />} loading={deciding(c.id)} onClick={() => onDecide(c.id, true, o.fields)} aria-label={`通过 ${c.author} 的异议`}>
                         通过
                       </Btn>
-                      <Btn size="sm" icon={<IconX size={13} />} disabled={deciding(c.id)} onClick={() => onDecide(c.id, false)} aria-label={`拒绝 ${c.author} 的异议`}>
+                      <Btn size="sm" icon={<IconX size={13} />} disabled={deciding(c.id)} onClick={() => onDecide(c.id, false, o.fields)} aria-label={`拒绝 ${c.author} 的异议`}>
                         拒绝
                       </Btn>
                     </div>

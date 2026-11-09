@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Input } from 'antd'
 import { nextDeadline } from '@shared/manualAssignments'
-import { PLAZA_COMMENT_MAX, type PlazaComment, type PlazaItem, type PlazaViewer } from '@shared/plaza'
+import { PLAZA_COMMENT_MAX, type PlazaComment, type PlazaFields, type PlazaItem, type PlazaViewer } from '@shared/plaza'
 import Btn from '../courses/Btn'
 import CourseTag from '../../ui/CourseTag'
 import DeadlineCountdown from '../../ui/DeadlineCountdown'
@@ -35,7 +35,8 @@ export interface PlazaDetailProps {
   onObject(): void
   onEdit(): void
   onClose(): void
-  onDecide(id: number, approve: boolean): void
+  /** seen：这条异议现在显示的内容（提出的人刚改过时主进程不处理） */
+  onDecide(id: number, approve: boolean, seen: PlazaFields): void
   onRetry(): void
   onOpenGithub(): void
   onGoSettings(): void

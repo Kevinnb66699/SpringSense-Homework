@@ -19,7 +19,7 @@ interface PlazaStore {
   course: string | null
   /** 每一条的详情和讨论 */
   details: Record<number, PlazaDetailState>
-  /** 刚删掉的（列表里先放完离开的动画，下次读到时就没有了） */
+  /** 刚删掉的：马上从列表里拿掉（离开的动画见 usePlazaPage）；删之前就开始读的列表里还有也不要，主进程读到的也没了就不再记着 */
   removed: number[]
   /** force：马上重新读（「刷新」）；不然主进程 30 秒内读过的直接用 */
   load(force?: boolean): Promise<void>
@@ -46,7 +46,10 @@ export const usePlaza = create<PlazaStore>()((set, get) => ({
     set({ loading: true })
     try {
       const list = await api.plaza.list({ force })
-      if (my === seq) set({ list, loading: false, error: null, removed: get().removed.filter((n) => list.items.some((i) => i.number === n)) })
+      if (my === seq) {
+        const removed = get().removed.filter((n) => list.items.some((i) => i.number === n))
+        set({ list: { ...list, items: list.items.filter((i) => !removed.includes(i.number)) }, loading: false, error: null, removed })
+      }
     } catch (err) {
       if (my === seq) set({ loading: false, error: message(err) })
     }
@@ -76,6 +79,7 @@ export const usePlaza = create<PlazaStore>()((set, get) => ({
     set({ course })
   },
   markRemoved(number) {
-    set({ removed: [...get().removed, number] })
+    const list = get().list
+    set({ removed: [...get().removed, number], list: list && { ...list, items: list.items.filter((i) => i.number !== number) } })
   }
 }))

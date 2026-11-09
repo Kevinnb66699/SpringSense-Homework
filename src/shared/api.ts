@@ -235,11 +235,14 @@ export interface Api {
     comment(number: number, text: string): Promise<PlazaDetail>
     /** 提出异议：改成 fields（名称、说明、截止时间）+ 理由 */
     object(number: number, input: { fields: PlazaFields; reason: string }): Promise<PlazaDetail>
-    /** 发布的人或管理员通过 / 拒绝一条异议（objection = 那条评论的 id；通过时作业改成异议里的内容） */
-    decide(number: number, objection: number, approve: boolean): Promise<PlazaDetail>
+    /**
+     * 发布的人或管理员通过 / 拒绝一条异议（objection = 那条评论的 id；通过时作业改成异议里的内容）。
+     * seen：界面上看到的异议内容；提出的人刚改过（和重新读到的不一样）时报错，不处理
+     */
+    decide(number: number, objection: number, approve: boolean, seen: PlazaFields): Promise<PlazaDetail>
     /** 发布的人或管理员直接修改 */
     edit(number: number, fields: PlazaFields): Promise<PlazaDetail>
-    /** 发布的人或管理员从作业广场删掉；拉取了的同学看板上的那份还在，只是不再跟着改 */
+    /** 发布的人或管理员从作业广场删掉；拉取了的同学看板上的那份还在，只是不再跟着改；自己看板上的那份不再连着（能重新发布） */
     close(number: number): Promise<void>
   }
   /**

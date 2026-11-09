@@ -40,12 +40,12 @@ export default function PlazaPage(): React.JSX.Element {
         <div className={styles.split} data-detail={page.selected ? '' : undefined}>
           {/* 换了科目：整个列表淡入（同换页面） */}
           <section key={page.course ?? ''} className={cx(styles.listPane, styles.fadeIn)} aria-label="作业广场的作业">
-            {page.shown.length === 0 ? (
+            {page.rows.length === 0 ? (
               <PlazaEmpty course={page.course && courseCode(page.course)} />
             ) : (
-              page.shown.map((i) => (
-                // 刚删掉的：收起、淡出后再拿掉
-                <Reveal key={i.number} open={!page.removed.includes(i.number)}>
+              page.rows.map(({ item: i, leaving }) => (
+                // 不在了的（刚删掉的、别处删掉的、刷新后没了的）：收起、淡出后再拿掉
+                <Reveal key={i.number} open={!leaving} onExited={() => page.leave(i.number)}>
                   <PlazaItemRow
                     item={i}
                     now={now}
@@ -83,7 +83,7 @@ export default function PlazaPage(): React.JSX.Element {
                 onObject={() => setForm('objection')}
                 onEdit={() => setForm('edit')}
                 onClose={() => void act.close(item).then((ok) => ok && page.select(null))}
-                onDecide={(id, approve) => void act.decide(item.number, id, approve)}
+                onDecide={(id, approve, seen) => void act.decide(item.number, id, approve, seen)}
                 onRetry={() => void page.refresh()}
                 onOpenGithub={() => openExternal(item.url)}
                 onGoSettings={() => navigate('/settings')}

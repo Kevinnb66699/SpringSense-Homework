@@ -2,7 +2,7 @@
 // 发布、拉取（不拉第二份）、评论、异议 → 通过 → 拉取的那份跟着改（完成记录照旧）、拒绝、删除、不是发布的人也不是管理员时不能处理。
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cycleKey, MANUAL_NOTE_MAX, MANUAL_TITLE_MAX, type ManualSchedule } from '@shared/manualAssignments'
 import {
   canModerate,
@@ -138,8 +138,10 @@ describe('异议和处理结果', () => {
   })
 
   it('处理结果只认发布的人和仓库的所有者、协作者；讨论里异议带上状态', () => {
-    expect(parseDecision(plazaDecisionBody(PLAZA_REPO, 7, 101, true))).toEqual({ objection: 101, approve: true })
-    expect(plazaDecisionBody(PLAZA_REPO, 7, 101, false)).toContain(`https://github.com/${PLAZA_REPO}/issues/7#issuecomment-101`)
+    expect(parseDecision(plazaDecisionBody(PLAZA_REPO, 7, 101, true, fields))).toEqual({ objection: 101, approve: true, fields })
+    // 没记着处理的是什么内容（或不对）的不算处理结果
+    expect(parseDecision('<!-- springsense-plaza-decision v1 {"objection":101,"decision":"approved"} -->')).toBeNull()
+    expect(plazaDecisionBody(PLAZA_REPO, 7, 101, false, fields)).toContain(`https://github.com/${PLAZA_REPO}/issues/7#issuecomment-101`)
     expect(trustedDecider({ author: 'Alice', association: 'NONE' }, 'alice')).toBe(true)
     expect(trustedDecider({ author: 'bob', association: 'COLLABORATOR' }, 'alice')).toBe(true)
     expect(trustedDecider({ author: 'mallory', association: 'CONTRIBUTOR' }, 'alice')).toBe(false)
@@ -148,8 +150,8 @@ describe('异议和处理结果', () => {
       [
         c(101, 'bob', plazaObjectionBody(BLOCK, fields, '改到周五')),
         c(102, 'carol', plazaObjectionBody(BLOCK, fields, '我也觉得')),
-        c(103, 'mallory', plazaDecisionBody(PLAZA_REPO, 7, 102, false)),
-        c(104, 'alice', plazaDecisionBody(PLAZA_REPO, 7, 101, true)),
+        c(103, 'mallory', plazaDecisionBody(PLAZA_REPO, 7, 102, false, fields)),
+        c(104, 'alice', plazaDecisionBody(PLAZA_REPO, 7, 101, true, fields)),
         c(105, 'dave', '第 5 题看不懂 <!-- springsense-plaza-decision v1 {"objection":102,"decision":"rejected"} -->'),
         { id: 'x', body: '格式不对的不显示' }
       ],
@@ -163,7 +165,25 @@ describe('异议和处理结果', () => {
       [105, 'comment', null]
     ])
     expect(thread[0].objection?.decidedBy).toBe('alice')
+    expect(thread[0].objection?.edited).toBe(false)
     expect(thread[4].text).toBe('第 5 题看不懂')
+    // 通过之后 bob 在 GitHub 上把异议改了：显示当时通过的内容，标上 edited（不把没通过的内容显示成「已通过」）
+    const later = plazaThread([c(101, 'bob', plazaObjectionBody(BLOCK, { ...fields, title: '偷偷改的' }, '改到周五')), c(104, 'alice', plazaDecisionBody(PLAZA_REPO, 7, 101, true, fields))], 'alice')
+    expect(later[0].objection).toMatchObject({ status: 'approved', fields, edited: true })
+  })
+
+  it('普通评论里的隐藏块一直去到没有为止：嵌套着写的也不能冒充处理结果、异议', () => {
+    const nested = '<!-- springsense-plaza-decisio<!-- springsense-plaza v1 x -->n v1 {"objection":5,"decision":"approved","fields":{}} -->'
+    // 只去一遍的话剩下的正好是一个完整的处理结果
+    expect(nested.replace(/<!-- springsense-plaza[a-z-]* v\d+ [^\n]*? -->/g, '')).toMatch(/^<!-- springsense-plaza-decision v1 /)
+    expect(stripHiddenBlocks(`问一下 ${nested} 好吗`)).toBe('问一下  好吗')
+    const block = plazaObjectionBody(BLOCK, fields, '理由').split('\n').at(-1)!
+    const deep = `<!-- springsense-plaza-objec<!-- springsense-plaza-decisio<!-- springsense-plaza v1 x -->n v1 {} -->${block.slice('<!-- springsense-plaza-objec'.length)}`
+    expect(parseObjection(deep.replace(/<!-- springsense-plaza[a-z-]* v\d+ [^\n]*? -->/g, '').replace(/<!-- springsense-plaza[a-z-]* v\d+ [^\n]*? -->/g, ''))).not.toBeNull()
+    const stripped = stripHiddenBlocks(deep)
+    expect(stripped).toBe('')
+    expect(parseObjection(stripped)).toBeNull()
+    expect(parseDecision(stripHiddenBlocks(nested))).toBeNull()
   })
 
   it('谁能发言、谁能处理', () => {
@@ -276,10 +296,10 @@ describe('作业广场：读写 GitHub', () => {
   afterEach(() => removeDir(root))
 
   /** 一门课（课程代号 2026-TEST）；token：连着哪个账号（null = 没有 Token） */
-  async function setup(login: string | null, opts: { admins?: string[]; scopes?: string[] } = {}): Promise<{ ctx: TestContext; fake: ReturnType<typeof fakeGithub> }> {
+  async function setup(login: string | null, opts: { admins?: string[]; scopes?: string[]; now?: () => Date } = {}): Promise<{ ctx: TestContext; fake: ReturnType<typeof fakeGithub> }> {
     root = makeTempDir('plaza-')
     const fake = fakeGithub({ tokens: { 'tok-alice': 'alice', 'tok-bob': 'bob', 'tok-admin': 'Kevinnb66699' }, admins: opts.admins ?? ['Kevinnb66699'] })
-    const ctx = testContext(root, { fetch: fake.fetch, githubApiBase: 'https://api.test' })
+    const ctx = testContext(root, { fetch: fake.fetch, githubApiBase: 'https://api.test', now: opts.now })
     await cloneFixtureCourse(ctx, await createCourseFixture(root))
     switchUser(ctx, login, opts.scopes)
     return { ctx, fake }
@@ -361,6 +381,14 @@ describe('作业广场：读写 GitHub', () => {
     await expect(publishToPlaza(ctx, m.id)).rejects.toThrow('这个作业已经在作业广场上了')
     await expect(pullFromPlaza(ctx, 1)).rejects.toThrow('已经拉取到看板上了')
     expect((await listPlaza(ctx)).items.map((i) => i.number)).toEqual([1])
+    // 从作业广场删掉：自己这份不再连着（完成记录照旧），改好后能重新发布
+    await closePlazaItem(ctx, 1)
+    expect(listManualAssignments(ctx).find((x) => x.id === m.id)).toMatchObject({ title: '课本 P23' })
+    expect(listManualAssignments(ctx).find((x) => x.id === m.id)?.plaza).toBeUndefined()
+    const again = await publishToPlaza(ctx, m.id)
+    expect(again.number).toBe(2)
+    expect(listManualAssignments(ctx).find((x) => x.id === m.id)?.plaza).toMatchObject({ number: 2 })
+    expect((await listPlaza(ctx)).items.map((i) => i.number)).toEqual([2])
     // Token 没有 public_repo 权限：发之前就说
     switchUser(ctx, 'bob', ['read:user'])
     const m2 = createManualAssignment(ctx, { title: '又一个', note: '', courseId: 'student__2026-TEST', schedule: WEEKLY })
@@ -401,20 +429,20 @@ describe('作业广场：读写 GitHub', () => {
     const objection = d.comments.find((c) => c.kind === 'objection')!
     expect(objection.objection).toMatchObject({ status: 'pending', reason: '老师课上说加了两题', base: BLOCK.updatedAt })
     // 不是发布的人也不是管理员：不能处理
-    await expect(decideObjection(ctx, 1, objection.id, true)).rejects.toThrow('只有发布这条作业的人和作业广场的管理员能做这个')
+    await expect(decideObjection(ctx, 1, objection.id, true, objection.objection!.fields)).rejects.toThrow('只有发布这条作业的人和作业广场的管理员能做这个')
     expect(fake.gh.calls.some((c) => c.method === 'PATCH')).toBe(false)
 
     // 发布的人（alice）通过
     switchUser(ctx, 'alice')
     d = await plazaDetail(ctx, 1, { force: true })
     expect(d.canModerate).toBe(true)
-    d = await decideObjection(ctx, 1, objection.id, true)
+    d = await decideObjection(ctx, 1, objection.id, true, objection.objection!.fields)
     expect(d.item.title).toBe('第 3 章习题（1–12 题）')
     expect(parseItemBlock(fake.gh.issues[0].body)?.title).toBe('第 3 章习题（1–12 题）')
     expect(fake.gh.issues[0].title).toBe('[2026-TEST] 第 3 章习题（1–12 题）')
     expect(d.comments.find((c) => c.id === objection.id)?.objection).toMatchObject({ status: 'approved', decidedBy: 'alice' })
     expect(d.comments.at(-1)?.kind).toBe('decision')
-    await expect(decideObjection(ctx, 1, objection.id, false)).rejects.toThrow('这条异议已经处理过了')
+    await expect(decideObjection(ctx, 1, objection.id, false, objection.objection!.fields)).rejects.toThrow('这条异议已经处理过了')
     const local = listManualAssignments(ctx).find((m) => m.id === pulled.id)!
     expect(local.title).toBe('第 3 章习题（1–12 题）')
     expect(local.done).toEqual(done.done)
@@ -462,7 +490,7 @@ describe('作业广场：读写 GitHub', () => {
     switchUser(ctx, 'Kevinnb66699')
     const list = await listPlaza(ctx, { force: true })
     expect(list.viewer).toMatchObject({ login: 'Kevinnb66699', admin: true, canWrite: true })
-    let d = await decideObjection(ctx, 1, objection.id, false)
+    let d = await decideObjection(ctx, 1, objection.id, false, objection.objection!.fields)
     expect(d.comments.find((c) => c.id === objection.id)?.objection?.status).toBe('rejected')
     expect(d.item.title).toBe(BLOCK.title)
     expect(fake.gh.calls.some((c) => c.method === 'PATCH')).toBe(false)
@@ -474,12 +502,73 @@ describe('作业广场：读写 GitHub', () => {
     expect(fake.gh.issues[0].state).toBe('closed')
     expect(fake.gh.calls.at(-1)?.body).toEqual({ state: 'closed', state_reason: 'not_planned' })
     expect((await listPlaza(ctx, { force: true })).items).toEqual([])
+    // 看板上的那份还在，只是不再连着
     expect(listManualAssignments(ctx).find((m) => m.id === pulled.id)).toBeTruthy()
+    expect(listManualAssignments(ctx).find((m) => m.id === pulled.id)?.plaza).toBeUndefined()
     // 不是管理员：GitHub 也不让改（应用里先拦下）
     fake.seed('alice', { ...BLOCK, course: '2026-TEST' })
     switchUser(ctx, 'bob')
     await expect(closePlazaItem(ctx, 2)).rejects.toThrow('只有发布这条作业的人和作业广场的管理员能做这个')
     expect(fake.gh.issues[1].state).toBe('open')
+  })
+
+  it('提出的人改了异议：处理之前改的（和点的时候看到的不一样）不处理；处理之后改的显示当时处理的内容', async () => {
+    const { ctx, fake } = await setup('bob')
+    const item = { ...BLOCK, course: '2026-TEST' }
+    fake.seed('alice', item)
+    let d = await objectOnPlaza(ctx, 1, { fields: { ...item, schedule: { kind: 'weekly', weekdays: [5], time: '21:00' } }, reason: '老师说改到周五' })
+    const objection = d.comments.find((c) => c.kind === 'objection')!
+    const seen = objection.objection!.fields
+    // alice 看到了「周四 → 周五」；bob 这时在 GitHub 上把评论改成了别的
+    switchUser(ctx, 'alice')
+    await plazaDetail(ctx, 1, { force: true })
+    const comment = fake.gh.issues[0].comments[0]
+    comment.body = plazaObjectionBody(item, { ...item, title: '乱改的', note: '乱写的' }, '老师说改到周五')
+    const before = fake.gh.calls.length
+    await expect(decideObjection(ctx, 1, objection.id, true, seen)).rejects.toThrow('这条异议刚被提出的人改过')
+    expect(fake.gh.calls.slice(before).every((c) => c.method === 'GET')).toBe(true)
+    expect(parseItemBlock(fake.gh.issues[0].body)?.title).toBe(item.title)
+    // 重新看了（现在的内容）再拒绝：处理结果里记着拒绝的是什么
+    d = await plazaDetail(ctx, 1)
+    const now = d.comments.find((c) => c.id === objection.id)!.objection!.fields
+    expect(now.title).toBe('乱改的')
+    d = await decideObjection(ctx, 1, objection.id, false, now)
+    expect(d.comments.find((c) => c.id === objection.id)?.objection).toMatchObject({ status: 'rejected', edited: false })
+    // 处理之后 bob 又改回「周四 → 周五」：讨论里显示的还是当时拒绝的内容
+    comment.body = plazaObjectionBody(item, seen, '老师说改到周五')
+    d = await plazaDetail(ctx, 1, { force: true })
+    expect(d.comments.find((c) => c.id === objection.id)?.objection).toMatchObject({ status: 'rejected', edited: true, fields: now })
+  })
+
+  it('刚改过：读接口没跟上时用写上去的；别人之后又改了（哪怕他电脑上的时间更早）就用读到的，拉取的那份跟着改', async () => {
+    // alice 的电脑快 5 分钟
+    const { ctx, fake } = await setup('alice', { now: () => new Date(Date.now() + 5 * 60_000) })
+    const item = { ...BLOCK, course: '2026-TEST' }
+    fake.seed('alice', item)
+    const pulled = await pullFromPlaza(ctx, 1)
+    await editPlazaItem(ctx, 1, { ...item, note: 'alice 改的' })
+    // 读接口还没跟上（读到的还是改之前的）：用写上去的
+    const written = fake.gh.issues[0].body
+    fake.gh.issues[0].body = plazaItemBody(item)
+    expect((await listPlaza(ctx, { force: true })).items[0].note).toBe('alice 改的')
+    // 管理员（钟准）之后又改了：他的时间比 alice 写的早，照样用他的
+    const admin = { ...item, note: '管理员改的', updatedAt: new Date().toISOString() }
+    expect(Date.parse(admin.updatedAt)).toBeLessThan(Date.parse(parseItemBlock(written)!.updatedAt))
+    fake.gh.issues[0].body = plazaItemBody(admin)
+    expect((await listPlaza(ctx, { force: true })).items[0].note).toBe('管理员改的')
+    expect(listManualAssignments(ctx).find((m) => m.id === pulled.id)?.note).toBe('管理员改的')
+    expect((await plazaDetail(ctx, 1, { force: true })).item.note).toBe('管理员改的')
+    // 又改了一次、读接口一直没跟上：过了一分钟就用读到的
+    await editPlazaItem(ctx, 1, { ...item, note: 'alice 又改的' })
+    fake.gh.issues[0].body = plazaItemBody(admin)
+    expect((await listPlaza(ctx, { force: true })).items[0].note).toBe('alice 又改的')
+    const later = Date.now() + 61_000
+    const spy = vi.spyOn(Date, 'now').mockReturnValue(later)
+    try {
+      expect((await listPlaza(ctx, { force: true })).items[0].note).toBe('管理员改的')
+    } finally {
+      spy.mockRestore()
+    }
   })
 
   it('Token 失效：读的时候不带 Token 再读，发布、评论时说要重新设置', async () => {
@@ -501,3 +590,20 @@ function nextThursday(now: Date): Date {
   while (d.getDay() !== 4 || d <= now) d.setDate(d.getDate() + 1)
   return d
 }
+
+describe('列表里离开的行', () => {
+  type Row = { item: number; leaving: boolean }
+  const rows = (ns: number[], leaving: number[] = []): Row[] => ns.map((item) => ({ item, leaving: leaving.includes(item) }))
+  const k = (n: number): number => n
+
+  it('不在新列表里的留在原来的位置、标上 leaving；还在离开的接着离开；又回来的不算离开', async () => {
+    // 动态导入（路径不是字面量：渲染层文件不属于 tsconfig.node.json 的类型检查范围）
+    const R = '../src/renderer/src/'
+    const { withLeaving } = (await import(R + 'lib/leavingRows')) as { withLeaving(prev: Row[], next: number[], key: (n: number) => number): Row[] }
+    expect(withLeaving(rows([5, 4, 3, 2]), [5, 3], k)).toEqual(rows([5, 4, 3, 2], [4, 2]))
+    expect(withLeaving(rows([5, 4]), [6, 4], k)).toEqual(rows([5, 6, 4], [5]))
+    expect(withLeaving(rows([5, 4, 3], [4]), [5], k)).toEqual(rows([5, 4, 3], [4, 3]))
+    expect(withLeaving(rows([5, 4], [4]), [5, 4], k)).toEqual(rows([5, 4]))
+    expect(withLeaving([], [2, 1], k)).toEqual(rows([2, 1]))
+  })
+})

@@ -1,7 +1,7 @@
 // 作业广场（#40，离线）：GitHub 接口由本地桩扮演（SPRINGSENSE_GITHUB_API_BASE + SPRINGSENSE_PLAZA_REPO），按 Token 认人。
-// 还没开放（仓库 404）→ 开放后没 Token 只读：按科目看、看讨论、拉取（不拉第二份）、看板上有它 → 连上 Token：添加作业时同时发布、
-// 已有的作业从「…」发布、评论、提出异议 → 换成发布的人：通过异议，拉取的那份跟着改（「已按作业广场更新」）→ 换成管理员：拒绝别人的异议、删除
-// → 减少动态效果时过渡是 0。头像（github.com）一律不让加载。
+// 还没开放（仓库 404）→ 开放后没 Token 只读：按科目看、看讨论、拉取（不拉第二份）、看板上有它（编辑时说只改自己的）→ 连上 Token：添加作业时同时发布、
+// 已有的作业从「…」发布、删掉自己发布的再重新发布、评论、提出异议 → 换成发布的人：通过异议，拉取的那份跟着改（「已按作业广场更新」）
+// → 换成管理员：拒绝别人的异议、删除，别处删掉的刷新后拿掉 → 减少动态效果时过渡是 0。头像（github.com）一律不让加载。
 import { createHash } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -242,6 +242,14 @@ test('没有 Token：按科目看、看讨论、拉取（不拉第二份）；�
   await expect(pulled).toBeVisible()
   await expect(pulled.getByText('每周四 21:00')).toBeVisible()
   await expect(pulled.getByText('TEST', { exact: true })).toBeVisible()
+  // 编辑连着作业广场的作业：说这里改的只在自己的看板上，能直接去作业广场
+  await pulled.getByRole('button', { name: '更多操作' }).click()
+  await page.getByRole('menuitem', { name: '编辑' }).click()
+  const edit = page.getByRole('dialog', { name: '编辑作业' })
+  await expect(edit.getByRole('note')).toContainText('这个作业和作业广场连着：这里改的只在你的看板上')
+  await edit.getByRole('button', { name: '去作业广场' }).click()
+  await expect(detail().getByRole('heading', { name: '第 3 章习题' })).toBeVisible()
+  await nav(page, '作业看板').click()
   await pulled.getByRole('button', { name: '更多操作' }).click()
   await page.getByRole('menuitem', { name: '在作业广场查看' }).click()
   await expect(detail().getByRole('heading', { name: '第 3 章习题' })).toBeVisible()
@@ -293,6 +301,23 @@ test('连上 Token：添加作业时同时发布、已有的作业从「…」�
   await expect(row('课本 P23 习题').getByText('已拉取')).toBeVisible()
   await expect(row('课本 P23 习题').getByText('e2e-student')).toBeVisible()
   await expect(page.getByRole('note').filter({ hasText: '连接 GitHub Token' })).toHaveCount(0)
+
+  // ---- 自己发布的删掉：看板上的那份还在、不再连着，能重新发布 ----
+  await row('实验报告').getByRole('button', { name: '实验报告' }).click()
+  await detail().getByRole('button', { name: '删除' }).click()
+  await page.getByRole('dialog').filter({ hasText: '从作业广场删掉这条作业？' }).getByRole('button', { name: '删除', exact: true }).click()
+  await expect(row('实验报告')).toHaveCount(0)
+  await nav(page, '作业看板').click()
+  await card('实验报告').getByRole('button', { name: '更多操作' }).click()
+  await expect(page.getByRole('menuitem', { name: '在作业广场查看' })).toHaveCount(0)
+  await page.getByRole('menuitem', { name: '发布到作业广场' }).click()
+  await page.getByRole('dialog').filter({ hasText: '发布到作业广场？' }).getByRole('button', { name: '发布', exact: true }).click()
+  await expect.poll(() => issues.filter((i) => i.title === '[2026-TEST] 实验报告').map((i) => i.state)).toEqual(['closed', 'open'])
+  await card('实验报告').getByRole('button', { name: '更多操作' }).click()
+  await expect(page.getByRole('menuitem', { name: '在作业广场查看' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await nav(page, '作业广场').click()
+  await expect(row('实验报告')).toBeVisible()
 
   // ---- 评论 ----
   await row('第 3 章习题').getByRole('button', { name: '第 3 章习题' }).click()
@@ -376,6 +401,12 @@ test('管理员：处理别人的异议（拒绝）、删除别人发布的；�
   await expect(row('CSF 小测复习')).toHaveCount(0)
   await expect(page.getByText('选一条作业看看')).toBeVisible()
   expect(issues[1].state).toBe('closed')
+  // 在别处删掉的（别的电脑上、GitHub 网页上）：刷新后收起、拿掉
+  await expect(row('课本 P23 习题')).toBeVisible()
+  issues.find((i) => i.title === '[2026-TEST] 课本 P23 习题')!.state = 'closed'
+  await page.getByRole('button', { name: '刷新广场' }).click()
+  await expect(row('课本 P23 习题')).toHaveCount(0)
+  await expect(row('第 3 章习题（1–12 题）')).toBeVisible()
   // 别人发布的也能修改
   await row('第 3 章习题（1–12 题）').getByRole('button', { name: '第 3 章习题（1–12 题）' }).click()
   await expect(detail().getByRole('button', { name: '修改' })).toBeVisible()
