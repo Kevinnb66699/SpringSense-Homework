@@ -33,7 +33,7 @@ const NOTEBOOK_READ_MAX_BYTES = 20 * 1024 * 1024
 const NOTEBOOK_OUTPUT_MAX_CHARS = 1000
 /** 提示词里最多列出这么多个没有发送的文件 */
 const SKIPPED_LIST_MAX = 20
-const CHECK_TIMEOUT_MS = 180000
+export const CHECK_TIMEOUT_MS = 180000
 const SKIP_NAMES = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini'])
 
 const SYSTEM_PROMPT = `你是认真负责的作业检查助手。用户会给出一份作业的要求（老师写的 README 和整理出的提交要求），以及学生在作业文件夹里改过或新建的文件。请对照作业要求逐条检查学生的完成情况，指出缺漏和可以改进的地方。只输出一个 JSON 对象，不要输出任何其它文字。
@@ -142,7 +142,7 @@ export async function changedAssignmentFiles(ctx: AppContext, course: Course, di
     .sort((a, b) => a.localeCompare(b, 'zh-CN', { numeric: true }))
 }
 
-type CollectedFile = AiCheckFile & { text?: string }
+export type CollectedFile = AiCheckFile & { text?: string }
 
 /**
  * Jupyter 笔记本（.ipynb）转成文字：每个单元格的内容和文字输出（太长的截断），图片输出只写「[图片]」，不发 base64 数据。
@@ -235,7 +235,7 @@ interface Collected {
   files: CollectedFile[]
 }
 
-async function collect(ctx: AppContext, key: string): Promise<Collected> {
+export async function collect(ctx: AppContext, key: string): Promise<Collected> {
   const scanned = await findScanned(ctx, key)
   if (!scanned) throw new UserError('找不到该作业')
   if (scanned.info.manualId) throw new UserError(MANUAL_NO_AI_CHECK)
@@ -251,11 +251,11 @@ async function collect(ctx: AppContext, key: string): Promise<Collected> {
 }
 
 /** 同意过的供应商按 id + 接口地址记：换了供应商或地址都要重新确认 */
-function consentId(p: AiProvider): string {
+export function consentId(p: AiProvider): string {
   return `${p.id}\n${requestBaseUrl(p)}`
 }
 
-function hasConsent(ctx: AppContext, p: AiProvider): boolean {
+export function hasConsent(ctx: AppContext, p: AiProvider): boolean {
   const consent = ctx.config.get().aiCheckConsent
   try {
     return Array.isArray(consent) && consent.includes(consentId(p))
@@ -335,7 +335,7 @@ const VERDICTS = new Set<AiCheckResult['verdict']>(['ready', 'needs_work', 'inco
 const str = (v: unknown, max: number): string | null => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null)
 
 /** 模型提到的文件 → 发送过的文件路径：完整路径、相对作业文件夹的路径、只有文件名（不重名时）都认；认不出为 null */
-function matchFile(raw: string | null, sent: string[], dir: string): string | null {
+export function matchFile(raw: string | null, sent: string[], dir: string): string | null {
   if (!raw) return null
   const p = raw.replace(/^\.\//, '')
   if (sent.includes(p)) return p
@@ -371,7 +371,7 @@ export function normalizeCheckResult(
 }
 
 /** 把接口的报错换成 AI 检查里更具体的说法（内容太长、请求太频繁、超时） */
-function explainCheckError(err: unknown, p: AiProvider): unknown {
+export function explainCheckError(err: unknown, p: AiProvider): unknown {
   if (err instanceof AiHttpError) {
     // 免费 AI 的报错本来就是具体的说明（次数用完了、内容太长、暂时不能用）
     if (p.id === RELAY_ID) return err

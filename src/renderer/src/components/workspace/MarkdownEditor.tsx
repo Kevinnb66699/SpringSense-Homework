@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import Vditor from 'vditor'
 import 'vditor/dist/index.css'
+import { replaceOnce } from '@shared/aiFix'
 import type { ReadingPosition } from '@shared/types'
 import { useDarkMode } from '../../hooks/useDarkMode'
+import type { TextApplier } from '../../hooks/useEditorTabs'
 import { useFindReplace } from '../../hooks/useFindReplace'
 import { useFeedback } from '../../lib/feedback'
 import { cx } from '../../ui/format'
@@ -50,6 +52,8 @@ interface Props {
   uploadImage(file: File): Promise<string | null>
   /** 注册取值函数，保存/判断未保存时立即取到最新内容 */
   registerGetter(getter: (() => string) | null): void
+  /** 注册改字函数（AI 订正「应用」时把一处改到编辑器里，⌘Z 能撤回） */
+  registerApplier?(applier: TextApplier | null): void
   /** 上次读到哪（这次运行期间记着的）：打开时滚回去；光标等焦点进来时再放回去（见下面的 pending），不抢焦点 */
   position?: ReadingPosition | null
   /** 滚动、移动光标之后报告读到哪 */
@@ -140,6 +144,21 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
       return save?.(closed, closed === raw ? v : undefined)
     }
     const current = (): string => content() ?? vditor.getValue()
+    // AI 订正（「应用」）：在现在的内容里换掉这一处，整篇按新的内容重画（Vditor 的 setValue）。刚打的、还没记下的字先记成一步，
+    // 订正自己马上记一步（不等停顿 800ms）：⌘Z 只撤回这处订正，刚打的字还在。没改的块取内容时照样是原文（markdownBlocks.ts），改了的那一块和打字一样由 Lute 转
+    const applyFix: TextApplier = (find, replace) => {
+      const v = vditor.vditor
+      const next = disposed || !isReady || !v.ir || !v.undo ? null : replaceOnce(current(), find, replace)
+      if (next === null || !v.ir || !v.undo) return false
+      undo?.base()
+      undo?.flush()
+      vditor.setValue(next)
+      clearTimeout(v.ir.processTimeoutId)
+      latest.current.onEdited()
+      latest.current.onChange(current())
+      v.undo.addToUndoStack(v)
+      return true
+    }
 
     const vditor: Vditor = new Vditor(el, {
       mode: 'ir',
@@ -224,6 +243,7 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
         vditorRef.current = vditor
         setReady(true)
         latest.current.registerGetter(current)
+        latest.current.registerApplier?.(applyFix)
         const ir = vditor.vditor.ir
         if (!ir) return
         // 长文档打字不卡：滚过末尾的留白按量出的高度算、藏着的大纲不生成（markdownPerf.ts）
@@ -434,6 +454,7 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
       vditorRef.current = null
       setReady(false)
       latest.current.registerGetter(null)
+      latest.current.registerApplier?.(null)
       if (isReady) vditor.destroy()
       el.remove()
     }

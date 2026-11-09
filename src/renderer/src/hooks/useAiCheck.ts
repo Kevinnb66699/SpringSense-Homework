@@ -1,6 +1,7 @@
 import { useCallback, useRef } from 'react'
 import { useFeedback } from '../lib/feedback'
 import { EMPTY_AI_CHECK, useAiCheck as useAiCheckStore } from '../store/aiCheck'
+import { useAiFix as useAiFixStore } from '../store/aiFix'
 
 interface Options {
   /** 检查前保存编辑器里未保存的文件（检查的是磁盘上的文件）；ok = false 时取消检查 */
@@ -17,8 +18,12 @@ export function useAiCheck(key: string, opts: Options = {}) {
   // 不随渲染变化：工作区在切到「AI 检查」时调用它（放在 effect 的依赖里）
   const loadPreview = useCallback(() => useAiCheckStore.getState().loadPreview(key), [key])
 
-  /** consent：同意把文件发送给当前 AI 供应商（第一次检查、换了供应商时界面上要先确认） */
+  /** AI 一键订正正在进行（和检查同时只能进行一个） */
+  const fixing = (): boolean => !!useAiFixStore.getState().entries[key]?.running
+
+  /** consent：同意把文件发送给当前 AI 供应商（第一次检查、换了供应商时界面上要先确认）；一键订正正在进行时不开始 */
   const start = async (consent = false): Promise<void> => {
+    if (fixing()) return
     const saved = (await optsRef.current.beforeCheck?.()) ?? { ok: true }
     if (!saved.ok) return feedback.error('有文件没能保存，已取消检查')
     await store().start(key, consent)
@@ -32,9 +37,9 @@ export function useAiCheck(key: string, opts: Options = {}) {
       if (store().entries[key]?.preview) void store().loadPreview(key)
     },
     start,
-    /** 一键检查（提交面板里的「AI 检查」）：同意过就直接开始；没同意过、没配置 AI 时只读出要发送的内容，让你在 AI 检查页里先确认 */
+    /** 一键检查（提交面板里的「AI 检查」）：同意过就直接开始；没同意过、没配置 AI 时只读出要发送的内容，让你在 AI 检查页里先确认；检查、一键订正正在进行时不开始 */
     quickStart: async (): Promise<void> => {
-      if (store().entries[key]?.running) return
+      if (store().entries[key]?.running || fixing()) return
       const preview = await store().loadPreview(key)
       if (preview?.hasKey && !preview.needsConsent) await start(false)
     },

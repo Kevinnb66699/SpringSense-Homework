@@ -4,6 +4,7 @@ import { Button, Spin } from 'antd'
 import { MANUAL_NO_AI_CHECK } from '@shared/manualAssignments'
 import type { ChangedFile, CommitInfo } from '@shared/types'
 import AiCheckPanel from '../components/workspace/AiCheckPanel'
+import AiFixSection from '../components/workspace/AiFixSection'
 import EditorTabs from '../components/workspace/EditorTabs'
 import { isMod } from '../components/workspace/editorKeys'
 import FileHistoryModal from '../components/workspace/FileHistoryModal'
@@ -98,7 +99,7 @@ function restoreFocus(spot: FocusSpot | null): boolean {
 function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string; openPath?: string }): React.JSX.Element {
   const navigate = useNavigate()
   const ws = useWorkspace(courseId, dir, openPath)
-  const { tree, tabs, submit, history, fileHistory, check } = ws
+  const { tree, tabs, submit, history, fileHistory, check, fix } = ws
   const feedback = useFeedback()
   const status = useCourses((s) => s.statuses.find((x) => x.course.id === courseId))
   const login = useSettings((s) => s.view?.github.login ?? null)
@@ -324,6 +325,31 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
     />
   )
 
+  const fixError = fix.error
+  const fixSection = (
+    <AiFixSection
+      dir={dir}
+      canStart={fix.canStart}
+      needsConsent={fix.needsConsent}
+      provider={fix.provider}
+      running={fix.running}
+      error={fixError?.message ?? null}
+      onShowErrorDetail={
+        fixError?.detail
+          ? () => openErrorDetail(fixError, 'AI 一键订正没有完成', { courseId, courseName: info.courseName, context: `${info.courseName} · ${dir}` })
+          : undefined
+      }
+      result={fix.result}
+      groups={fix.groups}
+      counts={fix.counts}
+      onStart={(consent) => void fix.start(consent)}
+      onCancel={fix.cancel}
+      onEdit={fix.edit}
+      onApply={(id) => void fix.apply(id)}
+      onSkip={fix.skip}
+      onOpenFile={(path) => void tabs.open(path)}
+    />
+  )
   const checkError = check.error
   const checkPanel = (
     <AiCheckPanel
@@ -339,6 +365,8 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
       onOpenFile={(path) => void tabs.open(path)}
       onConfigureAi={() => void navigate('/settings')}
       unavailable={noCheck ? MANUAL_NO_AI_CHECK : undefined}
+      fix={fixSection}
+      busy={fix.running}
       onShowErrorDetail={
         checkError?.detail
           ? () => openErrorDetail(checkError, 'AI 检查没有完成', { courseId, courseName: info.courseName, context: `${info.courseName} · ${dir}` })
@@ -467,6 +495,7 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
                 onOpenFile={ws.openLinked}
                 onOpenDropped={ws.openDropped}
                 registerGetter={tabs.registerGetter}
+                registerApplier={tabs.registerApplier}
                 onFlush={tabs.flush}
                 uploadImage={tabs.uploadImage}
                 sizeOf={(p) => findNode(tree.root, p)?.size}

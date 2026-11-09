@@ -7,6 +7,7 @@ import { useAppEvent } from '../lib/useAppEvent'
 import { findNode, isMarkdownPath, isUnder, parentDir } from './fileKind'
 import { useActiveTime } from './useActiveTime'
 import { useAiCheck } from './useAiCheck'
+import { useAiFix } from './useAiFix'
 import { useCommitHistory } from './useCommitHistory'
 import { useDebouncedCallback } from './useDebounced'
 import { isDirty, useEditorTabs, type Group } from './useEditorTabs'
@@ -137,6 +138,18 @@ export function useWorkspace(courseId: string, dir: string, openPath?: string) {
     onConflict: goConflict
   })
   const check = useAiCheck(`${courseId}/${dir}`, { beforeCheck: tabs.saveAll })
+  // AI 一键订正：开着编辑器的文件改到编辑器里，没开着的直接改文件（之后文件树、提交面板、打开着的预览跟着刷新）
+  const fix = useAiFix(`${courseId}/${dir}`, {
+    courseId,
+    beforeFix: tabs.saveAll,
+    applyInEditor: tabs.applyEdit,
+    onWritten: (path) => {
+      void tree.reload()
+      void submit.reload()
+      return tabs.reloadFromDisk([path], false)
+    },
+    unsaved: (path) => tabs.tabs.some((t) => t.path === path && isDirty(t))
+  })
   // 在这份作业里实际花的时间
   useActiveTime(`${courseId}/${dir}`, !!info)
   const fileHistory = useFileHistory(courseId, historyPath, {
@@ -278,6 +291,7 @@ export function useWorkspace(courseId: string, dir: string, openPath?: string) {
     submit,
     history,
     check,
+    fix,
     fileHistory: {
       ...fileHistory,
       uncommitted: fileHistory.changed || tabs.tabs.some((t) => t.path === historyPath && isDirty(t)),

@@ -1,5 +1,6 @@
 import { useRef } from 'react'
 import type { ReadingPosition } from '@shared/types'
+import type { TextApplier } from '../../hooks/useEditorTabs'
 import { useMarkdownSource } from '../../hooks/useMarkdownSource'
 import { useOpenMotion } from '../../hooks/useOpenMotion'
 import { cx } from '../../ui/format'
@@ -31,6 +32,8 @@ interface Props {
   onPosition?(p: ReadingPosition): void
   /** 工具条最右边放的东西（「即时渲染 | 源码 + 预览」） */
   toolbarEnd?: React.ReactNode
+  /** 注册改字函数（AI 订正「应用」时把一处改到原文里，⌘Z 能撤回） */
+  registerApplier?(applier: TextApplier | null): void
 }
 
 /**
@@ -85,6 +88,7 @@ export default function MarkdownSourceEditor(props: Props): React.JSX.Element {
             extensions={src.extensions}
             position={props.position}
             onPosition={props.onPosition}
+            registerApplier={props.registerApplier}
           />
         </div>
         {motion.shown && (

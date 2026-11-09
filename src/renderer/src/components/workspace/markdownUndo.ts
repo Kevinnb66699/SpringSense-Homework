@@ -45,6 +45,8 @@ function caretCopy(root: HTMLPreElement): HTMLPreElement | null {
 export interface UndoKeeper {
   /** 马上要改内容了：打开时的样子还没记下就现在记下（撤销栈的最底下），光标在编辑区里时连光标一起记 */
   base(): void
+  /** 还没记下的改动（刚打的字）现在记成一步：接着由程序改的内容（AI 订正）自己算一步，不和刚打的字合在一起 */
+  flush(): void
   stop(): void
 }
 
@@ -56,7 +58,7 @@ export interface UndoKeeper {
 export function keepUndo(v: Editor, target: EventTarget): UndoKeeper {
   const undo = v.undo
   const ir = v.ir
-  if (!undo || !ir) return { base: () => {}, stop: () => {} }
+  if (!undo || !ir) return { base: () => {}, flush: () => {}, stop: () => {} }
   // 打开时 Vditor 定的那次计时：到时记下打开时的样子
   const opening = ir.processTimeoutId
   let seen = opening
@@ -119,6 +121,7 @@ export function keepUndo(v: Editor, target: EventTarget): UndoKeeper {
   for (const type of BEFORE_EDIT) target.addEventListener(type, onEvent, true)
   return {
     base,
+    flush,
     stop: () => {
       for (const type of BEFORE_EDIT) target.removeEventListener(type, onEvent, true)
     }
