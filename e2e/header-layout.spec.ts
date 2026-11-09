@@ -253,13 +253,15 @@ test.beforeAll(async () => {
   ctx.config.update((c) => {
     for (const x of c.courses) if (x.id === LONG_ID) x.name = '计算物理实验：数值方法与模拟（2026 秋季学期）'
   })
-  // 一般长度的内容：课程代号 PHY1、8 个字的标题、几天后截止、3 个文件没提交
-  const soon = new Date(Date.now() + 3 * 86400e3)
+  // 一般长度的内容：课程代号 PHY1、8 个字的标题、几天后截止、3 个文件没提交。
+  // 截止时间定在 3 天 22 个多小时以后（北京时间，到分钟）：倒计时总是「还剩 3 天 22 小时」（两位数的小时最宽），结果不随跑测试的时刻变
+  const due = new Date(Date.now() + (3 * 24 + 22.5) * 3600e3 + 8 * 3600e3)
+  const pad = (n: number): string => String(n).padStart(2, '0')
   const typical = await cloneFixtureCourse(
     ctx,
     await createCourseFixture(join(root, 'typical'), {
       'README.md': '# 2026-PHY1\n',
-      'assignment-01/README.md': `# 作业 3：牛顿定律实验报告\n\n截止时间：${soon.getFullYear()} 年 ${soon.getMonth() + 1} 月 ${soon.getDate()} 日 21:00 前\n`
+      'assignment-01/README.md': `# 作业 3：牛顿定律实验报告\n\n截止时间：${due.getUTCFullYear()} 年 ${due.getUTCMonth() + 1} 月 ${due.getUTCDate()} 日 ${pad(due.getUTCHours())}:${pad(due.getUTCMinutes())} 前\n`
     }),
     TYPICAL_ID
   )
@@ -343,6 +345,8 @@ test('一般长度的内容：有没有更新提示，每个宽度作业标题�
   }
   await open(typical)
   const banner = page.getByRole('banner')
+  // 倒计时是两位数的小时（最宽的情况，见 beforeAll）
+  await expect(banner.getByText(/^还剩 3 天 2[23] 小时/)).toBeVisible()
   const finder = banner.getByText('在 Finder 中打开', { exact: true })
   const last = banner.getByText(/^上次刷新 \d\d:\d\d$/)
   for (const update of [{ status: 'ready', version: '0.2.17', notes: null }, { status: 'up-to-date' }]) {

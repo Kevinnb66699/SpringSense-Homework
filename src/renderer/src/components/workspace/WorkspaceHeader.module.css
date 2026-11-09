@@ -106,6 +106,12 @@
     padding: 0 8px;
   }
 }
+/* 显示着更新提示、窗口最窄（1104 以下）：左边返回、课程、标题、倒计时、提交状态之间的间距也收紧一点（右边还有「?」） */
+@container app-header-update (max-width: 984px) {
+  .bar {
+    gap: 6px;
+  }
+}
 /* 更新提示和「N 门课需要处理」都在（最挤，右边还有「?」）：1314 以下就只留图标 */
 @container app-header-packed (max-width: 1194px) {
   .btnLabel {
