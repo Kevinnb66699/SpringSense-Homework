@@ -1,0 +1,35 @@
+/*
+ * 顶栏「?」的帮助、界面上小「?」的说明（antd Popover，motion={{ motionName: 'ss-pop' }}）的出现 / 消失：
+ * 淡入、从 0.97 放大到原样，消失反过来；时长、缓动只用 tokens。antd 按这几个类名放动画、等 transitionend 才藏起来。
+ * 系统设置了「减少动态效果」时 antd 整个不放动画（ThemeRoot 的 token.motion），tokens 的时长也是 0。
+ * prepare 那一步 antd 在量弹层的位置：不缩放，量出来的位置才准
+ */
+.ss-pop-enter,
+.ss-pop-appear {
+  opacity: 0;
+  transform: scale(0.97);
+}
+.ss-pop-enter-prepare,
+.ss-pop-appear-prepare {
+  transform: none;
+}
+.ss-pop-enter-active,
+.ss-pop-appear-active {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity var(--ss-motion-fast) var(--ss-ease),
+    transform var(--ss-motion-fast) var(--ss-ease);
+}
+.ss-pop-leave {
+  opacity: 1;
+  transform: none;
+}
+.ss-pop-leave-active {
+  opacity: 0;
+  transform: scale(0.97);
+  pointer-events: none;
+  transition:
+    opacity var(--ss-motion-fast) var(--ss-ease),
+    transform var(--ss-motion-fast) var(--ss-ease);
+}

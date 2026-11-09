@@ -1,0 +1,193 @@
+/* 使用指南页：左边一栏（搜索、目录、重新看引导，滚动时留在原处），右边一个模块一张卡片 */
+
+.page {
+  display: grid;
+  grid-template-columns: 196px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+  color: var(--ss-text);
+  font-family: var(--ss-font);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+/* 左边一栏：内容区滚动时贴在顶上（右边的卡片不会从它下面过，不用底色） */
+.side {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.searchIcon {
+  color: var(--ss-text-3);
+}
+.found {
+  padding: 0 2px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+  font-variant-numeric: tabular-nums;
+}
+.restart {
+  align-self: flex-start;
+  margin-top: 4px;
+}
+
+/* ---- 目录 ---- */
+.toc {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.tocItem {
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--ss-text-2);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--ss-motion-fast) var(--ss-ease),
+    color var(--ss-motion-fast) var(--ss-ease),
+    opacity var(--ss-motion) var(--ss-ease);
+}
+.tocItem:hover {
+  background: var(--ss-hover-soft);
+  color: var(--ss-text);
+}
+.tocItem:focus-visible {
+  outline: none;
+  box-shadow: var(--ss-focus-ring);
+}
+/* 在搜，这一部分什么都没找到 */
+.tocDim {
+  opacity: 0.45;
+}
+
+/* ---- 模块卡片 ---- */
+.modules {
+  min-width: 0;
+}
+.module {
+  box-sizing: border-box;
+  margin-bottom: 16px;
+  padding: 18px 22px 8px;
+  border-radius: var(--ss-radius-card);
+  border: 1px solid var(--ss-border);
+  background: var(--ss-surface);
+  box-shadow: var(--ss-shadow-card);
+  scroll-margin-top: 16px;
+}
+.moduleTitle {
+  margin: 0;
+  font-size: 17px;
+  line-height: 24px;
+  font-weight: 600;
+}
+.summary {
+  margin: 2px 0 6px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ss-text-3);
+}
+.section {
+  padding: 10px 0 12px;
+  border-top: 1px solid var(--ss-divider-soft);
+}
+.sectionTitle {
+  margin: 0 0 4px;
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 600;
+}
+.para {
+  margin: 0;
+  font-size: 13px;
+  line-height: 22px;
+  color: var(--ss-text-2);
+}
+.para + .para {
+  margin-top: 6px;
+}
+
+/* ---- 快捷键表 ---- */
+.keys {
+  margin: 6px 0 12px;
+}
+.keyRow {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr) 200px;
+  align-items: baseline;
+  gap: 16px;
+  padding: 7px 0;
+  border-top: 1px solid var(--ss-divider-soft);
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ss-text-2);
+}
+.keyHead {
+  border-top: 0;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--ss-text-3);
+}
+.keyCell {
+  white-space: nowrap;
+}
+.keyWhere {
+  color: var(--ss-text-3);
+}
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 48px 16px;
+  text-align: center;
+}
+.emptyTitle {
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--ss-text-2);
+}
+.emptyText {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+}
+
+/*
+ * 搜索时没对上的部分收起来：高度（grid 的行 1fr ↔ 0fr）和透明度一起过渡，收起放完后 visibility: hidden（点不到、读屏不读）；
+ * 展开时马上 visible。里面的卡片阴影留 4px 不被裁掉
+ */
+.fold {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition:
+    grid-template-rows var(--ss-motion) var(--ss-ease),
+    opacity var(--ss-motion) var(--ss-ease),
+    visibility 0s;
+}
+.folded {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    grid-template-rows var(--ss-motion) var(--ss-ease),
+    opacity var(--ss-motion) var(--ss-ease),
+    visibility 0s linear var(--ss-motion);
+}
+.foldInner {
+  min-height: 0;
+  overflow: clip;
+  overflow-clip-margin: 4px;
+}

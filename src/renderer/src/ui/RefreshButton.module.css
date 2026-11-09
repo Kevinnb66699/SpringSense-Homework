@@ -126,6 +126,12 @@
     padding: 0 8px;
   }
 }
+/* 最挤的时候（工作区、显示着更新提示、1104 以下，右边还有「?」）：「N 门课需要处理」只留图标和数字，不要下拉箭头；点开照样是刷新结果 */
+@container app-header-update (max-width: 984px) {
+  .problems .chevron {
+    display: none;
+  }
+}
 
 /* ---- 弹层 ---- */
 

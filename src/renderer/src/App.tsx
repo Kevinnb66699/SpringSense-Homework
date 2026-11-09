@@ -4,6 +4,7 @@ import { FeedbackHost } from './lib/feedback'
 import ConflictPage from './pages/ConflictPage'
 import CoursesPage from './pages/CoursesPage'
 import DashboardPage from './pages/DashboardPage'
+import GuidePage from './pages/GuidePage'
 import AppearancePage from './pages/AppearancePage'
 import MemosPage from './pages/MemosPage'
 import SettingsPage from './pages/SettingsPage'
@@ -16,6 +17,7 @@ import WorkspacePage from './pages/WorkspacePage'
 //   /courses                         课程管理
 //   /settings                        设置
 //   /conflicts/:courseId             解决冲突
+//   /guide                           使用指南（不在导航栏里，从顶栏「?」进来；state.module：滚到这一部分）
 export default function App(): React.JSX.Element {
   return (
     <AppLayout>
@@ -27,6 +29,7 @@ export default function App(): React.JSX.Element {
         <Route path="/appearance" element={<AppearancePage />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="/conflicts/:courseId" element={<ConflictPage />} />
+        <Route path="/guide" element={<GuidePage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       {/* 错误详情弹窗（轻提示里的「查看详情」、横幅里的「查看详情」都打开它） */}

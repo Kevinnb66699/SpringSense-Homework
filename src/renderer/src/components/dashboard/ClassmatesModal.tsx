@@ -10,6 +10,7 @@ import FilePreview from '../workspace/FilePreview'
 import IconButton from '../workspace/IconButton'
 import { IconInfo } from '../workspace/icons'
 import MarkdownPreview from '../workspace/MarkdownPreview'
+import HelpHint from '../guide/HelpHint'
 import styles from './ClassmatesModal.module.css'
 
 interface Props {
@@ -229,7 +230,10 @@ export default function ClassmatesModal(props: Props): React.JSX.Element {
     return (
       <div className={styles.main}>
         <aside className={styles.people} aria-label="已提交的同学">
-          <span className={styles.listTitle}>已提交 · {info.submitted.length}</span>
+          <span className={styles.listTitle}>
+            已提交 · {info.submitted.length}
+            <HelpHint id="classmates" placement="right" />
+          </span>
           {info.submitted.length === 0 ? <p className={styles.muted}>还没有同学在这个文件夹里提交改动</p> : info.submitted.map(person)}
           {info.outside.length > 0 && (
             <>

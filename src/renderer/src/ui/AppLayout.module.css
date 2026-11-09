@@ -240,6 +240,12 @@
 .headerExtraSlot {
   display: contents;
 }
+/* 最右边的「?」（使用帮助）一直在：工作区显示着更新提示、窗口最窄（1104 以下）时右侧的间距收紧一点、「?」窄一点，给作业标题留地方 */
+@container app-header-update (max-width: 984px) {
+  .headerExtra {
+    gap: 8px;
+  }
+}
 
 .progress {
   position: absolute;

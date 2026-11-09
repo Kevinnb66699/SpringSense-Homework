@@ -69,6 +69,8 @@ export interface AppConfig {
   memoAutoSort?: boolean
   /** 菜单栏图标和 Dock 角标（macOS）；没有 = 都开（见 upcoming.ts）。旧版本不认识，原样保留 */
   menuBar?: MenuBarSettings
+  /** 第一次打开时的引导放过了（见 guide.ts）；没有 = 还没放过（老用户第一次用这个版本时也放一次）。旧版本不认识，原样保留 */
+  guideTourSeen?: boolean
 }
 
 export function defaultConfig(): AppConfig {

@@ -6,6 +6,7 @@ import { cx } from '../../ui/format'
 import { IconCheckCircle, IconExternal, IconXCircle } from '../../ui/icons'
 import Btn from '../courses/Btn'
 import { IconSparkle } from '../courses/icons'
+import HelpHint from '../guide/HelpHint'
 import Section from './Section'
 import styles from './Settings.module.css'
 
@@ -76,7 +77,7 @@ export default function DeepseekSection({ deepseek, onSave, onTest, onListModels
           <Btn variant="link" disabled={!!busy} onClick={() => select('new')}>添加供应商</Btn>
         </div>
       </div>
-      {free && <p className={styles.tiny} style={{ marginBottom: 16 }}>不用填 Key：通过 @fable fan 的服务器使用 DeepSeek（{provider.model}），每台电脑每天有次数限制，用完了第二天自动恢复。没有填自己的 Key 时自动用它（没有课程库的课程读的是你自己的文件，不会自动发给它）；想用自己的额度，在上面选「DeepSeek 官方」或添加供应商，填好 Key 保存后设为当前供应商。</p>}
+      {free && <p className={styles.tiny} style={{ marginBottom: 16 }}>不用填 Key：通过 @fable fan 的服务器使用 DeepSeek（{provider.model}），每台电脑每天有次数限制，用完了第二天自动恢复。没有填自己的 Key 时自动用它（没有课程库的课程读的是你自己的文件，不会自动发给它）；想用自己的额度，在上面选「DeepSeek 官方」或添加供应商，填好 Key 保存后设为当前供应商。<HelpHint id="freeAi" /></p>}
       {editingId !== 'official' && !free && <div className={styles.pair} style={{ marginBottom: 12 }}>
         <div className={styles.field}><label htmlFor="ds-name" className={styles.label}>供应商名称</label><Input id="ds-name" value={draft.name} maxLength={100} placeholder="例如：我的中转站" onChange={e => edit('name', e.target.value)} /></div>
         <div className={styles.field}><label htmlFor="ds-url" className={styles.label}>API 地址</label><Input id="ds-url" value={draft.baseUrl} placeholder="https://api.example.com/v1" onChange={e => edit('baseUrl', e.target.value)} /><span className={styles.tiny}>填写 HTTPS 地址；本机服务支持 HTTP。修改地址后需重新填写 Key。</span></div>

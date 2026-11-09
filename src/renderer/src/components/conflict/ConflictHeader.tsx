@@ -25,7 +25,12 @@ export default function ConflictHeader({ courseId, courseName, subtitle, onBack 
       <span className={styles.headDivider} aria-hidden="true" />
       <h1 className={styles.headTitle}>解决冲突</h1>
       {courseId && <CourseTag courseId={courseId} courseName={courseName} title={tagTitle} className={styles.headTag} />}
-      {subtitle && <span className={styles.headSub}>{subtitle}</span>}
+      {/* 窗口窄、右边按钮多时可能被截短：悬停看完整的 */}
+      {subtitle && (
+        <span className={styles.headSub} title={subtitle}>
+          {subtitle}
+        </span>
+      )}
     </div>
   )
 }

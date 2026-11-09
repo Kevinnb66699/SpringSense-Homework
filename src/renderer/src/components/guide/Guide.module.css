@@ -1,0 +1,232 @@
+/* 使用指南共用的样子：顶栏的「?」和它的弹层、小「?」说明、键帽、搜到的字 */
+
+/* ---- 顶栏「?」：和刷新按钮一样的 32px 描边按钮，只有图标 ---- */
+.help {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: var(--ss-radius-control);
+  border: 1px solid var(--ss-border-strong);
+  background: var(--ss-surface);
+  color: var(--ss-text-2);
+  box-shadow: 0 1px 1px rgba(60, 44, 20, 0.05);
+  cursor: pointer;
+  transition:
+    border-color var(--ss-motion-fast) var(--ss-ease),
+    color var(--ss-motion-fast) var(--ss-ease);
+}
+.help:hover {
+  border-color: var(--ss-border-hover);
+  color: var(--ss-text);
+}
+.help:focus-visible {
+  outline: none;
+  box-shadow: var(--ss-focus-halo);
+}
+.helpOpen,
+.helpOpen:hover {
+  border-color: var(--ss-primary);
+  color: var(--ss-primary-text);
+}
+/* 工作区显示着更新提示、窗口最窄时（见 ui/AppLayout.module.css）窄一点 */
+@container app-header-update (max-width: 984px) {
+  .help {
+    width: 28px;
+  }
+}
+
+/* ---- 顶栏「?」的弹层 ---- */
+.pop {
+  width: 340px;
+  max-width: calc(100vw - 32px);
+  font-family: var(--ss-font);
+  color: var(--ss-text);
+}
+.popHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px 6px;
+}
+.popTitle {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+.popSub {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ss-text-3);
+}
+.popList {
+  margin: 0;
+  padding: 0 16px 12px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ss-text-2);
+}
+.popKeys {
+  padding: 10px 16px 12px;
+  border-top: 1px solid var(--ss-divider-soft);
+}
+.popKeysTitle {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--ss-text-3);
+}
+.popKeyList {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.popKey {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 10px;
+  font-size: 12px;
+  line-height: 18px;
+}
+.popKey dt {
+  margin: 0;
+  white-space: nowrap;
+}
+.popKey dd {
+  margin: 0;
+  color: var(--ss-text-2);
+}
+.popFoot {
+  padding: 10px 16px;
+  border-top: 1px solid var(--ss-divider);
+  border-radius: 0 0 12px 12px;
+  background: var(--ss-surface-muted);
+}
+.popLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--ss-primary-text);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color var(--ss-motion-fast) var(--ss-ease);
+}
+.popLink:hover {
+  color: var(--ss-primary-strong);
+}
+.popLink:focus-visible {
+  outline: none;
+  box-shadow: var(--ss-focus-ring);
+}
+
+/* ---- 键帽、搜到的字 ---- */
+.kbd {
+  display: inline-block;
+  min-width: 18px;
+  box-sizing: border-box;
+  margin: 0 1px;
+  padding: 0 5px;
+  border-radius: 5px;
+  border: 1px solid var(--ss-border-strong);
+  border-bottom-width: 2px;
+  background: var(--ss-surface-muted);
+  color: var(--ss-text);
+  font-family: var(--ss-font);
+  font-size: 12px;
+  line-height: 17px;
+  text-align: center;
+  white-space: nowrap;
+  transition:
+    background var(--ss-motion-fast) var(--ss-ease),
+    border-color var(--ss-motion-fast) var(--ss-ease);
+}
+.kbdHit {
+  border-color: var(--ss-warning-border);
+  background: var(--ss-warning-tint);
+}
+.mark {
+  border-radius: 3px;
+  background: var(--ss-warning-tint);
+  color: inherit;
+  box-shadow: 0 0 0 1px var(--ss-warning-border);
+}
+
+/* ---- 小「?」说明 ---- */
+.hint {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  margin: 0 0 0 4px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--ss-border-hover);
+  background: transparent;
+  color: var(--ss-text-3);
+  font-family: var(--ss-font);
+  font-size: 11px;
+  line-height: 1;
+  font-weight: 600;
+  vertical-align: 1px;
+  cursor: help;
+  transition:
+    border-color var(--ss-motion-fast) var(--ss-ease),
+    color var(--ss-motion-fast) var(--ss-ease),
+    background var(--ss-motion-fast) var(--ss-ease);
+}
+.hint:hover,
+.hintOpen {
+  border-color: var(--ss-primary);
+  color: var(--ss-primary-text);
+  background: var(--ss-primary-soft);
+}
+.hint:focus-visible {
+  outline: none;
+  box-shadow: var(--ss-focus-ring);
+}
+.hintPop {
+  box-sizing: border-box;
+  width: 280px;
+  max-width: calc(100vw - 32px);
+  padding: 10px 12px 11px;
+  font-family: var(--ss-font);
+  color: var(--ss-text);
+}
+.hintTitle {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+}
+.hintText {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-2);
+}
+.hintText + .hintText {
+  margin-top: 4px;
+}

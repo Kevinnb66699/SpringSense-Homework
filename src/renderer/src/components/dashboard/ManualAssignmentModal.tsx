@@ -17,6 +17,7 @@ import {
 import { cx, formatDeadline } from '../../ui/format'
 import { IconCalendarClock } from '../../ui/icons'
 import { useNow } from '../../ui/useNow'
+import HelpHint from '../guide/HelpHint'
 import styles from './ManualAssignmentModal.module.css'
 
 interface Props {
@@ -146,7 +147,10 @@ export default function ManualAssignmentModal({ initial, courses, onOk, onCancel
           </div>
         )}
         <div className={styles.field}>
-          <span className={styles.label}>截止时间</span>
+          <span className={styles.label}>
+            截止时间
+            <HelpHint id="weekly" />
+          </span>
           <Segmented<Kind>
             className={styles.segmented}
             aria-label="截止方式"

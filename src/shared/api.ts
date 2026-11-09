@@ -50,6 +50,14 @@ import type {
   UpdateState
 } from './types'
 
+/** 第一次打开时的引导（见 main/core/guide.ts） */
+export interface GuideState {
+  /** 放过了（老用户第一次用这个版本时也是 false） */
+  tourSeen: boolean
+  /** 这次要自动放：还没放过，也没关掉自动放（E2E 默认关掉） */
+  autoTour: boolean
+}
+
 export interface Api {
   wallpaper: {
     get(): Promise<WallpaperState>
@@ -111,6 +119,12 @@ export interface Api {
     testReminder(): Promise<{ ok: boolean; message: string }>
     /** 菜单栏图标和 Dock 角标的开关（只改传了的项；只有 macOS 有用） */
     setMenuBar(patch: Partial<MenuBarSettings>): Promise<SettingsView>
+  }
+  /** 使用指南：第一次打开时的引导放过没有（存在 config.json） */
+  guide: {
+    state(): Promise<GuideState>
+    /** 引导开始放了：之后不再自动放 */
+    markTourSeen(): Promise<GuideState>
   }
   github: {
     /** 校验 Token（GET /user）后加密保存；无效则抛错 */

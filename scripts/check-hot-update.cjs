@@ -61,7 +61,8 @@ async function updateServer() {
   return { server, base: `http://127.0.0.1:${server.address().port}/updates/` }
 }
 function envFor(userData, base, extraEnv = {}) {
-  const env = { ...process.env, SPRINGSENSE_USER_DATA: userData, SPRINGSENSE_PLAIN_SECRETS: '1', SPRINGSENSE_HIDE_WINDOW: '1', SPRINGSENSE_NO_AUTO_REFRESH: '1', SPRINGSENSE_FAKE_NOTIFICATIONS: '1', ...extraEnv }
+  // SPRINGSENSE_NO_TOUR：第一次打开时的引导不自动放，不然它盖住检查要点的按钮（旧版本不认识它，没影响）
+  const env = { ...process.env, SPRINGSENSE_USER_DATA: userData, SPRINGSENSE_PLAIN_SECRETS: '1', SPRINGSENSE_HIDE_WINDOW: '1', SPRINGSENSE_NO_AUTO_REFRESH: '1', SPRINGSENSE_FAKE_NOTIFICATIONS: '1', SPRINGSENSE_NO_TOUR: '1', ...extraEnv }
   delete env.ELECTRON_RUN_AS_NODE
   delete env.SPRINGSENSE_TERMINAL_SHELL
   delete env.SPRINGSENSE_AI_RELAY_URL
