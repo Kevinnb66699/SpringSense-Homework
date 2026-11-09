@@ -24,36 +24,49 @@ html[data-wallpaper=true] [data-glass=content] { background:var(--glass-content-
 html[data-wallpaper=true] [data-glass=cards], html[data-wallpaper=true] [data-glass=content] :is(.ant-card,.ant-collapse,.ant-table) { background:var(--cards-bg) !important; backdrop-filter:blur(var(--cards-blur)); border-color:var(--cards-border) !important; border-radius:var(--cards-radius); }
 html[data-wallpaper=true] [data-glass=editor], html[data-wallpaper=true] [data-glass=content] :is(.cm-editor,.vditor) { background:var(--editor-bg) !important; backdrop-filter:blur(var(--glass-editor-blur)); border-color:var(--glass-editor-border) !important; border-radius:var(--glass-editor-radius); }
 /*
- * 液态玻璃（外观壁纸 → 玻璃效果 → 材质「液态」）：在磨砂的模糊上加边缘折射（SVG 滤镜，见 LiquidGlassFilter.tsx）、让透过来的颜色更鲜艳，
- * 再加上斜向的光泽、上沿高光、细亮边、底部内反光和一点投影。只用于导航栏、顶栏和卡片（ThemeRoot 把选了液态的区域写在 <html data-liquid>）。
- * 视觉参数都在下面这几个变量里，浅色 / 深色各一套；磨砂不受影响。
+ * 液态玻璃（外观壁纸 → 玻璃效果 → 材质「液态」），仿 macOS 26 的 Liquid Glass（「常规」：2026-11 做了样张、用户选的）：
+ * 1. 透镜：每块玻璃按自己的大小和圆角一个 SVG 滤镜（hooks/useLiquidLens 写在元素的 --liquid-lens 上，算法在 liquidLens.ts）——
+ *    边上把后面的壁纸往里折、往里渐渐不弯、中间是平的（文字后面不变形），红绿蓝错开一点（边上的色散）
+ * 2. 先弯再模糊：模糊接在透镜后面，只用「背景模糊」的 35%（--glass-*-liquid-blur）；底色也清透得多（--glass-*-liquid-bg，见 theme/glass.ts）
+ * 3. 透过来的颜色更鲜艳；边上一圈左上来的亮光（导航栏、顶栏用 ::after 画渐变亮边）、上沿内侧高光、下沿一点反光、柔和的投影
+ * 只用于导航栏、顶栏和卡片（ThemeRoot 把选了液态的区域写在 <html data-liquid>）；磨砂不受影响。视觉参数在下面的变量里，浅色 / 深色各一套
  */
 :root {
-  --liquid-saturate: 1.35; --liquid-brightness: 1.05;
-  --liquid-sheen: linear-gradient(155deg, rgb(255 255 255 / .34) 0%, rgb(255 255 255 / .08) 28%, rgb(255 255 255 / 0) 52%, rgb(255 255 255 / .06) 100%);
-  --liquid-rim: rgb(255 255 255 / .85); --liquid-edge: rgb(255 255 255 / .38); --liquid-glow: rgb(255 255 255 / .30);
-  --liquid-shadow: 0 10px 28px -14px rgb(20 24 40 / .45);
+  --liquid-saturate: 1.6; --liquid-brightness: 1.04;
+  --liquid-top: rgb(255 255 255 / .75); --liquid-bottom: rgb(255 255 255 / .25); --liquid-glow: rgb(255 255 255 / .30);
+  --liquid-shadow: 0 12px 32px -14px rgb(0 0 0 / .35);
+  --liquid-rim: linear-gradient(135deg, rgb(255 255 255 / .95), rgb(255 255 255 / .25) 32%, rgb(255 255 255 / .04) 58%, rgb(255 255 255 / .55));
 }
 [data-theme='dark'] {
-  /* 深色：后面的壁纸压暗一点，抵消光泽，浅色文字才看得清 */
-  --liquid-saturate: 1.35; --liquid-brightness: .88;
-  --liquid-sheen: linear-gradient(155deg, rgb(255 255 255 / .13) 0%, rgb(255 255 255 / .03) 28%, rgb(255 255 255 / 0) 52%, rgb(255 255 255 / .03) 100%);
-  --liquid-rim: rgb(255 255 255 / .42); --liquid-edge: rgb(255 255 255 / .16); --liquid-glow: rgb(255 255 255 / .12);
-  --liquid-shadow: 0 12px 32px -14px rgb(0 0 0 / .6);
+  /* 深色：后面的壁纸压暗一点、高光弱一点，浅色文字才看得清 */
+  --liquid-saturate: 1.6; --liquid-brightness: .92;
+  --liquid-top: rgb(255 255 255 / .35); --liquid-bottom: rgb(255 255 255 / .10); --liquid-glow: rgb(255 255 255 / .10);
+  --liquid-shadow: 0 12px 32px -14px rgb(0 0 0 / .55);
+  --liquid-rim: linear-gradient(135deg, rgb(255 255 255 / .55), rgb(255 255 255 / .10) 32%, rgb(255 255 255 / .04) 58%, rgb(255 255 255 / .28));
 }
 html[data-wallpaper=true] :is([data-liquid~=rail] [data-glass=rail], [data-liquid~=header] [data-glass=header], [data-liquid~=cards] :is([data-glass=cards], [data-glass=content] :is(.ant-card,.ant-collapse,.ant-table))) {
-  box-shadow: inset 0 1px 0 var(--liquid-rim), inset 0 0 0 1px var(--liquid-edge), inset 0 -16px 24px -20px var(--liquid-glow), var(--liquid-shadow);
+  box-shadow: inset 0 1px .5px var(--liquid-top), inset 0 -1px 1px var(--liquid-bottom), inset 0 0 18px -6px var(--liquid-glow), var(--liquid-shadow);
 }
-html[data-wallpaper=true][data-liquid~=rail] [data-glass=rail] { background:var(--liquid-sheen), var(--glass-rail-bg) !important; backdrop-filter:blur(var(--glass-rail-blur)) url(#ss-liquid-glass) saturate(var(--liquid-saturate)) brightness(var(--liquid-brightness)); }
-html[data-wallpaper=true][data-liquid~=header] [data-glass=header] { background:var(--liquid-sheen), var(--glass-header-bg) !important; backdrop-filter:blur(var(--glass-header-blur)) url(#ss-liquid-glass) saturate(var(--liquid-saturate)) brightness(var(--liquid-brightness)); }
-html[data-wallpaper=true][data-liquid~=cards] :is([data-glass=cards], [data-glass=content] :is(.ant-card,.ant-collapse,.ant-table)) { background:var(--liquid-sheen), var(--cards-bg) !important; backdrop-filter:blur(var(--cards-blur)) url(#ss-liquid-glass) saturate(var(--liquid-saturate)) brightness(var(--liquid-brightness)); }
+/* var(--liquid-lens,)：透镜滤镜还没做好（刚出现、刚变大小）时先只有模糊 */
+html[data-wallpaper=true][data-liquid~=rail] [data-glass=rail] { position:relative; background:var(--glass-rail-liquid-bg) !important; backdrop-filter:var(--liquid-lens,) blur(var(--glass-rail-liquid-blur)) saturate(var(--liquid-saturate)) brightness(var(--liquid-brightness)); }
+html[data-wallpaper=true][data-liquid~=header] [data-glass=header] { background:var(--glass-header-liquid-bg) !important; backdrop-filter:var(--liquid-lens,) blur(var(--glass-header-liquid-blur)) saturate(var(--liquid-saturate)) brightness(var(--liquid-brightness)); }
+html[data-wallpaper=true][data-liquid~=cards] :is([data-glass=cards], [data-glass=content] :is(.ant-card,.ant-collapse,.ant-table)) { background:var(--glass-cards-liquid-bg) !important; backdrop-filter:var(--liquid-lens,) blur(var(--glass-cards-liquid-blur)) saturate(var(--liquid-saturate)) brightness(var(--liquid-brightness)); }
+/* 导航栏、顶栏的亮边：左上来的光，左上、右下亮一点（卡片不画：antd 的卡片、表格自己用伪元素） */
+html[data-wallpaper=true][data-liquid~=rail] [data-glass=rail]::after, html[data-wallpaper=true][data-liquid~=header] [data-glass=header]::after {
+  content:''; position:absolute; inset:0; border-radius:inherit; padding:1.2px; pointer-events:none; background:var(--liquid-rim);
+  -webkit-mask:linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite:xor; mask-composite:exclude;
+  animation:liquid-rim-in var(--ss-motion) var(--ss-ease);
+}
+@keyframes liquid-rim-in { from { opacity:0; } }
 /*
  * 导航栏或顶栏选了液态时，导航栏、顶栏、页面底板分成三块圆角玻璃：彼此和窗口边缘之间留出 --liquid-gap，
  * 不再画分隔的边框（液态自己有亮边）。磨砂和没有壁纸时都不变；切换材质时间距跟着过渡（规则 6）
  */
 :root { --liquid-gap: 8px; }
 html[data-wallpaper=true] [data-wallpaper-shell] { gap:0; transition:padding var(--ss-motion) var(--ss-ease), gap var(--ss-motion) var(--ss-ease); }
-html[data-wallpaper=true] [data-glass=header] { transition:margin var(--ss-motion) var(--ss-ease); }
+/* 换材质时底色、高光也淡入淡出（磨砂平时没有变化，看不出来） */
+html[data-wallpaper=true] [data-glass=rail] { transition:background-color var(--ss-motion) var(--ss-ease), box-shadow var(--ss-motion) var(--ss-ease); }
+html[data-wallpaper=true] [data-glass=header] { transition:margin var(--ss-motion) var(--ss-ease), background-color var(--ss-motion) var(--ss-ease), box-shadow var(--ss-motion) var(--ss-ease); }
 html[data-wallpaper=true]:is([data-liquid~=rail],[data-liquid~=header]) [data-wallpaper-shell] { box-sizing:border-box; padding:var(--liquid-gap); gap:var(--liquid-gap); }
 html[data-wallpaper=true]:is([data-liquid~=rail],[data-liquid~=header]) [data-glass=header] { margin-bottom:var(--liquid-gap); }
 html[data-wallpaper=true]:is([data-liquid~=rail],[data-liquid~=header]) :is([data-glass=rail],[data-glass=header],[data-glass=content]) { border:0; }

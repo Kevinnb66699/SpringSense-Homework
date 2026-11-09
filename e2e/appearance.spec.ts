@@ -120,8 +120,8 @@ test('继承中的顶栏可直接调整，关闭独立样式后恢复全局', as
   await expect.poll(() => saved().appearance.glass.regions.header).toEqual({ ...defaultAppearance().glass.global, custom: true })
 })
 
-test('材质选「液态」：导航栏、顶栏、卡片加折射和高光，页面底板不变；换回磨砂和原来一样', async () => {
-  const { page } = launched
+test('材质选「液态」（仿 macOS 26 的「常规」）：导航栏、顶栏、卡片加透镜和高光，页面底板不变；换回磨砂和原来一样', async () => {
+  const { page, app } = launched
   await page.getByRole('tab', { name: '玻璃效果', exact: true }).click()
   const header = page.locator('[data-glass=header]'), rail = page.locator('[data-glass=rail]'), card = page.locator('.appearance-group').first()
   const content = page.locator('[data-glass=content]')
@@ -139,12 +139,28 @@ test('材质选「液态」：导航栏、顶栏、卡片加折射和高光，�
 
   await choice(page, '材质', '液态')
   await expect(page.locator('html')).toHaveAttribute('data-liquid', 'rail header cards')
+  // 先透镜（按这块玻璃的大小和圆角的滤镜）、再轻模糊（「背景模糊」6px 的 35%）、更鲜艳；底色比磨砂淡得多
+  const lensOf = (el: typeof header): Promise<string> => el.evaluate((n) => getComputedStyle(n).backdropFilter.match(/url\("#(ss-lens-[^"]+)"\)/)?.[1] ?? '')
   for (const el of [header, rail, card]) {
-    await expect(el).toHaveCSS('backdrop-filter', /^blur\(6px\) url\("#ss-liquid-glass"\) saturate\(/)
+    await expect(el).toHaveCSS('backdrop-filter', /^url\("#ss-lens-\d+x\d+r\d+"\) blur\(2\.1px\) saturate\(1\.6\) brightness\(0\.92\)$/)
     await expect(el).toHaveCSS('box-shadow', /inset/)
+    const size = await el.evaluate((n: HTMLElement) => [n.offsetWidth, n.offsetHeight, Math.round(parseFloat(getComputedStyle(n).borderTopLeftRadius))])
+    expect(await lensOf(el)).toBe(`ss-lens-${size[0]}x${size[1]}r${size[2]}`)
+    // 滤镜：一张位移图，红绿蓝三层位移
+    await expect(page.locator(`svg.liquid-glass-defs filter[id="${await lensOf(el)}"] feDisplacementMap`)).toHaveCount(3)
+    await expect(page.locator(`svg.liquid-glass-defs filter[id="${await lensOf(el)}"] feImage`)).toHaveAttribute('href', /^data:image\/png;base64,/)
   }
-  // 折射用的 SVG 滤镜在页面里
-  await expect(page.locator('filter#ss-liquid-glass feDisplacementMap')).toHaveCount(1)
+  const alpha = (el: typeof header): Promise<number> => el.evaluate((n) => Number(getComputedStyle(n).backgroundColor.match(/[\d.]+\)$/)?.[0].replace(')', '') ?? 1))
+  expect(await alpha(header)).toBeLessThan(0.45)
+  // 导航栏、顶栏有一圈渐变的亮边（卡片没有）
+  for (const el of [header, rail]) expect(await el.evaluate((n) => getComputedStyle(n, '::after').backgroundImage)).toMatch(/^linear-gradient/)
+  // 窗口变窄：顶栏变窄，换一个按新大小做的透镜；旧的没人用了就删掉
+  const wide = await lensOf(header)
+  await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; const [, h] = w.getSize(); w.setSize(1100, h) })
+  await expect.poll(() => lensOf(header)).not.toBe(wide)
+  await expect(page.locator(`svg.liquid-glass-defs filter[id="${wide}"]`)).toHaveCount(0)
+  await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; const [, h] = w.getSize(); w.setSize(1280, h) })
+  await expect.poll(() => lensOf(header)).toBe(wide)
   // 导航栏、顶栏、页面底板分成三块：之间和窗口边缘都留 8px，不画分隔边框；三块不重叠
   await expect.poll(layout).toEqual({ padding: '8px', gap: '8px', headerGap: '8px', rail: '0px', header: '0px' })
   const boxes = await Promise.all([rail, header, content].map(el => el.boundingBox()))
@@ -169,19 +185,29 @@ test('材质选「液态」：导航栏、顶栏、卡片加折射和高光，�
 
   // 换玻璃预设：材质保持液态
   await choice(page, '选择玻璃预设', '重磨砂')
-  await expect(header).toHaveCSS('backdrop-filter', /^blur\(12px\) url\("#ss-liquid-glass"\)/)
+  await expect(header).toHaveCSS('backdrop-filter', /^url\("#ss-lens-[^"]+"\) blur\(4\.2px\)/)
+  // 预设改了圆角（导航栏 20px）：透镜跟着按新的圆角重做（窗口大小没变）
+  for (const el of [rail, header]) {
+    const radius = await el.evaluate((n) => Math.round(parseFloat(getComputedStyle(n).borderTopLeftRadius)))
+    await expect.poll(() => lensOf(el)).toMatch(new RegExp(`r${radius}$`))
+  }
   await expect.poll(() => saved().appearance.glass.global.material).toBe('liquid')
 
   // 换回磨砂：和原来完全一样，存档里也不留 material
   await choice(page, '材质', '磨砂')
   await expect(page.locator('html')).toHaveAttribute('data-liquid', '')
   await expect(header).toHaveCSS('backdrop-filter', 'blur(12px)')
+  // 透镜滤镜、亮边都拿掉了
+  await expect(page.locator('svg.liquid-glass-defs filter')).toHaveCount(0)
+  expect(await header.evaluate((n) => n.style.getPropertyValue('--liquid-lens'))).toBe('')
+  expect(await header.evaluate((n) => getComputedStyle(n, '::after').content)).toBe('none')
   await expect(header).toHaveCSS('box-shadow', frost.shadow)
   await expect.poll(layout).toEqual(frost.layout)
   // 减少动态效果时间距直接变，不过渡
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await expect(shell).toHaveCSS('transition-duration', '0s, 0s')
-  await expect(header).toHaveCSS('transition-duration', '0s')
+  await expect(header).toHaveCSS('transition-duration', '0s, 0s, 0s')
+  await expect(rail).toHaveCSS('transition-duration', '0s, 0s')
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await expect.poll(() => saved().appearance.glass.global.material).toBeUndefined()
   expect(Object.values(saved().appearance.glass.regions).some(r => 'material' in r)).toBe(false)

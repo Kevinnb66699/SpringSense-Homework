@@ -5,7 +5,7 @@ import { useWallpaper } from '../store/wallpaper'
 import { palettes } from '@shared/appearancePresets'
 import { AccentContext, mixColor, onAccent } from './accent'
 import { customTheme } from './customTheme'
-import { glassBackground } from './glass'
+import { glassBackground, liquidBackground, liquidBlur } from './glass'
 import { resolveGlassStyle } from '@shared/glass'
 import type { GlassRegion, GlassStyle } from '@shared/wallpaper'
 
@@ -58,6 +58,9 @@ export default function ThemeRoot({ children }: { children: React.ReactNode }): 
       style.setProperty(`--${prefix}-blur`, `${glass.blur}px`)
       style.setProperty(`--${prefix}-border`, `rgba(255, 255, 255, ${alpha(glass.border)})`)
       style.setProperty(`--${prefix}-radius`, `${glass.radius}px`)
+      // 液态（「常规」）用的：清透得多的底色、在透镜后面的轻模糊
+      style.setProperty(`--${prefix}-liquid-bg`, liquidBackground(glass, dark))
+      style.setProperty(`--${prefix}-liquid-blur`, `${liquidBlur(glass)}px`)
     }
     const global = appearance.glass.global
     root.dataset.theme = dark ? 'dark' : 'light'

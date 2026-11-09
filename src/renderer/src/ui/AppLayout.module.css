@@ -262,6 +262,8 @@
   position: absolute;
   left: 0;
   bottom: -1px;
+  /* 在液态玻璃顶栏的亮边（::after）上面 */
+  z-index: 1;
   height: 2px;
   border-radius: 0 2px 2px 0;
   background: var(--ss-primary);
