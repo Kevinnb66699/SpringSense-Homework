@@ -44,7 +44,7 @@ async function request(
   path: string,
   token: string | null,
   body?: unknown,
-  opts: { accept?: string; timeoutMs?: number; signal?: AbortSignal } = {}
+  opts: { accept?: string; timeoutMs?: number; signal?: AbortSignal; ifNoneMatch?: string } = {}
 ): Promise<Response> {
   const headers: Record<string, string> = {
     Accept: opts.accept ?? 'application/vnd.github+json',
@@ -52,6 +52,7 @@ async function request(
     'User-Agent': 'SpringSense-Homework'
   }
   if (token) headers.Authorization = `Bearer ${token}`
+  if (opts.ifNoneMatch) headers['If-None-Match'] = opts.ifNoneMatch
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   try {
     return await ctx.fetch(`${ctx.githubApiBase}${path}`, {
@@ -88,15 +89,20 @@ export async function getAuthenticatedUser(ctx: AppContext, token: string): Prom
 /**
  * 只读的 GET（用传入的 token），状态码由调用方判断；连不上抛 UserError(NETWORK_UNREACHABLE)。
  * accept：如 application/vnd.github.raw+json（直接取文件内容）；timeoutMs 含读取响应体的时间，默认 15 秒；
- * 传了 signal 就由调用方自己控制超时（不再用 timeoutMs）
+ * 传了 signal 就由调用方自己控制超时（不再用 timeoutMs）；ifNoneMatch：上次的 ETag（没变时 GitHub 回 304，不算请求次数）
  */
 export function githubGet(
   ctx: AppContext,
   path: string,
   token: string | null,
-  opts: { accept?: string; timeoutMs?: number; signal?: AbortSignal } = {}
+  opts: { accept?: string; timeoutMs?: number; signal?: AbortSignal; ifNoneMatch?: string } = {}
 ): Promise<Response> {
   return request(ctx, 'GET', path, token, undefined, opts)
+}
+
+/** 写操作（POST / PATCH，JSON 请求体，用传入的 token），状态码由调用方判断；连不上抛 UserError(NETWORK_UNREACHABLE) */
+export function githubSend(ctx: AppContext, method: 'POST' | 'PATCH', path: string, token: string, body: unknown): Promise<Response> {
+  return request(ctx, method, path, token, body)
 }
 
 export const TOKEN_INVALID = 'GitHub Token 无效或已过期，请在设置中重新设置'

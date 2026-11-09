@@ -19,6 +19,7 @@ import WallpaperLayer from './wallpaper/WallpaperLayer'
 function pageOf(pathname: string): { title: string; navKey: NavKey | null; fullBleed: boolean } {
   if (pathname.startsWith('/assignment/')) return { title: '作业工作区', navKey: '/', fullBleed: true }
   if (pathname.startsWith('/conflicts/')) return { title: '解决冲突', navKey: null, fullBleed: true }
+  if (pathname === '/plaza') return { title: '作业广场', navKey: '/plaza', fullBleed: false }
   if (pathname === '/memos') return { title: '备忘录', navKey: '/memos', fullBleed: false }
   if (pathname === '/courses') return { title: '课程管理', navKey: '/courses', fullBleed: false }
   if (pathname === '/appearance') return { title: '外观与壁纸', navKey: '/appearance', fullBleed: false }

@@ -93,8 +93,8 @@ export function pdfLoaded(app: ElectronApplication, prefix: string): Promise<boo
   )
 }
 
-/** 左侧导航栏的按钮（作业看板 / 备忘录 / 课程管理 / 设置） */
-export function nav(page: Page, name: '作业看板' | '备忘录' | '课程管理' | '设置'): ReturnType<Page['locator']> {
+/** 左侧导航栏的按钮（作业看板 / 作业广场 / 备忘录 / 课程管理 / 设置） */
+export function nav(page: Page, name: '作业看板' | '作业广场' | '备忘录' | '课程管理' | '设置'): ReturnType<Page['locator']> {
   return page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name, exact: true })
 }
 

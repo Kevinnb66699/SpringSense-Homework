@@ -1,0 +1,578 @@
+/* 作业广场（#40）：左边作业列表、右边详情和讨论。颜色、圆角、动画都来自 tokens.css（动画只用 --ss-motion-fast / --ss-motion / --ss-ease） */
+
+.page {
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---- 出现 / 消失：展开收起 + 淡入淡出（Reveal）；收起的动画放完才拿掉 ---- */
+.reveal {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition:
+    grid-template-rows var(--ss-motion) var(--ss-ease),
+    opacity var(--ss-motion) var(--ss-ease);
+  animation: revealIn var(--ss-motion) var(--ss-ease);
+}
+.revealOut {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+.revealInner {
+  min-height: 0;
+  /* 焦点框露得出来 */
+  overflow: clip;
+  overflow-clip-margin: 4px;
+}
+@keyframes revealIn {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+
+/* 新出来的（换了科目的列表、换了一条的详情、新的评论）：淡入、从上面一点落下来，同换页面 */
+.fadeIn {
+  animation: fadeIn var(--ss-motion) var(--ss-ease);
+}
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+/* ---- 顶部一行：科目筛选 + 刷新 ---- */
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+.barRight {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* ---- 提示条：只读、连不上用的是之前读到的 ---- */
+.notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  box-sizing: border-box;
+  padding: 6px 8px 6px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--ss-border);
+  background: var(--ss-surface-muted);
+  color: var(--ss-text-2);
+  font-size: 13px;
+  line-height: 20px;
+}
+.notice > span {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.noticeWarn {
+  border-color: var(--ss-warning-border);
+  background: var(--ss-warning-tint);
+  color: var(--ss-warning-strong);
+}
+.notice > .noticeIcon {
+  flex: none;
+  display: inline-flex;
+}
+/* 提示条在 Reveal 里：间距也一起收起（父元素的 gap 不会） */
+.gapTop {
+  padding-top: 12px;
+}
+
+/* ---- 列表 + 详情 ---- */
+.splitWrap {
+  container: plaza / inline-size;
+  margin-top: 16px;
+}
+.split {
+  display: grid;
+  grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.listPane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.detailPane {
+  position: sticky;
+  top: 0;
+  min-width: 0;
+  max-height: calc(100vh - 56px - 48px);
+  overflow: auto;
+  box-sizing: border-box;
+  border: 1px solid var(--ss-border);
+  border-radius: var(--ss-radius-card);
+  background: var(--ss-surface);
+  box-shadow: var(--ss-shadow-card);
+}
+/* 窄的时候一次只显示一边：选了一条就只看详情（有「返回列表」） */
+.back {
+  display: none !important;
+}
+@container plaza (max-width: 700px) {
+  .split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .split[data-detail] .listPane,
+  .split:not([data-detail]) .detailPane {
+    display: none;
+  }
+  .detailPane {
+    position: static;
+    max-height: none;
+  }
+  .back {
+    display: inline-flex !important;
+  }
+}
+
+/* ---- 列表里的一条 ---- */
+.row {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--ss-border);
+  border-radius: var(--ss-radius-card);
+  background: var(--ss-surface);
+  box-shadow: var(--ss-shadow-card);
+  transition:
+    border-color var(--ss-motion-fast) var(--ss-ease),
+    box-shadow var(--ss-motion-fast) var(--ss-ease),
+    background var(--ss-motion-fast) var(--ss-ease);
+}
+.row:hover {
+  border-color: var(--ss-border-hover);
+}
+.rowOn,
+.rowOn:hover {
+  border-color: var(--ss-primary);
+  background: var(--ss-selected);
+}
+.rowHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+/* 课程标签、「已拉取」在整条的点击区域之上（悬停照样显示课程名） */
+.rowHead > * {
+  position: relative;
+  z-index: 1;
+}
+.rowSchedule {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ss-text-3);
+}
+.rowSchedule > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rowTitle {
+  margin: 0;
+  font-size: 14px;
+  line-height: 21px;
+  font-weight: 600;
+  color: var(--ss-text);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+/* 标题按钮的伪元素铺满整条：点哪里都打开 */
+.rowOpen {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.rowOpen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.rowOpen:focus-visible {
+  outline: none;
+}
+.rowOpen:focus-visible::after {
+  box-shadow: var(--ss-focus-ring);
+}
+.rowMeta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+}
+.rowMeta > span {
+  white-space: nowrap;
+}
+.author {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.count {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+}
+.pulled {
+  flex: none;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--ss-success-tint);
+  color: var(--ss-success-strong);
+  font-size: 11px;
+  line-height: 20px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* ---- 头像：加载出来之前是首字母 ---- */
+.avatar {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--ss-neutral-tint);
+  color: var(--ss-text-2);
+  font-weight: 600;
+}
+.avatarImg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity var(--ss-motion) var(--ss-ease);
+}
+.avatarLoaded {
+  opacity: 1;
+}
+
+/* ---- 详情 ---- */
+.detail {
+  display: flex;
+  flex-direction: column;
+  padding: 18px 20px 20px;
+}
+.detailHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.detailTitle {
+  margin: 8px 0 0;
+  font-size: 18px;
+  line-height: 26px;
+  font-weight: 650;
+  color: var(--ss-text);
+  overflow-wrap: anywhere;
+}
+.byline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+}
+.due {
+  margin-top: 14px;
+}
+.note {
+  margin: 14px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--ss-text);
+}
+.noteEmpty {
+  color: var(--ss-text-3);
+}
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+.actionsEnd {
+  margin-left: auto;
+}
+
+.section {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--ss-divider-soft);
+}
+.sectionTitle {
+  margin: 0 0 10px;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--ss-text-2);
+}
+
+/* ---- 讨论 ---- */
+.thread {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.entry {
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+}
+.entryBody {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.entryMeta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+}
+.entryAuthor {
+  font-weight: 600;
+  color: var(--ss-text-2);
+}
+.entryText {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ss-text);
+}
+.decision {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 30px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+}
+.decisionApproved {
+  color: var(--ss-success);
+}
+
+/* 异议：一张小卡片，逐项「原来 → 改为」 */
+.objection {
+  margin-top: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--ss-warning-border);
+  border-radius: 10px;
+  background: var(--ss-warning-tint);
+  transition:
+    border-color var(--ss-motion) var(--ss-ease),
+    background var(--ss-motion) var(--ss-ease);
+}
+.objectionApproved {
+  border-color: var(--ss-success-border);
+  background: var(--ss-success-tint);
+}
+.objectionRejected {
+  border-color: var(--ss-border);
+  background: var(--ss-surface-muted);
+}
+.status {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 20px;
+  font-weight: 600;
+  background: var(--ss-warning-tint);
+  color: var(--ss-warning-strong);
+  transition:
+    background var(--ss-motion) var(--ss-ease),
+    color var(--ss-motion) var(--ss-ease);
+}
+.statusApproved {
+  background: var(--ss-success-tint);
+  color: var(--ss-success-strong);
+}
+.statusRejected {
+  background: var(--ss-neutral-tint);
+  color: var(--ss-text-3);
+}
+.diff {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 10px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+}
+.diff dt {
+  color: var(--ss-text-3);
+  font-weight: 500;
+}
+.diff dd {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.from {
+  color: var(--ss-text-3);
+  text-decoration: line-through;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.to {
+  color: var(--ss-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.reason {
+  margin: 8px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ss-text-2);
+}
+.outdated {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+}
+.decide {
+  display: flex;
+  gap: 8px;
+  padding-top: 10px;
+}
+
+/* ---- 发表评论 ---- */
+.composer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 16px;
+}
+.composerNote {
+  margin-top: 16px;
+}
+.composerFoot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* ---- 没选、读不到、还没开放、空的 ---- */
+.placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 280px;
+  padding: 40px 24px;
+  text-align: center;
+}
+.placeholderIcon {
+  width: 44px;
+  height: 44px;
+  margin-bottom: 4px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ss-neutral-tint);
+  color: var(--ss-text-3);
+}
+.placeholderTitle {
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--ss-text);
+}
+.placeholderText {
+  max-width: 420px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+}
+.placeholderBtn {
+  margin-top: 8px;
+}
+
+.skeleton {
+  height: 92px;
+  border-radius: var(--ss-radius-card);
+  background: var(--ss-skeleton-from);
+}
+
+/* ---- 添加作业弹窗里的「同时发布到作业广场」 ---- */
+.publishHint {
+  margin: 4px 0 0 24px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reveal,
+  .fadeIn {
+    animation: none;
+  }
+}

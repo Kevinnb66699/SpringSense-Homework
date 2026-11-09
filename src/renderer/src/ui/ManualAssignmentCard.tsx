@@ -8,11 +8,11 @@ import SubmissionStatusTag from './SubmissionStatusTag'
 import { cx, formatDeadline, formatShortTime, urgencyOf } from './format'
 import type { AssignmentInfo } from './types'
 import { useNow } from './useNow'
-import { IconCheck, IconFolderOpen, IconMore, IconPencil, IconRepeat, IconUndo, IconX } from './icons'
+import { IconCheck, IconFolderOpen, IconMore, IconPencil, IconPlaza, IconRefresh, IconRepeat, IconUndo, IconX } from './icons'
 import styles from './AssignmentCard.module.css'
 import own from './ManualAssignmentCard.module.css'
 
-export type ManualCardAction = 'complete' | 'uncomplete' | 'edit' | 'delete' | 'open'
+export type ManualCardAction = 'complete' | 'uncomplete' | 'edit' | 'delete' | 'open' | 'publish' | 'plaza'
 
 export interface ManualAssignmentCardProps {
   card: ManualCard
@@ -32,6 +32,11 @@ export interface ManualAssignmentCardProps {
   feedback?: CardFeedback | null
   /** 点「新评语」/「评语」：打开评语 */
   onOpenFeedback?(card: ManualCard): void
+  /**
+   * 作业广场：linked = 和那里的一条连着（「…」里有「在作业广场查看」）；canPublish = 「…」里有「发布到作业广场」；
+   * followedAt = 刚按作业广场上的那条改过（卡片上一行「已按作业广场更新」）。不传都没有
+   */
+  plaza?: { linked: boolean; canPublish: boolean; followedAt: string | null }
   onAction(action: ManualCardAction, card: ManualCard): void
 }
 
@@ -51,6 +56,7 @@ export default function ManualAssignmentCard({
   folder,
   feedback,
   onOpenFeedback,
+  plaza,
   onAction
 }: ManualAssignmentCardProps): React.JSX.Element {
   const now = useNow(fixedNow)
@@ -63,6 +69,8 @@ export default function ManualAssignmentCard({
   const menu: MenuProps = {
     items: [
       { key: 'edit', label: '编辑', icon: <IconPencil /> },
+      ...(plaza?.linked ? [{ key: 'plaza', label: '在作业广场查看', icon: <IconPlaza /> }] : []),
+      ...(plaza?.canPublish ? [{ key: 'publish', label: '发布到作业广场', icon: <IconPlaza /> }] : []),
       { type: 'divider' as const },
       { key: 'delete', label: '删除这个作业', icon: <IconX />, danger: true }
     ],
@@ -99,6 +107,12 @@ export default function ManualAssignmentCard({
           )}
         </h3>
         {item.note && <p className={cx(styles.summary, styles.clamp, own.note)}>{item.note}</p>}
+        {plaza?.followedAt && (
+          <span className={own.followed} title={`作业广场上的这条改过（异议通过了，或者发布的人改了），${formatShortTime(plaza.followedAt, now)} 这里已经跟着改了，完成记录不变`}>
+            <IconRefresh size={12} />
+            已按作业广场更新
+          </span>
+        )}
       </div>
 
       <div className={styles.grow} />

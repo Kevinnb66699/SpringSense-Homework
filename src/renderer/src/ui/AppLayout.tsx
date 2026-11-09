@@ -1,14 +1,15 @@
 import { useAvatarImage } from '../hooks/useAvatarImage'
 import AppLogo from './AppLogo'
 import { cx } from './format'
-import { IconBoard, IconGithub, IconLibrary, IconNote, IconSettings, IconPicture } from './icons'
+import { IconBoard, IconGithub, IconLibrary, IconNote, IconSettings, IconPicture, IconPlaza } from './icons'
 import styles from './AppLayout.module.css'
 
-/** 和程序的路由一致：/ 作业看板、/memos 备忘录、/courses 课程管理、/settings 设置 */
-export type NavKey = '/' | '/memos' | '/courses' | '/appearance' | '/settings'
+/** 和程序的路由一致：/ 作业看板、/plaza 作业广场、/memos 备忘录、/courses 课程管理、/settings 设置 */
+export type NavKey = '/' | '/plaza' | '/memos' | '/courses' | '/appearance' | '/settings'
 
 const NAV: { key: NavKey; label: string; icon: React.ReactNode }[] = [
   { key: '/', label: '作业看板', icon: <IconBoard size={20} /> },
+  { key: '/plaza', label: '作业广场', icon: <IconPlaza size={20} /> },
   { key: '/memos', label: '备忘录', icon: <IconNote size={20} /> },
   { key: '/courses', label: '课程管理', icon: <IconLibrary size={20} /> },
   { key: '/appearance', label: '外观壁纸', icon: <IconPicture size={20} /> },

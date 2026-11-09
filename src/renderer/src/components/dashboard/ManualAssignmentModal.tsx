@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { DatePicker, Input, Modal, Segmented, Select, TimePicker } from 'antd'
+import { Checkbox, DatePicker, Input, Modal, Segmented, Select, TimePicker } from 'antd'
 import dayjs, { type Dayjs } from 'dayjs'
 import {
   MANUAL_FOLDER_BAD_CHARS,
@@ -15,8 +15,11 @@ import {
   type ManualSchedule
 } from '@shared/manualAssignments'
 import { cx, formatDeadline } from '../../ui/format'
-import { IconCalendarClock } from '../../ui/icons'
+import { IconCalendarClock, IconPlaza } from '../../ui/icons'
 import { useNow } from '../../ui/useNow'
+import Btn from '../courses/Btn'
+import Reveal from '../plaza/Reveal'
+import plaza from '../plaza/Plaza.module.css'
 import styles from './ManualAssignmentModal.module.css'
 
 interface Props {
@@ -24,8 +27,14 @@ interface Props {
   initial?: ManualAssignment
   /** 可以选的课程 */
   courses: { id: string; name: string }[]
-  /** 保存；成功返回 true（父组件卸载弹窗） */
-  onOk(input: ManualAssignmentInput): Promise<boolean>
+  /**
+   * 新建时可以「同时发布到作业广场」（选了课才有）：hint = 不能发布的原因（没有 Token 等，勾选框不能点），null = 能。不传不显示
+   */
+  plaza?: { hint: string | null }
+  /** 修改和作业广场连着的作业时，提示里的「去作业广场」（number = 那里的哪一条）；不传不显示这个按钮 */
+  onOpenPlaza?(number: number): void
+  /** 保存；成功返回 true（父组件卸载弹窗）。publish：勾了「同时发布到作业广场」 */
+  onOk(input: ManualAssignmentInput, opts: { publish: boolean }): Promise<boolean>
   onCancel(): void
 }
 
@@ -35,7 +44,7 @@ type Kind = ManualSchedule['kind']
 const tomorrowEvening = (): Dayjs => dayjs().add(1, 'day').hour(21).minute(0).second(0).millisecond(0)
 
 /** 添加 / 修改手动作业（挂载即打开）：名称、属于哪门课（和作业库里的文件夹）、每周循环（星期几 + 时间）或一次性（一个截止时间）、说明 */
-export default function ManualAssignmentModal({ initial, courses, onOk, onCancel }: Props): React.JSX.Element {
+export default function ManualAssignmentModal({ initial, courses, plaza: plazaOpt, onOpenPlaza, onOk, onCancel }: Props): React.JSX.Element {
   const now = useNow()
   const s = initial?.schedule
   const [title, setTitle] = useState(initial?.title ?? '')
@@ -53,6 +62,9 @@ export default function ManualAssignmentModal({ initial, courses, onOk, onCancel
   const [time, setTime] = useState<Dayjs>(dayjs(`2000-01-01T${s?.kind === 'weekly' ? s.time : '21:00'}`))
   const [deadline, setDeadline] = useState<Dayjs | null>(s?.kind === 'once' ? dayjs(s.deadline) : tomorrowEvening())
   const [saving, setSaving] = useState(false)
+  // 同时发布到作业广场（只在新建、选了课时有）
+  const [publish, setPublish] = useState(false)
+  const canOfferPublish = !initial && !!plazaOpt && !!courseId
   // 填过东西就不能点外面、按 Esc 关掉（不然填的都丢了）
   const [dirty, setDirty] = useState(false)
   const touch = <T,>(set: (v: T) => void) => (v: T): void => {
@@ -100,13 +112,29 @@ export default function ManualAssignmentModal({ initial, courses, onOk, onCancel
         if (!ready || !schedule) return
         setSaving(true)
         try {
-          await onOk({ title: title.trim(), note, courseId: courseId || null, schedule, ...(courseId ? { folder: manualFolderName(folder) } : {}) })
+          await onOk(
+            { title: title.trim(), note, courseId: courseId || null, schedule, ...(courseId ? { folder: manualFolderName(folder) } : {}) },
+            { publish: canOfferPublish && publish && !plazaOpt?.hint }
+          )
         } finally {
           setSaving(false)
         }
       }}
     >
       <div className={styles.form}>
+        {initial?.plaza && (
+          <div className={plaza.notice} role="note">
+            <span className={plaza.noticeIcon}>
+              <IconPlaza size={15} />
+            </span>
+            <span>这个作业和作业广场连着：这里改的只在你的看板上，作业广场上的那条改了时会被替换；要改大家的那份，去作业广场修改或提出异议。</span>
+            {onOpenPlaza && (
+              <Btn size="sm" onClick={() => onOpenPlaza(initial.plaza!.number)}>
+                去作业广场
+              </Btn>
+            )}
+          </div>
+        )}
         <label className={styles.field}>
           <span className={styles.label}>作业名称</span>
           <Input autoFocus value={title} maxLength={MANUAL_TITLE_MAX} placeholder="例如：每周物理练习" onChange={(e) => touch(setTitle)(e.target.value)} />
@@ -185,6 +213,16 @@ export default function ManualAssignmentModal({ initial, courses, onOk, onCancel
           <span className={styles.label}>说明（可选）</span>
           <Input.TextArea value={note} maxLength={MANUAL_NOTE_MAX} autoSize={{ minRows: 2, maxRows: 6 }} placeholder="要做什么、交到哪里…" onChange={(e) => touch(setNote)(e.target.value)} />
         </label>
+        <Reveal open={canOfferPublish}>
+          <div className={styles.field}>
+            <Checkbox checked={publish && !plazaOpt?.hint} disabled={!!plazaOpt?.hint} onChange={(e) => touch(setPublish)(e.target.checked)}>
+              同时发布到作业广场
+            </Checkbox>
+            <p className={plaza.publishHint}>
+              {plazaOpt?.hint ?? '发布后同学们都能看到（作业广场是公开的 GitHub 仓库），可以拉取到自己的看板、一起讨论；内容不对的可以提出异议，你来通过或拒绝。'}
+            </p>
+          </div>
+        </Reveal>
       </div>
     </Modal>
   )
