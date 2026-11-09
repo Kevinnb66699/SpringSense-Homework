@@ -125,7 +125,15 @@ test('材质选「液态」：导航栏、顶栏、卡片加折射和高光，�
   await page.getByRole('tab', { name: '玻璃效果', exact: true }).click()
   const header = page.locator('[data-glass=header]'), rail = page.locator('[data-glass=rail]'), card = page.locator('.appearance-group').first()
   const content = page.locator('[data-glass=content]')
-  const frost = { header: 'blur(6px)', shadow: await header.evaluate(n => getComputedStyle(n).boxShadow), content: await content.evaluate(n => getComputedStyle(n).backdropFilter) }
+  const shell = page.locator('[data-wallpaper-shell]')
+  /** 三块之间、和窗口边缘的距离，以及导航栏、顶栏的分隔边框 */
+  const layout = (): Promise<Record<string, string>> => page.evaluate(() => {
+    const css = (s: string): CSSStyleDeclaration => getComputedStyle(document.querySelector(s)!)
+    const shell = css('[data-wallpaper-shell]'), header = css('[data-glass=header]'), rail = css('[data-glass=rail]')
+    return { padding: shell.padding, gap: shell.columnGap, headerGap: header.marginBottom, rail: rail.borderRightWidth, header: header.borderBottomWidth }
+  })
+  const frost = { header: 'blur(6px)', shadow: await header.evaluate(n => getComputedStyle(n).boxShadow), content: await content.evaluate(n => getComputedStyle(n).backdropFilter), layout: await layout() }
+  expect(frost.layout).toEqual({ padding: '0px', gap: '0px', headerGap: '0px', rail: '1px', header: '1px' })
   await expect(header).toHaveCSS('backdrop-filter', frost.header)
   await expect(page.locator('.appearance-field').filter({ has: page.getByRole('combobox', { name: '材质', exact: true }) })).toContainText('磨砂')
 
@@ -137,6 +145,18 @@ test('材质选「液态」：导航栏、顶栏、卡片加折射和高光，�
   }
   // 折射用的 SVG 滤镜在页面里
   await expect(page.locator('filter#ss-liquid-glass feDisplacementMap')).toHaveCount(1)
+  // 导航栏、顶栏、页面底板分成三块：之间和窗口边缘都留 8px，不画分隔边框；三块不重叠
+  await expect.poll(layout).toEqual({ padding: '8px', gap: '8px', headerGap: '8px', rail: '0px', header: '0px' })
+  const boxes = await Promise.all([rail, header, content].map(el => el.boundingBox()))
+  const [r, h, c] = boxes.map(b => b!)
+  expect(r.x).toBe(8); expect(r.y).toBe(8); expect(h.y).toBe(8)
+  expect(h.x).toBe(r.x + r.width + 8)
+  expect(c.y).toBe(h.y + h.height + 8)
+  // 底边也留 8px（不撑出窗口）
+  const viewport = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }))
+  expect(r.y + r.height).toBe(viewport.h - 8); expect(c.y + c.height).toBe(viewport.h - 8)
+  expect(h.x + h.width).toBe(viewport.w - 8); expect(c.x + c.width).toBe(viewport.w - 8)
+  await expect(shell).toHaveCSS('transition-duration', /^0\.\d+s, 0\.\d+s$/)
   // 页面底板（面积大）不用液态
   await expect(content).toHaveCSS('backdrop-filter', frost.content)
   await expect.poll(() => saved().appearance.glass.global.material).toBe('liquid')
@@ -157,6 +177,12 @@ test('材质选「液态」：导航栏、顶栏、卡片加折射和高光，�
   await expect(page.locator('html')).toHaveAttribute('data-liquid', '')
   await expect(header).toHaveCSS('backdrop-filter', 'blur(12px)')
   await expect(header).toHaveCSS('box-shadow', frost.shadow)
+  await expect.poll(layout).toEqual(frost.layout)
+  // 减少动态效果时间距直接变，不过渡
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect(shell).toHaveCSS('transition-duration', '0s, 0s')
+  await expect(header).toHaveCSS('transition-duration', '0s')
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
   await expect.poll(() => saved().appearance.glass.global.material).toBeUndefined()
   expect(Object.values(saved().appearance.glass.regions).some(r => 'material' in r)).toBe(false)
 })

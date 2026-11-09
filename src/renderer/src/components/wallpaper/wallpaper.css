@@ -47,6 +47,16 @@ html[data-wallpaper=true] :is([data-liquid~=rail] [data-glass=rail], [data-liqui
 html[data-wallpaper=true][data-liquid~=rail] [data-glass=rail] { background:var(--liquid-sheen), var(--glass-rail-bg) !important; backdrop-filter:blur(var(--glass-rail-blur)) url(#ss-liquid-glass) saturate(var(--liquid-saturate)) brightness(var(--liquid-brightness)); }
 html[data-wallpaper=true][data-liquid~=header] [data-glass=header] { background:var(--liquid-sheen), var(--glass-header-bg) !important; backdrop-filter:blur(var(--glass-header-blur)) url(#ss-liquid-glass) saturate(var(--liquid-saturate)) brightness(var(--liquid-brightness)); }
 html[data-wallpaper=true][data-liquid~=cards] :is([data-glass=cards], [data-glass=content] :is(.ant-card,.ant-collapse,.ant-table)) { background:var(--liquid-sheen), var(--cards-bg) !important; backdrop-filter:blur(var(--cards-blur)) url(#ss-liquid-glass) saturate(var(--liquid-saturate)) brightness(var(--liquid-brightness)); }
+/*
+ * 导航栏或顶栏选了液态时，导航栏、顶栏、页面底板分成三块圆角玻璃：彼此和窗口边缘之间留出 --liquid-gap，
+ * 不再画分隔的边框（液态自己有亮边）。磨砂和没有壁纸时都不变；切换材质时间距跟着过渡（规则 6）
+ */
+:root { --liquid-gap: 8px; }
+html[data-wallpaper=true] [data-wallpaper-shell] { gap:0; transition:padding var(--ss-motion) var(--ss-ease), gap var(--ss-motion) var(--ss-ease); }
+html[data-wallpaper=true] [data-glass=header] { transition:margin var(--ss-motion) var(--ss-ease); }
+html[data-wallpaper=true]:is([data-liquid~=rail],[data-liquid~=header]) [data-wallpaper-shell] { box-sizing:border-box; padding:var(--liquid-gap); gap:var(--liquid-gap); }
+html[data-wallpaper=true]:is([data-liquid~=rail],[data-liquid~=header]) [data-glass=header] { margin-bottom:var(--liquid-gap); }
+html[data-wallpaper=true]:is([data-liquid~=rail],[data-liquid~=header]) :is([data-glass=rail],[data-glass=header],[data-glass=content]) { border:0; }
 .liquid-glass-defs { position:absolute; width:0; height:0; overflow:hidden; pointer-events:none; }
 /* Paint each widget once; inner surfaces must not add another tint or blur. */
 html[data-wallpaper=true] [data-glass=content] :is(.ant-table-container,.cm-scroller,.vditor-content,.vditor-ir,.vditor-wysiwyg,.vditor-sv) { background:transparent !important; backdrop-filter:none; }
