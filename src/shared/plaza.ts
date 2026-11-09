@@ -12,6 +12,8 @@ export const PLAZA_REPO = 'Kevinnb66699/SpringSense-Homework-Plaza'
 export const PLAZA_REASON_MAX = 1000
 /** 一条评论最多这么多个字 */
 export const PLAZA_COMMENT_MAX = 5000
+/** 没有课程库的科目（语文、体育……）发布时自己填的科目名最多几个字 */
+export const PLAZA_SUBJECT_MAX = 20
 
 /** 一条作业的内容（发布、异议、修改的都是这几项；和手动作业一样的规则） */
 export interface PlazaFields {
@@ -111,6 +113,8 @@ const DECISION_TAG = 'springsense-plaza-decision'
 /** 隐藏块里的 JSON 最多这么长（比最长的内容还长不少）；更长的不读 */
 const BLOCK_MAX = 20000
 const COURSE_RE = /^[A-Za-z0-9_.-]{1,100}$/
+/** 自己填的科目名里不能有的：方括号（标题前面的 [科目]）、尖括号、斜杠、换行和别的控制字符 */
+const SUBJECT_BAD = /[[\]<>/\\\u0000-\u001f\u007f]/
 const REPO_RE = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/
 const LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/
@@ -148,6 +152,19 @@ export function plazaCourseKey(course: { upstreamUrl: string | null; repo: strin
   const up = course.upstreamUrl ? parseRepoUrl(course.upstreamUrl) : null
   const key = up?.repo ?? course.repo
   return COURSE_RE.test(key) ? key : null
+}
+
+/** 自己填的科目名（没有课程库的作业发布时用）：去掉两头空白后 1–20 个字、没有方括号、尖括号、斜杠和换行；不对返回 null */
+export function plazaSubject(v: unknown): string | null {
+  if (typeof v !== 'string') return null
+  const s = v.trim()
+  const n = Array.from(s).length
+  return n >= 1 && n <= PLAZA_SUBJECT_MAX && !SUBJECT_BAD.test(s) ? s : null
+}
+
+/** 作业广场上一条作业的科目：课程库的仓库名（大家都一样，如 2026-CSF），或者没有课程库时自己填的科目名（如 语文） */
+export function validPlazaKey(v: unknown): v is string {
+  return typeof v === 'string' && (COURSE_RE.test(v) || plazaSubject(v) === v)
 }
 
 export function sameCourseKey(a: string, b: string): boolean {
@@ -269,7 +286,7 @@ export function stripHiddenBlocks(body: string): string {
 /** issue 正文里的作业；没有、不对的返回 null（这一条不显示） */
 export function parseItemBlock(body: unknown): PlazaBlock | null {
   const raw = readBlock(body, ITEM_TAG)
-  if (!raw || typeof raw.course !== 'string' || !COURSE_RE.test(raw.course)) return null
+  if (!raw || !validPlazaKey(raw.course)) return null
   const fields = readPlazaFields(raw)
   const updatedAt = plazaIso(raw.updatedAt)
   return fields && updatedAt ? { course: raw.course, ...fields, updatedAt } : null
@@ -326,7 +343,7 @@ export function plazaIssueTitle(b: Pick<PlazaBlock, 'course' | 'title'>): string
 /** issue 的正文：给在 GitHub 网页上看的说明 + 隐藏块 */
 export function plazaItemBody(b: PlazaBlock): string {
   return [
-    `**课程**：${b.course}`,
+    `**科目**：${b.course}`,
     '',
     `**截止**：${plazaScheduleText(b.schedule)}`,
     ...(b.note ? ['', codeBlock(b.note)] : []),

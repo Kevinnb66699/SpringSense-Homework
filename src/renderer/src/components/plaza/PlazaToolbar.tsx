@@ -6,7 +6,7 @@ import chips from '../dashboard/DashboardFilters.module.css'
 import styles from './Plaza.module.css'
 
 interface Props {
-  /** 自己的课（课程代号 + 课程名）：按它们筛选；别的课的作业只在「全部」里 */
+  /** 筛选的科目（课程代号或科目名 + 显示的名字）：自己的课在前，然后是作业广场上别的科目 */
   courses: { key: string; name: string }[]
   /** 选中的课程代号；null = 全部 */
   selected: string | null

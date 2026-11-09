@@ -24,7 +24,10 @@ import {
   stripHiddenBlocks,
   trustedDecider,
   validPlazaRepo,
-  type PlazaBlock
+  type PlazaBlock,
+  PLAZA_SUBJECT_MAX,
+  plazaSubject,
+  validPlazaKey
 } from '@shared/plaza'
 import { createManualAssignment, listManualAssignments, setManualDone, updateManualAssignment } from '../src/main/core/manualAssignments'
 import {
@@ -48,7 +51,7 @@ const BLOCK: PlazaBlock = { course: '2026-CSF', title: '第 3 章习题', note: 
 describe('隐藏块：读写和校验', () => {
   it('正文：给网页看的说明 + 隐藏块，读回来一样；标题前面带课程', () => {
     const body = plazaItemBody(BLOCK)
-    expect(body).toContain('**课程**：2026-CSF')
+    expect(body).toContain('**科目**：2026-CSF')
     expect(body).toContain('**截止**：每周四 21:00')
     expect(body).toMatch(/```text\n做 1–10 题\n交到作业库\n```/)
     expect(parseItemBlock(body)).toEqual(BLOCK)
@@ -69,6 +72,16 @@ describe('隐藏块：读写和校验', () => {
     expect(stripHiddenBlocks(body)).not.toContain('springsense-plaza')
   })
 
+  it('自己填的科目名：去掉两头空白，1–20 个字；方括号、尖括号、斜杠、换行不行', () => {
+    expect(plazaSubject(' 语文 ')).toBe('语文')
+    expect(plazaSubject('高等 数学')).toBe('高等 数学')
+    expect(plazaSubject('语'.repeat(PLAZA_SUBJECT_MAX))).toBe('语'.repeat(PLAZA_SUBJECT_MAX))
+    for (const bad of ['', '   ', '语'.repeat(PLAZA_SUBJECT_MAX + 1), '[语文]', '<b>', '语文/英语', 'a\\b', '语\n文', 3, null]) expect(plazaSubject(bad), String(bad)).toBeNull()
+    expect(validPlazaKey('2026-CSF')).toBe(true)
+    expect(validPlazaKey('语文')).toBe(true)
+    expect(validPlazaKey(' 语文')).toBe(false)
+  })
+
   it('严格校验：类型、长度、循环规则不对的整条不要', () => {
     // 别人手写的隐藏块（不经过 plazaItemBody）
     const block = (patch: Record<string, unknown>): string => `说明\n<!-- springsense-plaza v1 ${JSON.stringify({ ...BLOCK, ...patch })} -->`
@@ -79,6 +92,11 @@ describe('隐藏块：读写和校验', () => {
     expect(parseItemBlock(block({ note: 'x'.repeat(MANUAL_NOTE_MAX + 1) }))).toBeNull()
     expect(parseItemBlock(block({ note: 3 }))).toBeNull()
     expect(parseItemBlock(block({ course: '../x y' }))).toBeNull()
+    // 没有课程库的科目：自己填的科目名
+    expect(parseItemBlock(block({ course: '语文' }))?.course).toBe('语文')
+    expect(parseItemBlock(block({ course: '[语文]' }))).toBeNull()
+    expect(parseItemBlock(block({ course: '语'.repeat(PLAZA_SUBJECT_MAX + 1) }))).toBeNull()
+    expect(parseItemBlock(block({ course: ' 语文' }))).toBeNull()
     expect(parseItemBlock(block({ updatedAt: 'yesterday' }))).toBeNull()
     expect(parseItemBlock(block({ schedule: { kind: 'weekly', weekdays: [], time: '21:00' } }))).toBeNull()
     expect(parseItemBlock(block({ schedule: { kind: 'weekly', weekdays: [7], time: '21:00' } }))).toBeNull()
@@ -393,10 +411,13 @@ describe('作业广场：读写 GitHub', () => {
     expect(fake.gh.calls.some((c) => c.method !== 'GET')).toBe(false)
   })
 
-  it('发布（要属于某门课）：标题带课程、正文能读回来；本地这份和它连着，算已拉取', async () => {
+  it('发布（属于某门课，或者填科目名）：标题带科目、正文能读回来；本地这份和它连着，算已拉取', async () => {
     const { ctx, fake } = await setup('bob')
     const mine = createManualAssignment(ctx, { title: '自己的作业', note: '', courseId: null, schedule: WEEKLY })
-    await expect(publishToPlaza(ctx, mine.id)).rejects.toThrow(/只有属于某门课的作业才能发布/)
+    // 不属于任何课：要填科目名（填得不对也不行）
+    await expect(publishToPlaza(ctx, mine.id)).rejects.toThrow(/选一门课，或者填一个科目名/)
+    await expect(publishToPlaza(ctx, mine.id, { subject: '[语文]' })).rejects.toThrow(/选一门课，或者填一个科目名/)
+    expect(fake.gh.calls.some((c) => c.method === 'POST')).toBe(false)
     const m = createManualAssignment(ctx, { title: '课本 P23', note: '1-5 题', courseId: 'student__2026-TEST', schedule: { kind: 'once', deadline: '2026-11-20T13:00:00.000Z' } })
     const item = await publishToPlaza(ctx, m.id)
     const post = fake.gh.calls.find((c) => c.method === 'POST')!
@@ -414,6 +435,11 @@ describe('作业广场：读写 GitHub', () => {
     expect(again.number).toBe(2)
     expect(listManualAssignments(ctx).find((x) => x.id === m.id)?.plaza).toMatchObject({ number: 2 })
     expect((await listPlaza(ctx)).items.map((i) => i.number)).toEqual([2])
+    // 没有课程库的科目：填的科目名就是科目，本地这份还是不属于任何课；别人拉取后也不属于任何课
+    const chinese = await publishToPlaza(ctx, mine.id, { subject: ' 语文 ' })
+    expect(fake.gh.calls.filter((c) => c.method === 'POST').at(-1)!.body).toMatchObject({ title: '[语文] 自己的作业', labels: ['语文'] })
+    expect(chinese).toMatchObject({ course: '语文', title: '自己的作业' })
+    expect(listManualAssignments(ctx).find((x) => x.id === mine.id)).toMatchObject({ courseId: null, plaza: { number: chinese.number } })
     // Token 没有 public_repo 权限：发之前就说
     switchUser(ctx, 'bob', ['read:user'])
     const m2 = createManualAssignment(ctx, { title: '又一个', note: '', courseId: 'student__2026-TEST', schedule: WEEKLY })
@@ -443,6 +469,13 @@ describe('作业广场：读写 GitHub', () => {
     } finally {
       spy.mockRestore()
     }
+  })
+
+  it('拉取自己填的科目（如 语文）的作业：不属于任何课；列表里科目照原样', async () => {
+    const { ctx, fake } = await setup(null)
+    fake.seed('alice', { ...BLOCK, course: '语文' })
+    expect((await listPlaza(ctx)).items.map((i) => i.course)).toEqual(['语文'])
+    expect(await pullFromPlaza(ctx, 1)).toMatchObject({ title: BLOCK.title, courseId: null, plaza: { number: 1 } })
   })
 
   it('拉取：有同一门课的就属于那门课，不拉第二份；文件里的连接坏了当作没连着', async () => {

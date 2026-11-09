@@ -11,6 +11,7 @@ import {
   PLAZA_COMMENT_MAX,
   PLAZA_REASON_MAX,
   PLAZA_REPO,
+  PLAZA_SUBJECT_MAX,
   plazaCourseKey,
   plazaDecisionBody,
   plazaIssueTitle,
@@ -18,6 +19,7 @@ import {
   plazaItemFromIssue,
   plazaObjectionBody,
   plazaRawComment,
+  plazaSubject,
   plazaThread,
   readPlazaFields,
   rebaseFields,
@@ -407,7 +409,10 @@ async function writer(ctx: AppContext, repo: string): Promise<string> {
 }
 
 /** 把一个手动作业发布到作业广场（要属于某门课：大家按课程找）；发布后它和那条连着 */
-export async function publishToPlaza(ctx: AppContext, manualId: string): Promise<PlazaItem> {
+/**
+ * 发布一个手动作业。属于某门课时科目是那门课的课程库仓库名；没有课程库的（不属于任何课）用 subject：自己填的科目名（如 语文）
+ */
+export async function publishToPlaza(ctx: AppContext, manualId: string, opts: { subject?: string } = {}): Promise<PlazaItem> {
   const repo = plazaRepo()
   const st = state(ctx)
   const find = (): ManualAssignment | undefined => listManualAssignments(ctx).find((x) => x.id === manualId)
@@ -415,9 +420,11 @@ export async function publishToPlaza(ctx: AppContext, manualId: string): Promise
   if (!m) throw new UserError('找不到这个作业，可能已经删掉了')
   if (m.plaza && samePlazaRepo(m.plaza.repo, repo)) throw new UserError('这个作业已经在作业广场上了')
   const course = m.courseId ? ctx.config.course(m.courseId) : undefined
-  if (!course) throw new UserError('只有属于某门课的作业才能发布到作业广场（大家按课程找），先在「编辑」里选一门课')
-  const key = plazaCourseKey(course)
-  if (!key) throw new UserError('认不出这门课的课程代号，没法发布到作业广场')
+  const key = course ? plazaCourseKey(course) : plazaSubject(opts.subject)
+  if (!key)
+    throw new UserError(
+      course ? '认不出这门课的课程代号，没法发布到作业广场' : `作业广场按科目分：选一门课，或者填一个科目名（1–${PLAZA_SUBJECT_MAX} 个字，不能有方括号、尖括号、斜杠）再发布`
+    )
   const fields = readPlazaFields(m)
   if (!fields) throw new UserError('作业的内容格式不对，没法发布')
   const token = await writer(ctx, repo)

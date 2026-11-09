@@ -16,13 +16,13 @@ import DeadlineModal from '../components/dashboard/DeadlineModal'
 import EstimateModal from '../components/dashboard/EstimateModal'
 import ManualAssignmentModal from '../components/dashboard/ManualAssignmentModal'
 import OnboardingChecklist from '../components/dashboard/OnboardingChecklist'
-import PlazaPublishCourseModal from '../components/plaza/PlazaPublishCourseModal'
+import PlazaPublishModal from '../components/plaza/PlazaPublishModal'
 import { useRestoreStash, useSyncCourse } from '../components/courses/useSyncCourse'
 import { useClassmateViewer } from '../hooks/useClassmateViewer'
 import { useClosingModal } from '../hooks/useClosingModal'
 import { useManualFolders } from '../hooks/useManualFolders'
 import { usePlazaActions } from '../hooks/usePlazaActions'
-import { usePublishToPlaza } from '../hooks/usePublishToPlaza'
+import { usePlazaSubjects, usePublishToPlaza } from '../hooks/usePublishToPlaza'
 import { api, ApiError } from '../lib/api'
 import { openErrorDetail, useFeedback } from '../lib/feedback'
 import { useAssignments } from '../store/assignments'
@@ -92,6 +92,8 @@ export default function DashboardPage(): React.JSX.Element {
   const plaza = usePlazaActions()
   // 「发布到作业广场」：还没选课的先选一门课（弹窗关的时候放完动画再拿掉）
   const publishing = usePublishToPlaza(plaza)
+  // 自己填科目名时提示作业广场上已有的科目名
+  const plazaSubjects = usePlazaSubjects()
   const publishModal = useClosingModal(!!publishing.item, publishing.item)
   const classmates = useClassmates((s) => s.byCourse)
   const classmatesRefreshing = useClassmates((s) => s.refreshing > 0)
@@ -180,13 +182,13 @@ export default function DashboardPage(): React.JSX.Element {
     }
   }
 
-  const saveManual = async (input: ManualAssignmentInput, opts: { publish: boolean }): Promise<boolean> => {
+  const saveManual = async (input: ManualAssignmentInput, opts: { publish: boolean; subject?: string }): Promise<boolean> => {
     const editing = manualEditing
     try {
       const saved = editing && editing !== 'new' ? await api.manual.update(editing.id, input) : await api.manual.create(input)
       useManual.getState().upsert(saved)
       // 勾了「同时发布到作业广场」：发布成功、失败各有提示（失败了作业照样添加好了）
-      if (opts.publish) void plaza.publish(saved, { failTitle: `已添加「${saved.title}」，但没能发布到作业广场` })
+      if (opts.publish) void plaza.publish(saved, { failTitle: `已添加「${saved.title}」，但没能发布到作业广场`, subject: opts.subject })
       else fb.success(editing && editing !== 'new' ? '已保存' : `已添加「${saved.title}」`)
       setManualEditing(null)
       return true
@@ -428,14 +430,16 @@ export default function DashboardPage(): React.JSX.Element {
         />
       )}
       {publishModal.mounted && publishModal.value && (
-        <PlazaPublishCourseModal
+        <PlazaPublishModal
           key={publishModal.value.id}
           open={!!publishing.item}
           item={publishModal.value}
           choices={publishing.choices}
+          subjects={plazaSubjects.subjects}
           saving={publishing.saving}
-          onOk={(courseId) => void publishing.confirm(courseId)}
+          onOk={(choice) => void publishing.confirm(choice)}
           onCancel={publishing.cancel}
+          onWantSubjects={plazaSubjects.want}
           afterClose={publishModal.afterClose}
         />
       )}
@@ -443,7 +447,7 @@ export default function DashboardPage(): React.JSX.Element {
         <ManualAssignmentModal
           initial={manualEditing === 'new' ? undefined : manualEditing}
           courses={statuses.map((s) => ({ id: s.course.id, name: s.course.name }))}
-          plaza={view ? { hint: plazaWriteHint(view.github) } : undefined}
+          plaza={view ? { hint: plazaWriteHint(view.github), subjects: plazaSubjects.subjects, onWantSubjects: plazaSubjects.want } : undefined}
           onOpenPlaza={(n) => {
             setManualEditing(null)
             navigate(`/plaza?item=${n}`)

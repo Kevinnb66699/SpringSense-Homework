@@ -248,8 +248,8 @@ export interface Api {
     list(opts?: { force?: boolean }): Promise<PlazaList>
     /** 一条作业的详情和讨论（评论、异议和处理结果）：15 秒内读过的直接用（没 Token 时 5 分钟） */
     detail(number: number, opts?: { force?: boolean }): Promise<PlazaDetail>
-    /** 把一个手动作业发布到作业广场（要属于某门课）；发布后它和那条连着 */
-    publish(manualId: string): Promise<PlazaItem>
+    /** 把一个手动作业发布到作业广场；发布后它和那条连着。属于某门课时科目是那门课，不属于任何课时要给 subject（自己填的科目名，如 语文） */
+    publish(manualId: string, opts?: { subject?: string }): Promise<PlazaItem>
     /** 拉取到自己的看板：新建一个和这条连着的手动作业；已经拉取过的报错（不用 Token） */
     pull(number: number): Promise<ManualAssignment>
     comment(number: number, text: string): Promise<PlazaDetail>

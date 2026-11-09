@@ -20,7 +20,7 @@ export function createPlazaApi(ctx: AppContext): Api['plaza'] {
   return {
     list: (opts) => listPlaza(ctx, opts ?? {}),
     detail: (number, opts) => plazaDetail(ctx, number, opts ?? {}),
-    publish: (manualId) => publishToPlaza(ctx, manualId),
+    publish: (manualId, opts) => publishToPlaza(ctx, manualId, opts),
     pull: (number) => pullFromPlaza(ctx, number),
     comment: (number, text) => commentOnPlaza(ctx, number, text),
     object: (number, input) => objectOnPlaza(ctx, number, input),

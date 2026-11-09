@@ -52,9 +52,20 @@ export function usePlazaPage() {
     }
     return out
   }, [statuses])
-  const course = store.course && courses.some((c) => sameCourseKey(c.key, store.course!)) ? store.course : null
-
   const list = store.list
+  // 筛选的科目：自己的课在前（一直在），然后是作业广场上有作业的别的科目（别人的课、自己填的科目名如「语文」），作业多的在前
+  const subjects = useMemo(() => {
+    const counts = new Map<string, { key: string; n: number }>()
+    for (const i of list?.items ?? []) {
+      if (courses.some((c) => sameCourseKey(c.key, i.course))) continue
+      const k = i.course.toLowerCase()
+      counts.set(k, { key: counts.get(k)?.key ?? i.course, n: (counts.get(k)?.n ?? 0) + 1 })
+    }
+    const others = [...counts.values()].sort((a, b) => b.n - a.n).map((o) => ({ key: o.key, name: o.key }))
+    return [...courses, ...others]
+  }, [courses, list])
+  const course = store.course && subjects.some((c) => sameCourseKey(c.key, store.course!)) ? store.course : null
+
   const items = list?.items ?? []
   const shown = useMemo(() => {
     const all = list?.items ?? []
@@ -76,6 +87,8 @@ export function usePlazaPage() {
 
   return {
     list,
+    /** 筛选用的科目：自己的课 + 作业广场上别的科目 */
+    subjects,
     loading: store.loading,
     error: store.error,
     courses,

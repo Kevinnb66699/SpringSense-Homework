@@ -105,7 +105,7 @@ export default function PlazaPage(): React.JSX.Element {
   return (
     <div className={styles.page}>
       <PlazaToolbar
-        courses={page.courses}
+        courses={page.subjects}
         selected={page.course}
         counts={list?.state === 'ok' ? page.counts : null}
         onSelect={page.setCourse}

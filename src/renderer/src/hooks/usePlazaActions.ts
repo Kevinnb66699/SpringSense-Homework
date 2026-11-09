@@ -33,8 +33,11 @@ export function usePlazaActions() {
   return {
     /** 这个操作正在做（key 见各操作） */
     busy: (key: string): boolean => busy.includes(key),
-    /** 发布一个手动作业（看板「…」菜单里的、添加作业时勾选的）。confirm：先问一句（发布后谁都能看到）；failTitle：失败时提示的开头 */
-    publish: async (m: ManualAssignment, opts: { confirm?: boolean; failTitle?: string } = {}): Promise<boolean> => {
+    /**
+     * 发布一个手动作业（看板「…」菜单里的、添加作业时勾选的）。confirm：先问一句（发布后谁都能看到）；failTitle：失败时提示的开头；
+     * subject：不属于任何课时自己填的科目名（如 语文）
+     */
+    publish: async (m: ManualAssignment, opts: { confirm?: boolean; failTitle?: string; subject?: string } = {}): Promise<boolean> => {
       if (opts.confirm) {
         const ok = await fb.confirm({
           title: '发布到作业广场？',
@@ -47,7 +50,7 @@ export function usePlazaActions() {
       return run(
         `publish:${m.id}`,
         async () => {
-          const item = await api.plaza.publish(m.id)
+          const item = await api.plaza.publish(m.id, opts.subject ? { subject: opts.subject } : undefined)
           void useManual.getState().load()
           void usePlaza.getState().load()
           fb.success(`已把「${m.title}」发布到作业广场`, { action: { label: '去看看', onClick: () => navigate(`/plaza?item=${item.number}`) } })

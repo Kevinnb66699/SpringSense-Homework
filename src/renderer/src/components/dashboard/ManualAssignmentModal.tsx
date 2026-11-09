@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Checkbox, DatePicker, Input, Modal, Segmented, Select, TimePicker } from 'antd'
+import { useEffect, useRef, useState } from 'react'
+import { AutoComplete, Checkbox, DatePicker, Input, Modal, Segmented, Select, TimePicker } from 'antd'
 import dayjs, { type Dayjs } from 'dayjs'
 import {
   MANUAL_FOLDER_BAD_CHARS,
@@ -14,6 +14,7 @@ import {
   type ManualAssignmentInput,
   type ManualSchedule
 } from '@shared/manualAssignments'
+import { PLAZA_SUBJECT_MAX, plazaSubject } from '@shared/plaza'
 import { cx, formatDeadline } from '../../ui/format'
 import { IconCalendarClock, IconPlaza } from '../../ui/icons'
 import { useNow } from '../../ui/useNow'
@@ -29,13 +30,14 @@ interface Props {
   /** 可以选的课程 */
   courses: { id: string; name: string }[]
   /**
-   * 新建时可以「同时发布到作业广场」（选了课才有）：hint = 不能发布的原因（没有 Token 等，勾选框不能点），null = 能。不传不显示
+   * 新建时可以「同时发布到作业广场」：hint = 不能发布的原因（没有 Token 等，勾选框不能点），null = 能。不传不显示。
+   * 不属于任何课时要填科目名：subjects = 作业广场上已有的科目名（提示），onWantSubjects = 要填了，读一次
    */
-  plaza?: { hint: string | null }
+  plaza?: { hint: string | null; subjects: string[]; onWantSubjects(): void }
   /** 修改和作业广场连着的作业时，提示里的「去作业广场」（number = 那里的哪一条）；不传不显示这个按钮 */
   onOpenPlaza?(number: number): void
-  /** 保存；成功返回 true（父组件卸载弹窗）。publish：勾了「同时发布到作业广场」 */
-  onOk(input: ManualAssignmentInput, opts: { publish: boolean }): Promise<boolean>
+  /** 保存；成功返回 true（父组件卸载弹窗）。publish：勾了「同时发布到作业广场」；subject：不属于任何课时填的科目名 */
+  onOk(input: ManualAssignmentInput, opts: { publish: boolean; subject?: string }): Promise<boolean>
   onCancel(): void
 }
 
@@ -45,8 +47,6 @@ type Kind = ManualSchedule['kind']
 const tomorrowEvening = (): Dayjs => dayjs().add(1, 'day').hour(21).minute(0).second(0).millisecond(0)
 
 /** 没选课时「同时发布到作业广场」勾不了的原因 */
-const NEED_COURSE = '先在上面选一门课才能发布：作业广场按课程分，同学们按课程找作业、拉到自己对应的课上（选了课也不会马上建文件夹）。'
-
 /** 添加 / 修改手动作业（挂载即打开）：名称、属于哪门课（和作业库里的文件夹）、每周循环（星期几 + 时间）或一次性（一个截止时间）、说明 */
 export default function ManualAssignmentModal({ initial, courses, plaza: plazaOpt, onOpenPlaza, onOk, onCancel }: Props): React.JSX.Element {
   const now = useNow()
@@ -66,10 +66,20 @@ export default function ManualAssignmentModal({ initial, courses, plaza: plazaOp
   const [time, setTime] = useState<Dayjs>(dayjs(`2000-01-01T${s?.kind === 'weekly' ? s.time : '21:00'}`))
   const [deadline, setDeadline] = useState<Dayjs | null>(s?.kind === 'once' ? dayjs(s.deadline) : tomorrowEvening())
   const [saving, setSaving] = useState(false)
-  // 同时发布到作业广场（新建时都有；作业广场按课程分，没选课时勾不了，说为什么）
+  // 同时发布到作业广场（新建时都有；作业广场按科目分：属于某门课的就是那门课，不属于任何课的要填一个科目名）
   const [publish, setPublish] = useState(false)
+  const [subject, setSubject] = useState('')
   const canOfferPublish = !initial && !!plazaOpt
-  const publishBlocked = plazaOpt?.hint ?? (courseId ? null : NEED_COURSE)
+  const publishBlocked = plazaOpt?.hint ?? null
+  const publishing = canOfferPublish && publish && !publishBlocked
+  const needSubject = publishing && !courseId
+  const cleanSubject = plazaSubject(subject)
+  // 要填科目名了：读一次作业广场上已有的科目名（提示用）
+  const wantSubjects = useRef(plazaOpt?.onWantSubjects)
+  wantSubjects.current = plazaOpt?.onWantSubjects
+  useEffect(() => {
+    if (needSubject) wantSubjects.current?.()
+  }, [needSubject])
   // 填过东西就不能点外面、按 Esc 关掉（不然填的都丢了）
   const [dirty, setDirty] = useState(false)
   const touch = <T,>(set: (v: T) => void) => (v: T): void => {
@@ -88,7 +98,8 @@ export default function ManualAssignmentModal({ initial, courses, plaza: plazaOp
         ? { kind: 'once', deadline: deadline.second(0).millisecond(0).toISOString() }
         : null
   const next = schedule ? nextDeadline(schedule, now) : null
-  const ready = !!title.trim() && !!schedule
+  // 不属于任何课又要发布：要填一个合格的科目名
+  const ready = !!title.trim() && !!schedule && (!needSubject || !!cleanSubject)
   const toggleDay = (d: number): void => {
     setDirty(true)
     setWeekdays((ds) => (ds.includes(d) ? ds.filter((x) => x !== d) : [...ds, d].sort((a, b) => a - b)))
@@ -119,7 +130,7 @@ export default function ManualAssignmentModal({ initial, courses, plaza: plazaOp
         try {
           await onOk(
             { title: title.trim(), note, courseId: courseId || null, schedule, ...(courseId ? { folder: manualFolderName(folder) } : {}) },
-            { publish: canOfferPublish && publish && !publishBlocked }
+            { publish: publishing, ...(needSubject && cleanSubject ? { subject: cleanSubject } : {}) }
           )
         } finally {
           setSaving(false)
@@ -228,6 +239,27 @@ export default function ManualAssignmentModal({ initial, courses, plaza: plazaOp
             </Checkbox>
             <p className={plaza.publishHint}>
               {publishBlocked ?? '发布后同学们都能看到（作业广场是公开的 GitHub 仓库），可以拉取到自己的看板、一起讨论；内容不对的可以提出异议，你来通过或拒绝。'}
+            </p>
+          </div>
+        </Reveal>
+        {/* 不属于任何课又要发布：填一个科目名（作业广场按科目分） */}
+        <Reveal open={needSubject}>
+          <div className={styles.field}>
+            <label className={styles.label} htmlFor="ss-plaza-subject">
+              科目名（发布到作业广场用）
+            </label>
+            <AutoComplete
+              id="ss-plaza-subject"
+              aria-label="科目名"
+              value={subject}
+              placeholder="例如：语文"
+              maxLength={PLAZA_SUBJECT_MAX}
+              status={subject.trim() && !cleanSubject ? 'error' : undefined}
+              onChange={touch(setSubject)}
+              options={(plazaOpt?.subjects ?? []).filter((s) => !subject.trim() || s.toLowerCase().includes(subject.trim().toLowerCase())).map((s) => ({ value: s }))}
+            />
+            <p className={styles.hint}>
+              没有课程库的科目（语文、体育……）填一个科目名，同学们按科目找作业；作业广场上已经有的科目会提示出来，尽量用一样的名字。有课程库的科目在上面选那门课。
             </p>
           </div>
         </Reveal>
