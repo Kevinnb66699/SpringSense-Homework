@@ -3,7 +3,7 @@ import { Dropdown, Spin, type MenuProps } from 'antd'
 import type { AssignmentInfo, ReadingPosition } from '@shared/types'
 import { toFileUrl } from '@shared/fileUrl'
 import { baseName, extOf, formatSize, parentDir } from '../../hooks/fileKind'
-import { isDirty, isTextTab, tabsOf, type EditorTab, type Group, type ValueGetter } from '../../hooks/useEditorTabs'
+import { isDirty, isTextTab, tabsOf, type EditorTab, type Group, type TextApplier, type ValueGetter } from '../../hooks/useEditorTabs'
 import { leftShare, useGroupDivider } from '../../hooks/useGroupDivider'
 import { useMarkdownMode } from '../../hooks/useMarkdownMode'
 import { motionEase, motionMs, useOpenMotion } from '../../hooks/useOpenMotion'
@@ -62,6 +62,8 @@ interface Props {
   /** 文件树里的文件拖到编辑区上松手：在 group 那一栏打开（文件夹不打开） */
   onOpenDropped(items: TreeDragItem[], group: Group): void
   registerGetter(path: string, getter: ValueGetter | null): void
+  /** 编辑器注册改字函数（AI 订正「应用」时改到编辑器里） */
+  registerApplier?(path: string, applier: TextApplier | null): void
   /** 编辑器里还没报告的内容马上记到标签上（换 Markdown 编辑模式之前） */
   onFlush(): void
   uploadImage(mdPath: string, file: File): Promise<string | null>
@@ -321,6 +323,7 @@ export default function EditorTabs(props: Props): React.JSX.Element {
               onChange={(v) => props.onChange(t.path, v)}
               uploadImage={(file) => props.uploadImage(t.path, file)}
               toolbarEnd={modeSwitch}
+              registerApplier={(a) => props.registerApplier?.(t.path, a)}
               {...reading}
             />
           )
@@ -336,6 +339,7 @@ export default function EditorTabs(props: Props): React.JSX.Element {
             onEdited={() => props.onEdited(t.path)}
             uploadImage={(file) => props.uploadImage(t.path, file)}
             registerGetter={(g) => props.registerGetter(t.path, g)}
+            registerApplier={(a) => props.registerApplier?.(t.path, a)}
             toolbarEnd={modeSwitch}
             {...reading}
           />
@@ -348,6 +352,7 @@ export default function EditorTabs(props: Props): React.JSX.Element {
             value={t.text}
             onChange={(v) => props.onChange(t.path, v)}
             onCursor={(cursor) => patchMeta(t.path, { cursor })}
+            registerApplier={(a) => props.registerApplier?.(t.path, a)}
             {...reading}
           />
         )

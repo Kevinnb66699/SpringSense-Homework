@@ -241,6 +241,32 @@ export interface AiCheckResult {
   checkedAt: string
 }
 
+/** AI 一键订正参考的检查结果（最近一次 AI 检查的） */
+export type AiFixCheck = Pick<AiCheckResult, 'verdict' | 'summary' | 'checklist' | 'suggestions'>
+
+/** AI 列出的一处订正：file 里原样的一段 find（校验时在文件里正好出现一次）→ 改成 replace；AI 不直接改文件，你点「应用」才改 */
+export interface AiFixEdit {
+  /** 这次订正里的编号 */
+  id: string
+  file: string
+  find: string
+  replace: string
+  reason: string
+}
+
+export interface AiFixResult {
+  /** 按发送的文件、在文件里的先后排好 */
+  edits: AiFixEdit[]
+  /** AI 给了、但校验时去掉的处数（文件不对或不能改、原文找不到或不止一处、和前面的重叠、超出条数） */
+  skipped: number
+  /** 发送过的文件 */
+  files: string[]
+  /** 参考了最近一次 AI 检查的结果 */
+  usedCheck: boolean
+  provider: string
+  fixedAt: string
+}
+
 export interface AssignmentOverride {
   title?: string
   deadline?: string | null // null = 明确设为"无截止时间"

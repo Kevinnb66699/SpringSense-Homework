@@ -24,6 +24,10 @@ export interface AiCheckPanelProps {
   onShowErrorDetail?(): void
   /** 这份作业不能 AI 检查（你自己添加的作业：没有老师写的作业要求）的原因：只显示这句 */
   unavailable?: string
+  /** 放在检查结果下面的「AI 一键订正」（AiFixSection） */
+  fix?: React.ReactNode
+  /** 一键订正正在进行：这时不能开始检查 */
+  busy?: boolean
 }
 
 const VERDICT: Record<AiCheckResult['verdict'], { title: string; tone: 'ok' | 'warn' | 'danger' }> = {
@@ -51,7 +55,7 @@ export default function AiCheckPanel(p: AiCheckPanelProps): React.JSX.Element {
   const skipped = preview?.files.filter((f) => !sends(f)) ?? []
   const listed = [...sendable, ...skipped].slice(0, LIST_MAX)
   const unlisted = sendable.length + skipped.length - listed.length + (preview?.moreFiles ?? 0)
-  const canStart = !!preview && preview.hasKey && sendable.length > 0 && !p.running
+  const canStart = !!preview && preview.hasKey && sendable.length > 0 && !p.running && !p.busy
   const rel = (path: string): string => {
     const sp = splitPath(path, p.dir)
     return sp.dir + sp.name
@@ -172,6 +176,8 @@ export default function AiCheckPanel(p: AiCheckPanelProps): React.JSX.Element {
             </div>
           )
         )}
+
+        {p.fix}
 
         {!p.running && (
           <div className={styles.group} role="group" aria-label="会发送的内容">

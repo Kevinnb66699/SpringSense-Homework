@@ -1,0 +1,173 @@
+/* 「AI 检查」面板里的「AI 一键订正」：外框、标题用面板的分组样式（AiCheckPanel.module.css 的 .group / .groupHead），这里是里面的内容 */
+
+.section {
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---- 出现 / 消失：高度和透明度一起变（grid 的行从 0fr 到 1fr），时长和缓动只用 tokens.css 的（减少动态效果时为 0） ---- */
+.reveal {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition:
+    grid-template-rows var(--ss-motion) var(--ss-ease),
+    opacity var(--ss-motion) var(--ss-ease);
+}
+/* 这一节显示出来之后才出现的：从 0 高展开、淡入 */
+.revealIn {
+  animation: revealIn var(--ss-motion) var(--ss-ease);
+}
+/* 收起：放完才拿掉（useOpenMotion） */
+.revealOut {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
+}
+.revealInner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+@keyframes revealIn {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+
+/* ---- 文字 ---- */
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px 0;
+}
+.text {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-2);
+}
+.muted {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+}
+.running {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 8px;
+}
+.running > svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--ss-primary);
+}
+.foot {
+  align-items: flex-start;
+  padding-bottom: 12px;
+}
+
+/* ---- 一个文件 ---- */
+
+.file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 12px 0;
+}
+
+/* ---- 一处订正 ---- */
+
+.change {
+  margin: 8px 12px 0;
+  padding: 10px;
+  border: 1px solid var(--ss-border);
+  border-radius: 8px;
+  background: var(--ss-surface-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.reason {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ss-text);
+  overflow-wrap: anywhere;
+}
+.label {
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--ss-text-3);
+}
+
+.old,
+.next {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-family: var(--ss-font-mono), 'PingFang SC', monospace;
+  font-size: 12px;
+  line-height: 19px;
+  color: var(--ss-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* 原来：浅红底，订正后没有了的字加深（和版本对比 LineDiff 的配色一样） */
+.old {
+  max-height: 240px;
+  overflow: auto;
+  border: 1px solid var(--ss-danger-border);
+  background: color-mix(in srgb, var(--ss-danger-tint) 70%, var(--ss-surface));
+}
+.removed {
+  border-radius: 3px;
+  background: var(--ss-danger-border);
+}
+/* 订正后：浅绿底，可以改；跟着内容长高 */
+.next {
+  display: block;
+  field-sizing: content;
+  min-height: 46px;
+  max-height: 320px;
+  resize: vertical;
+  border: 1px solid var(--ss-success-border);
+  background: color-mix(in srgb, var(--ss-success-tint) 75%, var(--ss-surface));
+  outline: none;
+  transition:
+    border-color var(--ss-motion-fast) var(--ss-ease),
+    box-shadow var(--ss-motion-fast) var(--ss-ease);
+}
+.next:focus {
+  border-color: var(--ss-primary);
+  box-shadow: var(--ss-focus-halo);
+}
+.next:disabled {
+  opacity: 0.7;
+}
+
+.problem {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-danger);
+}
+.problemIcon {
+  flex: none;
+  margin-top: 2px;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}

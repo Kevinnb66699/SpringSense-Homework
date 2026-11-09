@@ -7,6 +7,8 @@ import type {
   AddCourseInput,
   AiCheckPreview,
   AiCheckResult,
+  AiFixCheck,
+  AiFixResult,
   AppEvent,
   AssignmentInfo,
   AssignmentOverride,
@@ -173,6 +175,10 @@ export interface Api {
     check(key: string, opts: { consent?: boolean }): Promise<AiCheckResult>
     /** 取消进行中的 AI 检查（check 会以「已取消」失败） */
     cancelCheck(key: string): Promise<void>
+    /** AI 一键订正：发送的内容、同意和 check 一样，check = 最近一次检查的结果；只列出要改的地方，不改文件 */
+    fix(key: string, opts: { consent?: boolean; check?: AiFixCheck | null }): Promise<AiFixResult>
+    /** 取消进行中的一键订正（fix 会以「已取消」失败） */
+    cancelFix(key: string): Promise<void>
   }
   /** 备忘录（存在这台电脑上的 memos.json；每次有变化发 memos-changed） */
   memos: {

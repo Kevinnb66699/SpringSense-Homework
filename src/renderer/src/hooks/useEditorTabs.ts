@@ -28,6 +28,12 @@ export type Group = 0 | 1
 /** 编辑器注册的取值函数：返回编辑器里的最新内容 */
 export type ValueGetter = () => string
 
+/**
+ * 编辑器注册的改字函数（AI 订正「应用」时用）：编辑器里现在的内容里 find 正好出现一次时换成 replace，和打字一样未保存、记一步撤销（⌘Z 撤回）；
+ * 没有、不止一处时什么都不改，返回 false（见 shared/aiFix.ts 的 locateOnce）
+ */
+export type TextApplier = (find: string, replace: string) => boolean
+
 export function isTextTab(tab: EditorTab): boolean {
   return tab.kind === 'markdown' || tab.kind === 'text'
 }
@@ -174,6 +180,8 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
   activeRef.current = active
   // Vditor 的 input 回调有约 800ms 延迟，保存、关闭、重新载入前直接向编辑器取最新内容
   const getters = useRef(new Map<string, ValueGetter>())
+  // AI 订正改到打开着的编辑器里（见 applyEdit）
+  const appliers = useRef(new Map<string, TextApplier>())
   // 每个文件的编辑计数：保存期间又有输入时，保存完成后不把它标成已保存
   const edits = useRef(new Map<string, number>())
   // 同一文件的保存依次进行
@@ -229,6 +237,7 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
   const removeTabs = (pred: (path: string) => boolean): void => {
     reshape((ts) => ts.filter((t) => !pred(t.path)))
     for (const p of [...getters.current.keys()]) if (pred(p)) getters.current.delete(p)
+    for (const p of [...appliers.current.keys()]) if (pred(p)) appliers.current.delete(p)
   }
 
   /** 把标签放到第 group 栏的第 gap 个空隙（不传 = 最后面）；放到另一栏时它成为那一栏的当前标签、焦点过去。右边空了就只剩一栏 */
@@ -599,6 +608,21 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
       if (getter) getters.current.set(path, getter)
       else getters.current.delete(path)
     },
+    registerApplier(path: string, applier: TextApplier | null) {
+      if (applier) appliers.current.set(path, applier)
+      else appliers.current.delete(path)
+    },
+    /**
+     * AI 订正：path 开着编辑器时改到编辑器里（和打字一样未保存，⌘Z 能撤回）。ok = 改好了；stale = 编辑器里现在的内容里找不到这段原文（或不止一处），什么都没改；
+     * closed = 没有在编辑器里打开（或只是预览），改磁盘上的文件；busy = 编辑器还没准备好、又有没保存的修改（这时改磁盘上的文件会被它盖掉）
+     */
+    applyEdit(path: string, find: string, replace: string): 'ok' | 'stale' | 'closed' | 'busy' {
+      const tab = tabsRef.current.find((t) => t.path === path)
+      if (!tab || !isTextTab(tab)) return 'closed'
+      const applier = appliers.current.get(path)
+      if (applier) return applier(find, replace) ? 'ok' : 'stale'
+      return dirtyNow(tab) ? 'busy' : 'closed'
+    },
     /** 这个文件上次读到哪（这次运行期间） */
     positionOf: positions.get,
     /** 编辑器报告读到哪了 */
@@ -618,6 +642,7 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
       setTabs(rename)
       setView((v) => ({ ...v, actives: [v.actives[0] && map(v.actives[0]), v.actives[1] && map(v.actives[1])] }))
       for (const p of [...getters.current.keys()]) if (isUnder(p, from)) getters.current.delete(p)
+      for (const p of [...appliers.current.keys()]) if (isUnder(p, from)) appliers.current.delete(p)
     },
     /** 文件或文件夹被删除后，关闭其下的标签，不再记它们读到哪 */
     closeUnder: (path: string) => {
