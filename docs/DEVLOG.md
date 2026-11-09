@@ -1231,3 +1231,28 @@ UI 接入时各区域 agent 报告的四个小遗留，每项都有单元测试�
 - **本地实测**：`npm run release:check -- <dry-run 目录>`，0.2.0 → 0.2.31 → 0.2.32 全部通过。检查脚本加了三项（表格格子里打 `p|q` 存成 `xp\|q`、光标在词中间 ⌘B 存成 `one **two** three`、代码块开头退格 ```` ```py ```` 还在），提交在 `scripts/check-hot-update.cjs`。
 - **发布**：`--no-build`，上传的包与实测的逐字节相同（sha256 2dd20640…）。**线上复核**：`npm run release:check -- live`，0.2.0 → 0.2.32 全部通过。
 - 发版仓库的 CHANGELOG 补上了 0.2.32。
+
+---
+
+## 2026-11-08 · 液态玻璃：三块分开、留 8px、不画分隔边框
+
+- **用户要的**：液态玻璃下导航栏、顶栏、页面底板贴得太紧，「两个栏之间留点白」「开了液态玻璃就不用边框了」；默认显示（不开壁纸、磨砂）一点不动。
+- **做法**（`wallpaper.css`，main 516068f）：导航栏或顶栏选了液态时（`html[data-wallpaper=true]:is([data-liquid~=rail],[data-liquid~=header])`），外壳 `padding` / `gap` 和顶栏 `margin-bottom` 都是 `--liquid-gap`（8px），三块的 `border` 去掉（液态自己的亮边留着）。坑：外壳 `.app` 是 `height:100%` 且没有全局 `box-sizing`，加 padding 会撑出窗口 16px——液态时加 `box-sizing:border-box`。切换材质时间距用 motion tokens 过渡（壁纸开着时外壳 `gap:0` 起步，`normal` 不能过渡）。
+- `e2e/appearance.spec.ts` 液态用例：磨砂时间距 0、边框 1px；液态时四边、三块之间都是 8px、边框 0、底边不撑出窗口；换回磨砂和原来一样；减少动态效果时过渡 0。用户看截图后确认「可以」。
+
+---
+
+## 2026-11-09 · issue #40 作业广场、#41 AI 一键订正、#42 使用指南
+
+- **用户定的**（先问清楚再做）：#40 作业广场放在 GitHub 公开仓库（`Kevinnb66699/SpringSense-Homework-Plaza`，还没建，发布前再问用户），异议由发布的人或管理员通过；#41 放在「AI 检查」面板里；#42 做功能介绍页 + 第一次打开的引导（老用户也弹一次）+ 界面上的小「?」，入口是顶栏右边的「?」（不进导航栏）。三个包各在自己的 worktree 里做（只跑相关 spec），各自审查只读改动再修；合并后四个方向的整体审查 + 每个方向一个反驳者，确认 13 条（2 条中等），一个代理在 worktree 里全修了；main 上全量 E2E 连跑两遍都通过（463 个，20 个照常跳过），单元测试 1652 个。安装包指纹不变（b039f553ede75315），package.json 没动，可以热更新。没发热更新、没回复 issue。
+- **#40 作业广场**（`src/shared/plaza.ts` 纯逻辑、`src/main/core/plaza.ts` 网络 / 缓存 / 操作、`api.plaza.*`、`store/plaza.ts`、`hooks/usePlazaPage.ts`、`hooks/usePlazaActions.ts`、`components/plaza/*`、导航栏「作业广场」`/plaza?item=N`）：
+  - 一条作业 = 一个 issue：正文给人看的 Markdown + 隐藏块 `<!-- springsense-plaza v1 {json} -->`（课程键、名称、说明、时间安排、updatedAt；JSON 里 `<` `>` `&` 转义，内容关不掉注释）；评论 = 讨论；异议 / 决定 = 带各自隐藏块的评论。全部严格校验（长度沿用 MANUAL_TITLE_MAX / MANUAL_NOTE_MAX），坏的忽略；App 里发的评论去掉隐藏块（多层嵌套也去），冒充不了异议 / 决定。说明在 GitHub 上放进比里面反引号更长的代码块里（没有 HTML、不会 @ 人）。标题前加 `[2026-CSF]`：没有推送权限的人加不了 label。
+  - 课程键 = 上游仓库名（没有上游时用自己作业库的名字，fork 默认同名），不分大小写。
+  - 谁能做什么：看和拉取不要 Token；发布、评论、提异议要（fine-grained Token 写不了别人的公开仓库，GitHub 回 403 后才提示）。通过 / 拒绝 / 修改 / 删除 = issue 作者或对广场仓库有 push 权限的人；决定评论只认作者或 OWNER / MEMBER / COLLABORATOR。通过时比对打开时看到的内容（seen），被改过就不通过。
+  - 拉取 = 建一个带 `plaza: {repo, number, updatedAt, changedAt?}` 的手动作业（可选字段，旧版本照样读写）；之后读广场时（有链接的副本时刷新后也读）跟着改，完成记录保留，卡片上 3 天内写「已按作业广场更新」。自己的作业被删（在别处关掉）后看到时取消链接，可以重新发布；别人的副本只是不再跟着改。
+  - **坑**：没 Token 时 GitHub 每 IP 每小时 60 次，**不带 Authorization 的 304 也算次数**（文档写的），学校同一个出口 IP 的人共用——没 Token 时列表 / 详情 5 分钟内复用、同时的读合并、详情先用列表里那份；有 Token 时 30 秒 / 15 秒。GitHub 写后读有几秒延迟：自己刚写的内容在本地叠加一会儿。发布超时 / 回包坏了：记下发出去的块，下次先在列表里找同一条再决定发不发（不发重复的）。强制重读失败时，通过 / 修改 / 异议不用旧缓存继续。
+  - `tests/live/plaza.live.test.ts`（`E2E_GITHUB=1`）只写 `Kevinnb66699/homework-app-test`、用完关掉，还没跑过。
+- **#41 AI 一键订正**（`src/shared/aiFix.ts`、`store/aiFix.ts`、`hooks/useAiFix.ts`、`components/workspace/AiFixSection.tsx`）：和 AI 检查同样的输入、上限和「第一次发给某个供应商前确认」，有检查结果时一起发；AI 回 JSON `{file, find, replace, reason}`，本地校验：文件必须是发过去且能改的（先按完整路径对，对不上不挪到同名文件上）、原文在当前内容里恰好出现一次，最多 30 处，其余计数说明。每处显示原来 → 订正后（可以改），「应用」时按当前内容重新定位，变了就提示「内容已经变了，没法应用」；文件开着时改在编辑器里（⌘Z 能撤），没开时写盘。笔记本、二进制不订正。**坑**：即时渲染里 setValue 会让整块经过 Lute 重排——`markdownBlocks.ts` 的 keepSourceBlocks 加了 `rebase(text, html)`，应用后把基准换成应用后的原文（最多记 50 个旧状态），未动的块和 ⌘Z 都逐字节一样；动 Vditor 时重跑 `tests/ui/markdownBlocks.test.ts` 和 `e2e/ai-fix.spec.ts`。
+- **#42 使用指南**（`src/renderer/src/guide/*` 内容是数据、`components/guide/*`、`pages/GuidePage.tsx` `/guide`）：顶栏「?」= 当前页说明 + 快捷键 + 「打开完整使用指南」；指南按模块写全部功能、快捷键表、搜索（每一句都对着代码核过）；引导 12 步（找导航栏按钮文字 / aria-label，找不到的跳过；顺序和导航栏一致），开始放时就记 `guideTourSeen`（可选字段），老用户也放一次；有弹窗时先停、关了从那一步接着放；没有课程的新用户先做首次使用清单，看板出来了再放；指南里「重新看一遍引导」。小「?」提示约 15 处（共用 HelpHint，不放在 label 里面，免得改了控件的读屏名字）。E2E 默认 `SPRINGSENSE_NO_TOUR=1`（`e2e/app.ts`），`release:check` 多一次不关引导的启动检查引导出来、跳过后能点。
+- **顶栏的「?」占了约 44px**：工作区顶栏同时有更新提示和「N 门课需要处理」时（最挤）截止日期会被截掉一截（1280 时 −19px）。用户选「提前收起按钮文字」：新的容器名 `app-header-packed`（`.header` 里有 `[data-refresh-problems]` 时），每一级都提前约 44px——更新提示 1534、「上次刷新」和「门课需要处理」1394、终端 / 在 Finder 中打开 1314、刷新只留图标和间距收紧 1164 以下（窗口宽度）。用加「?」之前的构建量过：之前 1024 以上每个宽度都放得下（1024 本来就截），现在也一样。`header-layout.spec.ts` 补了这种情况的检查，WIDTHS 加了 1165、1315、1395、1535。
+- **待用户决定 / 看**：建广场仓库（公开、开 issues）；管理员关掉的作业，作者能不能重新发布（现在能）；没 Token 时 5 分钟才看到别人的新评论（除非点「刷新广场」）；三个功能的界面只在测试截图里看过。
