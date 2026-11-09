@@ -7,7 +7,7 @@ import { useTourStore } from '../store/tour'
 
 const reduceMotion = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
-/** 页面里模块的锚点 */
+/** 页面里模块、小节的锚点（GuidePage 给每个模块和小节都加了这个 id） */
 export const moduleAnchor = (id: string): string => `guide-${id}`
 
 export interface GuidePageControl {
@@ -41,8 +41,8 @@ export function useGuidePage(): GuidePageControl {
   const missed = useRef('')
   if (searching && result.count === 0) missed.current = deferred.trim()
 
-  // 从顶栏「?」的「打开完整使用指南」过来：直接滚到那一页的部分（不平滑，一打开就在那里）
-  const from = (location.state as { module?: string } | null)?.module
+  // 从顶栏「?」的「打开完整使用指南」过来：直接滚到那一页的部分（模块或小节，不平滑，一打开就在那里）
+  const from = (location.state as { anchor?: string } | null)?.anchor
   useEffect(() => {
     if (!from) return
     const id = requestAnimationFrame(() => document.getElementById(moduleAnchor(from))?.scrollIntoView({ block: 'start' }))

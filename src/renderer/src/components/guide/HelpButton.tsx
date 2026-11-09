@@ -8,13 +8,13 @@ import styles from './Guide.module.css'
 import './guideMotion.css'
 
 /**
- * 顶栏最右边的「?」（每一页都有）：点开是这一页能做什么、这一页的快捷键，最下面「打开完整使用指南」。
+ * 顶栏最右边的「?」（每一页都有）：点开是这一页能做什么、这一页的快捷键，最下面「打开完整使用指南」（键盘打开时焦点在它上面，见 hooks/usePageHelp）。
  * 只是一个图标按钮（32px），窄窗口时也不收起；工作区最挤的时候窄一点（28px，见 ui/AppLayout.module.css），e2e/header-layout.spec.ts 量过不重叠
  */
 export default function HelpButton(): React.JSX.Element {
   const h = usePageHelp()
   const content = (
-    <div className={styles.pop} role="dialog" aria-label={`使用帮助：${h.help.title}`} onKeyDown={h.onKeyDown}>
+    <div ref={h.popRef} className={styles.pop} role="dialog" aria-label={`使用帮助：${h.help.title}`} onKeyDown={h.onKeyDown}>
       <div className={styles.popHead}>
         <span className={styles.popTitle}>{h.help.title}</span>
         <span className={styles.popSub}>这一页能做什么</span>
@@ -42,7 +42,7 @@ export default function HelpButton(): React.JSX.Element {
         </div>
       )}
       <div className={styles.popFoot}>
-        <button type="button" className={styles.popLink} onClick={h.openGuide}>
+        <button ref={h.linkRef} type="button" className={styles.popLink} onClick={h.openGuide}>
           打开完整使用指南
           <IconArrowRight size={13} />
         </button>
@@ -61,6 +61,7 @@ export default function HelpButton(): React.JSX.Element {
       styles={{ container: { padding: 0 } }}
     >
       <button
+        ref={h.buttonRef}
         type="button"
         className={cx(styles.help, h.open && styles.helpOpen)}
         aria-label="使用帮助"

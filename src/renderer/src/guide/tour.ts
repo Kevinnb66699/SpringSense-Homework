@@ -19,12 +19,16 @@ export function findStep(steps: readonly TourStep[], from: number, dir: 1 | -1, 
 
 /**
  * 按一下按钮之后到哪一步：
- * start 从第一个能放的开始（一个都没有就不放）；next 到后面第一个能放的，没有了就结束；prev 到前面第一个能放的，已经是第一个就不动；
+ * start 从第一个能放的开始（一个都没有就不放）；from 不是 0 时（中途被弹窗打断，接着放）从 from 开始往后找，后面没有就往前；
+ * next 到后面第一个能放的，没有了就结束；prev 到前面第一个能放的，已经是第一个就不动；
  * close 结束（跳过、Esc、完成）；recheck：这一步的目标不见了，往后找能放的（后面没有就往前，都没有就结束）
  */
-export function tourReducer(state: TourStatus, action: TourAction, steps: readonly TourStep[], available: Available): TourStatus {
+export function tourReducer(state: TourStatus, action: TourAction, steps: readonly TourStep[], available: Available, from = 0): TourStatus {
   const go = (i: number): TourStatus => (i < 0 ? { running: false } : { running: true, index: i })
-  if (action === 'start') return go(findStep(steps, 0, 1, available))
+  if (action === 'start') {
+    const i = findStep(steps, from, 1, available)
+    return go(i >= 0 ? i : findStep(steps, Math.min(from, steps.length) - 1, -1, available))
+  }
   if (!state.running || action === 'close') return { running: false }
   const at = state.index
   if (action === 'next') return go(findStep(steps, at + 1, 1, available))

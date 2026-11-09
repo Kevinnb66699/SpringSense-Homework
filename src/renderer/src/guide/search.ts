@@ -77,7 +77,8 @@ export interface GuideSearchResult {
 const sectionText = (m: GuideModule, s: GuideModule['sections'][number]): string =>
   normalize([m.title, s.title, ...s.body.map(plainText), ...(s.keywords ?? [])].join('\n'))
 
-const shortcutText = (s: Shortcut): string => normalize([s.keys.replace(/`/g, ''), s.action, s.where].join('\n'))
+// 按键用 plainText 去掉括按键的反引号（按键本身是反引号时留着：``⌃` `` → ⌃`）
+const shortcutText = (s: Shortcut): string => normalize([plainText(s.keys), s.action, s.where].join('\n'))
 
 /** 在整份指南（模块 + 快捷键表）里找 */
 export function searchGuide(modules: readonly GuideModule[], shortcuts: readonly Shortcut[], query: string): GuideSearchResult {

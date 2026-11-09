@@ -1,5 +1,6 @@
 // 发布热更新前后的实测（打包好的应用、隐藏窗口、临时数据目录，不碰你自己的应用数据）：
 // 用 release/mac-arm64 里的 0.2.0 安装包，按真的更新流程一路更新上去，再检查更新本身和各版的功能：
+// 第一次打开新版本时的引导（盖住整个窗口：放得出来、「跳过」后拿掉并记下）、
 // 编辑器（任务列表、⇧↵、$$、#39 公式块、表格里的 |、⌘B 整个词、代码块开头退格）、文件栏拖动 / ⌘Z / 删除撤销、头像、多启动、PDF、加粗、MathJax、源码 + 预览、菜单栏图标（测试状态）；之后「已是最新」。
 //
 // 用法（见 docs/DEVLOG.md 里的发布步骤）：
@@ -61,7 +62,7 @@ async function updateServer() {
   return { server, base: `http://127.0.0.1:${server.address().port}/updates/` }
 }
 function envFor(userData, base, extraEnv = {}) {
-  // SPRINGSENSE_NO_TOUR：第一次打开时的引导不自动放，不然它盖住检查要点的按钮（旧版本不认识它，没影响）
+  // SPRINGSENSE_NO_TOUR：第一次打开时的引导不自动放，不然它盖住检查要点的按钮（旧版本不认识它，没影响）；tourCheck 那一次传 '' 打开
   const env = { ...process.env, SPRINGSENSE_USER_DATA: userData, SPRINGSENSE_PLAIN_SECRETS: '1', SPRINGSENSE_HIDE_WINDOW: '1', SPRINGSENSE_NO_AUTO_REFRESH: '1', SPRINGSENSE_FAKE_NOTIFICATIONS: '1', SPRINGSENSE_NO_TOUR: '1', ...extraEnv }
   delete env.ELECTRON_RUN_AS_NODE
   delete env.SPRINGSENSE_TERMINAL_SHELL
@@ -232,6 +233,25 @@ function heldCount(userData) {
   walk(r)
   return n
 }
+/**
+ * 第一次打开新版本时的引导（每个热更新上来的人第一次都会看到，盖住整个窗口、挡住所有点击）：
+ * 放得出来（看板画好后 0.5 秒开始；卡片量好位置之前是 visibility: hidden，waitFor visible 就是放好了）、下面没有开着的弹窗；
+ * 「跳过」后拿掉、config.json 记下放过了，之后界面点得到
+ */
+async function tourCheck(page, userData) {
+  const card = page.locator('[data-guide-tour] [role="dialog"]')
+  await card.waitFor({ state: 'visible', timeout: 30_000 })
+  const title = ((await card.locator('h2').first().textContent()) || '').trim()
+  const modals = await page.locator('.ant-modal-wrap').evaluateAll((els) => els.filter((e) => getComputedStyle(e).display !== 'none').length)
+  if (modals) throw new Error(`引导下面开着 ${modals} 个弹窗`)
+  await card.getByRole('button', { name: '跳过' }).click()
+  await until(async () => (await page.locator('[data-guide-tour]').count()) === 0, 5_000, '「跳过」后引导拿掉')
+  const seen = JSON.parse(readFileSync(join(userData, 'config.json'), 'utf8')).guideTourSeen
+  if (seen !== true) throw new Error('引导放过了却没记下：guideTourSeen = ' + seen)
+  await nav(page, '设置').click()
+  await page.getByRole('banner').getByRole('heading', { name: '设置', exact: true }).waitFor({ timeout: 10_000 })
+  return { title, seen }
+}
 function connectGithub(userData) {
   const p = join(userData, 'config.json')
   const cfg = JSON.parse(readFileSync(p, 'utf8'))
@@ -382,6 +402,11 @@ async function typeRightOfFormula(page, fx) {
       out.path = `0.2.0 → ${PREV} → ${TARGET}`
       a = await launch(userData, base, fxEnv)
     }
+    await a.app.close()
+    a = null
+    // 更新上来的人第一次打开（上面几次启动都关着引导，config.json 里还没有 guideTourSeen）：这一次让引导放出来
+    a = await launch(userData, base, { ...fxEnv, SPRINGSENSE_NO_TOUR: '' })
+    out.tour = await tourCheck(a.page, userData)
     await a.app.close()
     a = null
     connectGithub(userData)

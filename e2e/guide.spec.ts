@@ -1,6 +1,7 @@
 // 使用指南（离线）：顶栏「?」按页面显示这一页的帮助、「打开完整使用指南」到 /guide 并滚到那一部分；指南的搜索只留对上的；
 // 第一次打开时的引导只自动放一次（一开始放就记进 config.json，跳过后重启不再出现），一步一步亮出界面上真的东西，
-// 上一步 / 下一步 / ← → / Esc；指南里「重新看一遍引导」从头再放；功能旁边的小「?」悬停、点一下、键盘都能打开；
+// 上一步 / 下一步 / ← → / Esc；放着的时候弹出了弹窗先停下、关了从那一步接着放；指南里「重新看一遍引导」从头再放；
+// 顶栏「?」用键盘打开时焦点进弹层、Esc 回到「?」；功能旁边的小「?」悬停、点一下、键盘都能打开，弹窗里按 Esc 先收起说明再关弹窗；
 // 动画（规则 6）：只测最终状态，和减少动态效果时过渡为 0、antd 弹层不放动画。截图在 test-results/guide-*.png。
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -22,6 +23,17 @@ const config = (): Record<string, unknown> => JSON.parse(readFileSync(join(userD
 const tour = (): Locator => page.locator('[data-guide-tour] [role="dialog"]')
 const help = (): Locator => page.getByRole('banner').getByRole('button', { name: '使用帮助', exact: true })
 const helpPop = (): Locator => page.getByRole('dialog', { name: /^使用帮助：/ })
+
+/** 模拟更新器发出的状态（同 update-prompt.spec.ts） */
+async function sendUpdate(state: Record<string, unknown>): Promise<void> {
+  await app.evaluate(({ BrowserWindow }, s) => {
+    for (const w of BrowserWindow.getAllWindows())
+      w.webContents.send('app-event', {
+        type: 'update-state',
+        state: { current: { code: '0.2.16', shell: '0.2.12', source: 'hot' }, checkedAt: new Date().toISOString(), ...s }
+      })
+  }, state)
+}
 
 async function launch(env: Record<string, string> = TOUR_ON): Promise<void> {
   const launched = await launchApp({ userData, env })
@@ -147,8 +159,33 @@ test('跳过之后重启应用：引导不再自动出来', async () => {
 })
 
 test('顶栏「?」：每一页显示这一页能做什么和快捷键，Esc 关上；「打开完整使用指南」到 /guide 滚到那一部分', async () => {
+  // 键盘：Tab 到「?」上按 Enter，焦点进弹层（弹层挂在 body 最后）；Esc 关上回到「?」；Tab 出弹层也关上，接着从「?」往后走
+  const link = (): Locator => helpPop().getByRole('button', { name: '打开完整使用指南' })
+  await page.getByRole('banner').getByRole('button', { name: '刷新', exact: true }).focus()
+  await page.keyboard.press('Tab')
+  await expect(help()).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(helpPop()).toBeVisible()
+  await expect(link()).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(helpPop()).toBeHidden()
+  await expect(help()).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(link()).toBeFocused()
+  await page.keyboard.press('Shift+Tab')
+  await expect(helpPop()).toBeHidden()
+  await expect(help()).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(link()).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(helpPop()).toBeHidden()
+  // 到了顶栏下面的页面内容里（看板上的第一个能按的），没丢到 body 上
+  expect(await page.evaluate(() => !!document.activeElement?.closest('main'))).toBe(true)
+
   await help().click()
   await expect(helpPop()).toBeVisible()
+  // 用鼠标点开的不动焦点
+  await expect(link()).not.toBeFocused()
   await expect(helpPop()).toHaveAccessibleName('使用帮助：作业看板')
   await expect(helpPop()).toContainText('「添加作业」')
   await expect(help()).toHaveAttribute('aria-expanded', 'true')
@@ -229,16 +266,36 @@ test('指南搜索：只留对上的小节和快捷键、标出搜到的字；�
   await expect(page.getByRole('table', { name: '快捷键' })).toBeInViewport()
 })
 
-test('「重新看一遍引导」：回到看板从第一步放；Esc 关掉，焦点回去', async () => {
+test('「重新看一遍引导」：回到看板从第一步放；中途弹出了弹窗先停下、关了从那一步接着放；Esc 关掉，焦点回去', async () => {
   await page.getByRole('button', { name: '重新看一遍引导' }).click()
   await expect(page.getByRole('banner').getByRole('heading', { name: '作业看板', exact: true })).toBeVisible()
   await expect(tour()).toBeVisible({ timeout: 10_000 })
   await expect(tour()).toContainText('第 1 步，共 11 步')
   await tour().getByRole('button', { name: '下一步' }).click()
   await expect(tour().getByRole('heading', { name: '作业看板', exact: true })).toBeVisible()
+
+  // 放着的时候新版本下载好了（启动刷新后的「老师给了新的评语」也一样）：引导停下，弹窗露出来、焦点在弹窗里、点得到
+  await sendUpdate({ status: 'ready', version: '9.9.9', notes: null })
+  const prompt = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: '新版本 9.9.9 已下载好' }) })
+  await expect(prompt).toBeVisible()
+  await expect(page.locator('[data-guide-tour]')).toHaveCount(0)
+  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('.ant-modal-wrap'))).toBe(true)
+  await page.waitForTimeout(800)
+  await expect(page.locator('[data-guide-tour]')).toHaveCount(0)
+  await prompt.getByRole('button', { name: '稍后' }).click()
+  await expect(prompt).toHaveCount(0)
+  // 弹窗关了：从停下的那一步接着放，焦点回到「下一步」
+  await expect(tour()).toBeVisible({ timeout: 10_000 })
+  await expect(tour().getByRole('heading', { name: '作业看板', exact: true })).toBeVisible()
+  await expect(tour()).toContainText('第 2 步，共 11 步')
+  await expect(tour().getByRole('button', { name: '下一步' })).toBeFocused()
+  await spotCovers(nav(page, '作业看板'))
   await page.keyboard.press('Escape')
   await expect(page.locator('[data-guide-tour]')).toHaveCount(0)
   expect(config().guideTourSeen).toBe(true)
+  // 顶栏的「重启以更新」收起来，后面的用例按没有更新提示的顶栏量
+  await sendUpdate({ status: 'up-to-date' })
+  await expect(page.getByRole('banner').getByRole('button', { name: /^新版本 / })).toHaveCount(0)
 })
 
 test('功能旁边的小「?」：鼠标停上去显示、移开收起；点一下固定住，点别处收起；键盘 Tab 到上面也显示，Esc 收起', async () => {
@@ -299,6 +356,34 @@ test('功能旁边的小「?」：鼠标停上去显示、移开收起；点一�
   await page.screenshot({ path: 'test-results/guide-hint-ai-check.png' })
   await page.mouse.move(5, 700)
   await nav(page, '作业看板').click()
+
+  // 弹窗里的小「?」（修改截止时间）：焦点不在「?」上时按 Esc，先收起说明（固定住的、悬停打开的都是），再按一次才关弹窗
+  await page.locator('article').filter({ hasText: 'assignment-01' }).getByRole('button', { name: '更多操作' }).click()
+  await page.getByRole('menuitem', { name: '修改截止时间' }).click()
+  const modal = page.getByRole('dialog', { name: '修改截止时间' })
+  await expect(modal).toBeVisible()
+  const deadline = modal.locator('[data-help-hint="deadline"]')
+  const deadlinePop = page.locator('[data-help-hint-pop="deadline"]')
+  // 键盘：Tab 到「?」上按 Enter 固定住，再 Tab 走开（说明还开着）
+  await modal.getByRole('button', { name: '取消' }).focus()
+  await page.keyboard.press('Shift+Tab')
+  await expect(deadline).toBeFocused()
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Tab')
+  await expect(modal.getByRole('button', { name: '取消' })).toBeFocused()
+  await expect(deadlinePop).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(deadlinePop).toBeHidden()
+  await expect(modal).toBeVisible()
+  // 鼠标停在「?」上、焦点在「取消」上
+  await deadline.hover()
+  await expect(deadlinePop).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(deadlinePop).toBeHidden()
+  await expect(modal).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(modal).toBeHidden()
+  await page.mouse.move(5, 700)
 })
 
 test('窗口最窄（1024）：「?」在顶栏最右边、点得到，弹层在窗口里', async () => {

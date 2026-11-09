@@ -19,11 +19,13 @@ export interface HintControl {
   }
   /** 挂在说明上：鼠标在说明上时不关 */
   popup: { onMouseEnter(): void; onMouseLeave(): void }
+  /** 收起（不管是悬停、Tab 过来还是点了固定住的）：弹层要关时调用（焦点不在「?」上按 Esc，见 HelpHint 的 onOpenChange） */
+  close(): void
 }
 
 /**
  * 小「?」说明的开关（样子在 components/guide/HelpHint）：鼠标停上去就显示、移开就收起；点一下固定住（再点一下、点别处、Esc 收起）；
- * 用键盘 Tab 到它上面时也显示（Enter / 空格固定，Esc 收起）
+ * 用键盘 Tab 到它上面时也显示（Enter / 空格固定，Esc 收起）。焦点在别处（比如弹窗里的输入框）时按 Esc 先收起说明，再按一次才关弹窗
  */
 export function useHint(): HintControl {
   const [hover, setHover] = useState(false)
@@ -78,6 +80,7 @@ export function useHint(): HintControl {
         }
       }
     },
-    popup: { onMouseEnter: () => hoverLater(true), onMouseLeave: () => hoverLater(false) }
+    popup: { onMouseEnter: () => hoverLater(true), onMouseLeave: () => hoverLater(false) },
+    close: closeAll
   }
 }

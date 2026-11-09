@@ -37,8 +37,8 @@ export interface PageHelp {
   items: string[]
   /** 这一页的快捷键（可以没有） */
   shortcuts: { keys: string; action: string }[]
-  /** 完整使用指南里对应的模块（打开指南时滚到这里） */
-  module: string
+  /** 完整使用指南里对应的模块或小节的 id（打开指南时滚到这里，见 hooks/useGuidePage 的 moduleAnchor） */
+  anchor: string
 }
 
 /** 界面上的小「?」说明 */

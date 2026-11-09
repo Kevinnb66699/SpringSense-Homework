@@ -17,6 +17,7 @@ import {
 } from '../../src/renderer/src/guide/tour'
 import { TOUR_STEPS } from '../../src/renderer/src/guide/tourSteps'
 import type { TourStep } from '../../src/renderer/src/guide/types'
+import { useTourStore } from '../../src/renderer/src/store/tour'
 
 describe('按键写法和搜索词', () => {
   it('反引号括起来的是按键；两个反引号括起来的按键里可以有反引号；没配对的当普通的字', () => {
@@ -85,6 +86,16 @@ describe('搜索整份指南', () => {
     expect(br.sections.has('ws-markdown')).toBe(true)
   })
 
+  it('按键本身是反引号（⌃`）：快捷键表里终端那一行也找得到', () => {
+    const terminal = SHORTCUTS.findIndex((s) => s.action === '打开 / 收起终端')
+    expect(terminal).toBeGreaterThanOrEqual(0)
+    for (const q of ['⌃`', 'ctrl+`', 'control+`']) {
+      const r = searchGuide(GUIDE_MODULES, SHORTCUTS, q)
+      expect(r.shortcuts.has(terminal), q).toBe(true)
+      expect(r.sections.has('ws-terminal'), q).toBe(true)
+    }
+  })
+
   it('什么都没找到：count 是 0', () => {
     const r = searchGuide(GUIDE_MODULES, SHORTCUTS, '这个词不会出现在指南里')
     expect(r.count).toBe(0)
@@ -149,6 +160,38 @@ describe('引导的状态机', () => {
     expect(tourReducer(at(2), 'recheck', steps, only('d'))).toEqual(at(4))
     expect(tourReducer(at(3), 'recheck', steps, only('a'))).toEqual(at(1))
     expect(tourReducer(at(3), 'recheck', steps.slice(1), only())).toEqual({ running: false })
+  })
+
+  it('被弹窗打断后接着放（start 带 from）：从那一步开始；那一步不能放了往后找，后面没有就往前', () => {
+    expect(tourReducer({ running: false }, 'start', steps, only('a', 'b', 'c', 'd'), 3)).toEqual(at(3))
+    expect(tourReducer({ running: false }, 'start', steps, only('b', 'd'), 3)).toEqual(at(4))
+    expect(tourReducer({ running: false }, 'start', steps, only('b'), 3)).toEqual(at(2))
+    expect(tourReducer({ running: false }, 'start', steps.slice(1), only(), 2)).toEqual({ running: false })
+  })
+
+  it('store：放着的时候弹出了弹窗（pause）就停下、等着接着放，开始时从那一步放；没在放时 pause 不动；「重新看一遍」从头放', () => {
+    const all = (): boolean => true
+    useTourStore.setState({ status: { running: false }, pending: null, from: 0 })
+    const store = useTourStore.getState()
+    store.act('start', all)
+    store.act('next', all)
+    store.act('next', all)
+    expect(useTourStore.getState().status).toEqual(at(2))
+    store.pause()
+    expect(useTourStore.getState()).toMatchObject({ status: { running: false }, pending: 'manual', from: 2 })
+    store.act('start', all)
+    expect(useTourStore.getState()).toMatchObject({ status: at(2), pending: null, from: 0 })
+    store.act('close', all)
+    store.pause()
+    expect(useTourStore.getState()).toMatchObject({ status: { running: false }, pending: null, from: 0 })
+    // 打断之后又点了「重新看一遍引导」：从头放
+    store.act('start', all)
+    store.act('next', all)
+    store.pause()
+    store.request('manual')
+    expect(useTourStore.getState()).toMatchObject({ pending: 'manual', from: 0 })
+    store.act('start', all)
+    expect(useTourStore.getState().status).toEqual(at(0))
   })
 
   it('「第几步，共几步」只数能放的；前面、后面还有没有', () => {
@@ -234,12 +277,13 @@ describe('顶栏「?」：按路径挑这一页的帮助', () => {
     for (const [path, page] of cases) expect(helpPageOf(path), path).toBe(page)
   })
 
-  it('每一页的帮助都指着指南里有的模块', () => {
-    const ids = new Set(GUIDE_MODULES.map((m) => m.id))
+  it('每一页的帮助都指着指南里有的模块或小节；冲突页指着「解决冲突」那一节', () => {
+    const ids = new Set([...GUIDE_MODULES.map((m) => m.id), ...GUIDE_MODULES.flatMap((m) => m.sections.map((s) => s.id))])
     for (const [page, help] of Object.entries(PAGE_HELP)) {
-      expect(ids.has(help.module), page).toBe(true)
+      expect(ids.has(help.anchor), page).toBe(true)
       expect(help.items.length, page).toBeGreaterThan(0)
     }
+    expect(PAGE_HELP.conflicts.anchor).toBe('ws-conflict')
   })
 })
 

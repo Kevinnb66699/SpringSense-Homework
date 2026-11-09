@@ -23,6 +23,10 @@ export default function HelpHint({ id, placement = 'top', className }: Props): R
     <Popover
       open={h.open}
       trigger={[]}
+      // 焦点不在「?」上时按 Esc：antd 要关最上面的说明，这里收起它（open 是受控的，不收起的话 Esc 没反应、外面的弹窗也关不掉）
+      onOpenChange={(o) => {
+        if (!o) h.close()
+      }}
       placement={placement}
       arrow={false}
       motion={{ motionName: 'ss-pop' }}

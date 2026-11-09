@@ -27,14 +27,14 @@ export function findTarget(t: TourTarget): HTMLElement | null {
 /** 这一步现在能不能放：没有目标的总能放，有目标的要页面上看得见 */
 export const stepAvailable: Available = (s) => !s.target || !!findTarget(s.target)
 
-/** 开着 antd 的弹窗（新版本提示、老师的评语…）：先不开始，等它关了 */
+/** 开着 antd 的弹窗（新版本提示、老师的评语…）：先不开始，等它关了；放着的时候弹出来就先停下（见 useTour） */
 function modalOpen(): boolean {
   return Array.from(document.querySelectorAll<HTMLElement>('.ant-modal-wrap')).some((el) => getComputedStyle(el).display !== 'none')
 }
 
 /**
- * 什么时候开始：第一次打开（主进程说还没放过）时等到在看板上、看板画好、没有弹窗挡着；「重新看一遍引导」回到看板就开始。
- * 开始时记下放过了（每个人只自动放一次，中途退出也不再放）
+ * 什么时候开始：第一次打开（主进程说还没放过）时等到在看板上、看板画好、没有弹窗挡着；「重新看一遍引导」、被弹窗打断后接着放：
+ * 回到看板、没有弹窗就开始。开始时记下放过了（每个人只自动放一次，中途退出也不再放）
  */
 function useTourStarter(): void {
   const { pathname } = useLocation()
@@ -110,7 +110,8 @@ export interface TourView {
 
 /**
  * 引导的界面逻辑（样子在 components/guide/GuideTour）：量目标的位置、放卡片，键盘（Esc 关、← → 换一步、Tab 只在卡片里转），
- * 焦点（开始时放到「下一步」，结束后回到原来的地方），目标不见了跳到下一步。开、关都有淡入淡出（useOpenMotion），减少动态效果时直接没了
+ * 焦点（开始时放到「下一步」，结束后回到原来的地方），目标不见了跳到下一步，弹出了别的弹窗先停下、关了接着放。
+ * 开、关都有淡入淡出（useOpenMotion），减少动态效果时直接没了
  */
 export function useTour(): TourView {
   useTourStarter()
@@ -159,6 +160,17 @@ export function useTour(): TourView {
       window.removeEventListener('resize', measure)
     }
   }, [open, measure])
+  // 放着的时候弹出了弹窗（启动时的刷新带来「老师给了新的评语」、新版本下载好了…）：antd 的弹窗在遮罩下面看不见，还会把焦点抢进去
+  // （以为按的是「下一步」，按到的是看不见的按钮）。先停下让它露出来，弹窗都关了再从这一步接着放（useTourStarter、store/tour 的 pause）
+  useEffect(() => {
+    if (!open) return
+    const check = (): void => {
+      if (modalOpen()) useTourStore.getState().pause()
+    }
+    const timer = setInterval(check, POLL_MS)
+    check()
+    return () => clearInterval(timer)
+  }, [open])
   useEffect(() => {
     if (geometry && !placed) {
       const id = requestAnimationFrame(() => setPlaced(true))
@@ -174,11 +186,12 @@ export function useTour(): TourView {
     }
   }, [motion.shown])
 
-  // 焦点：开始时记下原来在哪，放好后到「下一步」上；结束后回去
+  // 焦点：开始时记下原来在哪，放好后到「下一步」上；结束后回去（被弹窗打断时不动，焦点留在弹窗里）
   useEffect(() => {
     if (!open) return
     const back = document.activeElement
     return () => {
+      if (modalOpen()) return
       if (back instanceof HTMLElement && back.isConnected && back !== document.body) back.focus({ preventScroll: true })
     }
   }, [open])

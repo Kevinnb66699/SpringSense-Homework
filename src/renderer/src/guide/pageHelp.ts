@@ -28,7 +28,7 @@ export const PAGE_HELP: Record<HelpPage, PageHelp> = {
       '顶栏「刷新」同步所有课程、拉取新作业，默认每 30 分钟自动刷新一次。'
     ],
     shortcuts: [],
-    module: 'board'
+    anchor: 'board'
   },
   workspace: {
     title: '作业工作区',
@@ -47,7 +47,7 @@ export const PAGE_HELP: Record<HelpPage, PageHelp> = {
       { keys: '`⌘B` / `⌘I` / `⌘K`', action: '加粗 / 斜体 / 链接' },
       { keys: '`⌘Z` / `⇧⌘Z`', action: '撤销 / 重做（文件栏里是文件操作）' }
     ],
-    module: 'workspace'
+    anchor: 'workspace'
   },
   conflicts: {
     title: '解决冲突',
@@ -57,7 +57,8 @@ export const PAGE_HELP: Record<HelpPage, PageHelp> = {
       '你的改动已经收好了，不会丢。'
     ],
     shortcuts: [],
-    module: 'workspace'
+    // 作业工作区里的「解决冲突」那一节（模块的最后一节，滚到模块开头离它很远）
+    anchor: 'ws-conflict'
   },
   memos: {
     title: '备忘录',
@@ -70,7 +71,7 @@ export const PAGE_HELP: Record<HelpPage, PageHelp> = {
       { keys: '`↵`', action: '记下这一条' },
       { keys: '`↑` / `↓`', action: '换到上一条 / 下一条' }
     ],
-    module: 'memos'
+    anchor: 'memos'
   },
   courses: {
     title: '课程管理',
@@ -81,7 +82,7 @@ export const PAGE_HELP: Record<HelpPage, PageHelp> = {
       '卡片上「立即同步」「编辑」「移除」。'
     ],
     shortcuts: [],
-    module: 'courses'
+    anchor: 'courses'
   },
   plaza: {
     title: '作业广场',
@@ -91,7 +92,7 @@ export const PAGE_HELP: Record<HelpPage, PageHelp> = {
       '发布自己的作业要先在设置里设好 GitHub Token。'
     ],
     shortcuts: [],
-    module: 'plaza'
+    anchor: 'plaza'
   },
   appearance: {
     title: '外观与壁纸',
@@ -102,7 +103,7 @@ export const PAGE_HELP: Record<HelpPage, PageHelp> = {
       '改了马上生效、自动保存。'
     ],
     shortcuts: [],
-    module: 'appearance'
+    anchor: 'appearance'
   },
   settings: {
     title: '设置',
@@ -112,12 +113,12 @@ export const PAGE_HELP: Record<HelpPage, PageHelp> = {
       '自动刷新、截止提醒、菜单栏图标、提交身份、Git、存储位置、检查更新。'
     ],
     shortcuts: [],
-    module: 'settings'
+    anchor: 'settings'
   },
   guide: {
     title: '使用指南',
     items: ['左上角的搜索框找某个功能或按键（比如「提交」「⌘F」），下面的目录跳到某一类功能。', '「重新看一遍引导」把第一次打开时的引导再放一遍。'],
     shortcuts: [],
-    module: 'start'
+    anchor: 'start'
   }
 }
