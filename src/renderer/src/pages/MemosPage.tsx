@@ -9,6 +9,7 @@ import { NEW_LINE, useMemoChecklist } from '../hooks/useMemoChecklist'
 import { useReorderMotion } from '../hooks/useReorderMotion'
 import { IconChevronDown, IconChevronRight } from '../ui/icons'
 import { useNow } from '../ui/useNow'
+import HelpHint from '../components/guide/HelpHint'
 import styles from '../components/memos/Memos.module.css'
 
 export default function MemosPage(): React.JSX.Element {
@@ -83,6 +84,7 @@ export default function MemosPage(): React.JSX.Element {
               <Switch id="memo-auto-sort" size="small" checked={list.autoSort} onChange={(on) => void list.setAutoSort(on)} />
               完成的自动排到最下面
             </label>
+            <HelpHint id="memoSort" placement="bottom" />
           </div>
           <MemoChecklist
             label="备忘"

@@ -4,6 +4,7 @@ import type { ChangedFile, FileGitStatus } from './types'
 import { cx, formatShortTime, splitPath } from './format'
 import { GIT_MARKS } from './gitStatus'
 import { IconAlertTriangle, IconCheck, IconCheckCircle, IconCloudCheck, IconCloudOff, IconExternal, IconFolder, IconSparkles, IconSpinner, IconUndo, IconUpload } from './icons'
+import HelpHint from '../components/guide/HelpHint'
 import styles from './SubmitPanel.module.css'
 
 /** idle 填写中；running 提交中（看 step）；success 已推送；failed 已在本地提交但推送失败 */
@@ -273,6 +274,7 @@ export default function SubmitPanel(p: SubmitPanelProps): React.JSX.Element {
           <label className={styles.outsideSwitch}>
             <Switch size="small" checked={p.showOutside} onChange={p.onShowOutsideChange} />
             显示作业文件夹外的改动{p.outsideCount ? `（${p.outsideCount}）` : ''}
+            <HelpHint id="submitOutside" />
           </label>
         )}
         {p.phase !== 'running' && p.showOutside && !p.outsideCount && <span className={styles.outsideHint}>作业文件夹外没有改动</span>}

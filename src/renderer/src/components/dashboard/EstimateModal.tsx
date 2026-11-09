@@ -4,6 +4,7 @@ import type { AssignmentInfo } from '@shared/types'
 import CourseTag from '../../ui/CourseTag'
 import { formatDuration } from '../../ui/format'
 import { IconTimer } from '../../ui/icons'
+import HelpHint from '../guide/HelpHint'
 import styles from './DeadlineModal.module.css'
 
 interface Props {
@@ -70,7 +71,10 @@ export default function EstimateModal({ item, onOk, onCancel }: Props): React.JS
         onChange={(v) => setHours(v)}
         style={{ width: '100%' }}
       />
-      <p className={styles.note}>你自己的预计优先于 AI 的估计；之后可以在「…」菜单里清除，改回 AI 的估计。</p>
+      <p className={styles.note}>
+        你自己的预计优先于 AI 的估计；之后可以在「…」菜单里清除，改回 AI 的估计。
+        <HelpHint id="estimate" />
+      </p>
     </Modal>
   )
 }

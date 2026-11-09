@@ -11,6 +11,7 @@ import FileTreeRow from '../../ui/FileTreeRow'
 import { cx } from '../../ui/format'
 import { IconChevronDown, IconExternal, IconEyeOff, IconFolder, IconFolderOpen, IconPencil, IconRefresh } from '../../ui/icons'
 import { IconColumns, IconFilePlus, IconFolderPlus, IconHistory, IconPanelLeftClose, IconPanelLeftOpen, IconTrash } from './icons'
+import HelpHint from '../guide/HelpHint'
 import IconButton from './IconButton'
 import styles from './FileTree.module.css'
 
@@ -338,7 +339,10 @@ export default function FileTree(props: Props): React.JSX.Element {
   return (
     <div ref={paneRef} className={styles.pane}>
       <div className={styles.toolbar}>
-        <span className={styles.title}>文件</span>
+        <span className={styles.title}>
+          <span>文件</span>
+          <HelpHint id="fileUndo" placement="bottomLeft" />
+        </span>
         <IconButton label="新建文件" onClick={props.onNewFile}>
           <IconFilePlus size={16} />
         </IconButton>

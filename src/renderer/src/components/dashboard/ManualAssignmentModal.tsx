@@ -18,6 +18,7 @@ import { cx, formatDeadline } from '../../ui/format'
 import { IconCalendarClock, IconPlaza } from '../../ui/icons'
 import { useNow } from '../../ui/useNow'
 import Btn from '../courses/Btn'
+import HelpHint from '../guide/HelpHint'
 import Reveal from '../plaza/Reveal'
 import plaza from '../plaza/Plaza.module.css'
 import styles from './ManualAssignmentModal.module.css'
@@ -174,7 +175,10 @@ export default function ManualAssignmentModal({ initial, courses, plaza: plazaOp
           </div>
         )}
         <div className={styles.field}>
-          <span className={styles.label}>截止时间</span>
+          <span className={styles.label}>
+            截止时间
+            <HelpHint id="weekly" />
+          </span>
           <Segmented<Kind>
             className={styles.segmented}
             aria-label="截止方式"

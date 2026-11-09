@@ -11,6 +11,7 @@ import { createFeedbackApi } from './feedback'
 import { createFilesApi } from './files'
 import { createGitApi } from './git'
 import { createGithubApi } from './github'
+import { createGuideApi } from './guide'
 import { createManualApi } from './manualAssignments'
 import { createMemosApi } from './memos'
 import { createPlazaApi } from './plaza'
@@ -25,6 +26,7 @@ export function createApi(ctx: AppContext, updater: Updater, wallpaper: Api['wal
     wallpaper,
     app: createAppApi(ctx, updater),
     settings: createSettingsApi(ctx),
+    guide: createGuideApi(ctx),
     github: createGithubApi(ctx),
     ssh: createSshApi(ctx),
     courses: createCoursesApi(ctx),

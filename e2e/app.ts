@@ -29,6 +29,8 @@ export async function launchApp(opts: { userData?: string; env?: Record<string, 
       ...(process.env.E2E_SHOW ? {} : { SPRINGSENSE_HIDE_WINDOW: '1' }),
       // 截止提醒不弹真的系统通知，记在主进程里（见 notifications()）
       SPRINGSENSE_FAKE_NOTIFICATIONS: '1',
+      // 第一次打开时的引导不自动放（会盖住别的测试要点的按钮）；测引导的用例传 SPRINGSENSE_NO_TOUR: '' 打开
+      SPRINGSENSE_NO_TOUR: '1',
       ...opts.env
     } as Record<string, string>
   })

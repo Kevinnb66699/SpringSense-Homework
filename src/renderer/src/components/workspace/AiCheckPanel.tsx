@@ -2,6 +2,7 @@ import { Button } from 'antd'
 import type { AiCheckFile, AiCheckPreview, AiCheckResult, AiCheckStatus } from '@shared/types'
 import { cx, formatShortTime, splitPath } from '../../ui/format'
 import { IconAlertTriangle, IconCheckCircle, IconFileText, IconSparkles, IconSpinner, IconXCircle } from '../../ui/icons'
+import HelpHint from '../guide/HelpHint'
 import styles from './AiCheckPanel.module.css'
 
 export interface AiCheckPanelProps {
@@ -183,6 +184,7 @@ export default function AiCheckPanel(p: AiCheckPanelProps): React.JSX.Element {
           <div className={styles.group} role="group" aria-label="会发送的内容">
             <div className={styles.groupHead}>
               {preview ? `会发送给 ${preview.provider.name}（${preview.provider.host}）` : '会发送的内容'}
+              <HelpHint id="aiCheckSent" placement="bottomRight" />
               <span className={styles.grow} />
               {preview && sendable.length > 0 && <span className={styles.count}>约 {preview.totalChars.toLocaleString('zh-CN')} 字</span>}
             </div>

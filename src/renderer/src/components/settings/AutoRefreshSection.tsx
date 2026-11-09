@@ -3,6 +3,7 @@ import { AUTO_REFRESH_CHOICES, DEFAULT_AUTO_REFRESH_MINUTES } from '@shared/auto
 import type { AutoRefreshWait } from '@shared/types'
 import { formatShortTime } from '../../ui/format'
 import { IconRefresh } from '../../ui/icons'
+import HelpHint from '../guide/HelpHint'
 import Section from './Section'
 import { useBusy } from './useBusy'
 import styles from './Settings.module.css'
@@ -46,6 +47,7 @@ export default function AutoRefreshSection({ minutes, nextAt, waiting, lastAt, r
       <div className={styles.field}>
         <label htmlFor="auto-refresh" className={styles.label}>
           多久刷新一次
+          <HelpHint id="autoRefresh" />
         </label>
         <div className={styles.row}>
           <Select

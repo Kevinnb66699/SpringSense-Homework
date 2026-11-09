@@ -1,0 +1,128 @@
+/* 第一次打开时的引导：盖住整个窗口（在弹窗、下拉菜单之上），亮出目标，旁边一张卡片 */
+
+.root {
+  position: fixed;
+  inset: 0;
+  z-index: 1060;
+  /* 盖着的时候点不到下面的界面，只能用卡片上的按钮、Esc */
+  pointer-events: auto;
+  animation: tourIn var(--ss-motion) var(--ss-ease);
+}
+@keyframes tourIn {
+  from {
+    opacity: 0;
+  }
+}
+/* 关的时候先淡出，放完才拿掉（useOpenMotion） */
+.leaving {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--ss-motion) var(--ss-ease);
+}
+
+/* 亮出来的框：四周用很大的阴影盖住，换一步时滑到下一个目标 */
+.spot {
+  position: absolute;
+  left: 0;
+  top: 0;
+  box-sizing: border-box;
+  border-radius: 10px;
+  box-shadow:
+    0 0 0 2px var(--ss-primary),
+    0 0 0 200vmax var(--ss-scrim);
+  pointer-events: none;
+  transition:
+    transform var(--ss-motion) var(--ss-ease),
+    width var(--ss-motion) var(--ss-ease),
+    height var(--ss-motion) var(--ss-ease),
+    box-shadow var(--ss-motion) var(--ss-ease);
+}
+/* 这一步不指着什么：缩到窗口中间、不画框 */
+.spotNone {
+  box-shadow:
+    0 0 0 0 transparent,
+    0 0 0 200vmax var(--ss-scrim);
+}
+
+.card {
+  position: absolute;
+  left: 0;
+  top: 0;
+  box-sizing: border-box;
+  width: 320px;
+  max-width: calc(100vw - 32px);
+  padding: 16px 18px 14px;
+  border-radius: var(--ss-radius-card);
+  border: 1px solid var(--ss-border);
+  background: var(--ss-surface);
+  box-shadow: var(--ss-shadow-pop);
+  color: var(--ss-text);
+  font-family: var(--ss-font);
+  transition: transform var(--ss-motion) var(--ss-ease);
+}
+/* 还没量出位置：先不显示（量好之后同一帧放上去） */
+.unplaced {
+  visibility: hidden;
+}
+/* 第一次放好位置之前不滑（不然从左上角滑过来） */
+.still .spot,
+.still .card {
+  transition: none;
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  animation: stepIn var(--ss-motion-fast) var(--ss-ease);
+}
+@keyframes stepIn {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+}
+.count {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ss-text-3);
+  font-variant-numeric: tabular-nums;
+}
+.title {
+  margin: 2px 0 0;
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+}
+.body {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ss-text-2);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+.grow {
+  flex: 1 1 auto;
+}
+/* 「跳过」不抢眼：灰字，悬停变深 */
+.actions .skip {
+  color: var(--ss-text-3);
+  font-weight: 500;
+  transition: color var(--ss-motion-fast) var(--ss-ease);
+}
+.actions .skip:hover {
+  color: var(--ss-text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .root,
+  .content {
+    animation: none;
+  }
+}

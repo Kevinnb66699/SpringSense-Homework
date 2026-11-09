@@ -4,6 +4,7 @@ import dayjs, { type Dayjs } from 'dayjs'
 import type { AssignmentInfo } from '@shared/types'
 import CourseTag from '../../ui/CourseTag'
 import { IconCalendarClock } from '../../ui/icons'
+import HelpHint from '../guide/HelpHint'
 import styles from './DeadlineModal.module.css'
 
 /** 把选中的时刻表示成北京时间 ISO：2026-10-18T21:00:00+08:00 */
@@ -68,7 +69,10 @@ export default function DeadlineModal({ item, onOk, onCancel }: Props): React.JS
         onChange={(v) => setValue(v)}
         style={{ width: '100%' }}
       />
-      <p className={styles.note}>手动设置的截止时间优先于 AI / 规则识别的结果；之后可以在「…」菜单里清除手动设置。</p>
+      <p className={styles.note}>
+        手动设置的截止时间优先于 AI / 规则识别的结果；之后可以在「…」菜单里清除手动设置。
+        <HelpHint id="deadline" />
+      </p>
     </Modal>
   )
 }

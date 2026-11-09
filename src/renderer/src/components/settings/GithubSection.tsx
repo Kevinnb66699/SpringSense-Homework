@@ -8,6 +8,7 @@ import { cx } from '../../ui/format'
 import { IconAlertTriangle, IconCheck, IconExternal, IconGithub, IconXCircle } from '../../ui/icons'
 import Btn from '../courses/Btn'
 import { IconTerminal, IconUser } from '../courses/icons'
+import HelpHint from '../guide/HelpHint'
 import Section from './Section'
 import { useBusy } from './useBusy'
 import styles from './Settings.module.css'
@@ -74,7 +75,12 @@ export default function GithubSection({ github, sshLogin, onSaveToken, onImportG
     <Section
       icon={<IconGithub size={18} />}
       title="GitHub 账号"
-      desc="Token 用于 HTTPS 链接的课程、自动识别课程库和一键上传公钥；只用 SSH 链接可以不设置。Token 加密保存在本机。"
+      desc={
+        <>
+          Token 用于 HTTPS 链接的课程、自动识别课程库和一键上传公钥；只用 SSH 链接可以不设置。Token 加密保存在本机。
+          <HelpHint id="tokenOrSsh" />
+        </>
+      }
       badge={badge}
     >
       {connected ? (

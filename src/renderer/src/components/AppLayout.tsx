@@ -11,6 +11,8 @@ import { useSettings } from '../store/settings'
 import { api } from '../lib/api'
 import { useAppEvent } from '../lib/useAppEvent'
 import TeacherFeedback from './feedback/TeacherFeedback'
+import GuideTour from './guide/GuideTour'
+import HelpButton from './guide/HelpButton'
 import GlobalRefresh from './RefreshButton'
 import UpdateNotice from './UpdateNotice'
 import UpdatePrompt from './UpdatePrompt'
@@ -24,6 +26,7 @@ function pageOf(pathname: string): { title: string; navKey: NavKey | null; fullB
   if (pathname === '/courses') return { title: '课程管理', navKey: '/courses', fullBleed: false }
   if (pathname === '/appearance') return { title: '外观与壁纸', navKey: '/appearance', fullBleed: false }
   if (pathname === '/settings') return { title: '设置', navKey: '/settings', fullBleed: false }
+  if (pathname === '/guide') return { title: '使用指南', navKey: null, fullBleed: false }
   return { title: '作业看板', navKey: '/', fullBleed: false }
 }
 
@@ -107,6 +110,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }): 
             <>
               <UpdateNotice />
               <GlobalRefresh />
+              <HelpButton />
             </>
           }
           onNavigate={(key) => navigate(key)}
@@ -115,6 +119,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }): 
         </UiAppLayout>
       </div>
       <TeacherFeedback />
+      <GuideTour />
     </HeaderSlotContext.Provider>
   )
 }
