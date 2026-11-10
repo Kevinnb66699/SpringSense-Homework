@@ -1342,3 +1342,13 @@ UI 接入时各区域 agent 报告的四个小遗留，每项都有单元测试�
 - **发布**：`--no-build`；manifest 只有 publishedAt 不同，更新包逐字节相同（`bundles/0.2.35.ssb` sha256 b9d85cad…，服务器上下载回来也一样）。
 - **线上复核**：`npm run release:check -- live`，0.2.0 → 0.2.35（线上）全部通过（液态玻璃的透镜也在）。发版仓库的 CHANGELOG 补上了 0.2.35。
 
+---
+
+## 2026-11-10 · issue #43：亮色模式导航栏看不见字（液态玻璃自动变色）、自定义 CSS
+
+- **issue #43**（zMr2010，只有标题）：「亮色模式导航栏看不见字，并且可以考虑开放 CSS 让用户自定义主题」。复现：0.2.35 的液态玻璃底色很淡（浅色约 24%），亮色模式 + 深色壁纸时导航栏、顶栏的灰字几乎看不见（磨砂没问题）——是上一版液态玻璃引入的。用户先要样张，比了 A 压亮背景＋光晕 / B 自动变色 / C 底色加深，选 B。自定义 CSS 选「外观里加『自定义 CSS』」。
+- **自动变色**（main 1c69e59）：每 2 秒（窗口看得见时；玻璃刚出现、大小刚变也量一次）主进程截一张窗口缩小到 320 宽（`ctx.shell.captureWindow`，`webContents.capturePage`，不存盘），`shared/backdrop.ts` 只量每块液态玻璃边上往里 3–10px 那一圈（留白，没有字和输入框）的亮度中位数，按玻璃自己的底色倒推后面的壁纸多亮；暗于 0.40 变深、亮于 0.52 变浅，中间保持（不闪）。和应用的深浅相反时在这块玻璃上写 `data-glass-tone`：换另一套底色（`--glass-*-liquid-bg-light/-dark`）、高光，以及字、边框、悬停、按钮底色（值同 tokens.css 另一套主题）；强调色、主题色板不换，和应用一样时不写。**坑**：继承来的 `color` 是外面按应用深浅算好的值，翻转的玻璃要自己 `color: var(--ss-text)`。对网页、场景壁纸也有效（量的是画出来的结果）。浅色主题 + 用户的壁纸时导航栏下半段在头发的暗处，整条导航栏会变深色、字变白（比原来清楚）。
+- **自定义 CSS**（工作流在 worktree 里做、审查 8 条全修，main 7864ebf）：外观壁纸 →「自定义 CSS」页（字体后面）：CodeMirror 的 CSS 编辑器（`@codemirror/lang-css` 加在 devDependencies，指纹不变），300ms 后实时生效（`<style id="ss-custom-css">` 在所有样式后面），开关、恢复默认（撤销提示）、导入 / 导出 .css、主题变量列表（tokens.css 的 `--ss-*`、各区域玻璃变量，带说明和当前值、可搜索，点一下插入；跟着深浅变的插进 `:root[data-theme=…]`）；200KB 上限；存在 userData 的 `custom-theme.css` + `custom-theme.json`（旧版本不读）。退路：macOS 上完全退出后按住 ⌥ 打开应用，这次不加载（主进程启动时 `osascript` 读 `NSEvent.modifierFlags` 的 0x80000，约 60ms；`SPRINGSENSE_SAFE_CSS`，E2E 默认 0），页里可以「这次也加载」；Windows 的说明是删掉 %APPDATA% 里的文件。**安全**：CSP 允许 `img-src https:`，粘贴的 CSS 可能用属性选择器 + `url(https://…)` 把输入框里打的字（Token、Key）发出去——自定义 CSS 里不许出现外网地址（url()/src()/字符串里的 http(s)/ftp/file/ws(s)/`//`，先解码转义），只认 data:、blob:、hwfile:、sswallpaper: 和相对地址。还没保存的修改在 ⌘Q 时会等它存好。
+- **测试**：单元测试 1711 个，E2E 473 个，合并后 main 上连跑两遍都通过。安装包指纹不变。没发热更新、issue 还没回复。
+- **待用户看 / 定**：真的按住 ⌥ 打开应用（自动化测不了按住键）；插入变量时带 `!important`、恢复默认用撤销提示而不是确认；外观页底部的「恢复默认外观」「导出 / 导入外观预设」现在不带自定义 CSS。
+
