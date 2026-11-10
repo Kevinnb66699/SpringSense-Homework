@@ -1,5 +1,6 @@
 import { mkdirSync } from 'node:fs'
 import type { Api } from '@shared/api'
+import { ringLuma } from '@shared/backdrop'
 import { externalUrl } from '@shared/externalUrl'
 import { autoRefreshState } from '../core/autoRefresh'
 import { reposRoot, type AppContext } from '../core/context'
@@ -22,6 +23,15 @@ export function createAppApi(ctx: AppContext, updater: Updater): Api['app'] {
       const root = reposRoot(ctx)
       mkdirSync(root, { recursive: true })
       await ctx.shell.openPath(root)
+    },
+    async sampleBackdrop(rects) {
+      if (!Array.isArray(rects) || rects.length > 64) throw new UserError('参数不对')
+      const shot = ctx.shell.captureWindow ? await ctx.shell.captureWindow() : null
+      if (!shot || !shot.cssWidth) return null
+      const scale = shot.width / shot.cssWidth
+      return rects.map((r) =>
+        r && [r.x, r.y, r.width, r.height].every((v) => typeof v === 'number' && Number.isFinite(v)) ? ringLuma(shot, scale, r) : null
+      )
     },
     async pickFolder(opts) {
       if (!opts || typeof opts.title !== 'string') throw new UserError('参数不对')

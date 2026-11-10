@@ -31,13 +31,13 @@ html[data-wallpaper=true] [data-glass=editor], html[data-wallpaper=true] [data-g
  * 3. 透过来的颜色更鲜艳；边上一圈左上来的亮光（导航栏、顶栏用 ::after 画渐变亮边）、上沿内侧高光、下沿一点反光、柔和的投影
  * 只用于导航栏、顶栏和卡片（ThemeRoot 把选了液态的区域写在 <html data-liquid>）；磨砂不受影响。视觉参数在下面的变量里，浅色 / 深色各一套
  */
-:root {
+:root, [data-glass-tone='light'] {
   --liquid-saturate: 1.6; --liquid-brightness: 1.04;
   --liquid-top: rgb(255 255 255 / .75); --liquid-bottom: rgb(255 255 255 / .25); --liquid-glow: rgb(255 255 255 / .30);
   --liquid-shadow: 0 12px 32px -14px rgb(0 0 0 / .35);
   --liquid-rim: linear-gradient(135deg, rgb(255 255 255 / .95), rgb(255 255 255 / .25) 32%, rgb(255 255 255 / .04) 58%, rgb(255 255 255 / .55));
 }
-[data-theme='dark'] {
+[data-theme='dark'], [data-glass-tone='dark'] {
   /* 深色：后面的壁纸压暗一点、高光弱一点，浅色文字才看得清 */
   --liquid-saturate: 1.6; --liquid-brightness: .92;
   --liquid-top: rgb(255 255 255 / .35); --liquid-bottom: rgb(255 255 255 / .10); --liquid-glow: rgb(255 255 255 / .10);
@@ -58,6 +58,38 @@ html[data-wallpaper=true][data-liquid~=rail] [data-glass=rail]::after, html[data
   animation:liquid-rim-in var(--ss-motion) var(--ss-ease);
 }
 @keyframes liquid-rim-in { from { opacity:0; } }
+/*
+ * 自动变色（issue #43）：useLiquidLens 量到某块玻璃后面和应用的深浅相反（浅色主题下后面很暗、深色主题下后面很亮）时，
+ * 在这块玻璃上写 data-glass-tone，它就用另一套样子：底色、高光（上面两组变量），里面的字、边框、悬停、按钮底色（值同 tokens.css 的另一套主题）。
+ * 强调色、主题色板不换；和应用的深浅一样时不写，什么都不变
+ */
+html[data-wallpaper=true] [data-glass-tone='dark'] {
+  color-scheme: dark;
+  /* 继承来的字色是外面按应用的深浅算好的：这里重新取一次 */
+  color: var(--ss-text);
+  --ss-text: #ECE8E1; --ss-text-2: #C2BDB3; --ss-text-3: #9A958B; --ss-text-4: #7B776F; --ss-text-disabled: #6C6862;
+  --ss-border: #34322D; --ss-border-strong: #45423B; --ss-border-hover: #5A564E; --ss-divider: #2E2C28; --ss-divider-soft: #2A2925;
+  --ss-hover: #2C2B27; --ss-hover-soft: #292824;
+  --ss-surface: #24231F; --ss-surface-sunken: #1F1E1B; --ss-surface-muted: #211F1C; --ss-segment-track: #161512;
+}
+html[data-wallpaper=true] [data-glass-tone='light'] {
+  color-scheme: light;
+  /* 继承来的字色是外面按应用的深浅算好的：这里重新取一次 */
+  color: var(--ss-text);
+  --ss-text: #1D2129; --ss-text-2: #4B515B; --ss-text-3: #6B7079; --ss-text-4: #8A8F98; --ss-text-disabled: #8A8478;
+  --ss-border: #E6E1D7; --ss-border-strong: #D8D0C2; --ss-border-hover: #B9AF9E; --ss-divider: #EFEBE3; --ss-divider-soft: #F3F0EA;
+  --ss-hover: #F4F1EA; --ss-hover-soft: #F1EEE7;
+  --ss-surface: #FFFFFF; --ss-surface-sunken: #F7F5F0; --ss-surface-muted: #FBFAF7; --ss-segment-track: #ECE7DE;
+}
+html[data-wallpaper=true][data-liquid~=rail] [data-glass=rail][data-glass-tone=dark] { background:var(--glass-rail-liquid-bg-dark) !important; }
+html[data-wallpaper=true][data-liquid~=rail] [data-glass=rail][data-glass-tone=light] { background:var(--glass-rail-liquid-bg-light) !important; }
+html[data-wallpaper=true][data-liquid~=header] [data-glass=header][data-glass-tone=dark] { background:var(--glass-header-liquid-bg-dark) !important; }
+html[data-wallpaper=true][data-liquid~=header] [data-glass=header][data-glass-tone=light] { background:var(--glass-header-liquid-bg-light) !important; }
+html[data-wallpaper=true][data-liquid~=cards] [data-glass-tone=dark]:is([data-glass=cards], [data-glass=content] :is(.ant-card,.ant-collapse,.ant-table)) { background:var(--glass-cards-liquid-bg-dark) !important; }
+html[data-wallpaper=true][data-liquid~=cards] [data-glass-tone=light]:is([data-glass=cards], [data-glass=content] :is(.ant-card,.ant-collapse,.ant-table)) { background:var(--glass-cards-liquid-bg-light) !important; }
+/* 换深浅时里面的东西淡入一下（底色、高光本来就有过渡） */
+html[data-wallpaper=true] [data-glass-tone] > * { animation:liquid-tone-in var(--ss-motion) var(--ss-ease); }
+@keyframes liquid-tone-in { from { opacity:.35; } }
 /*
  * 导航栏或顶栏选了液态时，导航栏、顶栏、页面底板分成三块圆角玻璃：彼此和窗口边缘之间留出 --liquid-gap，
  * 不再画分隔的边框（液态自己有亮边）。磨砂和没有壁纸时都不变；切换材质时间距跟着过渡（规则 6）

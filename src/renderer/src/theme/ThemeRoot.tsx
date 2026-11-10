@@ -60,6 +60,9 @@ export default function ThemeRoot({ children }: { children: React.ReactNode }): 
       style.setProperty(`--${prefix}-radius`, `${glass.radius}px`)
       // 液态（「常规」）用的：清透得多的底色、在透镜后面的轻模糊
       style.setProperty(`--${prefix}-liquid-bg`, liquidBackground(glass, dark))
+      // 自动变色（玻璃后面和应用的深浅相反时）用另一套的底色
+      style.setProperty(`--${prefix}-liquid-bg-light`, liquidBackground(glass, false))
+      style.setProperty(`--${prefix}-liquid-bg-dark`, liquidBackground(glass, true))
       style.setProperty(`--${prefix}-liquid-blur`, `${liquidBlur(glass)}px`)
     }
     const global = appearance.glass.global

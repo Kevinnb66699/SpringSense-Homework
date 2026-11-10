@@ -36,6 +36,11 @@ export interface ShellOps {
    * 刷新时合并作业库之前用（见 sync.ts）；没有窗口（测试）时不提供，当作没有没保存的修改
    */
   saveEdits?(): Promise<boolean>
+  /**
+   * 截一张窗口现在的样子（缩小到约 320 像素宽，BGRA），cssWidth 是窗口内容的 CSS 宽度。液态玻璃自动变色用（量玻璃后面多亮，见 shared/backdrop.ts）。
+   * 没有窗口（测试）、截不到时不提供或返回 null
+   */
+  captureWindow?(): Promise<{ width: number; height: number; data: Uint8Array; cssWidth: number } | null>
 }
 
 export interface BusyInfo {
