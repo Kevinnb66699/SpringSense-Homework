@@ -4,9 +4,9 @@
 // 这里不 import electron：对话框由 api/customCss.ts 传进来
 import { execFile } from 'node:child_process'
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
-import { readFile, stat } from 'node:fs/promises'
+import { copyFile, readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
-import { CUSTOM_CSS_MAX_BYTES, customCssSizeError, formatKb } from '@shared/customCss'
+import { CUSTOM_CSS_MAX_BYTES, customCssError, formatKb } from '@shared/customCss'
 import { UserError } from './errors'
 
 export const CUSTOM_CSS_FILE = 'custom-theme.css'
@@ -15,6 +15,8 @@ export const CUSTOM_CSS_FLAG_FILE = 'custom-theme.json'
 export interface StoredCss {
   css: string
   enabled: boolean
+  /** custom-theme.css 超过上限、没读进来：它的字节数 */
+  tooLarge?: number
 }
 
 function writeAtomic(file: string, text: string): void {
@@ -33,11 +35,22 @@ export class CustomCssStore {
     this.flagFile = join(userData, CUSTOM_CSS_FLAG_FILE)
   }
 
-  /** 没写过时是空的、开关开着；超过上限的文件（在 Finder 里改大了）不读进来，当作空的，文件留着不动，直到保存新的 CSS */
+  /** 超过上限的 custom-theme.css 的字节数（在别的编辑器里改大了）；没超、没有这个文件是 0 */
+  private oversize(): number {
+    try {
+      const size = statSync(this.cssFile).size
+      return size > CUSTOM_CSS_MAX_BYTES ? size : 0
+    } catch {
+      return 0
+    }
+  }
+
+  /** 没写过时是空的、开关开着；超过上限的文件不读进来（当作空的，带上 tooLarge），文件留着不动，直到保存新的 CSS */
   read(): StoredCss {
     let css = ''
+    const tooLarge = this.oversize()
     try {
-      if (statSync(this.cssFile).size <= CUSTOM_CSS_MAX_BYTES) css = readFileSync(this.cssFile, 'utf8')
+      if (!tooLarge) css = readFileSync(this.cssFile, 'utf8')
     } catch {
       /* 还没写过 */
     }
@@ -48,18 +61,27 @@ export class CustomCssStore {
     } catch {
       /* 还没设过开关、文件坏了：开着 */
     }
-    return { css, enabled }
+    return tooLarge ? { css, enabled, tooLarge } : { css, enabled }
   }
 
-  /** 只改传了的项；CSS 超过 200 KB 时报错，什么都不改 */
+  /** 只改传了的项；CSS 超过 200 KB、引用了网上的地址时报错，什么都不改。没读进来的大文件先改名成 custom-theme.css.bak，不直接盖掉 */
   save(patch: { css?: unknown; enabled?: unknown }): StoredCss {
     if (patch.css !== undefined && typeof patch.css !== 'string') throw new UserError('自定义 CSS 只能是文字')
     if (patch.enabled !== undefined && typeof patch.enabled !== 'boolean') throw new UserError('参数不对')
-    const error = typeof patch.css === 'string' ? customCssSizeError(patch.css) : null
+    const error = typeof patch.css === 'string' ? customCssError(patch.css) : null
     if (error) throw new UserError(error)
-    if (typeof patch.css === 'string') writeAtomic(this.cssFile, patch.css)
+    if (typeof patch.css === 'string') {
+      if (this.oversize()) renameSync(this.cssFile, `${this.cssFile}.bak`)
+      writeAtomic(this.cssFile, patch.css)
+    }
     if (typeof patch.enabled === 'boolean') writeAtomic(this.flagFile, JSON.stringify({ enabled: patch.enabled }, null, 2))
     return this.read()
+  }
+
+  /** 导出到 path：存着的 CSS；没读进来的大文件原样复制（不导出成空的） */
+  async exportTo(path: string): Promise<void> {
+    if (this.oversize()) await copyFile(this.cssFile, path)
+    else await writeFile(path, this.read().css, 'utf8')
   }
 }
 
@@ -69,8 +91,8 @@ export async function readCssFile(path: string): Promise<string> {
   if (size > CUSTOM_CSS_MAX_BYTES) throw new UserError(`${basename(path)} 太大了：自定义 CSS 最多 ${CUSTOM_CSS_MAX_BYTES / 1024} KB，这个文件 ${formatKb(size)}`)
   const text = (await readFile(path, 'utf8')).replace(/^﻿/, '')
   if (text.includes('\0')) throw new UserError(`${basename(path)} 不是文本文件`)
-  // 字节数没超，换成 UTF-8 后（坏的字节变成 3 字节的 �）还可能超
-  const error = customCssSizeError(text)
+  // 字节数没超，换成 UTF-8 后（坏的字节变成 3 字节的 �）还可能超；引用了网上的地址的不导入
+  const error = customCssError(text)
   if (error) throw new UserError(error)
   return text
 }

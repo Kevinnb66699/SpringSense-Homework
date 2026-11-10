@@ -40,7 +40,15 @@ function glassVars([key, label, liquid]: (typeof GLASS_REGIONS)[number]): CssVar
     key === 'content' ? v('glass-content-filter', '页面底板的背景滤镜，如 blur(6px)；none = 不模糊') : v(`glass-${key}-blur`, `${label}玻璃的背景模糊（磨砂）`),
     v(`glass-${key}-border`, `${label}玻璃的边框颜色`),
     v(`glass-${key}-radius`, `${label}玻璃的圆角`),
-    ...(liquid ? [v(`glass-${key}-liquid-bg`, `${label}液态玻璃的底色`), v(`glass-${key}-liquid-blur`, `${label}液态玻璃透镜后面的模糊`)] : [])
+    ...(liquid
+      ? [
+          v(`glass-${key}-liquid-bg`, `${label}液态玻璃的底色`),
+          // 后面的壁纸和应用的深浅相反时，这块玻璃自动换成另一套（wallpaper.css 的 data-glass-tone）用的底色
+          v(`glass-${key}-liquid-bg-light`, `${label}液态玻璃自动换成浅色时的底色`),
+          v(`glass-${key}-liquid-bg-dark`, `${label}液态玻璃自动换成深色时的底色`),
+          v(`glass-${key}-liquid-blur`, `${label}液态玻璃透镜后面的模糊`)
+        ]
+      : [])
   ]
 }
 
@@ -216,28 +224,66 @@ export const CUSTOM_CSS_EXAMPLE = `/* 例子：主色换成玫红、卡片圆角
 /* 也可以直接写选择器：比如标题不那么粗 */
 h2 { font-weight: 500; }`
 
-/** 一行声明：带 !important——配色、强调色、玻璃这些外观设置把变量直接写在 <html style> 上，不加盖不过它们 */
-export function declaration(name: string, value: string): string {
-  return `${name}: ${value || 'initial'} !important;`
+/** 浅色、深色一样的变量（tokens.css 的 [data-theme='dark'] 里没有的、ThemeRoot 不按深浅算的玻璃参数）；别的都随深浅变 */
+const UNTHEMED = /^--(ss-(font|font-mono|radius-[a-z]+|motion|motion-fast|ease|course-[a-z0-9]+)|glass-[a-z]+-(blur|border|radius|filter|liquid-blur|liquid-bg-light|liquid-bg-dark)|liquid-gap)$/
+
+/** 浅色、深色的值不一样：点了插进 :root[data-theme="现在的"] { } 里，只改现在这一套（不把浅色的值也用到深色上） */
+export function themed(name: string): boolean {
+  return !UNTHEMED.test(name)
 }
 
-/** text 里 pos 前面有几层没关上的 { }（注释、字符串里的不算） */
-export function braceDepth(text: string, pos: number): number {
-  let depth = 0
-  for (let i = 0; i < pos; i++) {
+/** 动画的时长：插的时候不带 !important，系统开了「减少动态效果」时 tokens.css 的 0（带 !important）照样盖过它 */
+const MOTION = new Set(['--ss-motion', '--ss-motion-fast'])
+
+/** 一行声明：带 !important——配色、强调色、玻璃这些外观设置把变量直接写在 <html style> 上，不加盖不过它们（动画时长除外，见 MOTION） */
+export function declaration(name: string, value: string): string {
+  return `${name}: ${value || 'initial'}${MOTION.has(name) ? '' : ' !important'};`
+}
+
+/** 点变量时自动套上的选择器：name 该用哪个（见 themed）；theme 是 <html data-theme> */
+export function wrapperFor(name: string, theme: string): string {
+  return themed(name) ? `:root[data-theme="${theme === 'dark' ? 'dark' : 'light'}"]` : ':root'
+}
+const WRAPPERS = new Set([':root', ':root[data-theme="light"]', ':root[data-theme="dark"]'])
+
+/** text 里每一对 { }（注释、字符串里的不算）：开括号和对应的关括号的位置（没关上是 -1） */
+function braceBlocks(text: string): { open: number; close: number }[] {
+  const blocks: { open: number; close: number }[] = []
+  const stack: number[] = []
+  for (let i = 0; i < text.length; i++) {
     const c = text[i]
     if (c === '/' && text[i + 1] === '*') {
       const end = text.indexOf('*/', i + 2)
-      if (end < 0 || end + 2 > pos) break
+      if (end < 0) break
       i = end + 1
     } else if (c === '"' || c === "'") {
       let j = i + 1
-      while (j < pos && text[j] !== c && text[j] !== '\n') j += text[j] === '\\' ? 2 : 1
+      while (j < text.length && text[j] !== c && text[j] !== '\n') j += text[j] === '\\' ? 2 : 1
       i = j
-    } else if (c === '{') depth++
-    else if (c === '}') depth = Math.max(0, depth - 1)
+    } else if (c === '{') {
+      stack.push(blocks.length)
+      blocks.push({ open: i, close: -1 })
+    } else if (c === '}') {
+      const k = stack.pop()
+      if (k !== undefined) blocks[k].close = i
+    }
   }
-  return depth
+  return blocks
+}
+
+/** pos 在哪几对 { } 里面（外层在前） */
+const around = (text: string, pos: number): { open: number; close: number }[] => braceBlocks(text).filter((b) => b.open < pos && (b.close < 0 || b.close >= pos))
+
+/** text 里 pos 前面有几层没关上的 { }（注释、字符串里的不算） */
+export function braceDepth(text: string, pos: number): number {
+  return around(text, pos).length
+}
+
+/** { 前面的选择器（去掉注释） */
+function selectorBefore(text: string, open: number): string {
+  const comment = text.lastIndexOf('*/', open - 1)
+  const start = Math.max(text.lastIndexOf('}', open - 1) + 1, text.lastIndexOf(';', open - 1) + 1, comment < 0 ? 0 : comment + 2)
+  return text.slice(start, open).replace(/\/\*[\s\S]*?\*\//g, '').trim()
 }
 
 export interface Insertion {
@@ -249,14 +295,20 @@ export interface Insertion {
 
 /**
  * 点了一个变量后往编辑器里插的字：光标在某个 { } 里时插一行声明（这一行前面有字时换到新的一行），
- * 不在任何 { } 里时连同 :root { } 一起插，光标停在声明后面（接着点的变量插在同一个 :root 里）
+ * 不在任何 { } 里时连同 wrapper { } 一起插（wrapper 见 wrapperFor），光标停在声明后面（接着点的变量插在同一个 { } 里）。
+ * 光标在另一种自动套的 { } 里（如 :root 里，这个变量要 :root[data-theme="light"]）：插在那一块后面，套上自己的
  */
-export function declarationInsert(text: string, pos: number, decl: string): Insertion {
+export function declarationInsert(text: string, pos: number, decl: string, wrapper = ':root'): Insertion {
+  const blocks = around(text, pos)
+  if (blocks.length === 1 && blocks[0].close >= 0) {
+    const selector = selectorBefore(text, blocks[0].open)
+    if (selector !== wrapper && WRAPPERS.has(selector)) return declarationInsert(text, blocks[0].close + 1, decl, wrapper)
+  }
   const lineStart = text.lastIndexOf('\n', pos - 1) + 1
   const nextBreak = text.indexOf('\n', pos)
   const before = text.slice(lineStart, pos)
   const after = text.slice(pos, nextBreak < 0 ? text.length : nextBreak)
-  const depth = braceDepth(text, pos)
+  const depth = blocks.length
   if (depth > 0) {
     const indent = '  '.repeat(depth)
     const lead = before.trim() ? `\n${indent}` : before ? '' : indent
@@ -264,6 +316,6 @@ export function declarationInsert(text: string, pos: number, decl: string): Inse
     return { from: pos, insert: lead + decl + trail, cursor: pos + lead.length + decl.length }
   }
   const lead = before.trim() ? '\n\n' : ''
-  const head = `${lead}:root {\n  `
+  const head = `${lead}${wrapper} {\n  `
   return { from: pos, insert: `${head}${decl}\n}${after.trim() || nextBreak < 0 ? '\n' : ''}`, cursor: pos + head.length + decl.length }
 }

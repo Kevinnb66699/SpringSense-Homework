@@ -294,10 +294,10 @@
   --ss-course-extra6-text: #DDB273;
 }
 
-/* 系统设置了「减少动态效果」：时长为 0，直接变成最后的样子 */
+/* 系统设置了「减少动态效果」：时长为 0，直接变成最后的样子（!important：自定义 CSS 里没带 !important 的时长盖不过它） */
 @media (prefers-reduced-motion: reduce) {
   :root {
-    --ss-motion-fast: 0ms;
-    --ss-motion: 0ms;
+    --ss-motion-fast: 0ms !important;
+    --ss-motion: 0ms !important;
   }
 }

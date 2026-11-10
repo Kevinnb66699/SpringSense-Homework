@@ -4,7 +4,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { CUSTOM_CSS_MAX_BYTES, customCssBytes, customCssSizeError, formatKb } from '@shared/customCss'
+import { CUSTOM_CSS_MAX_BYTES, customCssBytes, customCssError, customCssFileTooLarge, customCssRemoteUrl, customCssSizeError, formatKb } from '@shared/customCss'
 import { createCustomCssApi, type CssFileDialogs } from '../src/main/api/customCss'
 import { CustomCssStore, CUSTOM_CSS_FILE, CUSTOM_CSS_FLAG_FILE, optionHeld, optionHeldAtLaunch, readCssFile } from '../src/main/core/customCss'
 import { makeTempDir, removeDir } from './helpers/fixtures'
@@ -16,8 +16,12 @@ interface CssVariable {
   desc: string
 }
 /** 渲染层的 theme/cssVariables.ts（纯数据；路径不是字面量：渲染层文件不属于 tsconfig.node.json 的类型检查范围，同 rendererHooks.test.ts） */
-const variables = (): Promise<{ CSS_VARIABLE_GROUPS: { title: string; vars: CssVariable[] }[]; CSS_VARIABLES: CssVariable[]; CUSTOM_CSS_EXAMPLE: string }> =>
-  import(R + 'theme/cssVariables')
+const variables = (): Promise<{
+  CSS_VARIABLE_GROUPS: { title: string; vars: CssVariable[] }[]
+  CSS_VARIABLES: CssVariable[]
+  CUSTOM_CSS_EXAMPLE: string
+  themed(name: string): boolean
+}> => import(R + 'theme/cssVariables')
 
 let dir = ''
 beforeEach(() => {
@@ -32,6 +36,65 @@ describe('大小', () => {
     expect(customCssSizeError('a'.repeat(CUSTOM_CSS_MAX_BYTES))).toBeNull()
     expect(customCssSizeError('a'.repeat(CUSTOM_CSS_MAX_BYTES + 1))).toBe('自定义 CSS 太大了：最多 200 KB，现在 200.1 KB。删掉一些再试。')
     expect(customCssSizeError('中'.repeat(70_000))).toContain('现在 205.1 KB')
+  })
+})
+
+describe('网上的地址', () => {
+  const remote = (css: string): string | null => customCssRemoteUrl(css)
+
+  it('url(…) 里的网上地址：带不带引号、大小写、前后空白、// 开头（反斜杠也算）都认', () => {
+    expect(remote('a { background: url(https://example.com/a.png) }')).toBe('https://example.com/a.png')
+    expect(remote('a { background: url( "http://example.com/a" ) }')).toBe('http://example.com/a')
+    expect(remote("a { background: URL('HTTPS://EXAMPLE.COM') }")).toBe('HTTPS://EXAMPLE.COM')
+    expect(remote('a { background: url(  //example.com/a  ) }')).toBe('//example.com/a')
+    // CSS 里的 \\ 是一个反斜杠：url("\\\\host\\share") 是 \\host\share
+    expect(remote('a { background: url("\\\\\\\\example.com\\\\share") }')).toBe('\\\\example.com\\share')
+    expect(remote('a { background: url(/\\\\example.com/a) }')).toBe('/\\example.com/a')
+    expect(remote('a { background: url(https:example.com) }')).toBe('https:example.com')
+    expect(remote('a { cursor: url(ftp://x/c.cur), auto }')).toBe('ftp://x/c.cur')
+    expect(remote('a { background: url(javascript:alert(1)) }')).toBe('javascript:alert(1')
+    expect(remote('@import url(https://example.com/x.css);')).toBe('https://example.com/x.css')
+    expect(remote('@font-face { font-family: x; src: url(https://example.com/f.woff2) format("woff2") }')).toBe('https://example.com/f.woff2')
+    expect(remote('a { mask: src("https://example.com/m.svg") }')).toBe('https://example.com/m.svg')
+  })
+
+  it('转义先还原：\\68ttps、\\75rl(、字符串里的 \\9 Tab、续行', () => {
+    expect(remote('a { background: url(\\68ttps://example.com) }')).toBe('https://example.com')
+    expect(remote('a { background: \\75 rl(https://example.com) }')).toBe('https://example.com')
+    expect(remote('a { background: u\\72l(https://example.com) }')).toBe('https://example.com')
+    expect(remote('a { background: image-set("ht\\9 tps://example.com" 1x) }')).toBe('https://example.com')
+    expect(remote('a { background: image-set("htt\\\nps://example.com" 1x) }')).toBe('https://example.com')
+    expect(remote('a { background: url(\\1 https://example.com) }')).toBe('https://example.com')
+  })
+
+  it('别的字符串里像网址的也不行：image-set、自定义变量（之后可能用到 image-set 里）、@import', () => {
+    expect(remote('a { background: image-set("https://example.com/a.png" 1x) }')).toBe('https://example.com/a.png')
+    expect(remote('a { background: -webkit-image-set("//example.com/a.png" 1x) }')).toBe('//example.com/a.png')
+    expect(remote(':root { --a: "https://example.com/a.png" }')).toBe('https://example.com/a.png')
+    expect(remote('@import "https://example.com/x.css";')).toBe('https://example.com/x.css')
+    expect(remote('a { background: image-set("file://server/share/a.png" 1x) }')).toBe('file://server/share/a.png')
+  })
+
+  it('能用的：data:、blob:、hwfile:、sswallpaper:、相对路径、#id、空的；注释里、普通的字里的网址不算', () => {
+    const ok = [
+      'a { background: url("data:image/svg+xml;utf8,<svg xmlns=\'http://www.w3.org/2000/svg\'></svg>") }',
+      "a { background: url(data:image/png;base64,iVBORw0KGgo=) }",
+      'a { background: url(blob:abc) url(hwfile://x/a.png) url(sswallpaper://w/1.jpg) }',
+      'a { background: url(images/a.png) url(#f) url() }',
+      '/* 主题来自 https://example.com/theme */ a { color: red }',
+      'a::after { content: "Hello: world" }',
+      'a[title="不是网址"] { color: red }',
+      'a { font-family: "Helvetica Neue", local("x") }',
+      ':root { --ss-primary: #d6455d !important; }'
+    ]
+    for (const css of ok) expect(remote(css), css).toBeNull()
+  })
+
+  it('说明里有地址（太长的截断）；太大的先说太大', () => {
+    expect(customCssError('a { background: url(https://example.com/a.png) }')).toBe('自定义 CSS 不能引用网上的地址：https://example.com/a.png。图片请换成 data: 地址。')
+    expect(customCssError(`a { background: url(https://example.com/${'x'.repeat(100)}) }`)).toContain(`https://example.com/${'x'.repeat(40)}…。`)
+    expect(customCssError(`url(https://x) ${'a'.repeat(CUSTOM_CSS_MAX_BYTES)}`)).toContain('太大了')
+    expect(customCssError('a { color: red }')).toBeNull()
   })
 })
 
@@ -53,24 +116,44 @@ describe('存在 userData 里', () => {
     expect(readdirSync(dir).sort()).toEqual([CUSTOM_CSS_FILE, CUSTOM_CSS_FLAG_FILE])
   })
 
-  it('超过 200 KB：报错，什么都不改（开关也不改）；不是文字、开关不是 true / false 也报错', () => {
+  it('超过 200 KB、引用了网上的地址：报错，什么都不改（开关也不改）；不是文字、开关不是 true / false 也报错', () => {
     const store = new CustomCssStore(dir)
     store.save({ css: 'a{}', enabled: true })
     expect(() => store.save({ css: 'a'.repeat(CUSTOM_CSS_MAX_BYTES + 1), enabled: false })).toThrow('自定义 CSS 太大了')
+    expect(() => store.save({ css: 'a { background: url(https://example.com/a) }', enabled: false })).toThrow('自定义 CSS 不能引用网上的地址')
     expect(store.read()).toEqual({ css: 'a{}', enabled: true })
     expect(() => store.save({ css: 1 })).toThrow('自定义 CSS 只能是文字')
     expect(() => store.save({ enabled: 'no' })).toThrow('参数不对')
     expect(store.read()).toEqual({ css: 'a{}', enabled: true })
   })
 
-  it('文件里的超过 200 KB（在 Finder 里改大的）：不读进来，当作空的，文件不动；开关文件坏了当作开着', () => {
+  it('文件里的超过 200 KB（在别的编辑器里改大的）：不读进来，当作空的、带上大小，文件不动；开关文件坏了当作开着', () => {
     const big = 'a'.repeat(CUSTOM_CSS_MAX_BYTES + 10)
     writeFileSync(join(dir, CUSTOM_CSS_FILE), big)
     writeFileSync(join(dir, CUSTOM_CSS_FLAG_FILE), '{坏的')
-    expect(new CustomCssStore(dir).read()).toEqual({ css: '', enabled: true })
+    expect(new CustomCssStore(dir).read()).toEqual({ css: '', enabled: true, tooLarge: CUSTOM_CSS_MAX_BYTES + 10 })
+    expect(customCssFileTooLarge(CUSTOM_CSS_MAX_BYTES + 10)).toBe('custom-theme.css 有 200.1 KB，超过 200 KB，没有加载。在这里改了 CSS 后，原来的文件改名成 custom-theme.css.bak 留着。')
     expect(readFileSync(join(dir, CUSTOM_CSS_FILE), 'utf8')).toBe(big)
     writeFileSync(join(dir, CUSTOM_CSS_FLAG_FILE), JSON.stringify({ enabled: 'false' }))
     expect(new CustomCssStore(dir).read().enabled).toBe(true)
+  })
+
+  it('没读进来的大文件：只改开关时不动；存新的 CSS 前先改名成 custom-theme.css.bak；导出时原样复制（不导出成空的）', async () => {
+    const big = 'a'.repeat(CUSTOM_CSS_MAX_BYTES + 10)
+    writeFileSync(join(dir, CUSTOM_CSS_FILE), big)
+    const store = new CustomCssStore(dir)
+    const out = join(dir, 'out.css')
+    await store.exportTo(out)
+    expect(readFileSync(out, 'utf8')).toBe(big)
+    expect(store.save({ enabled: false })).toEqual({ css: '', enabled: false, tooLarge: CUSTOM_CSS_MAX_BYTES + 10 })
+    expect(existsSync(join(dir, `${CUSTOM_CSS_FILE}.bak`))).toBe(false)
+    expect(store.save({ css: 'a{}' })).toEqual({ css: 'a{}', enabled: false })
+    expect(readFileSync(join(dir, `${CUSTOM_CSS_FILE}.bak`), 'utf8')).toBe(big)
+    await store.exportTo(out)
+    expect(readFileSync(out, 'utf8')).toBe('a{}')
+    // 之后再存：不再改名（.bak 还是原来那份）
+    store.save({ css: 'b{}' })
+    expect(readFileSync(join(dir, `${CUSTOM_CSS_FILE}.bak`), 'utf8')).toBe(big)
   })
 })
 
@@ -83,6 +166,8 @@ describe('导入的 .css 文件', () => {
     await expect(readCssFile(file)).rejects.toThrow('theme.css 太大了：自定义 CSS 最多 200 KB，这个文件 200.1 KB')
     writeFileSync(file, Buffer.from([0x61, 0x00, 0x62]))
     await expect(readCssFile(file)).rejects.toThrow('theme.css 不是文本文件')
+    writeFileSync(file, 'a { background: url(https://example.com/a.png) }')
+    await expect(readCssFile(file)).rejects.toThrow('自定义 CSS 不能引用网上的地址：https://example.com/a.png')
   })
 })
 
@@ -176,6 +261,34 @@ describe('主题变量的列表', () => {
     for (const region of ['rail', 'header', 'content', 'cards', 'editor'])
       for (const key of ['bg', 'border', 'radius']) expect(CSS_VARIABLES.some((v) => v.name === `--glass-${region}-${key}`), `${region}-${key}`).toBe(true)
     expect(wallpaper).toMatch(/--liquid-gap:\s*8px/)
+  })
+
+  it('ThemeRoot 设的玻璃变量里，样式表真的用到的都在列表里（如液态玻璃自动换深浅时的 -liquid-bg-light / -dark）', async () => {
+    const { CSS_VARIABLES } = await variables()
+    const themeRoot = read('theme/ThemeRoot.tsx')
+    const listed = new Set(CSS_VARIABLES.map((v) => v.name))
+    const suffixes = [...themeRoot.matchAll(/setProperty\(`--\$\{prefix\}-([a-z-]+)`/g)].map((m) => m[1])
+    const prefixes = [...themeRoot.matchAll(/setGlass\('(glass-[a-z]+)'/g)].map((m) => m[1])
+    const direct = [...themeRoot.matchAll(/setProperty\('(--glass-[a-z-]+)'/g)].map((m) => m[1])
+    expect(suffixes).toContain('liquid-bg-dark')
+    expect(prefixes).toEqual(['glass-rail', 'glass-header', 'glass-content', 'glass-cards', 'glass-editor'])
+    const styles = (dir: string): string =>
+      readdirSync(dir, { withFileTypes: true })
+        .map((e) => (e.isDirectory() ? styles(join(dir, e.name)) : e.name.endsWith('.css') ? readFileSync(join(dir, e.name), 'utf8') : ''))
+        .join('\n')
+    const css = styles(join(__dirname, R))
+    const used = [...prefixes.flatMap((p) => suffixes.map((x) => `--${p}-${x}`)), ...direct].filter((n) => new RegExp(`var\\(${n}[,)]`).test(css))
+    expect(used.length).toBeGreaterThan(20)
+    for (const name of used) expect(listed.has(name), name).toBe(true)
+  })
+
+  it('哪些随深浅变：--ss-* 里 tokens.css 的深色一套里有的才算', async () => {
+    const { CSS_VARIABLES, themed } = await variables()
+    const tokens = read('theme/tokens.css')
+    const dark = new Set(tokens.slice(tokens.indexOf("[data-theme='dark']"), tokens.indexOf('@media')).match(/--ss-[a-z0-9-]+(?=\s*:)/g))
+    for (const { name } of CSS_VARIABLES.filter((v) => v.name.startsWith('--ss-'))) expect(themed(name), name).toBe(dark.has(name))
+    // 减少动态效果时的 0 带 !important：点变量插进去的时长（不带）盖不过它
+    expect(tokens).toMatch(/prefers-reduced-motion: reduce\)\s*\{\s*:root\s*\{\s*--ss-motion-fast: 0ms !important;\s*--ss-motion: 0ms !important;/)
   })
 
   it('例子（占位文字）里用的变量都在列表里，都带 !important', async () => {

@@ -1,4 +1,3 @@
-import { writeFile } from 'node:fs/promises'
 import { basename } from 'node:path'
 import type { Api } from '@shared/api'
 import type { CustomCssState } from '@shared/customCss'
@@ -32,7 +31,7 @@ export function createCustomCssApi(store: CustomCssStore, dialogs: CssFileDialog
     async exportFile() {
       const path = await dialogs.save('SpringSense-theme.css')
       if (!path) return false
-      await writeFile(path, store.read().css, 'utf8')
+      await store.exportTo(path)
       return true
     }
   }

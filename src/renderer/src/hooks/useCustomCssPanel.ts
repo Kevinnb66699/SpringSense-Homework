@@ -1,14 +1,16 @@
 import { useMemo, useRef, useState } from 'react'
 import type { EditorView } from '@codemirror/view'
-import { CUSTOM_CSS_MAX_BYTES, customCssBytes, formatKb } from '@shared/customCss'
+import { CUSTOM_CSS_MAX_BYTES, customCssBytes, customCssFileTooLarge, formatKb } from '@shared/customCss'
 import { useFeedback } from '../lib/feedback'
 import { activeCss, useCustomCss, type SavedCss } from '../store/customCss'
-import { CSS_VARIABLE_GROUPS, CSS_VARIABLES, declaration, declarationInsert, variableMatches } from '../theme/cssVariables'
+import { CSS_VARIABLE_GROUPS, CSS_VARIABLES, declaration, declarationInsert, variableMatches, wrapperFor } from '../theme/cssVariables'
 import { useCssVariableValues } from './useCssVariableValues'
 
 /** 「恢复默认」「导入」后的「撤销」能点多久（秒） */
 const UNDO_SECONDS = 8
 const NAMES = CSS_VARIABLES.map((v) => v.name)
+/** 按住 ⌥ 跳过自定义 CSS 只在 macOS 上有（别的系统上说明里换成删掉文件） */
+const MAC = typeof navigator !== 'undefined' && navigator.userAgent.includes('Mac')
 
 /** 外观壁纸 →「自定义 CSS」这一页的数据和操作（样子在 components/appearance/CustomCssPanel.tsx） */
 export function useCustomCssPanel() {
@@ -23,6 +25,10 @@ export function useCustomCssPanel() {
     [query]
   )
   const shownCount = groups.reduce((n, g) => n + g.vars.filter((v) => v.shown).length, 0)
+  const error = s.error || (s.fileTooLarge ? customCssFileTooLarge(s.fileTooLarge) : '')
+  // 最近一次的说明：问题没了、提示收起的动画放着时，里面的字还在（不先变成空的）
+  const lastError = useRef(error)
+  if (error) lastError.current = error
 
   const run = async (action: () => Promise<void>, title: string): Promise<void> => {
     setBusy(true)
@@ -41,12 +47,16 @@ export function useCustomCssPanel() {
     css: s.css,
     enabled: s.enabled,
     skipped: s.skipped,
-    error: s.error,
+    /** 不能用、没保存、存着的文件太大的说明；没有问题时是空的 */
+    error,
+    /** 提示里显示的字：error 变成空的以后还是上一次的（收起的动画放完才拿掉） */
+    errorText: lastError.current,
+    mac: MAC,
     busy,
     /** 「12.3 KB / 200 KB」 */
     size: `${formatKb(customCssBytes(s.css))} / ${CUSTOM_CSS_MAX_BYTES / 1024} KB`,
-    /** 已经是默认的（没写 CSS、开关开着）：「恢复默认」点不了 */
-    isDefault: !s.css && s.enabled,
+    /** 已经是默认的（没写 CSS、开关开着、没有没加载的大文件）：「恢复默认」点不了 */
+    isDefault: !s.css && s.enabled && !s.fileTooLarge,
     groups,
     shownCount,
     query,
@@ -58,13 +68,14 @@ export function useCustomCssPanel() {
       view.current = v
     },
     setEnabled: (enabled: boolean) => void s.setEnabled(enabled).catch((e) => fb.error(e, '开关没保存')),
-    /** 点了一个变量：「--名字: 现在的值 !important;」插到光标那里（不在 { } 里时套上 :root { }），焦点回到编辑器 */
+    /** 点了一个变量：「--名字: 现在的值 !important;」插到光标那里（不在 { } 里时套上 :root { }，随深浅变的套上现在的 :root[data-theme]），焦点回到编辑器 */
     insert(name: string) {
       const decl = declaration(name, values[name] ?? '')
+      const wrapper = wrapperFor(name, document.documentElement.dataset.theme ?? '')
       const v = view.current
-      if (!v) return s.edit(s.css + declarationInsert(s.css, s.css.length, decl).insert)
+      if (!v) return s.edit(s.css + declarationInsert(s.css, s.css.length, decl, wrapper).insert)
       const pos = v.state.selection.main.head
-      const ins = declarationInsert(v.state.doc.toString(), pos, decl)
+      const ins = declarationInsert(v.state.doc.toString(), pos, decl, wrapper)
       v.dispatch({ changes: { from: ins.from, insert: ins.insert }, selection: { anchor: ins.cursor }, scrollIntoView: true, userEvent: 'input' })
       v.focus()
     },

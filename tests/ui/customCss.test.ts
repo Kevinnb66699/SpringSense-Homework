@@ -2,14 +2,27 @@
 // store（打字停下 300 ms 才生效、保存，太大的不用不存，开关、按住 ⌥ 启动、恢复默认 / 撤销）。api 换成假的
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CUSTOM_CSS_MAX_BYTES } from '../../src/shared/customCss'
-import { braceDepth, declaration, declarationInsert, variableMatches } from '../../src/renderer/src/theme/cssVariables'
+import { braceDepth, declaration, declarationInsert, themed, variableMatches, wrapperFor } from '../../src/renderer/src/theme/cssVariables'
 
 describe('点变量插进编辑器', () => {
   const decl = declaration('--ss-primary', '#3355C8')
 
-  it('一行声明带 !important；没有值时写 initial', () => {
+  it('一行声明带 !important；没有值时写 initial；动画时长不带（减少动态效果时 tokens.css 的 0 照样盖过它）', () => {
     expect(decl).toBe('--ss-primary: #3355C8 !important;')
     expect(declaration('--x', '')).toBe('--x: initial !important;')
+    expect(declaration('--ss-motion', '200ms')).toBe('--ss-motion: 200ms;')
+    expect(declaration('--ss-motion-fast', '150ms')).toBe('--ss-motion-fast: 150ms;')
+    expect(declaration('--ss-ease', 'ease')).toBe('--ss-ease: ease !important;')
+  })
+
+  it('随深浅变的变量套在现在的 :root[data-theme] 里；字体、圆角、动画、课程实心色、玻璃的模糊 / 圆角 / 边框套在 :root 里', () => {
+    for (const name of ['--ss-surface', '--ss-text', '--ss-course-csf-tint', '--glass-rail-bg', '--glass-cards-liquid-bg']) expect(themed(name), name).toBe(true)
+    for (const name of ['--ss-font', '--ss-radius-card', '--ss-motion', '--ss-ease', '--ss-course-csf', '--glass-rail-blur', '--glass-rail-liquid-blur', '--glass-header-liquid-bg-dark', '--glass-content-filter', '--liquid-gap'])
+      expect(themed(name), name).toBe(false)
+    expect(wrapperFor('--ss-surface', 'light')).toBe(':root[data-theme="light"]')
+    expect(wrapperFor('--ss-surface', 'dark')).toBe(':root[data-theme="dark"]')
+    expect(wrapperFor('--ss-surface', '')).toBe(':root[data-theme="light"]')
+    expect(wrapperFor('--ss-radius-card', 'dark')).toBe(':root')
   })
 
   it('有几层没关上的 { }：注释、字符串里的括号不算', () => {
@@ -41,6 +54,26 @@ describe('点变量插进编辑器', () => {
     expect(declarationInsert('@media print { a {\n\n} }', 19, decl).insert).toBe(`    ${decl}`)
   })
 
+  it('套上的是给的选择器；光标在另一种自动套的块里：插在那一块后面、套上自己的；同一种、自己写的块里照样插在光标处', () => {
+    const light = ':root[data-theme="light"]'
+    const first = declarationInsert('', 0, decl, light)
+    expect(first.insert).toBe(`${light} {\n  ${decl}\n}\n`)
+    // 先点了 :root 的（圆角），再点随深浅变的（主色）：不插进 :root 里
+    const text = `:root {\n  --ss-radius-card: 12px !important;\n}\n`
+    const pos = text.indexOf(';') + 1
+    const next = declarationInsert(text, pos, decl, light)
+    const after = text.slice(0, next.from) + next.insert + text.slice(next.from)
+    expect(after).toBe(`:root {\n  --ss-radius-card: 12px !important;\n}\n\n${light} {\n  ${decl}\n}\n`)
+    expect(after.slice(0, next.cursor).endsWith(decl)).toBe(true)
+    // 接着点随深浅变的：插在同一块里
+    const third = declarationInsert(after, next.cursor, '--b: 1 !important;', light)
+    expect(third.from).toBe(next.cursor)
+    expect(third.insert).toBe('\n  --b: 1 !important;')
+    // 自己写的块（不是自动套的那几种）、注释后面的 :root：照样插在光标处 / 认得出
+    expect(declarationInsert('a {\n\n}', 4, decl, light)).toEqual({ from: 4, insert: `  ${decl}`, cursor: 6 + decl.length })
+    expect(declarationInsert('/* x */ :root[data-theme="dark"] {\n\n}', 35, decl, light).from).toBe(37)
+  })
+
   it('光标在规则外面、这一行有字：空一行再插 :root { }；后面还有字时先换行', () => {
     expect(declarationInsert('a {}', 4, decl).insert).toBe(`\n\n:root {\n  ${decl}\n}\n`)
     expect(declarationInsert('a {}\nb {}', 0, decl).insert).toBe(`:root {\n  ${decl}\n}\n`)
@@ -61,8 +94,13 @@ describe('搜索变量', () => {
 describe('store', () => {
   const R = '../../src/renderer/src/'
   let api: { customCss: Record<'get' | 'save' | 'importFile' | 'exportFile', ReturnType<typeof vi.fn>> }
+  /** 关窗口 / 退出前的「全部保存」：登记了的处理函数；setUnsaved 最近一次告诉主进程的 */
+  let saveAll: Set<() => Promise<boolean>>
+  let unsaved: ReturnType<typeof vi.fn>
 
   beforeEach(() => {
+    saveAll = new Set()
+    unsaved = vi.fn()
     vi.resetModules()
     vi.useFakeTimers()
     api = {
@@ -73,7 +111,14 @@ describe('store', () => {
         exportFile: vi.fn(async () => true)
       }
     }
-    vi.doMock(R + 'lib/api', () => ({ api }))
+    vi.doMock(R + 'lib/api', () => ({
+      api,
+      setUnsaved: unsaved,
+      onSaveAllRequest: (handler: () => Promise<boolean>) => {
+        saveAll.add(handler)
+        return () => saveAll.delete(handler)
+      }
+    }))
   })
   afterEach(() => {
     vi.useRealTimers()
@@ -171,6 +216,68 @@ describe('store', () => {
     expect(await s().exportFile()).toBe(true)
     expect(api.customCss.save).toHaveBeenLastCalledWith({ css: 'more{}' })
     expect(api.customCss.exportFile).toHaveBeenCalledTimes(1)
+  })
+
+  it('打字停下前退出（⌘Q）：告诉主进程有没存的，「全部保存」等到存好；存好了就不算了', async () => {
+    const { useCustomCss } = await load()
+    const s = () => useCustomCss.getState()
+    expect(unsaved).not.toHaveBeenCalledWith(true)
+    s().edit('b{}')
+    s().edit('c{}')
+    expect(unsaved).toHaveBeenLastCalledWith(true)
+    expect(saveAll.size).toBe(1)
+    let done: boolean | undefined
+    void Promise.all([...saveAll].map((h) => h())).then((r) => (done = r.every(Boolean)))
+    await vi.advanceTimersByTimeAsync(299)
+    expect(done).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(api.customCss.save).toHaveBeenCalledWith({ css: 'c{}' })
+    expect(done).toBe(true)
+    expect(unsaved).toHaveBeenLastCalledWith(false)
+    expect(saveAll.size).toBe(0)
+    // 存失败：「全部保存」得到 false（主进程不退出、说保存失败）
+    api.customCss.save.mockRejectedValueOnce(new Error('磁盘满了'))
+    s().edit('d{}')
+    const failed = [...saveAll][0]()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(await failed).toBe(false)
+    // 恢复默认换掉了打着的字：不再等
+    s().edit('e{}')
+    expect(unsaved).toHaveBeenLastCalledWith(true)
+    await s().reset()
+    expect(unsaved).toHaveBeenLastCalledWith(false)
+    // 不能用的字（太大）存不了：不算没存的
+    s().edit('a'.repeat(CUSTOM_CSS_MAX_BYTES + 1))
+    expect(saveAll.size).toBe(0)
+  })
+
+  it('引用了网上的地址：显示说明，不用上、不存；存着的这种也不用上', async () => {
+    const { useCustomCss, activeCss } = await load()
+    const s = () => useCustomCss.getState()
+    s().edit('body { background: url(https://example.com/a.png) }')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(s().error).toBe('自定义 CSS 不能引用网上的地址：https://example.com/a.png。图片请换成 data: 地址。')
+    expect(activeCss(s())).toBe('a{}')
+    expect(api.customCss.save).not.toHaveBeenCalled()
+    await expect(s().flush()).rejects.toThrow('不能引用网上的地址')
+    vi.resetModules()
+    api.customCss.get.mockResolvedValueOnce({ css: 'a { background: url(//example.com/x) }', enabled: true, skipped: false })
+    const again = (await load()).useCustomCss.getState()
+    expect(again.css).toBe('a { background: url(//example.com/x) }')
+    expect(again.applied).toBe('')
+    expect(again.error).toContain('不能引用网上的地址：//example.com/x')
+  })
+
+  it('存着的文件太大、没读进来：记下大小；存了新的 CSS 后清掉（开关不算）', async () => {
+    api.customCss.get.mockResolvedValueOnce({ css: '', enabled: true, skipped: false, tooLarge: 250_000 })
+    const { useCustomCss } = await load()
+    const s = () => useCustomCss.getState()
+    expect(s().fileTooLarge).toBe(250_000)
+    await s().setEnabled(false)
+    expect(s().fileTooLarge).toBe(250_000)
+    s().edit('b{}')
+    await vi.advanceTimersByTimeAsync(300)
+    expect(s().fileTooLarge).toBe(0)
   })
 
   it('保存失败：显示说明', async () => {

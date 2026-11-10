@@ -1,7 +1,8 @@
 // 外观壁纸 →「自定义 CSS」（issue #43，离线）：打字停下后马上用到整个应用上、关掉开关就拿掉、重启后还在；
 // 按住 ⌥ 启动（SPRINGSENSE_SAFE_CSS=1）这一次不加载并提示；恢复默认（能撤销）；导入 / 导出 .css（主进程里换掉系统对话框）；
-// 点主题变量插进编辑器；太大的不用也不存；减少动态效果时动画都是 0
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+// 点主题变量插进编辑器（随深浅变的套在现在的 :root[data-theme] 里）；太大的、引用网上地址的不用也不存；存着的文件太大时说明、改了后留 .bak；
+// 减少动态效果时动画都是 0（自己插的时长也是）
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
@@ -59,7 +60,8 @@ const toast = (page: Page, text: string | RegExp): Locator => page.locator('.ant
 /** <html> 上算出来的 CSS 变量 */
 const cssVar = (page: Page, name: string): Promise<string> => page.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim(), name)
 const bodyBg = (page: Page): Promise<string> => page.evaluate(() => getComputedStyle(document.body).backgroundColor)
-const stored = (): string => readFileSync(join(userData, 'custom-theme.css'), 'utf8')
+/** 存着的 CSS（还没存过是空的） */
+const stored = (): string => (existsSync(join(userData, 'custom-theme.css')) ? readFileSync(join(userData, 'custom-theme.css'), 'utf8') : '')
 const storedFlag = (): unknown => JSON.parse(readFileSync(join(userData, 'custom-theme.json'), 'utf8'))
 
 async function openTab(page: Page): Promise<void> {
@@ -286,7 +288,7 @@ test('导入 / 导出 .css：系统对话框选的文件读进来马上用上（
   })
 })
 
-test('主题变量：列出说明和现在的值，点一下插到编辑器里（不在 { } 里时套上 :root）；搜索只留对上的；减少动态效果时动画都是 0', async () => {
+test('主题变量：列出说明和现在的值，点一下插到编辑器里（不在 { } 里时套上 :root，随深浅变的套上现在的 :root[data-theme]）；搜索只留对上的；减少动态效果时动画都是 0（自己插的时长也是）', async () => {
   const page = await start()
   await openTab(page)
   const radius = variable(page, '--ss-radius-card')
@@ -306,9 +308,16 @@ test('主题变量：列出说明和现在的值，点一下插到编辑器里�
   await radius.click()
   await expect.poll(() => editorText(page)).toBe(':root {\n  --ss-radius-card: 12px !important;\n}\n')
   await expect(editor(page)).toBeFocused()
-  // 光标停在声明后面：接着点的插在同一个 :root 里
+  // 随深浅变的（主色、底色）：不插进 :root 里，在它后面套上现在的 :root[data-theme="light"]；光标停在声明后面，接着点的插在同一块里
   await variable(page, '--ss-primary').click()
-  await expect.poll(() => editorText(page)).toBe(':root {\n  --ss-radius-card: 12px !important;\n  --ss-primary: #3355C8 !important;\n}\n')
+  await variable(page, '--ss-paper').click()
+  const light = ':root[data-theme="light"] {\n  --ss-primary: #3355C8 !important;\n  --ss-paper: #F7F5F0 !important;\n}\n'
+  await expect.poll(() => editorText(page)).toBe(`:root {\n  --ss-radius-card: 12px !important;\n}\n\n${light}`)
+  // 换成深色：浅色的值不跟过去（卡片、底色还是深色的）
+  await expect.poll(stored).toContain(light)
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await expect.poll(() => cssVar(page, '--ss-paper')).toBe('#1B1A17')
+  await page.emulateMedia({ colorScheme: 'light' })
   // 改成别的值后，列表里的「现在的值」跟着变
   await typeCss(page, ':root {\n  --ss-radius-card: 20px !important;\n}\n')
   await expect(radius).toContainText('20px')
@@ -346,6 +355,53 @@ test('主题变量：列出说明和现在的值，点一下插到编辑器里�
   await expect(note).toBeVisible()
   expect(await note.locator('xpath=../..').evaluate((el) => `${getComputedStyle(el).transitionDuration} ${getComputedStyle(el).animationDuration}`)).toBe('0s, 0s 0s')
   await page.emulateMedia({ reducedMotion: 'no-preference' })
+
+  // 点「--ss-motion」插进去的不带 !important：自己改了时长，系统开了减少动态效果时照样是 0
+  await toggle(page).click()
+  await typeCss(page, '')
+  await variable(page, '--ss-motion').click()
+  await expect.poll(() => editorText(page)).toBe(':root {\n  --ss-motion: 200ms;\n}\n')
+  await typeCss(page, ':root {\n  --ss-motion: 300ms;\n}\n')
+  await expect.poll(() => cssVar(page, '--ss-motion')).toBe('300ms')
+  expect(await panel.evaluate((el) => getComputedStyle(el).animationDuration)).toBe('0.3s')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect.poll(() => cssVar(page, '--ss-motion')).toBe('0ms')
+  expect(await panel.evaluate((el) => getComputedStyle(el).animationDuration)).toBe('0s')
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await expect.poll(stored).toContain('300ms')
+})
+
+test('用不了的 CSS：存着的文件超过 200 KB 时说明没加载，改了以后原来的改名成 .bak；引用网上的地址的不用也不存', async () => {
+  const big = `:root { --ss-primary: #000000 !important; }\n${'/* 很长的注释 */\n'.repeat(11000)}`
+  const page = await start({ stored: { css: big, enabled: true } })
+  await openTab(page)
+  const tooLarge = page.getByRole('alert').filter({ hasText: /custom-theme\.css 有 2\d\d\.\d KB，超过 200 KB，没有加载/ })
+  await expect(tooLarge).toBeVisible()
+  await expect(styleTag(page)).toHaveCount(0)
+  expect(await editorText(page)).toBe('')
+  await expect(page.getByRole('button', { name: '恢复默认', exact: true })).toBeEnabled()
+  await tooLarge.scrollIntoViewIfNeeded()
+  await settle(page)
+  await page.screenshot({ path: test.info().outputPath('custom-css-too-large.png') })
+
+  // 网上的地址：说明原因，不用上、不存（大文件也还没动）
+  await typeCss(page, 'body { background: url(https://example.com/a.png); }\n')
+  const remote = page.getByRole('alert').filter({ hasText: '自定义 CSS 不能引用网上的地址：https://example.com/a.png' })
+  await expect(remote).toBeVisible()
+  await page.waitForTimeout(600)
+  await expect(styleTag(page)).toHaveCount(0)
+  expect(stored()).toBe(big)
+  await remote.scrollIntoViewIfNeeded()
+  await settle(page)
+  await page.screenshot({ path: test.info().outputPath('custom-css-remote-url.png') })
+
+  // 改成能用的：用上、存好，原来的大文件改名成 custom-theme.css.bak 留着；提示收起
+  await typeCss(page, RED)
+  await expect.poll(() => cssVar(page, '--ss-primary')).toBe('#d6455d')
+  await expect.poll(stored).toBe(RED)
+  expect(readFileSync(join(userData, 'custom-theme.css.bak'), 'utf8')).toBe(big)
+  await expect(remote).toHaveCount(0)
+  await expect(tooLarge).toHaveCount(0)
 })
 
 test('顶栏「?」和使用指南里有自定义 CSS 和按住 ⌥ 的说明', async () => {

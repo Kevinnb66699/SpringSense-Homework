@@ -416,8 +416,8 @@ export const GUIDE_MODULES: GuideModule[] = [
         title: '自定义 CSS',
         body: [
           '「自定义 CSS」里自己写 CSS 改整个应用的样子：打字停下约 0.3 秒后生效、自动保存；「启用自定义 CSS」开关随时关掉。「主题变量」里列着能改的变量（说明和现在的值），点一下插进编辑器。',
-          '「导入 .css」「导出 .css」读写 CSS 文件，「恢复默认」清空（可以撤销）。只支持 CSS，网上的样式表和字体加载不了。',
-          'CSS 写坏了、界面看不清了：完全退出应用，按住 `⌥` 再打开，这一次不加载自定义 CSS，回到这里改好。'
+          '「导入 .css」「导出 .css」读写 CSS 文件，「恢复默认」清空（可以撤销）。只支持 CSS；不能引用网上的样式表、字体和图片（免得把界面上的字带出去），图片用 data: 地址。',
+          'CSS 写坏了、界面看不清了（macOS）：完全退出应用（`⌘Q`），按住 `⌥` 再打开、一直按到窗口出来，这一次不加载自定义 CSS，回到这里改好。Windows 上没有这个办法：退出应用，删掉 %APPDATA%\\SpringSense Homework\\custom-theme.css 再打开。'
         ],
         keywords: ['css', '样式', '主题', '变量', '皮肤', 'theme']
       }
@@ -525,7 +525,7 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: '`Esc`', action: '清掉多选', where: '文件栏' },
   { keys: '`↵`', action: '记下这一条，接着写下一条', where: '备忘录' },
   { keys: '`↑` / `↓`', action: '换到上一条 / 下一条', where: '备忘录' },
-  { keys: '按住 `⌥` 打开应用', action: '这一次不加载自定义 CSS', where: '启动时（macOS）' },
+  { keys: '按住 `⌥` 打开应用', action: '这一次不加载自定义 CSS（先完全退出，一直按到窗口出来）', where: '启动时（macOS）' },
   { keys: '`←` / `→`', action: '上一步 / 下一步', where: '引导' },
   { keys: '`Esc`', action: '关掉引导', where: '引导' }
 ]
