@@ -543,6 +543,15 @@ async function typeRightOfFormula(page, fx) {
       return { tone: 'dark', labelLuma: Math.round(((0.2126 * r + 0.7152 * g + 0.0722 * b) / 255) * 100) / 100 }
     }), 20_000, '液态玻璃自动变色')
     if (out.tone.labelLuma < 0.6) throw new Error('自动变色后字不够亮：' + JSON.stringify(out.tone))
+    // 鼠标停在液态的导航栏上底色加深（0.2.37 起，#43 作者补充的）
+    const railAlpha = () => a.page.locator('[data-glass=rail]').evaluate((n) => Number((getComputedStyle(n).backgroundColor.match(/([\d.]+)\)$/) || [])[1] || 1))
+    const restAlpha = await railAlpha()
+    const railBox = await a.page.locator('[data-glass=rail]').boundingBox()
+    await a.page.mouse.move(railBox.x + railBox.width / 2, railBox.y + railBox.height - 160)
+    out.hover = await until(async () => {
+      const v = await railAlpha()
+      return v > restAlpha + 0.2 ? { rest: restAlpha, hover: v } : null
+    }, 10_000, '导航栏悬停加深')
     out.customCss = await until(() => a.page.evaluate(() => {
       const v = getComputedStyle(document.documentElement).getPropertyValue('--ss-primary').trim()
       return document.getElementById('ss-custom-css') && /200,\s*30,\s*40/.test(v) ? v : null
