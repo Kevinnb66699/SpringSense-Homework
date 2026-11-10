@@ -1,5 +1,7 @@
 import { useEffect, type RefObject } from 'react'
+import { backdropLuma, cssColorLuma, nextTone, type GlassTone } from '@shared/backdrop'
 import { LENS, lensFilterMarkup, lensKey, lensMap, lensSize } from '../components/wallpaper/liquidLens'
+import { api } from '../lib/api'
 
 /** 每个选了液态的区域对应哪些元素（和 wallpaper.css 里液态的规则一致） */
 const REGION_SELECTORS: Record<string, string> = {
@@ -12,6 +14,9 @@ const QUIET = '.vditor, .cm-editor, .xterm, .liquid-glass-defs'
 /** 页面变了之后多久重新找一次玻璃；玻璃大小停止变化多久之后才重算位移图（展开收起、拖窗口的动画里不算中间的大小） */
 const SCAN_DELAY = 150
 const RESIZE_SETTLE = 150
+/** 多久量一次玻璃后面有多亮（动态壁纸会变）；玻璃刚出现、大小刚变时过一小会儿先量一次 */
+const TONE_INTERVAL = 2000
+const TONE_SOON = 400
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
 
@@ -20,7 +25,9 @@ const SVG_NS = 'http://www.w3.org/2000/svg'
  * 显示壁纸、有区域选了液态（<html data-wallpaper data-liquid>）时，找出这些区域的玻璃，按每块的大小和圆角做一个透镜滤镜
  * （同样大小的共用一个），写到元素的 --liquid-lens 上，wallpaper.css 的 backdrop-filter 用它。
  * 玻璃大小停止变化后重算（变化中先用旧的），圆角变了（滑块、预设）跟着重算；页面换了（新的卡片）重新找；不再是液态的拿掉；
- * 没人用的滤镜删掉。没有液态时不看页面的变动
+ * 没人用的滤镜删掉。没有液态时不看页面的变动。
+ * 自动变色（issue #43）：每隔一会儿量一下每块玻璃后面有多亮（主进程截窗口，见 shared/backdrop.ts），写在 data-glass-tone 上——
+ * 后面暗就用深色的样子（底色变暗、字变浅），亮就用浅色的样子，和应用是浅色还是深色无关；中间有死区，不会来回闪
  */
 export function useLiquidLens(defs: RefObject<SVGSVGElement | null>): void {
   useEffect(() => {
@@ -35,6 +42,9 @@ export function useLiquidLens(defs: RefObject<SVGSVGElement | null>): void {
     const sizes = new Map<HTMLElement, [number, number]>()
     let resizeTimer = 0
     let scanTimer = 0
+    let toneTimer = 0
+    let toneSoon = 0
+    let sampling = false
     let watching = false
 
     const build = (key: string, w: number, h: number, r: number): void => {
@@ -89,14 +99,51 @@ export function useLiquidLens(defs: RefObject<SVGSVGElement | null>): void {
       clearTimeout(resizeTimer)
       resizeTimer = window.setTimeout(() => {
         for (const el of tracked.keys()) apply(el)
+        sampleSoon()
       }, RESIZE_SETTLE)
     })
+    /** 量一下每块玻璃后面有多亮，定深浅 */
+    const sampleTones = async (): Promise<void> => {
+      if (!watching || sampling || document.visibilityState === 'hidden') return
+      const els = [...tracked.keys()].filter((el) => el.isConnected)
+      if (!els.length) return
+      sampling = true
+      try {
+        const rects = els.map((el) => {
+          const r = el.getBoundingClientRect()
+          return { x: r.left, y: r.top, width: r.width, height: r.height }
+        })
+        const lumas = await api.app.sampleBackdrop(rects)
+        if (!lumas) return
+        const themeTone: GlassTone = root.dataset.theme === 'dark' ? 'dark' : 'light'
+        els.forEach((el, i) => {
+          const measured = lumas[i]
+          if (measured == null || !tracked.has(el)) return
+          // 量到的是玻璃底色和后面混在一起的：按底色倒推后面有多亮
+          const tint = cssColorLuma(getComputedStyle(el).backgroundColor)
+          const behind = tint ? backdropLuma(measured, tint[0], tint[1]) : measured
+          const tone = nextTone(behind, (el.dataset.glassTone as GlassTone | undefined) ?? themeTone)
+          // 和应用的深浅一样时不写（什么都不变）；相反时写上，CSS 换另一套样子
+          if (tone === themeTone) delete el.dataset.glassTone
+          else if (el.dataset.glassTone !== tone) el.dataset.glassTone = tone
+        })
+      } catch (err) {
+        console.error('[liquid] 量玻璃后面的亮度失败:', err)
+      } finally {
+        sampling = false
+      }
+    }
+    const sampleSoon = (): void => {
+      clearTimeout(toneSoon)
+      toneSoon = window.setTimeout(() => void sampleTones(), TONE_SOON)
+    }
     const release = (el: HTMLElement): void => {
       unuse(tracked.get(el))
       tracked.delete(el)
       sizes.delete(el)
       ro.unobserve(el)
       el.style.removeProperty('--liquid-lens')
+      delete el.dataset.glassTone
     }
     const mo = new MutationObserver((records) => {
       if (records.every((r) => r.target instanceof Element && !!r.target.closest(QUIET))) return
@@ -109,8 +156,14 @@ export function useLiquidLens(defs: RefObject<SVGSVGElement | null>): void {
     function scan(): void {
       scanTimer = 0
       const regions = root.dataset.wallpaper === 'true' ? (root.dataset.liquid ?? '').split(/\s+/).filter((r) => r in REGION_SELECTORS) : []
-      if (regions.length && !watching) mo.observe(document.body, { childList: true, subtree: true })
-      if (!regions.length && watching) mo.disconnect()
+      if (regions.length && !watching) {
+        mo.observe(document.body, { childList: true, subtree: true })
+        toneTimer = window.setInterval(() => void sampleTones(), TONE_INTERVAL)
+      }
+      if (!regions.length && watching) {
+        mo.disconnect()
+        clearInterval(toneTimer)
+      }
       watching = regions.length > 0
       const want = new Set<HTMLElement>()
       for (const r of regions) document.querySelectorAll<HTMLElement>(REGION_SELECTORS[r]).forEach((el) => want.add(el))
@@ -134,7 +187,12 @@ export function useLiquidLens(defs: RefObject<SVGSVGElement | null>): void {
       ro.disconnect()
       clearTimeout(resizeTimer)
       clearTimeout(scanTimer)
-      for (const el of tracked.keys()) el.style.removeProperty('--liquid-lens')
+      clearTimeout(toneSoon)
+      clearInterval(toneTimer)
+      for (const el of tracked.keys()) {
+        el.style.removeProperty('--liquid-lens')
+        delete el.dataset.glassTone
+      }
       tracked.clear()
       sizes.clear()
       for (const f of filters.values()) f.el.remove()

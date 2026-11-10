@@ -1,5 +1,6 @@
 // 渲染进程可调用的全部主进程接口。IPC 通道名 = `${namespace}.${method}`。
 // 主进程中每个 namespace 由 src/main/api/<namespace>.ts 实现。
+import type { BackdropRect } from './backdrop'
 import type { AIProviderUpdate } from './aiProvider'
 import type { ManualAssignment, ManualAssignmentInput } from './manualAssignments'
 import type { PlazaDetail, PlazaFields, PlazaItem, PlazaList } from './plaza'
@@ -82,6 +83,11 @@ export interface Api {
     openExternal(url: string): Promise<void>
     /** 在 Finder 中打开课程仓库根目录 */
     revealReposRoot(): Promise<void>
+    /**
+     * 液态玻璃自动变色：这几块玻璃（CSS 像素的位置）边上那一圈现在的亮度（0–1，玻璃底色和后面的壁纸混在一起）。
+     * 截不到窗口时返回 null；某一块不在窗口里时那一项是 null
+     */
+    sampleBackdrop(rects: BackdropRect[]): Promise<(number | null)[] | null>
     /** 弹出选择文件夹的对话框；取消返回 null */
     pickFolder(opts: { title: string; defaultPath?: string }): Promise<string | null>
     /** 可以一次选几个文件夹；取消返回 [] */

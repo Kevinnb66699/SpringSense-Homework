@@ -520,6 +520,15 @@ async function start(): Promise<void> {
         const wc = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null
         if (!wc || !unsavedContents.has(wc.id)) return true
         return (await requestSaveAll(wc)) === 'ok'
+      },
+      // 液态玻璃自动变色：截窗口缩小到约 320 像素宽再交给 shared/backdrop.ts 量亮度（不留图、不存盘）
+      async captureWindow() {
+        if (!mainWindow || mainWindow.isDestroyed()) return null
+        const shot = await mainWindow.webContents.capturePage()
+        if (shot.isEmpty()) return null
+        const small = shot.resize({ width: 320, quality: 'good' })
+        const { width, height } = small.getSize()
+        return { width, height, data: new Uint8Array(small.toBitmap()), cssWidth: mainWindow.getContentSize()[0] }
       }
     }
   })
