@@ -36,16 +36,21 @@ export function glassBackground(glass: GlassStyle, dark: boolean): string {
 
 /**
  * 液态玻璃（「常规」，仿 macOS 26）的底色：同一个颜色，但清透得多——透过去看得见被透镜弯过的壁纸。
- * 「不透明度」「可读性保真」照样起作用，只是范围小（默认的 55% / 100% 时浅色约 24%、深色约 40%）
+ * 「不透明度」「可读性保真」照样起作用，只是范围小（默认的 55% / 100% 时浅色约 24%、深色约 40%）。
+ * deepen：再加深多少（0–1，把剩下的透明的部分盖掉这么多；鼠标停在导航栏上时用，见 LIQUID_HOVER_DEEPEN）
  */
-export function liquidBackground(glass: GlassStyle, dark: boolean): string {
+export function liquidBackground(glass: GlassStyle, dark: boolean, deepen = 0): string {
   const fidelity = glass.fidelity ?? 100
   const tint = glassTint(glass.color, dark, fidelity)
   const floor = (dark ? .30 : .12) * fidelity / 100
   const frost = glass.opacity / 100 * .25
-  const alpha = Math.min(1, Math.max(0, floor + frost * (1 - floor)))
+  const base = Math.min(1, Math.max(0, floor + frost * (1 - floor)))
+  const alpha = Math.min(1, base + Math.min(1, Math.max(0, deepen)) * (1 - base))
   return `rgba(${[1, 3, 5].map(i => parseInt(tint.slice(i, i + 2), 16)).join(', ')}, ${alpha.toFixed(4)})`
 }
+
+/** 鼠标停在液态的导航栏上时底色加深多少（issue #43 的补充：默认时浅色约 24% → 58%、深色约 40% → 67%） */
+export const LIQUID_HOVER_DEEPEN = .45
 
 /** 液态玻璃的模糊：在透镜后面（先弯再模糊），只用「背景模糊」的 35%（默认 6px 时约 2px），弯过的壁纸才看得清 */
 export function liquidBlur(glass: GlassStyle): number {

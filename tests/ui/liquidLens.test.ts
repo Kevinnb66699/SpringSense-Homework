@@ -1,7 +1,7 @@
 // 液态玻璃（「常规」）：透镜位移图的算法、滤镜的内容，和液态用的底色、模糊
 import { describe, expect, it } from 'vitest'
 import { LENS, LENS_FRINGE, LENS_MAP_MAX, lensFilterMarkup, lensKey, lensMap, lensMapSize, lensSize, lensVector } from '../../src/renderer/src/components/wallpaper/liquidLens'
-import { glassBackground, liquidBackground, liquidBlur } from '../../src/renderer/src/theme/glass'
+import { glassBackground, LIQUID_HOVER_DEEPEN, liquidBackground, liquidBlur } from '../../src/renderer/src/theme/glass'
 import { defaultAppearance } from '../../src/shared/wallpaper'
 
 const len = ([x, y]: [number, number]): number => Math.hypot(x, y)
@@ -105,6 +105,14 @@ describe('液态的底色和模糊：比磨砂清透得多，滑块照样起作�
     // 不透明度调高更不透明；保真、不透明度都是 0 时完全透明
     expect(alpha(liquidBackground({ ...glass, opacity: 100 }, false))).toBeGreaterThan(alpha(liquidBackground(glass, false)))
     expect(alpha(liquidBackground({ ...glass, opacity: 0, fidelity: 0 }, false))).toBe(0)
+  })
+
+  it('鼠标停在导航栏上时加深：默认浅色约 24% → 58%、深色约 40% → 67%；本来就不透明的不变', () => {
+    const alpha = (rgba: string): number => Number(rgba.match(/, ([\d.]+)\)$/)![1])
+    expect(alpha(liquidBackground(glass, false, LIQUID_HOVER_DEEPEN))).toBeCloseTo(0.241 + 0.45 * (1 - 0.241), 2)
+    expect(alpha(liquidBackground(glass, true, LIQUID_HOVER_DEEPEN))).toBeCloseTo(0.396 + 0.45 * (1 - 0.396), 2)
+    expect(liquidBackground(glass, false, LIQUID_HOVER_DEEPEN).replace(/[\d.]+\)$/, '')).toBe(liquidBackground(glass, false).replace(/[\d.]+\)$/, ''))
+    expect(alpha(liquidBackground({ ...glass, opacity: 100, fidelity: 100, color: '#20232b' }, false, 1))).toBe(1)
   })
 
   it('模糊用「背景模糊」的 35%', () => {

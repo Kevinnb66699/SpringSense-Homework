@@ -90,4 +90,12 @@ test('壁纸的深浅和应用一样：什么都不变（不写 data-glass-tone�
   expect(await tone(page, 'rail')).toBeNull()
   expect(await tone(page, 'header')).toBeNull()
   expect(await luma(page, HEADER_TITLE)).toBeLessThan(0.3)
+  // 鼠标停在导航栏上：底色加深（不透明度变大），移开恢复（issue #43 作者补充的）
+  const alpha = (): Promise<number> => page.locator('[data-glass=rail]').evaluate((n) => Number(getComputedStyle(n).backgroundColor.match(/([\d.]+)\)$/)?.[1] ?? 1))
+  const before = await alpha()
+  const box = (await page.locator('[data-glass=rail]').boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height - 160)
+  await expect.poll(alpha).toBeGreaterThan(before + 0.25)
+  await page.mouse.move(box.x + box.width + 300, box.y + 300)
+  await expect.poll(alpha).toBeCloseTo(before, 2)
 })

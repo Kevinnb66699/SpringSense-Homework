@@ -46,7 +46,15 @@ function glassVars([key, label, liquid]: (typeof GLASS_REGIONS)[number]): CssVar
           // 后面的壁纸和应用的深浅相反时，这块玻璃自动换成另一套（wallpaper.css 的 data-glass-tone）用的底色
           v(`glass-${key}-liquid-bg-light`, `${label}液态玻璃自动换成浅色时的底色`),
           v(`glass-${key}-liquid-bg-dark`, `${label}液态玻璃自动换成深色时的底色`),
-          v(`glass-${key}-liquid-blur`, `${label}液态玻璃透镜后面的模糊`)
+          v(`glass-${key}-liquid-blur`, `${label}液态玻璃透镜后面的模糊`),
+          // 鼠标停在液态的导航栏上时加深的底色（wallpaper.css 只给导航栏用）
+          ...(key === 'rail'
+            ? [
+                v('glass-rail-liquid-bg-hover', '鼠标停在导航栏上时液态玻璃加深的底色'),
+                v('glass-rail-liquid-bg-light-hover', '鼠标停在导航栏上、自动换成浅色时加深的底色'),
+                v('glass-rail-liquid-bg-dark-hover', '鼠标停在导航栏上、自动换成深色时加深的底色')
+              ]
+            : [])
         ]
       : [])
   ]
@@ -225,7 +233,7 @@ export const CUSTOM_CSS_EXAMPLE = `/* 例子：主色换成玫红、卡片圆角
 h2 { font-weight: 500; }`
 
 /** 浅色、深色一样的变量（tokens.css 的 [data-theme='dark'] 里没有的、ThemeRoot 不按深浅算的玻璃参数）；别的都随深浅变 */
-const UNTHEMED = /^--(ss-(font|font-mono|radius-[a-z]+|motion|motion-fast|ease|course-[a-z0-9]+)|glass-[a-z]+-(blur|border|radius|filter|liquid-blur|liquid-bg-light|liquid-bg-dark)|liquid-gap)$/
+const UNTHEMED = /^--(ss-(font|font-mono|radius-[a-z]+|motion|motion-fast|ease|course-[a-z0-9]+)|glass-[a-z]+-(blur|border|radius|filter|liquid-blur|liquid-bg-light|liquid-bg-dark|liquid-bg-light-hover|liquid-bg-dark-hover)|liquid-gap)$/
 
 /** 浅色、深色的值不一样：点了插进 :root[data-theme="现在的"] { } 里，只改现在这一套（不把浅色的值也用到深色上） */
 export function themed(name: string): boolean {

@@ -5,7 +5,7 @@ import { useWallpaper } from '../store/wallpaper'
 import { palettes } from '@shared/appearancePresets'
 import { AccentContext, mixColor, onAccent } from './accent'
 import { customTheme } from './customTheme'
-import { glassBackground, liquidBackground, liquidBlur } from './glass'
+import { glassBackground, LIQUID_HOVER_DEEPEN, liquidBackground, liquidBlur } from './glass'
 import { resolveGlassStyle } from '@shared/glass'
 import type { GlassRegion, GlassStyle } from '@shared/wallpaper'
 
@@ -63,6 +63,10 @@ export default function ThemeRoot({ children }: { children: React.ReactNode }): 
       // 自动变色（玻璃后面和应用的深浅相反时）用另一套的底色
       style.setProperty(`--${prefix}-liquid-bg-light`, liquidBackground(glass, false))
       style.setProperty(`--${prefix}-liquid-bg-dark`, liquidBackground(glass, true))
+      // 鼠标停在上面时加深的底色（现在用在导航栏上）
+      style.setProperty(`--${prefix}-liquid-bg-hover`, liquidBackground(glass, dark, LIQUID_HOVER_DEEPEN))
+      style.setProperty(`--${prefix}-liquid-bg-light-hover`, liquidBackground(glass, false, LIQUID_HOVER_DEEPEN))
+      style.setProperty(`--${prefix}-liquid-bg-dark-hover`, liquidBackground(glass, true, LIQUID_HOVER_DEEPEN))
       style.setProperty(`--${prefix}-liquid-blur`, `${liquidBlur(glass)}px`)
     }
     const global = appearance.glass.global

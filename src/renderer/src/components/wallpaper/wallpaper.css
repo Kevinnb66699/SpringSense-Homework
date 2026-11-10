@@ -87,6 +87,10 @@ html[data-wallpaper=true][data-liquid~=header] [data-glass=header][data-glass-to
 html[data-wallpaper=true][data-liquid~=header] [data-glass=header][data-glass-tone=light] { background:var(--glass-header-liquid-bg-light) !important; }
 html[data-wallpaper=true][data-liquid~=cards] [data-glass-tone=dark]:is([data-glass=cards], [data-glass=content] :is(.ant-card,.ant-collapse,.ant-table)) { background:var(--glass-cards-liquid-bg-dark) !important; }
 html[data-wallpaper=true][data-liquid~=cards] [data-glass-tone=light]:is([data-glass=cards], [data-glass=content] :is(.ant-card,.ant-collapse,.ant-table)) { background:var(--glass-cards-liquid-bg-light) !important; }
+/* 鼠标停在液态的导航栏上：底色加深（浅色 / 深色的样子各自加深），字更清楚；移开恢复，有过渡（issue #43 里作者补充的） */
+html[data-wallpaper=true][data-liquid~=rail] [data-glass=rail]:hover { background:var(--glass-rail-liquid-bg-hover) !important; }
+html[data-wallpaper=true][data-liquid~=rail] [data-glass=rail][data-glass-tone=dark]:hover { background:var(--glass-rail-liquid-bg-dark-hover) !important; }
+html[data-wallpaper=true][data-liquid~=rail] [data-glass=rail][data-glass-tone=light]:hover { background:var(--glass-rail-liquid-bg-light-hover) !important; }
 /* 换深浅时里面的东西淡入一下（底色、高光本来就有过渡） */
 html[data-wallpaper=true] [data-glass-tone] > * { animation:liquid-tone-in var(--ss-motion) var(--ss-ease); }
 @keyframes liquid-tone-in { from { opacity:.35; } }
