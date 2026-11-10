@@ -521,6 +521,9 @@ async function typeRightOfFormula(page, fx) {
     const wid = '123e4567-e89b-12d3-a456-426614174000'
     const liquid = { color: '#20232b', opacity: 55, blur: 6, border: 20, radius: 14, fidelity: 100, material: 'liquid' }
     writeFileSync(join(userData, 'wallpapers.json'), JSON.stringify({ version: 1, appearance: { enabled: true, activeId: wid, theme: 'light', glass: { global: liquid } }, items: [{ id: wid, name: 'grid', kind: 'image', entry: 'grid.svg', sourcePath: grid, addedAt: '2026-11-09T00:00:00Z', hidden: false, favorite: false, properties: [], values: {} }] }))
+    // 自定义 CSS（0.2.36 起）：userData 里写好的要在启动时用上（没按住 ⌥）
+    writeFileSync(join(userData, 'custom-theme.css'), ':root { --ss-primary: rgb(200, 30, 40) !important; }\n')
+    writeFileSync(join(userData, 'custom-theme.json'), JSON.stringify({ enabled: true }))
     a = await launch(userData, base, fxEnv)
     out.liquid = await until(async () => {
       return a.page.evaluate(() => {
@@ -531,6 +534,19 @@ async function typeRightOfFormula(page, fx) {
         return ok(header) && ok(rail) ? { header: id(header), rail: id(rail), liquid: document.documentElement.dataset.liquid } : null
       })
     }, 20_000, '液态玻璃的透镜')
+    // 液态玻璃自动变色（0.2.36 起，issue #43）：网格壁纸是深色、应用是浅色 → 导航栏变成深色的样子，字变浅
+    out.tone = await until(() => a.page.evaluate(() => {
+      const rail = document.querySelector('[data-glass=rail]')
+      const label = rail && rail.querySelector('button:not([aria-current]) span:last-child')
+      if (!rail || rail.getAttribute('data-glass-tone') !== 'dark' || !label) return null
+      const [r, g, b] = getComputedStyle(label).color.match(/[\d.]+/g).map(Number)
+      return { tone: 'dark', labelLuma: Math.round(((0.2126 * r + 0.7152 * g + 0.0722 * b) / 255) * 100) / 100 }
+    }), 20_000, '液态玻璃自动变色')
+    if (out.tone.labelLuma < 0.6) throw new Error('自动变色后字不够亮：' + JSON.stringify(out.tone))
+    out.customCss = await until(() => a.page.evaluate(() => {
+      const v = getComputedStyle(document.documentElement).getPropertyValue('--ss-primary').trim()
+      return document.getElementById('ss-custom-css') && /200,\s*30,\s*40/.test(v) ? v : null
+    }), 20_000, '自定义 CSS')
   } catch (err) {
     out.error = String(err && err.message ? err.message.split('\n')[0] : err)
     if (a) await a.page.screenshot({ path: join(WORK, 'error.png') }).catch(() => {})
