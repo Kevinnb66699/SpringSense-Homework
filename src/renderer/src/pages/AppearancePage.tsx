@@ -8,6 +8,7 @@ import { useAccent } from '../theme/accent'
 import { api } from '../lib/api'
 import { useWallpaper } from '../store/wallpaper'
 import HelpHint from '../components/guide/HelpHint'
+import CustomCssPanel from '../components/appearance/CustomCssPanel'
 import './AppearancePage.css'
 
 const kindName = { image: '图片', video: '视频', web: '网页', scene: '场景' }
@@ -146,7 +147,7 @@ export default function AppearancePage(): React.JSX.Element {
     <div className="appearance-intro"><div><h2>让作业空间，也有你的风景</h2><p>本机壁纸库 · 动态播放 · 自定义外观</p></div><Space><Switch aria-label="启用背景壁纸" checked={s.enabled} onChange={v => change(a => { a.enabled = v })} /><span>背景壁纸</span><Button icon={b.paused ? <PlayCircleOutlined /> : <PauseOutlined />} onClick={() => playback('paused', !b.paused)}>{b.paused ? '继续播放' : '暂停播放'}</Button></Space></div>
     {error && <Alert type="error" title={error} />}
     <div className="appearance-current"><span>当前：{active?.name ?? '尚未选择壁纸'}</span><span>设置自动保存 · 仅作为 SpringSense 应用背景</span></div>
-    <fieldset disabled={busy} style={{border:0,padding:0,margin:0,minWidth:0}}><Tabs items={[{key:'library',label:`壁纸库 (${state.items.filter(i => !i.builtin).length})`,children:library},{key:'visual',label:'画面与主题',children:visual},{key:'playback',label:'播放与轮播',children:playing},{key:'glass',label:'玻璃效果',children:glassTab},{key:'fonts',label:'字体',children:fonts},{key:'effects',label:'互动特效',children:fx},{key:'author',label:'作者参数',children:author},{key:'credits',label:'致谢',children:credits}]} /></fieldset>
+    <fieldset disabled={busy} style={{border:0,padding:0,margin:0,minWidth:0}}><Tabs items={[{key:'library',label:`壁纸库 (${state.items.filter(i => !i.builtin).length})`,children:library},{key:'visual',label:'画面与主题',children:visual},{key:'playback',label:'播放与轮播',children:playing},{key:'glass',label:'玻璃效果',children:glassTab},{key:'fonts',label:'字体',children:fonts},{key:'css',label:'自定义 CSS',children:<CustomCssPanel />},{key:'effects',label:'互动特效',children:fx},{key:'author',label:'作者参数',children:author},{key:'credits',label:'致谢',children:credits}]} /></fieldset>
     <div className="appearance-footer"><Space wrap><Button disabled={busy} onClick={() => run(async () => { if (await api.wallpaper.exportPreset()) void message.success('外观预设已导出') })}>导出外观预设</Button><Button disabled={busy} onClick={() => run(() => api.wallpaper.importPreset())}>导入外观预设</Button><Popconfirm title="恢复默认外观？" description="壁纸库和导入的文件会保留。" onConfirm={() => change(a => { const defaults: AppearanceSettings = defaultAppearance(); defaults.activeId = a.activeId; Object.assign(a, defaults) })}><Button disabled={busy}>恢复默认外观</Button></Popconfirm></Space></div>
   </div>
 }

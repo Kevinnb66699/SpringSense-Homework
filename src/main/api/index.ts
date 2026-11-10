@@ -21,9 +21,10 @@ import { createSshApi } from './ssh'
 import { createTabsApi } from './tabs'
 import { createTerminalApi } from './terminal'
 
-export function createApi(ctx: AppContext, updater: Updater, wallpaper: Api['wallpaper'], terminals: TerminalManager): Api {
+export function createApi(ctx: AppContext, updater: Updater, wallpaper: Api['wallpaper'], terminals: TerminalManager, customCss: Api['customCss']): Api {
   return {
     wallpaper,
+    customCss,
     app: createAppApi(ctx, updater),
     settings: createSettingsApi(ctx),
     guide: createGuideApi(ctx),

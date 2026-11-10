@@ -1,0 +1,194 @@
+/* 外观壁纸 →「自定义 CSS」。切到这一页时淡入（antd 把没选中的页 display: none，切回来动画重新放）；时长、缓动只用 tokens */
+.panel {
+  animation: fadeIn var(--ss-motion) var(--ss-ease);
+}
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+.loading {
+  display: flex;
+  justify-content: center;
+  padding: 48px 0;
+}
+
+/* 左边编辑器，右边主题变量；窄的时候上下排 */
+.workbench {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 20px;
+  margin-top: 16px;
+  animation: fadeIn var(--ss-motion) var(--ss-ease);
+}
+@media (max-width: 1100px) {
+  .workbench {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.editorCol,
+.varsCol {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.editor {
+  height: 440px;
+  border: 1px solid var(--ss-border);
+  border-radius: var(--ss-radius-control);
+  overflow: hidden;
+  opacity: 1;
+  transition:
+    opacity var(--ss-motion) var(--ss-ease),
+    border-color var(--ss-motion-fast) var(--ss-ease);
+}
+.editor:focus-within {
+  border-color: var(--ss-primary);
+}
+/* 开关关着：编辑器淡一点（还能写） */
+.editorOff {
+  opacity: 0.6;
+}
+.note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ss-text-3);
+}
+.gapTop {
+  padding-top: 10px;
+}
+.gapBottom {
+  padding-bottom: 12px;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 12px 0 4px;
+}
+.size {
+  font-size: 12px;
+  color: var(--ss-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.varsHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.varsHead :global(.ant-input-affix-wrapper) {
+  max-width: 220px;
+}
+.varsHint {
+  margin: 8px 0 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ss-text-3);
+}
+.varList {
+  height: 440px;
+  overflow-y: auto;
+  border: 1px solid var(--ss-border);
+  border-radius: var(--ss-radius-control);
+  padding: 4px 6px 8px;
+  background: var(--ss-surface);
+}
+.groupTitle {
+  margin: 10px 6px 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ss-text-3);
+}
+
+/* 搜索时没对上的收起来：高度（grid 的行 1fr ↔ 0fr）和透明度一起过渡，收起放完后 visibility: hidden（点不到、读屏不读） */
+.fold {
+  display: grid;
+  /* 列不比里面最宽的字宽：长的值（字体列表）在行里截断 */
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition:
+    grid-template-rows var(--ss-motion) var(--ss-ease),
+    opacity var(--ss-motion) var(--ss-ease),
+    visibility 0s;
+}
+.folded {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    grid-template-rows var(--ss-motion) var(--ss-ease),
+    opacity var(--ss-motion) var(--ss-ease),
+    visibility 0s linear var(--ss-motion);
+}
+.foldInner {
+  min-width: 0;
+  min-height: 0;
+  overflow: clip;
+  overflow-clip-margin: 4px;
+}
+
+.variable {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ss-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--ss-motion-fast) var(--ss-ease);
+}
+.variable:hover {
+  background: var(--ss-hover);
+}
+.variable:focus-visible {
+  outline: none;
+  box-shadow: var(--ss-focus-ring);
+}
+.varTop {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.swatch {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1px rgba(128, 128, 128, 0.35);
+}
+.varName {
+  flex: none;
+  font-family: var(--ss-font-mono);
+  font-size: 12px;
+  color: var(--ss-primary-text);
+}
+.varValue {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  font-family: var(--ss-font-mono);
+  font-size: 11px;
+  color: var(--ss-text-3);
+}
+.varDesc {
+  font-size: 12px;
+  color: var(--ss-text-2);
+}

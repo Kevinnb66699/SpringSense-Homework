@@ -1,6 +1,7 @@
 // 渲染进程可调用的全部主进程接口。IPC 通道名 = `${namespace}.${method}`。
 // 主进程中每个 namespace 由 src/main/api/<namespace>.ts 实现。
 import type { AIProviderUpdate } from './aiProvider'
+import type { CustomCssState } from './customCss'
 import type { ManualAssignment, ManualAssignmentInput } from './manualAssignments'
 import type { PlazaDetail, PlazaFields, PlazaItem, PlazaList } from './plaza'
 import type { AppearanceSettings, AuthorValue, WallpaperState, WallpaperImportResult, WallpaperRuntime } from './wallpaper'
@@ -71,6 +72,17 @@ export interface Api {
     exportPreset(): Promise<boolean>
     importPreset(): Promise<WallpaperState>
     runtime(): Promise<WallpaperRuntime>
+  }
+  /** 自定义 CSS（外观壁纸 → 自定义 CSS）：存在 userData 的 custom-theme.css / custom-theme.json（见 main/core/customCss.ts） */
+  customCss: {
+    /** 存着的 CSS、开关；skipped = 这次启动时按住了 ⌥（这一次不加载） */
+    get(): Promise<CustomCssState>
+    /** 只改传了的项；CSS 超过 200 KB 时报错、不保存 */
+    save(patch: { css?: string; enabled?: boolean }): Promise<CustomCssState>
+    /** 选一个 .css 文件，换掉现在的 CSS 并存好（开关不动）；取消返回 null */
+    importFile(): Promise<{ state: CustomCssState; name: string } | null>
+    /** 把存着的 CSS 存成 .css 文件；取消返回 false */
+    exportFile(): Promise<boolean>
   }
   app: {
     /** 同步所有课程（fetch + merge 课程库），然后为新的/变化的作业调用 DeepSeek 提取信息 */

@@ -15,10 +15,12 @@ import { FILE_SCHEME, fromFileUrl } from '@shared/fileUrl'
 import type { AppEvent, AppVersionInfo } from '@shared/types'
 import { undoBootAttempt, type ShellInfo } from '../boot/hot'
 import { createApi } from './api'
+import { createCustomCssApi, type CssFileDialogs } from './api/customCss'
 import { aiRelayFromEnv } from './core/aiProvider'
 import { createAutoRefresh } from './core/autoRefresh'
 import { serveClassmateFile } from './core/classmates'
 import { createContext, type AppContext, type SecretCodec, type ShellOps } from './core/context'
+import { CustomCssStore, optionHeldAtLaunch } from './core/customCss'
 import { hasHeldFiles, importTracker, trashHeldFiles } from './core/fileHistory'
 import { importPaths } from './core/files'
 import { createMemoReminderScheduler, type MemoReminderScheduler } from './core/memoReminders'
@@ -101,6 +103,8 @@ let memoReminders: MemoReminderScheduler | null = null
 let terminals: TerminalManager | null = null
 /** 菜单栏图标和 Dock 角标（macOS）：作业有变化、刷新结束时重算 */
 let deadlineTray: DeadlineTray | null = null
+/** 启动时按住了 ⌥ 没有（按住了这次不加载自定义 CSS）：拿到单实例锁就马上查，用户可能看到窗口就松手了 */
+let optionAtLaunch: Promise<boolean> = Promise.resolve(false)
 
 function emit(event: AppEvent): void {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('app-event', event)
@@ -471,6 +475,21 @@ function versionInfo(): { current: AppVersionInfo; shell: ShellInfo | null } {
   }
 }
 
+/** 自定义 CSS 的导入 / 导出对话框（有窗口时挂在窗口上；macOS 不显示对话框标题，同样的话放在 message 里） */
+const CSS_FILTERS = [{ name: 'CSS', extensions: ['css'] }]
+const cssDialogs: CssFileDialogs = {
+  async open() {
+    const opts: Electron.OpenDialogOptions = { title: '导入自定义 CSS', message: '导入自定义 CSS', buttonLabel: '导入', properties: ['openFile'], filters: CSS_FILTERS }
+    const r = mainWindow && !mainWindow.isDestroyed() ? await dialog.showOpenDialog(mainWindow, opts) : await dialog.showOpenDialog(opts)
+    return r.canceled ? null : (r.filePaths[0] ?? null)
+  },
+  async save(defaultName) {
+    const opts: Electron.SaveDialogOptions = { title: '导出自定义 CSS', message: '导出自定义 CSS', defaultPath: defaultName, filters: CSS_FILTERS }
+    const r = mainWindow && !mainWindow.isDestroyed() ? await dialog.showSaveDialog(mainWindow, opts) : await dialog.showSaveDialog(opts)
+    return r.canceled || !r.filePath ? null : r.filePath
+  }
+}
+
 async function start(): Promise<void> {
   if (HIDE_WINDOW) app.dock?.hide()
   // 带了 dock-icon.png 时换掉 Dock 里的图标（现在没带，不做什么；见 dockIcon.ts）
@@ -547,7 +566,8 @@ async function start(): Promise<void> {
   const library = new WallpaperLibrary(app.getPath('userData'), builtins)
   registerWallpaperProtocol(library)
   terminals = createTerminalManager({ emit })
-  const api = createApi(ctx, updater, createWallpaperApi(library), terminals)
+  const customCss = createCustomCssApi(new CustomCssStore(app.getPath('userData')), cssDialogs, optionAtLaunch)
+  const api = createApi(ctx, updater, createWallpaperApi(library), terminals, customCss)
   registerApi(api)
   registerFileImport((courseId, destDir, paths, dir) => importPaths(ctx, courseId, destDir, paths, importTracker(ctx, courseId, dir, destDir)))
   reminders = createReminderScheduler(ctx)
@@ -622,7 +642,10 @@ if (!app.requestSingleInstanceLock()) {
     }
   }
   app.quit()
-} else void app.whenReady().then(start)
+} else {
+  optionAtLaunch = optionHeldAtLaunch(process.env, process.platform)
+  void app.whenReady().then(start)
+}
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()

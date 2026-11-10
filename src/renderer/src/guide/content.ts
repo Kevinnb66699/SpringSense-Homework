@@ -376,7 +376,7 @@ export const GUIDE_MODULES: GuideModule[] = [
   {
     id: 'appearance',
     title: '外观与壁纸',
-    summary: '壁纸、主题色、玻璃效果和字体，改了自动保存。',
+    summary: '壁纸、主题色、玻璃效果、字体和自定义 CSS，改了自动保存。',
     sections: [
       {
         id: 'look-wallpaper',
@@ -410,6 +410,16 @@ export const GUIDE_MODULES: GuideModule[] = [
         title: '字体和互动特效',
         body: ['「字体」里打开「启用自定义字体」，换界面字体、字号、代码字体、光标颜色；「互动特效」里设鼠标点击特效和轨迹（开着背景壁纸时才有）。'],
         keywords: ['字体', '字号', '鼠标', '特效', 'font']
+      },
+      {
+        id: 'look-css',
+        title: '自定义 CSS',
+        body: [
+          '「自定义 CSS」里自己写 CSS 改整个应用的样子：打字停下约 0.3 秒后生效、自动保存；「启用自定义 CSS」开关随时关掉。「主题变量」里列着能改的变量（说明和现在的值），点一下插进编辑器。',
+          '「导入 .css」「导出 .css」读写 CSS 文件，「恢复默认」清空（可以撤销）。只支持 CSS，网上的样式表和字体加载不了。',
+          'CSS 写坏了、界面看不清了：完全退出应用，按住 `⌥` 再打开，这一次不加载自定义 CSS，回到这里改好。'
+        ],
+        keywords: ['css', '样式', '主题', '变量', '皮肤', 'theme']
       }
     ]
   },
@@ -515,6 +525,7 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: '`Esc`', action: '清掉多选', where: '文件栏' },
   { keys: '`↵`', action: '记下这一条，接着写下一条', where: '备忘录' },
   { keys: '`↑` / `↓`', action: '换到上一条 / 下一条', where: '备忘录' },
+  { keys: '按住 `⌥` 打开应用', action: '这一次不加载自定义 CSS', where: '启动时（macOS）' },
   { keys: '`←` / `→`', action: '上一步 / 下一步', where: '引导' },
   { keys: '`Esc`', action: '关掉引导', where: '引导' }
 ]

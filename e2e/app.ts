@@ -31,6 +31,8 @@ export async function launchApp(opts: { userData?: string; env?: Record<string, 
       SPRINGSENSE_FAKE_NOTIFICATIONS: '1',
       // 第一次打开时的引导不自动放（会盖住别的测试要点的按钮）；测引导的用例传 SPRINGSENSE_NO_TOUR: '' 打开
       SPRINGSENSE_NO_TOUR: '1',
+      // 不查启动时按没按住 ⌥（跑测试时正好按着 ⌥ 打字，自定义 CSS 就不加载了）；测这个的用例传 SPRINGSENSE_SAFE_CSS: '1'
+      SPRINGSENSE_SAFE_CSS: '0',
       ...opts.env
     } as Record<string, string>
   })

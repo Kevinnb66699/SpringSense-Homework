@@ -1,5 +1,6 @@
 import { Navigate, Route, Routes } from 'react-router-dom'
 import AppLayout from './components/AppLayout'
+import CustomCssHost from './components/appearance/CustomCssHost'
 import { FeedbackHost } from './lib/feedback'
 import ConflictPage from './pages/ConflictPage'
 import CoursesPage from './pages/CoursesPage'
@@ -37,6 +38,8 @@ export default function App(): React.JSX.Element {
       </Routes>
       {/* 错误详情弹窗（轻提示里的「查看详情」、横幅里的「查看详情」都打开它） */}
       <FeedbackHost />
+      {/* 外观壁纸 → 自定义 CSS：用到整个应用上 */}
+      <CustomCssHost />
     </AppLayout>
   )
 }
