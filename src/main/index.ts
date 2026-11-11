@@ -8,13 +8,14 @@ import { realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { app, BrowserWindow, dialog, ipcMain, net, Notification, powerMonitor, protocol, safeStorage, session, shell, type WebContents } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, Notification, powerMonitor, protocol, safeStorage, session, shell, type WebContents } from 'electron'
 import type { Api } from '@shared/api'
 import { externalUrl } from '@shared/externalUrl'
 import { FILE_SCHEME, fromFileUrl } from '@shared/fileUrl'
 import type { AppEvent, AppVersionInfo } from '@shared/types'
 import { undoBootAttempt, type ShellInfo } from '../boot/hot'
 import { createApi } from './api'
+import { appMenuTemplate } from './appMenu'
 import { createCustomCssApi, type CssFileDialogs } from './api/customCss'
 import { aiRelayFromEnv } from './core/aiProvider'
 import { createAutoRefresh } from './core/autoRefresh'
@@ -492,6 +493,8 @@ const cssDialogs: CssFileDialogs = {
 
 async function start(): Promise<void> {
   if (HIDE_WINDOW) app.dock?.hide()
+  // 自己的应用菜单：没有放大 / 缩小（⌘= ⌘- 留给编辑器的表格），安装包里没有重新载入、开发者工具（appMenu.ts）
+  Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate(!app.isPackaged, process.platform === 'darwin')))
   // 带了 dock-icon.png 时换掉 Dock 里的图标（现在没带，不做什么；见 dockIcon.ts）
   applyDockIcon(join(__dirname, '../renderer'))
   const ctx = createContext({

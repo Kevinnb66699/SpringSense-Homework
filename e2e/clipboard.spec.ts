@@ -1,12 +1,13 @@
 // 「复制」按钮（#30，离线）：设置里 SSH 公钥的「复制」、错误详情里的「复制」真的把文字放进系统剪贴板（以前写剪贴板的权限被拒、却照样显示「已复制」）；
 // 写不进去时显示「复制失败」，剪贴板不变；变成「已复制」/「复制失败」时的颜色过渡跟着「减少动态效果」。
+// 应用菜单换成自己的（#45，main/appMenu.ts）以后，⌘C / ⌘V / ⌘Z / ⇧⌘Z 在 Markdown 编辑器、输入框里照样能用。
 // 会动到系统剪贴板（只有这个文件碰它）：同时跑的几份（几个工作目录各自跑全套、--repeat-each）排队，一次一份；
 // 开始前记下原来的内容，结束时剪贴板里还是这个文件放进去的文字才放回去（中途自己复制了东西就不动）
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
-import { cloneFixtureCourse, createCourseFixture, makeTempDir, removeDir, testContext } from '../tests/helpers/fixtures'
+import { cloneFixtureCourse, createCourseFixture, makeTempDir, removeDir, testContext, writeLocal } from '../tests/helpers/fixtures'
 import { launchApp, nav, type LaunchedApp } from './app'
 
 test.describe.configure({ mode: 'serial' })
@@ -63,7 +64,8 @@ test.beforeAll(async () => {
   written.clear()
   const ctx = testContext(root)
   const fixture = await createCourseFixture(root)
-  await cloneFixtureCourse(ctx, fixture)
+  const course = await cloneFixtureCourse(ctx, fixture)
+  writeLocal(course, { 'assignment-01/notes.md': '复制这一句\n' })
   // 课程库没了：刷新时同步失败，有「查看详情」（错误详情弹窗，带 git 原始输出）
   rmSync(fixture.upstreamBare, { recursive: true, force: true })
   launched = await launchApp({ userData: ctx.paths.userData, env: { SPRINGSENSE_NO_AUTO_REFRESH: '1', SPRINGSENSE_GITHUB_API_BASE: 'http://127.0.0.1:9' } })
@@ -186,6 +188,57 @@ test('错误详情的「复制」：剪贴板里是标题、课程、git 命令�
   }
   await dialog.getByRole('button', { name: '关闭', exact: true }).click()
   await expect(dialog).toHaveCount(0)
+})
+
+test('换了应用菜单（#45）以后 ⌘C / ⌘V / ⌘Z / ⇧⌘Z 照样能用：Markdown 编辑器里、输入框（查找栏）里', async () => {
+  await nav(page, '作业看板').click()
+  await page.getByText('assignment-01').first().click()
+  await page.getByRole('tree').getByText('notes.md', { exact: true }).click()
+  const editor = page.locator('.vditor-ir .vditor-reset').filter({ visible: true }).first()
+  const para = editor.locator('p').first()
+  await expect(para).toHaveText('复制这一句')
+  await setClip('SENTINEL-KEYS')
+  written.add('复制这一句')
+  // 选中这一句 ⌘C，光标放到最后 ⌘V
+  const select = (collapse: boolean): Promise<void> =>
+    para.evaluate((p, c) => {
+      ;(p.closest('.vditor-reset') as HTMLElement).focus()
+      const r = document.createRange()
+      r.selectNodeContents(p.firstChild!)
+      if (c) r.collapse(false)
+      getSelection()?.removeAllRanges()
+      getSelection()?.addRange(r)
+    }, collapse)
+  await select(false)
+  await page.keyboard.press('Meta+C')
+  await expect.poll(readClip).toBe('复制这一句')
+  await select(true)
+  await page.keyboard.press('Meta+V')
+  await expect(para).toHaveText('复制这一句复制这一句')
+  await page.keyboard.press('Meta+Z')
+  await expect(para).toHaveText('复制这一句')
+  await page.keyboard.press('Meta+Shift+Z')
+  await expect(para).toHaveText('复制这一句复制这一句')
+  await page.keyboard.press('Meta+Z')
+  await expect(para).toHaveText('复制这一句')
+
+  // 输入框：查找栏
+  await page.keyboard.press('Meta+F')
+  const field = page.getByRole('textbox', { name: '查找', exact: true })
+  await expect(field).toBeFocused()
+  await field.pressSequentially('abc')
+  written.add('abc')
+  await page.keyboard.press('Meta+A')
+  await page.keyboard.press('Meta+C')
+  await expect.poll(readClip).toBe('abc')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('Meta+V')
+  await expect(field).toHaveValue('abcabc')
+  await page.keyboard.press('Meta+Z')
+  await expect(field).toHaveValue('abc')
+  await page.keyboard.press('Meta+Shift+Z')
+  await expect(field).toHaveValue('abcabc')
+  await page.keyboard.press('Escape')
 })
 
 test('写不进剪贴板时显示「复制失败」，不再假装「已复制」；剪贴板不变', async () => {

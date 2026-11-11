@@ -79,7 +79,8 @@ describe('搜索整份指南', () => {
     const f = searchGuide(GUIDE_MODULES, SHORTCUTS, '⌘F')
     expect(f.sections.has('ws-find')).toBe(true)
     expect(f.sections.has('ws-files')).toBe(false)
-    expect([...f.shortcuts].map((i) => SHORTCUTS[i].keys)).toEqual(['`⌘F`', '`⌥⌘F`'])
+    // 表格的「上方插入行」⇧⌘F 里也有 ⌘F
+    expect([...f.shortcuts].map((i) => SHORTCUTS[i].keys)).toEqual(['`⌘F`', '`⌥⌘F`', '`⌘=` / `⇧⌘F`'])
     const z = searchGuide(GUIDE_MODULES, SHORTCUTS, 'cmd+z')
     expect(z.sections.has('ws-tree')).toBe(true)
     expect(z.shortcuts.size).toBeGreaterThanOrEqual(2)
