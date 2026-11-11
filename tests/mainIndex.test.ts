@@ -127,9 +127,12 @@ function makeElectron(userData: string, lock: boolean) {
     registerSchemesAsPrivileged: vi.fn(),
     handle: vi.fn((scheme: string, fn: ProtocolHandler) => protocolHandlers.set(scheme, fn))
   }
+  // 应用菜单（appMenu.ts 有自己的测试）：只记下设了哪一套
+  const Menu = { buildFromTemplate: vi.fn((t: unknown) => t), setApplicationMenu: vi.fn() }
   const module = {
     app,
     BrowserWindow: FakeWindow,
+    Menu,
     ipcMain,
     dialog,
     net,
@@ -142,6 +145,7 @@ function makeElectron(userData: string, lock: boolean) {
   }
   return {
     module,
+    Menu,
     Notification: FakeNotification,
     app,
     ipcMain,
@@ -413,6 +417,15 @@ describe('单实例', () => {
     e.windows[0].close()
     e.app.emit('second-instance')
     expect(e.alive()).toHaveLength(1)
+  })
+})
+
+describe('应用菜单', () => {
+  it('启动时换成自己的应用菜单（appMenu.ts）：没打包时是开发用的那一套', async () => {
+    const e = await loadMain()
+    const { appMenuTemplate } = await import('../src/main/appMenu')
+    expect(e.Menu.setApplicationMenu).toHaveBeenCalledTimes(1)
+    expect(e.Menu.setApplicationMenu).toHaveBeenCalledWith(appMenuTemplate(true, process.platform === 'darwin'))
   })
 })
 

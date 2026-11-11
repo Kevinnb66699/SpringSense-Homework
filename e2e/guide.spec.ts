@@ -245,9 +245,9 @@ test('指南搜索：只留对上的小节和快捷键、标出搜到的字；�
   await expect(page.locator('[data-guide-section="ws-find"]')).toBeVisible()
   await expect(page.locator('[data-guide-section="ws-submit"]')).toBeHidden()
   await expect(page.locator('#guide-memos')).toBeHidden()
-  // 快捷键表只剩 ⌘F 和 ⌥⌘F 两行
+  // 快捷键表只剩 ⌘F、⌥⌘F 和表格的「上方插入行」⇧⌘F 三行
   const rows = page.getByRole('table', { name: '快捷键' }).getByRole('row')
-  await expect.poll(() => rows.evaluateAll((els) => els.filter((e) => getComputedStyle(e).visibility !== 'hidden').length)).toBe(3)
+  await expect.poll(() => rows.evaluateAll((els) => els.filter((e) => getComputedStyle(e).visibility !== 'hidden').length)).toBe(4)
   // 键帽标出来了
   await expect(page.locator('[data-guide-section="ws-find"] kbd', { hasText: /^⌘F$/ }).first()).toHaveClass(/kbdHit/)
   await page.screenshot({ path: 'test-results/guide-search-key.png' })

@@ -6,6 +6,7 @@ import type { ReadingPosition } from '@shared/types'
 import { useDarkMode } from '../../hooks/useDarkMode'
 import type { TextApplier } from '../../hooks/useEditorTabs'
 import { useFindReplace } from '../../hooks/useFindReplace'
+import { useTableTools } from '../../hooks/useTableTools'
 import { useFeedback } from '../../lib/feedback'
 import { cx } from '../../ui/format'
 import { IconCheckCircle } from '../../ui/icons'
@@ -30,7 +31,9 @@ import MarkdownToolbar from './MarkdownToolbar'
 import { watchMathFallback } from './mathFallback'
 import { followLink } from './openLink'
 import { caretOf, caretRange, followScroll, selectCaret, textOffset, watchInput } from './readingPosition'
+import { watchTableKeys, type TableHost } from './tableActions'
 import { markTableCells } from './tableCells'
+import TableTools from './TableTools'
 import md from './markdown.module.css'
 import styles from './MarkdownEditor.module.css'
 
@@ -101,6 +104,9 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
   const find = useFindReplace(hostRef, ready ? vditorRef.current : null, props.docPath)
   // 打过中文标点补丁的 Lute 加载好了才建编辑器（lute.ts）
   const lute = useLute()
+  // 表格的行和列：表格上面的小工具条、格子里的右键菜单（useTableTools、tableActions.ts）；快捷键在下面的 watchTableKeys
+  const tableHost = useRef<() => TableHost | null>(() => null)
+  const tableTools = useTableTools(wrapRef, () => tableHost.current(), ready)
 
   useEffect(() => {
     const host = hostRef.current
@@ -315,6 +321,13 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
         }
       }
     })
+    // 表格的快捷键（⌘= ⇧⌘F ⌘- …）：光标在格子里时和工具条、右键菜单一样做（tableActions.ts）
+    const tableHostOf = (): TableHost | null => {
+      const root = vditor.vditor.ir?.element
+      return isReady && !disposed && root ? { root, tip: (text) => vditor.tip(text, 3000), edited: () => latest.current.onEdited() } : null
+    }
+    tableHost.current = tableHostOf
+    const stopTableKeys = watchTableKeys(el, tableHostOf)
     // 行首打的 $$：接着打字时变成公式块，光标离开、编辑区失去焦点、⌘S 时变成空公式块（markdownDollars.ts）。按键要在下面的 handleEditorKey 之前看。
     // 失去焦点时变成的：记着的光标（失去焦点时刚记下的）改到公式块里，焦点回来时放到那里
     const stopDollars = watchDollars(el, () => {
@@ -452,6 +465,8 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
       stopMathFallback()
       stopMathCaret()
       stopTables()
+      stopTableKeys()
+      if (tableHost.current === tableHostOf) tableHost.current = () => null
       stopDollars()
       undo?.stop()
       format?.stop()
@@ -475,7 +490,10 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
 
   // 按着 ⌘（Windows 上 Ctrl）时链接显示成可以点的样子；切到别的程序时松开的键收不到，失去焦点时复原
   useEffect(() => {
-    const update = (e: KeyboardEvent): void => setLinkKeys(isMod(e))
+    // 表格工具条派发给 Vditor 的按键（带着 ⌘）不算
+    const update = (e: KeyboardEvent): void => {
+      if (e.isTrusted) setLinkKeys(isMod(e))
+    }
     const reset = (): void => setLinkKeys(false)
     window.addEventListener('keydown', update, true)
     window.addEventListener('keyup', update, true)
@@ -545,6 +563,7 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
 
       <FindBar find={find} />
       <div ref={hostRef} className={cx(styles.host, md.typo, linkKeys && styles.linkKeys)} />
+      <TableTools tools={tableTools} />
 
       {dragging && (
         <div className={styles.drop} aria-hidden="true">

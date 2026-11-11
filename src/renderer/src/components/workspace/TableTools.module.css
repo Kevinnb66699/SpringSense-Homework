@@ -1,0 +1,146 @@
+/* 表格的小工具条和右键菜单（TableTools.tsx）。都挂在编辑器外层（MarkdownEditor.module.css 的 .wrap）里、按它定位 */
+
+/* ---- 工具条：表格上面，盖在编辑区上（z-index 比查找栏低，查找栏盖在它上面） ---- */
+
+.bar {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  padding: 3px;
+  border: 1px solid var(--ss-border);
+  border-radius: 8px;
+  background: var(--ss-surface);
+  box-shadow: var(--ss-shadow-pop);
+  transition:
+    opacity var(--ss-motion-fast) var(--ss-ease),
+    transform var(--ss-motion-fast) var(--ss-ease);
+}
+/* 出现：从下面一点淡入；收起反过来（收起的动画放完才拿掉） */
+@starting-style {
+  .bar {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+.barOut {
+  opacity: 0;
+  transform: translateY(4px);
+  pointer-events: none;
+}
+/* 换到了另一张表格：滑过去（跟着滚动时不加，不然跟不上） */
+.barSmooth {
+  transition:
+    opacity var(--ss-motion-fast) var(--ss-ease),
+    transform var(--ss-motion-fast) var(--ss-ease),
+    top var(--ss-motion) var(--ss-ease),
+    left var(--ss-motion) var(--ss-ease);
+}
+
+.group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.sep {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--ss-border);
+}
+
+.btn {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ss-text-2);
+  cursor: pointer;
+  transition:
+    background-color var(--ss-motion-fast) var(--ss-ease),
+    color var(--ss-motion-fast) var(--ss-ease),
+    opacity var(--ss-motion-fast) var(--ss-ease),
+    box-shadow var(--ss-motion-fast) var(--ss-ease);
+}
+.btn:hover {
+  background: var(--ss-hover);
+  color: var(--ss-text);
+}
+/* 这一列现在的对齐 */
+.btn[aria-pressed='true'] {
+  background: var(--ss-primary-tint);
+  color: var(--ss-primary-text);
+}
+/* 不能做（表头那一行不能删、只剩一列）：灰掉，悬停提示原因，点了给提示 */
+.btn[aria-disabled='true'] {
+  opacity: 0.4;
+  cursor: default;
+}
+.btn[aria-disabled='true']:hover {
+  background: transparent;
+  color: var(--ss-text-2);
+}
+.btn:focus-visible {
+  outline: none;
+  box-shadow: var(--ss-focus-ring);
+}
+
+/* ---- 右键菜单：样子用格式工具条下拉菜单的（MarkdownEditor.module.css 的 .menu / .menuItem / .menuKey），位置是右键的地方 ---- */
+
+.menu {
+  min-width: 196px;
+  animation: ssTableMenuPop var(--ss-motion-fast) var(--ss-ease);
+  transition:
+    opacity var(--ss-motion-fast) var(--ss-ease),
+    transform var(--ss-motion-fast) var(--ss-ease);
+}
+.menuOut {
+  opacity: 0;
+  transform: translateY(-4px);
+  pointer-events: none;
+}
+@keyframes ssTableMenuPop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+.menuGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.menuSep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--ss-divider);
+}
+
+.item {
+  transition:
+    background-color var(--ss-motion-fast) var(--ss-ease),
+    color var(--ss-motion-fast) var(--ss-ease),
+    opacity var(--ss-motion-fast) var(--ss-ease);
+}
+.item > svg {
+  flex: none;
+  color: var(--ss-text-3);
+}
+.itemOn > svg {
+  color: var(--ss-primary-text);
+}
+.item[aria-disabled='true'] {
+  opacity: 0.45;
+  cursor: default;
+}
+.item[aria-disabled='true']:hover {
+  background: transparent;
+}

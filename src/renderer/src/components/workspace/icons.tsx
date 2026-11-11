@@ -200,3 +200,76 @@ export const IconArrowDown = make(
   </>,
   2
 )
+
+/** 表格的行和列（表格工具条、右键菜单）：上方 / 下方插入行、左侧 / 右侧插入列（一行 / 一列格子旁边一个加号） */
+export const IconRowAbove = make(
+  <>
+    <rect width="18" height="9" x="3" y="12" rx="2" />
+    <path d="M12 12v9" />
+    <path d="M12 2v6" />
+    <path d="M9 5h6" />
+  </>
+)
+export const IconRowBelow = make(
+  <>
+    <rect width="18" height="9" x="3" y="3" rx="2" />
+    <path d="M12 3v9" />
+    <path d="M12 16v6" />
+    <path d="M9 19h6" />
+  </>
+)
+export const IconColLeft = make(
+  <>
+    <rect width="9" height="18" x="12" y="3" rx="2" />
+    <path d="M12 12h9" />
+    <path d="M2 12h6" />
+    <path d="M5 9v6" />
+  </>
+)
+export const IconColRight = make(
+  <>
+    <rect width="9" height="18" x="3" y="3" rx="2" />
+    <path d="M3 12h9" />
+    <path d="M16 12h6" />
+    <path d="M19 9v6" />
+  </>
+)
+/** 删除行 / 列（一行 / 一列格子旁边一个叉） */
+export const IconRowDelete = make(
+  <>
+    <rect width="18" height="9" x="3" y="3" rx="2" />
+    <path d="M12 3v9" />
+    <path d="m9 16 6 6" />
+    <path d="m15 16-6 6" />
+  </>
+)
+export const IconColDelete = make(
+  <>
+    <rect width="9" height="18" x="3" y="3" rx="2" />
+    <path d="M3 12h9" />
+    <path d="m16 9 6 6" />
+    <path d="m22 9-6 6" />
+  </>
+)
+/** 这一列左对齐 / 居中 / 右对齐（Lucide align-left / align-center / align-right） */
+export const IconAlignLeft = make(
+  <>
+    <path d="M21 6H3" />
+    <path d="M15 12H3" />
+    <path d="M17 18H3" />
+  </>
+)
+export const IconAlignCenter = make(
+  <>
+    <path d="M21 6H3" />
+    <path d="M17 12H7" />
+    <path d="M19 18H5" />
+  </>
+)
+export const IconAlignRight = make(
+  <>
+    <path d="M21 6H3" />
+    <path d="M21 12H9" />
+    <path d="M21 18H7" />
+  </>
+)
