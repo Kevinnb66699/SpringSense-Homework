@@ -6,15 +6,18 @@ import {
   MANUAL_FOLDER_MAX,
   MANUAL_NOTE_MAX,
   MANUAL_TITLE_MAX,
+  localScheduleLabel,
   manualFolderName,
   nextDeadline,
+  scheduleZone,
+  zoneName,
   WEEKDAY_NAMES,
   WEEKDAY_ORDER,
   type ManualAssignment,
   type ManualAssignmentInput,
   type ManualSchedule
 } from '@shared/manualAssignments'
-import { PLAZA_SUBJECT_MAX, plazaSubject } from '@shared/plaza'
+import { PLAZA_SUBJECT_MAX, plazaPublishNote, plazaSubject } from '@shared/plaza'
 import { cx, formatDeadline } from '../../ui/format'
 import { IconCalendarClock, IconPlaza } from '../../ui/icons'
 import { useNow } from '../../ui/useNow'
@@ -89,15 +92,21 @@ export default function ManualAssignmentModal({ initial, courses, plaza: plazaOp
   // 原来的课已经移除了：照样显示（不改的话照原样保存）
   const removedCourse = initial?.courseId && !courses.some((c) => c.id === initial.courseId) ? initial.courseId : null
 
+  // 按北京时间算的每周作业（从作业广场拉取的、发布过的）：这里改的也是北京时间，保存后照样按北京时间算
+  const zone = s?.kind === 'weekly' ? scheduleZone(s) : null
   const schedule: ManualSchedule | null =
     kind === 'weekly'
       ? weekdays.length
-        ? { kind: 'weekly', weekdays, time: time.format('HH:mm') }
+        ? { kind: 'weekly', weekdays, time: time.format('HH:mm'), ...(zone ? { tz: zone } : {}) }
         : null
       : deadline
         ? { kind: 'once', deadline: deadline.second(0).millisecond(0).toISOString() }
         : null
   const next = schedule ? nextDeadline(schedule, now) : null
+  // 本机不在那个时区时：在这台电脑上是星期几几点（收起的动画里照样显示上一次的）
+  const local = schedule ? localScheduleLabel(schedule, now) : null
+  const shownLocal = useRef(local)
+  if (local) shownLocal.current = local
   // 不属于任何课又要发布：要填一个合格的科目名
   const ready = !!title.trim() && !!schedule && (!needSubject || !!cleanSubject)
   const toggleDay = (d: number): void => {
@@ -213,11 +222,25 @@ export default function ManualAssignmentModal({ initial, courses, plaza: plazaOp
                   </button>
                 ))}
               </div>
-              <TimePicker aria-label="每周截止的时刻" format="HH:mm" allowClear={false} value={time} onChange={(v) => v && touch(setTime)(v)} needConfirm={false} />
+              {/* 按北京时间算的：时间后面写「北京」（换掉时钟图标，放得下一行） */}
+              <TimePicker
+                aria-label={zone ? `每周截止的时刻（${zoneName(zone)}时间）` : '每周截止的时刻'}
+                format="HH:mm"
+                allowClear={false}
+                value={time}
+                onChange={(v) => v && touch(setTime)(v)}
+                needConfirm={false}
+                suffixIcon={zone ? <span className={styles.zone}>{zoneName(zone)}</span> : undefined}
+              />
             </div>
           ) : (
             <DatePicker aria-label="截止时间" showTime={{ format: 'HH:mm' }} format="YYYY-MM-DD HH:mm" value={deadline} onChange={touch(setDeadline)} style={{ width: '100%' }} />
           )}
+          <Reveal open={kind === 'weekly' && !!local}>
+            <p className={styles.hint}>
+              这个作业按{zone ? zoneName(zone) : ''}时间算（作业广场上的时间），在这台电脑上是{shownLocal.current}。
+            </p>
+          </Reveal>
           <p className={styles.hint} role="status">
             {kind === 'weekly' && !weekdays.length
               ? '选一天或几天：每一天都是一期，这一期的截止时间一过就出现下一期。'
@@ -238,7 +261,8 @@ export default function ManualAssignmentModal({ initial, courses, plaza: plazaOp
               同时发布到作业广场
             </Checkbox>
             <p className={plaza.publishHint}>
-              {publishBlocked ?? '发布后同学们都能看到（作业广场是公开的 GitHub 仓库），可以拉取到自己的看板、一起讨论；内容不对的可以提出异议，你来通过或拒绝。'}
+              {publishBlocked ??
+                `发布后同学们都能看到（作业广场是公开的 GitHub 仓库），可以拉取到自己的看板、一起讨论；内容不对的可以提出异议，你来通过或拒绝。${(publishing && schedule && plazaPublishNote(schedule, now)) || ''}`}
             </p>
           </div>
         </Reveal>

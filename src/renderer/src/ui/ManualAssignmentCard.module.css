@@ -21,12 +21,12 @@
   z-index: 2;
 }
 
-/* 循环规则：「每周四 21:00」/「一次性」 */
+/* 循环规则：「每周四 21:00」/「一次性」/「每周四 21:00（北京）」（太窄时截掉，悬停看全） */
 .schedule {
   /* 在整张卡的点击区域之上：悬停照样显示说明 */
   position: relative;
   z-index: 2;
-  flex: none;
+  flex: 0 1 auto;
   display: inline-flex;
   align-items: center;
   gap: 4px;

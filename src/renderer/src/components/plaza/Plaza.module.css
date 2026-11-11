@@ -323,6 +323,13 @@
 .due {
   margin-top: 14px;
 }
+/* 每周的在这台电脑上是几点（本机不在北京时间时） */
+.localWhen {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+}
 .note {
   margin: 14px 0 0;
   white-space: pre-wrap;
@@ -359,13 +366,29 @@
 }
 
 /* ---- 讨论 ---- */
+/* 每一条上面的间距放在会收起的那层里（threadGap）：删掉的一条收起时间距一起收起，不会最后跳一下；第一条上面的用负的 margin 抵掉 */
 .thread {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  margin: 0;
+  margin: -12px 0 0;
   padding: 0;
   list-style: none;
+}
+.threadRow {
+  min-width: 0;
+}
+.threadGap {
+  padding-top: 12px;
+}
+/* 「删除」/「撤回」：在这一行的最右边，平时淡一点，悬停变红（两个类名：盖过 Btn 的 link 样式，不管样式表的先后） */
+.thread .entryDelete {
+  margin-left: auto;
+  font-weight: 500;
+  color: var(--ss-text-3);
+  transition: color var(--ss-motion-fast) var(--ss-ease);
+}
+.thread .entryDelete:hover:not(:disabled) {
+  color: var(--ss-danger);
 }
 .entry {
   display: flex;

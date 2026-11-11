@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { canDeleteComment, withdrawsObjection } from '@shared/plaza'
 import { courseCode } from '../ui/courseColors'
 import { cx, formatShortTime } from '../ui/format'
 import { IconAlertTriangle, IconKey, IconRefresh } from '../ui/icons'
@@ -76,7 +77,8 @@ export default function PlazaPage(): React.JSX.Element {
                   pull: act.busy(`pull:${item.number}`),
                   comment: act.busy(`comment:${item.number}`),
                   close: act.busy(`close:${item.number}`),
-                  deciding: (id) => act.busy(`decide:${id}`)
+                  deciding: (id) => act.busy(`decide:${id}`),
+                  deletingComment: (id) => act.busy(`delete-comment:${id}`)
                 }}
                 onPull={() => void act.pull(item)}
                 onComment={(text) => act.comment(item.number, text)}
@@ -84,6 +86,9 @@ export default function PlazaPage(): React.JSX.Element {
                 onEdit={() => setForm('edit')}
                 onClose={() => void act.close(item).then((ok) => ok && page.select(null))}
                 onDecide={(id, approve, seen) => void act.decide(item.number, id, approve, seen)}
+                canDeleteComment={(c) => canDeleteComment(viewer, c)}
+                withdraws={(c) => withdrawsObjection(viewer, c)}
+                onDeleteComment={(c) => void act.deleteComment(item.number, c, viewer)}
                 onRetry={() => void page.refresh()}
                 onOpenGithub={() => openExternal(item.url)}
                 onGoSettings={() => navigate('/settings')}

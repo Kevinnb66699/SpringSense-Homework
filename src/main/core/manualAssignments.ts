@@ -15,8 +15,10 @@ import {
   manualFolderName,
   nextDeadline,
   sameSchedule,
+  scheduleZone,
   validCycleKey,
   validTime,
+  validTimeZone,
   type ManualAssignment,
   type ManualAssignmentInput,
   type ManualFolder,
@@ -60,7 +62,7 @@ function isoOrNull(v: unknown): string | null {
   return Number.isFinite(ms) ? new Date(ms).toISOString() : null
 }
 
-/** 循环规则：不合法返回 null。里面不认识的字段（以后的版本加的）原样留着 */
+/** 循环规则：不合法返回 null。里面不认识的字段（以后的版本加的）原样留着；每周的时区（tz）认不得就不要（按本机时间，和旧版本一样） */
 function readSchedule(v: unknown): ManualSchedule | null {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null
   const s = v as Record<string, unknown>
@@ -72,7 +74,9 @@ function readSchedule(v: unknown): ManualSchedule | null {
     if (typeof s.time !== 'string' || !validTime(s.time) || !Array.isArray(s.weekdays)) return null
     const days = [...new Set(s.weekdays)]
     if (!days.length || !days.every((d) => Number.isInteger(d) && (d as number) >= 0 && (d as number) <= 6)) return null
-    return { ...s, kind: 'weekly', weekdays: (days as number[]).sort((a, b) => a - b), time: s.time } as ManualSchedule
+    const out = { ...s, kind: 'weekly', weekdays: (days as number[]).sort((a, b) => a - b), time: s.time } as ManualSchedule & { tz?: unknown }
+    if (!validTimeZone(out.tz)) delete out.tz
+    return out
   }
   return null
 }
@@ -304,26 +308,57 @@ function revise(cur: ManualAssignment, clean: Omit<ManualAssignmentInput, 'folde
     // 改成的一次性截止时间已经过了：挪到它上面（不然完成记录就没了）
     const first = nextDeadline(clean.schedule, now) ?? (clean.schedule.kind === 'once' ? new Date(clean.schedule.deadline) : null)
     if (early) delete marks[early.cycle]
-    if (cur.schedule.kind !== clean.schedule.kind)
-      marks = Object.fromEntries(
-        Object.entries(marks).map(([k, v]) => {
-          const t = keyTime(k)
-          return [t ? cycleKey(clean.schedule, t) : k, v]
-        })
-      )
+    // 换了一次性 / 每周，或者换了时区（本机时间 → 北京时间）：完成记录按时刻换成新规则的标识
+    if (cur.schedule.kind !== clean.schedule.kind || scheduleZone(cur.schedule) !== scheduleZone(clean.schedule)) marks = rekey(marks, cur.schedule, clean.schedule)
     if (early?.doneAt && first) marks[cycleKey(clean.schedule, first)] = early.doneAt
     next.done = marks
   }
   return next
 }
 
-/** 发布到作业广场之后：和那里的这一条连着 */
-export function linkManualToPlaza(ctx: AppContext, id: string, link: PlazaLink): ManualAssignment {
+/** 完成记录（期的标识 → 完成时间）换成另一个规则的标识：同一个时刻还是同一期（本机时间的周四 06:00 = 北京时间的周四 22:00） */
+function rekey(marks: Record<string, string>, from: ManualSchedule, to: ManualSchedule): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(marks).map(([k, v]) => {
+      const t = keyTime(k, scheduleZone(from))
+      return [t ? cycleKey(to, t) : k, v]
+    })
+  )
+}
+
+/**
+ * 发布到作业广场之后：和那里的这一条连着。schedule：作业广场上的循环规则（每周的按北京时间，见 shared/plaza.ts 的 manualSchedule）——
+ * 本机时间的每周作业换成按北京时间算的这一份（同一个时刻截止，不算改了循环规则：since 不变，完成记录、留下的那一期换成新规则的标识），之后跟着作业广场改时对得上
+ */
+export function linkManualToPlaza(ctx: AppContext, id: string, link: PlazaLink, schedule?: ManualSchedule): ManualAssignment {
   const data = load(ctx)
   const cur = requireItem(data, id)
   const next: ManualAssignment = { ...cur, plaza: link }
+  if (schedule && cur.schedule.kind === 'weekly' && schedule.kind === 'weekly' && !sameSchedule(cur.schedule, schedule)) {
+    next.schedule = schedule
+    next.done = rekey(cur.done, cur.schedule, schedule)
+    if (cur.carried) {
+      const t = keyTime(cur.carried, scheduleZone(cur.schedule))
+      if (t) next.carried = cycleKey(schedule, t)
+    }
+    next.updatedAt = ctx.now().toISOString()
+  }
   save(ctx, { ...data, items: data.items.map((m) => (m.id === cur.id ? next : m)) })
   return next
+}
+
+/**
+ * 这一版之前拉取、发布的副本（#44）：每周的按本机时间存着，作业广场上的却是北京时间。ids：星期几和时间和作业广场上那条一样的这几个，
+ * 改成按北京时间（tz）算——还是「周四 21:00 那期」，完成记录、留下的那一期照旧（标识是墙上的日期时间）；在北京的电脑上截止的时刻不变。返回改了几个
+ */
+export function zoneManualCopies(ctx: AppContext, ids: string[], tz: string): number {
+  if (!validTimeZone(tz)) return 0
+  const data = load(ctx)
+  const hit = new Set(data.items.filter((m) => ids.includes(m.id) && m.schedule.kind === 'weekly' && !scheduleZone(m.schedule)).map((m) => m.id))
+  if (!hit.size) return 0
+  const now = ctx.now().toISOString()
+  save(ctx, { ...data, items: data.items.map((m) => (hit.has(m.id) ? { ...m, schedule: { ...m.schedule, tz } as ManualSchedule, updatedAt: now } : m)) })
+  return hit.size
 }
 
 /**
@@ -391,7 +426,7 @@ export function setManualDone(ctx: AppContext, id: string, cycle: string, done: 
   if (done) marks[cycle] = now.toISOString()
   else delete marks[cycle]
   // 只留最近的一些期
-  const at = (k: string): number => keyTime(k)?.getTime() ?? 0
+  const at = (k: string): number => keyTime(k, scheduleZone(cur.schedule))?.getTime() ?? 0
   const keep = Object.keys(marks)
     .sort((a, b) => at(a) - at(b))
     .slice(-DONE_MAX)

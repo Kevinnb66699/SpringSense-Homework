@@ -100,8 +100,8 @@ export function githubGet(
   return request(ctx, 'GET', path, token, undefined, opts)
 }
 
-/** 写操作（POST / PATCH，JSON 请求体，用传入的 token），状态码由调用方判断；连不上抛 UserError(NETWORK_UNREACHABLE) */
-export function githubSend(ctx: AppContext, method: 'POST' | 'PATCH', path: string, token: string, body: unknown): Promise<Response> {
+/** 写操作（POST / PATCH 带 JSON 请求体，DELETE 不带，用传入的 token），状态码由调用方判断；连不上抛 UserError(NETWORK_UNREACHABLE) */
+export function githubSend(ctx: AppContext, method: 'POST' | 'PATCH' | 'DELETE', path: string, token: string, body?: unknown): Promise<Response> {
   return request(ctx, method, path, token, body)
 }
 
