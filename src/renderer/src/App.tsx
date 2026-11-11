@@ -1,6 +1,7 @@
 import { Navigate, Route, Routes } from 'react-router-dom'
 import AppLayout from './components/AppLayout'
 import CustomCssHost from './components/appearance/CustomCssHost'
+import ThemeTrialBar from './components/appearance/ThemeTrialBar'
 import { FeedbackHost } from './lib/feedback'
 import ConflictPage from './pages/ConflictPage'
 import CoursesPage from './pages/CoursesPage'
@@ -40,6 +41,8 @@ export default function App(): React.JSX.Element {
       <FeedbackHost />
       {/* 外观壁纸 → 自定义 CSS：用到整个应用上 */}
       <CustomCssHost />
+      {/* 试用主题工坊的主题时：保留，还是到时间自动撤销（离开外观壁纸也在） */}
+      <ThemeTrialBar />
     </AppLayout>
   )
 }

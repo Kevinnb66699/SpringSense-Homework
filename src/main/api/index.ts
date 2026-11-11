@@ -20,6 +20,7 @@ import { createSettingsApi } from './settings'
 import { createSshApi } from './ssh'
 import { createTabsApi } from './tabs'
 import { createTerminalApi } from './terminal'
+import { createThemesApi } from './themes'
 
 export function createApi(ctx: AppContext, updater: Updater, wallpaper: Api['wallpaper'], terminals: TerminalManager, customCss: Api['customCss']): Api {
   return {
@@ -37,6 +38,7 @@ export function createApi(ctx: AppContext, updater: Updater, wallpaper: Api['wal
     memos: createMemosApi(ctx),
     manual: createManualApi(ctx),
     plaza: createPlazaApi(ctx),
+    themes: createThemesApi(ctx),
     terminal: createTerminalApi(ctx, terminals),
     tabs: createTabsApi(),
     positions: createPositionsApi(),

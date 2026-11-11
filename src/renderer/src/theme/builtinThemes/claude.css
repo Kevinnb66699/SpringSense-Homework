@@ -1,0 +1,109 @@
+/*
+ * Claude 风格 · SpringSense Homework 内置主题
+ * 作者：zMr2010（https://github.com/zMr2010），在 issue #46 里贡献：https://github.com/Kevinnb66699/SpringSense-Homework/issues/46
+ * 导航栏和顶栏是深炭色，Markdown 阅读区用衬线字体（浅色、深色都是）；浅色下还有暖白的纸色、墨色的字、陶土橙的强调色。
+ * 只有 CSS 变量和选择器，不引用网上的字体、图片。
+ */
+:root {
+  --claude-paper: #faf9f5;
+  --claude-ink: #141413;
+  --claude-charcoal: #262624;
+  --claude-muted: #c2c0b6;
+  --claude-accent: #d97757;
+  --claude-dark-glass: rgb(38 38 36 / .94);
+  --claude-serif: Georgia, 'Songti SC', 'Noto Serif SC', serif;
+}
+
+/* 浅色内容区 */
+:root[data-theme="light"] {
+  --ss-paper: var(--claude-paper) !important;
+  --ss-surface: #fffefb !important;
+  --ss-surface-muted: #f7f6f0 !important;
+  --ss-surface-sunken: #f5f4ed !important;
+  --ss-border: #e8e6dc !important;
+  --ss-border-strong: #d9d6cb !important;
+  --ss-divider: #e8e6dc !important;
+  --ss-text: var(--claude-ink) !important;
+  --ss-text-2: #3d3d3a !important;
+  --ss-text-3: #66655f !important;
+  --ss-hover: #f0eee6 !important;
+  --ss-hover-soft: #f5f4ed !important;
+  --ss-primary: var(--claude-accent) !important;
+  --ss-primary-text: #a4442d !important;
+  --ss-primary-strong: #b75a40 !important;
+  --ss-primary-tint: #f4ded4 !important;
+  --ss-primary-soft: #f7ebe4 !important;
+  --ss-selected: #f4ded4 !important;
+  --ss-on-primary: var(--claude-ink) !important;
+}
+
+:root[data-theme="light"] [data-glass="content"] {
+  --glass-content-bg: rgb(250 249 245 / .92) !important;
+  --cards-bg: rgb(255 254 251 / .93) !important;
+  --editor-bg: rgb(255 254 251 / .96) !important;
+}
+
+/* 深色顶栏和主导航，兼容普通与液态玻璃 */
+:is([data-glass="rail"], [data-glass="header"]) {
+  color-scheme: dark !important;
+  color: var(--ss-text);
+  background-color: var(--claude-charcoal);
+  --ss-rail: var(--claude-charcoal) !important;
+  --ss-rail-border: #3f3e39 !important;
+  --ss-text: var(--claude-paper) !important;
+  --ss-text-2: var(--claude-muted) !important;
+  --ss-text-3: #aba99f !important;
+  --ss-text-4: #a19f95 !important;
+  --ss-text-disabled: #89877e !important;
+  --ss-surface: #30302e !important;
+  --ss-surface-muted: #2c2c2a !important;
+  --ss-surface-sunken: #1f1e1d !important;
+  --ss-border: #3f3e39 !important;
+  --ss-border-strong: #514f48 !important;
+  --ss-border-hover: #77746b !important;
+  --ss-hover: #393833 !important;
+  --ss-hover-soft: #34332f !important;
+  --ss-primary: var(--claude-accent) !important;
+  --ss-primary-text: #f4a78d !important;
+  --ss-primary-tint: #4b342b !important;
+  --ss-primary-soft: #3e302a !important;
+  --ss-warning: #f1b77c !important;
+  --ss-focus-ring: 0 0 0 2px #f4a78d !important;
+  --ss-focus-halo: 0 0 0 3px #d9775766 !important;
+  --liquid-top: rgb(222 220 209 / .23) !important;
+  --liquid-bottom: rgb(222 220 209 / .08) !important;
+  --liquid-glow: rgb(222 220 209 / .10) !important;
+  --liquid-rim: linear-gradient(135deg, #dedcd14d, #dedcd10d 55%, #dedcd126) !important;
+}
+
+[data-glass="rail"] {
+  --glass-rail-border: #dedcd126 !important;
+  --glass-rail-bg: var(--claude-dark-glass) !important;
+  --glass-rail-liquid-bg: var(--claude-dark-glass) !important;
+  --glass-rail-liquid-bg-light: var(--claude-dark-glass) !important;
+  --glass-rail-liquid-bg-dark: var(--claude-dark-glass) !important;
+  --glass-rail-liquid-bg-hover: var(--claude-dark-glass) !important;
+  --glass-rail-liquid-bg-light-hover: var(--claude-dark-glass) !important;
+  --glass-rail-liquid-bg-dark-hover: var(--claude-dark-glass) !important;
+}
+
+[data-glass="header"] {
+  --glass-header-border: #dedcd126 !important;
+  --glass-header-bg: var(--claude-dark-glass) !important;
+  --glass-header-liquid-bg: var(--claude-dark-glass) !important;
+  --glass-header-liquid-bg-light: var(--claude-dark-glass) !important;
+  --glass-header-liquid-bg-dark: var(--claude-dark-glass) !important;
+}
+
+/* Markdown 阅读区 */
+[data-glass="content"] .vditor-reset:not([contenteditable="true"]) {
+  --md-font: var(--claude-serif);
+  font-family: var(--claude-serif);
+  line-height: 1.65;
+}
+
+:root[data-theme="light"] [data-glass="content"] .vditor-reset:not([contenteditable="true"]) :not(pre) > code:not(.hljs):not(.highlight-chroma) {
+  color: #8a2424;
+  background-color: #f0eee6;
+  border-radius: 6px;
+}

@@ -382,7 +382,7 @@ export const GUIDE_MODULES: GuideModule[] = [
   {
     id: 'appearance',
     title: '外观与壁纸',
-    summary: '壁纸、主题色、玻璃效果、字体和自定义 CSS，改了自动保存。',
+    summary: '壁纸、主题色、玻璃效果、字体、自定义 CSS 和主题工坊，改了自动保存。',
     sections: [
       {
         id: 'look-wallpaper',
@@ -426,6 +426,16 @@ export const GUIDE_MODULES: GuideModule[] = [
           'CSS 写坏了、界面看不清了（macOS）：完全退出应用（`⌘Q`），按住 `⌥` 再打开、一直按到窗口出来，这一次不加载自定义 CSS，回到这里改好。Windows 上没有这个办法：退出应用，删掉 %APPDATA%\\SpringSense Homework\\custom-theme.css 再打开。'
         ],
         keywords: ['css', '样式', '主题', '变量', '皮肤', 'theme']
+      },
+      {
+        id: 'look-themes',
+        title: '内置主题和主题工坊',
+        body: [
+          '「自定义 CSS」最上面是内置主题（如 zMr2010 做的「Claude 风格」）：点「套用」，编辑器里的 CSS 换成这个主题的、「启用自定义 CSS」打开，换之前的可以在提示里「撤销」；套用后还能接着在编辑器里改。「Claude 风格」的纸色和陶土橙强调色只在浅色下有，深色下只换深炭色的导航栏、顶栏和 Markdown 的衬线字体。',
+          '「主题工坊」里是同学们分享的主题：预览、作者、介绍、更新时间和 👍 的个数。「套用」后先试用 15 秒：窗口下面问「保留这个主题吗？」，点「保留」才留下，点「撤销」或者不管它，到时间自动换回原来的（别人写的 CSS 万一把界面弄得点不了，等一会儿就好）。觉得好看就点 👍（再点一次取消）；卡片右下角的箭头图标（「在 GitHub 上打开」）能看到完整的 CSS。浏览和套用不需要 GitHub Token，顶栏的「刷新」也会重新读主题工坊。',
+          '「发布我的 CSS」把你现在的自定义 CSS 发布成一个主题（填名称和介绍；CSS 最多 60 KB，不能引用网上的地址）。发布的人和管理员可以「更新」（改名称、介绍，或者换成自己现在的 CSS）、「删除」。发布和点 👍 要先在「设置」里连接 GitHub Token（classic Token 要勾选 public_repo 或 repo）。'
+        ],
+        keywords: ['主题工坊', '创意工坊', '内置主题', '分享', '点赞', '套用', 'claude', 'workshop']
       }
     ]
   },

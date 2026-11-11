@@ -280,6 +280,82 @@ describe('store', () => {
     expect(s().fileTooLarge).toBe(0)
   })
 
+  it('套用内置主题：马上用上、存好（开关打开），返回原来的；不能用的（网上的地址）报错、什么都不改', async () => {
+    api.customCss.get.mockResolvedValueOnce({ css: 'a{}', enabled: false, skipped: false })
+    const { useCustomCss, activeCss } = await load()
+    const s = () => useCustomCss.getState()
+    expect(await s().applyTheme('theme{}')).toEqual({ css: 'a{}', enabled: false })
+    expect(api.customCss.save).toHaveBeenLastCalledWith({ css: 'theme{}', enabled: true })
+    expect(activeCss(s())).toBe('theme{}')
+    expect(s().trial).toBeNull()
+    await expect(s().applyTheme('a { background: url(https://x.example/a.png) }')).rejects.toThrow('不能引用网上的地址')
+    expect(s().css).toBe('theme{}')
+  })
+
+  it('试用主题工坊的主题：马上用上但不存；15 秒内不「保留」就自动撤销（放回原来的、存好，再告诉界面），这次按住 ⌥ 跳过的照样不加载', async () => {
+    api.customCss.get.mockResolvedValueOnce({ css: 'a{}', enabled: false, skipped: false })
+    const { useCustomCss, activeCss, TRIAL_SECONDS } = await load()
+    const s = () => useCustomCss.getState()
+    expect(TRIAL_SECONDS).toBe(15)
+    const onTimeout = vi.fn()
+    const start = Date.now()
+    expect(await s().applyTheme('stranger{}', { name: '夜航', onTimeout })).toEqual({ css: 'a{}', enabled: false })
+    expect({ css: s().css, enabled: s().enabled, active: activeCss(s()) }).toEqual({ css: 'stranger{}', enabled: true, active: 'stranger{}' })
+    expect(s().trial).toEqual({ name: '夜航', until: start + 15_000 })
+    // 试用时退出、崩溃：存着的还是原来的
+    expect(api.customCss.save).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(14_999)
+    expect(s().trial).not.toBeNull()
+    expect(onTimeout).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(s().trial).toBeNull()
+    expect({ css: s().css, enabled: s().enabled, active: activeCss(s()) }).toEqual({ css: 'a{}', enabled: false, active: '' })
+    expect(api.customCss.save).toHaveBeenCalledWith({ css: 'a{}', enabled: false })
+    expect(onTimeout).toHaveBeenCalledTimes(1)
+
+    // 按住 ⌥ 启动（原来的可能就是写坏了的）：套用时用上新的，自动撤销后原来的照样不加载
+    vi.resetModules()
+    api.customCss.get.mockResolvedValueOnce({ css: 'broken{}', enabled: true, skipped: true })
+    const again = await load()
+    const t = () => again.useCustomCss.getState()
+    await t().applyTheme('stranger{}', { name: '夜航' })
+    expect(again.activeCss(t())).toBe('stranger{}')
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect({ css: t().css, skipped: t().skipped, active: again.activeCss(t()) }).toEqual({ css: 'broken{}', skipped: true, active: '' })
+  })
+
+  it('试用时点「保留」：存下来（开关一起），不再自动撤销；点「撤销」：马上放回去；又打字、套用别的：当作保留', async () => {
+    const { useCustomCss, activeCss } = await load()
+    const s = () => useCustomCss.getState()
+    await s().applyTheme('stranger{}', { name: '夜航' })
+    await s().keepTrial()
+    expect(api.customCss.save).toHaveBeenLastCalledWith({ css: 'stranger{}', enabled: true })
+    expect(s().trial).toBeNull()
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(activeCss(s())).toBe('stranger{}')
+    expect(api.customCss.save).toHaveBeenCalledTimes(1)
+    // 撤销
+    await s().applyTheme('other{}', { name: '薄荷' })
+    await s().revertTrial()
+    expect({ css: s().css, trial: s().trial }).toEqual({ css: 'stranger{}', trial: null })
+    expect(api.customCss.save).toHaveBeenLastCalledWith({ css: 'stranger{}', enabled: true })
+    // 试用时在编辑器里打字：能打字说明没弄坏，先存下试用的，再存打的字；不会过一会儿又撤销
+    await s().applyTheme('third{}', { name: '晨光' })
+    const n = api.customCss.save.mock.calls.length
+    s().edit('third{} b{}')
+    expect(s().trial).toBeNull()
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(api.customCss.save.mock.calls.slice(n)).toEqual([[{ css: 'third{}', enabled: true }], [{ css: 'third{} b{}' }]])
+    expect(activeCss(s())).toBe('third{} b{}')
+    // 试用时又套用一个：前一个当作保留，新的照样试用，撤销回到前一个
+    await s().applyTheme('fourth{}', { name: 'A' })
+    expect(await s().applyTheme('fifth{}', { name: 'B' })).toEqual({ css: 'fourth{}', enabled: true })
+    expect(api.customCss.save).toHaveBeenLastCalledWith({ css: 'fourth{}', enabled: true })
+    expect(s().trial?.name).toBe('B')
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(s().css).toBe('fourth{}')
+  })
+
   it('保存失败：显示说明', async () => {
     const { useCustomCss } = await load()
     api.customCss.save.mockRejectedValueOnce(new Error('磁盘满了'))
