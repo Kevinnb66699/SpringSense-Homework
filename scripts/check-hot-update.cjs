@@ -1,7 +1,7 @@
 // 发布热更新前后的实测（打包好的应用、隐藏窗口、临时数据目录，不碰你自己的应用数据）：
 // 用 release/mac-arm64 里的 0.2.0 安装包，按真的更新流程一路更新上去，再检查更新本身和各版的功能：
 // 第一次打开新版本时的引导（盖住整个窗口：放得出来、「跳过」后拿掉并记下）、
-// 编辑器（任务列表、⇧↵、$$、#39 公式块、表格里的 |、⌘B 整个词、代码块开头退格）、文件栏拖动 / ⌘Z / 删除撤销、头像、多启动、PDF、加粗、MathJax、源码 + 预览、菜单栏图标（测试状态）；之后「已是最新」。
+// 编辑器（任务列表、⇧↵、$$、#39 公式块、表格里的 |、⌘B 整个词、代码块开头退格、表格工具条）、文件栏拖动 / ⌘Z / 删除撤销、头像、多启动、PDF、加粗、MathJax、源码 + 预览、菜单栏图标（测试状态）；之后「已是最新」。
 //
 // 用法（见 docs/DEVLOG.md 里的发布步骤）：
 //   npm run release:hot -- --version x.y.z --dry-run --out /tmp/hot-x.y.z --notes "…"   先只生成更新包
@@ -329,6 +329,7 @@ async function editFile(page, fx, name, find, offset, steps) {
   )
   for (const st of steps) {
     if (typeof st === 'string') await page.keyboard.type(st)
+    else if (st.table) await page.getByRole('toolbar', { name: '表格' }).getByRole('button', { name: st.table, exact: true }).click()
     else await page.keyboard.press(st.key)
     await sleep(350)
   }
@@ -474,7 +475,9 @@ async function typeRightOfFormula(page, fx) {
       // 0.2.32：表格格子里打 |、光标在词中间按 ⌘B、代码块开头按退格
       table: await editFile(page, fx, 'tbl.md', 'x', 1, ['p|q']),
       word: await editFile(page, fx, 'word.md', 'two', 1, [{ key: 'Meta+KeyB' }]),
-      code: await editFile(page, fx, 'code.md', 'def f', 0, [{ key: 'Backspace' }, 'X'])
+      code: await editFile(page, fx, 'code.md', 'def f', 0, [{ key: 'Backspace' }, 'X']),
+      // 0.2.38（issue #45）：光标在表格里时上面有工具条，「下方插入行」后光标在新行的同一列
+      tableTools: await editFile(page, fx, 'tbl.md', 'y', 1, [{ table: '下方插入行' }, 'z'])
     }
     const ok =
       out.editor.tasks === '- [ ] task oneZ\n- [x] task two\n' &&
@@ -486,7 +489,8 @@ async function typeRightOfFormula(page, fx) {
       out.editor.table.includes('xp\\|q') &&
       out.editor.table.includes('y') &&
       out.editor.word.includes('one **two** three') &&
-      out.editor.code.includes('```py')
+      out.editor.code.includes('```py') &&
+      /\| *y *\|\n\| *\| *z *\|\n$/.test(out.editor.tableTools)
     if (!ok) throw new Error('编辑器不对：' + JSON.stringify(out.editor))
 
     // 源码 + 预览：切过去再切回来
@@ -513,6 +517,16 @@ async function typeRightOfFormula(page, fx) {
       const items = await a.page.getByRole('region', { name: '作业广场的作业' }).getByRole('article').count().catch(() => 0)
       return text.includes('作业广场上还没有作业') || items > 0 ? { items } : null
     }, 30_000, '作业广场')
+    // 主题工坊（0.2.38 起）：用真的 GitHub 接口读得出来（开放了就是主题或「还没有主题」；还没建仓库时是「还没开放」），不是读不出来
+    await nav(a.page, '外观壁纸').click()
+    await a.page.getByRole('tab', { name: '主题工坊', exact: true }).click()
+    out.workshop = await until(async () => {
+      const text = await a.page.locator('main').innerText().catch(() => '')
+      if (/主题工坊读不出来|请求次数用完/.test(text)) throw new Error('主题工坊读不到：' + text.replace(/\s+/g, ' ').slice(0, 160))
+      if (text.includes('主题工坊还没开放')) return { open: false }
+      const items = await a.page.getByRole('group', { name: '主题工坊的主题' }).getByRole('article').count().catch(() => 0)
+      return text.includes('主题工坊里还没有主题') || items > 0 ? { open: true, items } : null
+    }, 30_000, '主题工坊')
 
     // 液态玻璃（0.2.35 起，仿 macOS 26）：开一张网格壁纸、材质选液态，导航栏和顶栏要有按自己大小做的透镜滤镜（三层位移），模糊在透镜后面
     await a.app.close()
@@ -556,6 +570,13 @@ async function typeRightOfFormula(page, fx) {
       const v = getComputedStyle(document.documentElement).getPropertyValue('--ss-primary').trim()
       return document.getElementById('ss-custom-css') && /200,\s*30,\s*40/.test(v) ? v : null
     }), 20_000, '自定义 CSS')
+    // 内置主题（0.2.38 起，issue #46）：「Claude 风格」套用后强调色变成陶土橙，卡片显示「使用中」
+    await nav(a.page, '外观壁纸').click()
+    await a.page.getByRole('tab', { name: '自定义 CSS', exact: true }).click()
+    const claude = a.page.getByRole('article', { name: '主题：Claude 风格' })
+    await claude.getByRole('button', { name: '套用', exact: true }).click()
+    out.builtinTheme = await until(() => a.page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--ss-primary').trim()).then((v) => (/d97757|217,\s*119,\s*87/i.test(v) ? v : null)), 10_000, '内置主题')
+    await claude.getByText('使用中', { exact: true }).waitFor({ timeout: 10_000 })
   } catch (err) {
     out.error = String(err && err.message ? err.message.split('\n')[0] : err)
     if (a) await a.page.screenshot({ path: join(WORK, 'error.png') }).catch(() => {})

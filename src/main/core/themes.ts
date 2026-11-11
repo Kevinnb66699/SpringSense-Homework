@@ -29,7 +29,7 @@ import {
 import { customCssBytes } from '@shared/customCss'
 import { getGithubToken, githubTokenUnreadable, type AppContext } from './context'
 import { UserError } from './errors'
-import { githubGet, githubSend, NETWORK_UNREACHABLE, TOKEN_INVALID } from './githubApi'
+import { githubGet, githubSend, TOKEN_INVALID } from './githubApi'
 
 const LIST_FRESH_MS = 30_000
 /** 没 Token 时：读过的列表这么久内直接用（每小时只有 60 次，同一个网络出口的同学一起算，304 也算次数） */
@@ -147,19 +147,6 @@ async function json(res: Response): Promise<unknown> {
     return await res.json()
   } catch (err) {
     throw new UserError(BAD_JSON, errText(err))
-  }
-}
-
-/** 取消 👍 用的 DELETE（githubApi 的 githubSend 只有 POST / PATCH）：同样的请求头，连不上抛 NETWORK_UNREACHABLE */
-async function githubDelete(ctx: AppContext, path: string, token: string): Promise<Response> {
-  try {
-    return await ctx.fetch(`${ctx.githubApiBase}${path}`, {
-      method: 'DELETE',
-      headers: { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'SpringSense-Homework', Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(15000)
-    })
-  } catch (err) {
-    throw new UserError(NETWORK_UNREACHABLE, errText(err))
   }
 }
 
@@ -573,7 +560,7 @@ export async function likeTheme(ctx: AppContext, n: number, liked: unknown): Pro
     // 刚点的（读到的 👍 里可能还没有它）> 读到的 > 再读一次
     const id = (recent && Date.now() - recent.at < WRITTEN_MS && recent.liked ? recent.id : null) ?? ids.get(number) ?? (login ? await findMyLike(ctx, repo, number, login) : null)
     if (id !== null) {
-      const res = await githubDelete(ctx, `/repos/${repo}/issues/${number}/reactions/${id}`, token)
+      const res = await githubSend(ctx, 'DELETE', `/repos/${repo}/issues/${number}/reactions/${id}`, token)
       // 404：已经不在了（在别处取消了）
       if (!res.ok && res.status !== 404) throw await themesFailure(res, true, 'like')
       if (res.ok || cur.liked) likes = Math.max(0, likes - 1)
