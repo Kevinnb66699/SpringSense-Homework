@@ -60,6 +60,14 @@
   gap: 6px;
 }
 
+/* 每周的时间按北京时间算时（作业广场上的）：时间选择器里时钟图标的位置写「北京」 */
+.zone {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+  white-space: nowrap;
+}
+
 .day {
   width: 32px;
   height: 32px;

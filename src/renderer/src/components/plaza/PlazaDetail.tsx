@@ -1,13 +1,13 @@
 import { useState } from 'react'
 import { Input } from 'antd'
 import { nextDeadline } from '@shared/manualAssignments'
-import { PLAZA_COMMENT_MAX, type PlazaComment, type PlazaFields, type PlazaItem, type PlazaViewer } from '@shared/plaza'
+import { manualSchedule, PLAZA_COMMENT_MAX, type PlazaComment, type PlazaFields, type PlazaItem, type PlazaViewer } from '@shared/plaza'
 import Btn from '../courses/Btn'
 import CourseTag from '../../ui/CourseTag'
 import DeadlineCountdown from '../../ui/DeadlineCountdown'
 import { cx, formatShortTime } from '../../ui/format'
 import { IconAlertTriangle, IconCheck, IconChevronRight, IconExternal, IconKey, IconMessage, IconPencil, IconPlus, IconRefresh, IconX } from '../../ui/icons'
-import { plazaWhen } from './PlazaItemRow'
+import { plazaLocalWhen, plazaWhen } from './PlazaItemRow'
 import PlazaAvatar from './PlazaAvatar'
 import PlazaThread from './PlazaThread'
 import Reveal from './Reveal'
@@ -28,7 +28,7 @@ export interface PlazaDetailProps {
   /** 自己有这门课时的课程名 */
   courseName?: string
   now: Date
-  busy: { pull: boolean; comment: boolean; close: boolean; deciding(id: number): boolean }
+  busy: { pull: boolean; comment: boolean; close: boolean; deciding(id: number): boolean; deletingComment(id: number): boolean }
   onPull(): void
   /** 发表评论；成功返回 true（清空输入框） */
   onComment(text: string): Promise<boolean>
@@ -37,6 +37,10 @@ export interface PlazaDetailProps {
   onClose(): void
   /** seen：这条异议现在显示的内容（提出的人刚改过时主进程不处理） */
   onDecide(id: number, approve: boolean, seen: PlazaFields): void
+  /** 讨论里的这一条能不能删、删它是不是撤回异议（见 shared/plaza.ts 的 canDeleteComment / withdrawsObjection） */
+  canDeleteComment(c: PlazaComment): boolean
+  withdraws(c: PlazaComment): boolean
+  onDeleteComment(c: PlazaComment): void
   onRetry(): void
   onOpenGithub(): void
   onGoSettings(): void
@@ -51,7 +55,9 @@ export interface PlazaDetailProps {
 export default function PlazaDetail(p: PlazaDetailProps): React.JSX.Element {
   const { item, viewer, now } = p
   const [draft, setDraft] = useState('')
-  const next = item.schedule.kind === 'weekly' ? nextDeadline(item.schedule, now) : new Date(item.schedule.deadline)
+  // 每周的按北京时间算下一期（倒计时、日期按本机时间写，本机不在北京时间时旁边写北京时间）
+  const next = item.schedule.kind === 'weekly' ? nextDeadline(manualSchedule(item.schedule), now) : new Date(item.schedule.deadline)
+  const local = plazaLocalWhen(item, now)
   const pending = (p.comments ?? []).filter((c) => c.objection?.status === 'pending').length
   const open = item.state === 'open'
   return (
@@ -61,7 +67,9 @@ export default function PlazaDetail(p: PlazaDetailProps): React.JSX.Element {
           返回列表
         </Btn>
         <CourseTag courseId={item.course} courseName={p.courseName ?? item.course} />
-        <span className={styles.rowSchedule}>{plazaWhen(item, now)}</span>
+        <span className={styles.rowSchedule}>
+          <span>{plazaWhen(item, now)}</span>
+        </span>
       </div>
       <h2 className={styles.detailTitle}>{item.title}</h2>
       <div className={styles.byline}>
@@ -70,6 +78,7 @@ export default function PlazaDetail(p: PlazaDetailProps): React.JSX.Element {
         {!open && <span>· 已经从作业广场删掉了</span>}
       </div>
       {next && <DeadlineCountdown deadline={next.toISOString()} now={now} className={styles.due} />}
+      {local && <p className={styles.localWhen}>作业广场上每周的时间是北京时间，在这台电脑上是{local}。</p>}
       <p className={cx(styles.note, !item.note && styles.noteEmpty)}>{item.note || '没有说明'}</p>
 
       {open && (
@@ -127,12 +136,20 @@ export default function PlazaDetail(p: PlazaDetailProps): React.JSX.Element {
 
       <section className={styles.section} aria-label="讨论和异议">
         <h3 className={styles.sectionTitle}>讨论{p.comments ? `（${p.comments.length}）` : ''}</h3>
+        {/* 讨论读到了就一直挂着（一条都没有时它写「还没有人讨论」）：删掉最后一条时照样收起 */}
         {p.comments ? (
-          p.comments.length ? (
-            <PlazaThread item={item} comments={p.comments} now={now} canModerate={p.canModerate} deciding={p.busy.deciding} onDecide={p.onDecide} />
-          ) : (
-            <p className={styles.outdated}>还没有人讨论。看不懂的地方可以问，觉得截止时间、内容不对可以提出异议。</p>
-          )
+          <PlazaThread
+            item={item}
+            comments={p.comments}
+            now={now}
+            canModerate={p.canModerate}
+            deciding={p.busy.deciding}
+            onDecide={p.onDecide}
+            canDelete={p.canDeleteComment}
+            withdraws={p.withdraws}
+            deleting={p.busy.deletingComment}
+            onDelete={p.onDeleteComment}
+          />
         ) : p.error ? (
           <div className={cx(styles.notice, styles.noticeWarn)} role="alert">
             <span>讨论读不出来：{p.error}</span>

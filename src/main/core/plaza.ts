@@ -3,11 +3,15 @@
 // 有 Token 时 30 秒内读过的列表、15 秒内读过的详情直接用；没 Token 时 GitHub 按网络出口每小时只给 60 次（同一个校园网、宿舍网的同学一起算），
 // 读过的 5 分钟内直接用，点开一条用列表里的那一条、只多读一次讨论。发布、评论、提出异议、处理异议要 Token（public_repo / repo 权限）。
 // 拉取到看板的那份（和自己发布的那份）和作业广场的那条连着（ManualAssignment.plaza）：读到那条改过了就跟着改（followPlaza）。
+// 每周的时间是北京时间（#44，见 shared/plaza.ts）：发布时换成北京时间，拉取下来的按北京时间算。讨论里自己发的、管理员什么都能删掉（#47，deletePlazaComment）。
 import { createHash } from 'node:crypto'
-import type { ManualAssignment } from '@shared/manualAssignments'
+import { BEIJING_TZ, scheduleZone, type ManualAssignment } from '@shared/manualAssignments'
 import {
+  canDeleteComment,
   canModerate,
   changedFields,
+  deleteCommentDenied,
+  manualSchedule,
   PLAZA_COMMENT_MAX,
   PLAZA_REASON_MAX,
   PLAZA_REPO,
@@ -19,6 +23,7 @@ import {
   plazaItemFromIssue,
   plazaObjectionBody,
   plazaRawComment,
+  plazaSchedule,
   plazaSubject,
   plazaThread,
   readPlazaFields,
@@ -39,7 +44,7 @@ import {
 import { getGithubToken, githubTokenUnreadable, type AppContext } from './context'
 import { UserError } from './errors'
 import { githubGet, githubSend, TOKEN_INVALID } from './githubApi'
-import { createManualAssignment, followPlaza, linkManualToPlaza, listManualAssignments, unlinkPlaza } from './manualAssignments'
+import { createManualAssignment, followPlaza, linkManualToPlaza, listManualAssignments, unlinkPlaza, zoneManualCopies } from './manualAssignments'
 
 const LIST_FRESH_MS = 30_000
 const DETAIL_FRESH_MS = 15_000
@@ -67,7 +72,8 @@ interface State {
   /** `${anon|token} ${path}` → 上次的 ETag 和内容 */
   responses: Map<string, Cached>
   list: { repo: string; closed: boolean; items: PlazaItem[]; at: number; fetchedAt: string } | null
-  details: Map<number, { repo: string; item: PlazaItem; comments: PlazaComment[]; at: number }>
+  /** raw：这次显示的讨论的原始 JSON（刚删掉一条时从里面拿掉重新算，见 deletePlazaComment） */
+  details: Map<number, { repo: string; item: PlazaItem; comments: PlazaComment[]; raw: unknown[]; at: number }>
   /** 有没有 push 权限（按 Token 记：换了 Token 重新问） */
   admin: { key: string; value: boolean; at: number } | null
   /** 读的时候 401 了的 Token（之后读不带它；发布、评论前要在设置里重新设置） */
@@ -78,6 +84,8 @@ interface State {
    */
   written: Map<number, { item: PlazaItem; old: string[]; at: number }>
   posted: Map<number, unknown[]>
+  /** 刚删掉的评论（评论的 id → 哪条作业、什么时候删的）：一分钟内读到了也不显示（读接口还没跟上） */
+  deleted: Map<number, { issue: number; at: number }>
   closed: Set<number>
   /** 这次运行里刚发布的（GitHub 的列表偶尔晚几秒才有它）：列表里还没有时照样放在最前面，读到了或过了一分钟就不记了 */
   published: Map<number, { repo: string; item: PlazaItem; at: number }>
@@ -100,6 +108,7 @@ function state(ctx: AppContext): State {
       badToken: null,
       written: new Map(),
       posted: new Map(),
+      deleted: new Map(),
       closed: new Set(),
       published: new Map(),
       listing: null,
@@ -121,7 +130,7 @@ export function plazaRepo(env: NodeJS.ProcessEnv = process.env): string {
   return v && validPlazaRepo(v) ? v : PLAZA_REPO
 }
 
-type Action = 'read' | 'publish' | 'comment' | 'moderate'
+type Action = 'read' | 'publish' | 'comment' | 'moderate' | 'delete'
 
 /** GitHub 的失败 → 中文说明（次数用完了、Token 失效、没有权限、已经不在了、GitHub 出错） */
 async function plazaFailure(res: Response, authed: boolean, action: Action): Promise<UserError> {
@@ -134,6 +143,7 @@ async function plazaFailure(res: Response, authed: boolean, action: Action): Pro
     return new UserError(`GitHub 接口的请求次数用完了${when}${authed ? '' : '（没连接 GitHub Token 时每小时只有 60 次，在设置里连接 Token 能多很多）'}`, text)
   }
   if (res.status === 401) return new UserError(TOKEN_INVALID, text)
+  if (action === 'delete' && res.status === 403) return new UserError('GitHub 不让删除这条：只有发表的人和作业广场的管理员能删除', text)
   if (res.status === 403 || res.status === 404 || res.status === 410) {
     if (action === 'publish') return new UserError(`${PLAZA_CLOSED}，或者这个 GitHub Token 不能在那里发布（需要勾选了 public_repo 或 repo 权限的 classic Token）`, text)
     if (action === 'moderate') return new UserError(res.status === 410 ? GONE : '只有发布这条作业的人和作业广场的管理员能改它', text)
@@ -240,18 +250,27 @@ function newest(st: State, item: PlazaItem): PlazaItem {
 
 /**
  * 拉取的那份（和自己发布的那份）跟着作业广场上的这些条改：隐藏块里的 updatedAt 和连着的不一样就改（名称、说明、循环规则；完成记录照旧）。
- * 内容其实一样（比如自己在看板上也改成了这样）时只记下跟到了这一版，不提示「已按作业广场更新」。出错只记日志（不影响读作业广场）
+ * 内容其实一样（比如自己在看板上也改成了这样）时只记下跟到了这一版，不提示「已按作业广场更新」。
+ * 这一版之前的副本（每周的按本机时间存着）：星期几和时间和作业广场上的一样时先改成按北京时间算（zoneManualCopies）。出错只记日志（不影响读作业广场）
  */
 function follow(ctx: AppContext, repo: string, items: PlazaItem[]): void {
   try {
     const by = new Map(items.filter((i) => i.state === 'open').map((i) => [i.number, i]))
-    const now = ctx.now().toISOString()
+    const linked = (m: ManualAssignment): PlazaItem | undefined => (m.plaza && samePlazaRepo(m.plaza.repo, repo) ? by.get(m.plaza.number) : undefined)
+    const at = ctx.now()
+    const old = listManualAssignments(ctx).filter((m) => {
+      const it = linked(m)
+      return !!it && m.schedule.kind === 'weekly' && !scheduleZone(m.schedule) && it.schedule.kind === 'weekly' && changedFields(m, { ...m, schedule: it.schedule }).length === 0
+    })
+    if (old.length) zoneManualCopies(ctx, old.map((m) => m.id), BEIJING_TZ)
+    const now = at.toISOString()
     const changes = listManualAssignments(ctx).flatMap((m) => {
       const link = m.plaza
-      const it = link && samePlazaRepo(link.repo, repo) ? by.get(link.number) : undefined
+      const it = linked(m)
       if (!link || !it || it.updatedAt === link.updatedAt) return []
-      const differs = changedFields(m, it).length > 0
-      return [{ id: m.id, title: it.title, note: it.note, schedule: it.schedule, link: { ...link, updatedAt: it.updatedAt, ...(differs ? { changedAt: now } : {}) } }]
+      // 按作业广场的写法比（每周的换成北京时间）
+      const differs = changedFields({ title: m.title, note: m.note, schedule: plazaSchedule(m.schedule, at) }, it).length > 0
+      return [{ id: m.id, title: it.title, note: it.note, schedule: manualSchedule(it.schedule), link: { ...link, updatedAt: it.updatedAt, ...(differs ? { changedAt: now } : {}) } }]
     })
     if (changes.length) followPlaza(ctx, changes)
   } catch (err) {
@@ -361,8 +380,16 @@ async function fetchDetail(ctx: AppContext, repo: string, number: number, force:
   const posted = (st.posted.get(number) ?? []).filter((r) => !seen.has(plazaRawComment(r)?.id))
   if (posted.length) st.posted.set(number, posted)
   else st.posted.delete(number)
-  const comments = plazaThread([...raw, ...posted], item.author)
-  st.details.set(number, { repo, item: { ...item, comments: Math.max(item.comments, comments.length) }, comments, at: Date.now() })
+  // 刚删掉的评论读接口还读得到：一分钟内不显示（删掉的不会再回来，过了一分钟按读到的）
+  const gone = new Set<number>()
+  for (const [id, d] of st.deleted) {
+    if (Date.now() - d.at >= WRITTEN_MS) st.deleted.delete(id)
+    else if (d.issue === number) gone.add(id)
+  }
+  const kept = [...raw, ...posted].filter((r) => !gone.has(plazaRawComment(r)?.id ?? 0))
+  const comments = plazaThread(kept, item.author)
+  // 评论数：GitHub 记的可能还算着刚删掉的（读到的讨论是准的）
+  st.details.set(number, { repo, item: { ...item, comments: Math.max(item.comments - gone.size, comments.length) }, comments, raw: kept, at: Date.now() })
   // 列表里的这一条也换成最新的（评论数、改过的内容）；已经删掉的从列表里拿掉
   if (st.list?.repo === repo)
     st.list.items = item.state === 'open' ? st.list.items.map((i) => (i.number === number ? st.details.get(number)!.item : i)) : st.list.items.filter((i) => i.number !== number)
@@ -425,12 +452,16 @@ export async function publishToPlaza(ctx: AppContext, manualId: string, opts: { 
     throw new UserError(
       course ? '认不出这门课的课程代号，没法发布到作业广场' : `作业广场按科目分：选一门课，或者填一个科目名（1–${PLAZA_SUBJECT_MAX} 个字，不能有方括号、尖括号、斜杠）再发布`
     )
-  const fields = readPlazaFields(m)
+  // 每周的换成北京时间（作业广场上的都是北京时间；在北京的电脑上不变）
+  const fields = readPlazaFields({ title: m.title, note: m.note, schedule: plazaSchedule(m.schedule, ctx.now()) })
   if (!fields) throw new UserError('作业的内容格式不对，没法发布')
   const token = await writer(ctx, repo)
-  // 等网络的时候删掉了：发布了的照样在作业广场上，这里不再连
+  // 等网络的时候删掉了：发布了的照样在作业广场上，这里不再连。看板上的这份换成按北京时间算的（同一个时刻截止）；等的时候改了循环规则就只连上
   const link = (item: PlazaItem): void => {
-    if (find()) linkManualToPlaza(ctx, manualId, { repo, number: item.number, updatedAt: item.updatedAt })
+    const cur = find()
+    if (!cur) return
+    const same = !changedFields({ ...fields, schedule: plazaSchedule(cur.schedule, ctx.now()) }, { ...fields, schedule: item.schedule }).length
+    linkManualToPlaza(ctx, manualId, { repo, number: item.number, updatedAt: item.updatedAt }, same ? manualSchedule(item.schedule) : undefined)
   }
   // 上次发布没收到 GitHub 的回复（超时、读不出来），可能已经发上去了：先在作业广场上找那一次发的（自己发的，课程、名称、隐藏块里的时间都一样），
   // 找到了就连上它，不再发一条
@@ -482,7 +513,8 @@ export async function pullFromPlaza(ctx: AppContext, n: number): Promise<ManualA
     const k = plazaCourseKey(c)
     return !!k && sameCourseKey(k, item.course)
   })
-  return createManualAssignment(ctx, { title: item.title, note: item.note, courseId: course?.id ?? null, schedule: item.schedule }, { repo, number, updatedAt: item.updatedAt })
+  // 每周的按北京时间算（在哪个时区都在同一个时刻截止）
+  return createManualAssignment(ctx, { title: item.title, note: item.note, courseId: course?.id ?? null, schedule: manualSchedule(item.schedule) }, { repo, number, updatedAt: item.updatedAt })
 }
 
 /** 发一条评论（或异议、处理结果）；GitHub 的读接口还没跟上时也能马上看到 */
@@ -506,6 +538,40 @@ export async function commentOnPlaza(ctx: AppContext, n: number, text: string): 
   const repo = plazaRepo()
   const token = await writer(ctx, repo)
   await postComment(ctx, repo, token, number, body)
+  return plazaDetail(ctx, number, { force: true })
+}
+
+/**
+ * 删掉讨论里的一条（#47）：自己发的评论、自己提的还没处理的异议（撤回）；管理员什么都能删（见 canDeleteComment）。
+ * 删之前重新读一次讨论（这期间异议被处理了就不能撤回了，读不到最新的不删）；已经不在了（别处删掉了）也算删掉了。
+ * 管理员删掉处理结果：那条异议又变回待处理（作业广场上的内容不变）；删掉处理过的异议：处理结果留着（讨论里写「一条已删掉的异议」）
+ */
+export async function deletePlazaComment(ctx: AppContext, n: number, commentId: number): Promise<PlazaDetail> {
+  const number = requireNumber(n)
+  if (!Number.isSafeInteger(commentId) || commentId <= 0) throw new UserError('找不到这条评论，可能已经删掉了')
+  const repo = plazaRepo()
+  const token = await writer(ctx, repo)
+  const d = await plazaDetail(ctx, number, { force: true, strict: true })
+  const c = d.comments.find((x) => x.id === commentId)
+  if (!c) return d
+  if (!canDeleteComment(d.viewer, c)) throw new UserError(deleteCommentDenied(c))
+  const res = await githubSend(ctx, 'DELETE', `/repos/${repo}/issues/comments/${commentId}`, token)
+  // 404 / 410：已经不在了（别处刚删掉）
+  if (!res.ok && res.status !== 404 && res.status !== 410) throw await plazaFailure(res, true, 'delete')
+  const st = state(ctx)
+  st.deleted.set(commentId, { issue: number, at: Date.now() })
+  const posted = (st.posted.get(number) ?? []).filter((r) => plazaRawComment(r)?.id !== commentId)
+  if (posted.length) st.posted.set(number, posted)
+  else st.posted.delete(number)
+  // 接着重新读一次；读不到（连不上、次数用完了）时显示之前读到的：先从里面拿掉这一条（评论数减一，删掉处理结果时异议跟着变回待处理），删掉了的不会还在
+  const old = st.details.get(number)
+  if (old?.repo === repo) {
+    const kept = old.raw.filter((r) => plazaRawComment(r)?.id !== commentId)
+    const comments = plazaThread(kept, old.item.author)
+    const item = { ...old.item, comments: Math.max(old.item.comments - 1, comments.length) }
+    st.details.set(number, { ...old, item, raw: kept, comments })
+    if (st.list?.repo === repo) st.list.items = st.list.items.map((i) => (i.number === number ? item : i))
+  }
   return plazaDetail(ctx, number, { force: true })
 }
 

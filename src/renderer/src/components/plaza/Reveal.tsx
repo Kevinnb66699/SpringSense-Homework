@@ -6,7 +6,10 @@ import styles from './Plaza.module.css'
 interface Props {
   open: boolean
   children: React.ReactNode
-  /** 里面那层的类名（如上面的间距 gapTop：和内容一起收起，不会在拿掉时跳一下） */
+  /**
+   * 包着内容的那层的类名（如上面的间距 gapTop：和内容一起收起，不会在拿掉时跳一下）。
+   * 加在收起的那层（grid 的那一格）里面再套的一层上：加在那一格自己身上的 padding 收不掉（0fr 也留着 padding 的高度）
+   */
   innerClassName?: string
   /** 消失的动画放完了、里面的内容拿掉了（列表据此拿掉这一行）；一开始就是 open={false} 时马上来 */
   onExited?(): void
@@ -24,7 +27,7 @@ export default function Reveal({ open, children, innerClassName, onExited }: Pro
   if (!m.shown) return null
   return (
     <div className={cx(styles.reveal, !open && styles.revealOut)} data-reveal={open ? 'open' : 'closing'} onTransitionEnd={m.onTransitionEnd}>
-      <div className={cx(styles.revealInner, innerClassName)}>{children}</div>
+      <div className={styles.revealInner}>{innerClassName ? <div className={innerClassName}>{children}</div> : children}</div>
     </div>
   )
 }

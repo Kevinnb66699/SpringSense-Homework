@@ -1,11 +1,13 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { DatePicker, Input, Modal, Segmented, TimePicker } from 'antd'
 import dayjs, { type Dayjs } from 'dayjs'
-import { MANUAL_NOTE_MAX, MANUAL_TITLE_MAX, WEEKDAY_NAMES, WEEKDAY_ORDER, type ManualSchedule } from '@shared/manualAssignments'
-import { changedFields, PLAZA_FIELD_LABELS, PLAZA_REASON_MAX, rebaseFields, type PlazaFields } from '@shared/plaza'
+import { localScheduleLabel, MANUAL_NOTE_MAX, MANUAL_TITLE_MAX, WEEKDAY_NAMES, WEEKDAY_ORDER, type ManualSchedule } from '@shared/manualAssignments'
+import { changedFields, manualSchedule, PLAZA_FIELD_LABELS, PLAZA_REASON_MAX, rebaseFields, type PlazaFields } from '@shared/plaza'
 import { cx } from '../../ui/format'
 import { IconMessage, IconPencil } from '../../ui/icons'
+import { useNow } from '../../ui/useNow'
 import form from '../dashboard/ManualAssignmentModal.module.css'
+import Reveal from './Reveal'
 
 interface Props {
   open: boolean
@@ -23,8 +25,12 @@ interface Props {
 
 type Kind = ManualSchedule['kind']
 
-/** 提出异议 / 修改：名称、截止时间（每周循环或一次性）、说明，先填好现在的；下面实时写出改了哪几项。填过东西点外面、按 Esc 不关 */
+/**
+ * 提出异议 / 修改：名称、截止时间（每周循环或一次性）、说明，先填好现在的；下面实时写出改了哪几项。填过东西点外面、按 Esc 不关。
+ * 每周的星期几和时间是北京时间（作业广场上的都是），本机不在北京时间时下面写在这台电脑上是几点；一次性的按本机时间选
+ */
 export default function PlazaFieldsModal({ open, mode, current, saving, onOk, onCancel, afterClose }: Props): React.JSX.Element {
+  const now = useNow()
   const s = current.schedule
   const [seen] = useState<PlazaFields>(() => ({ title: current.title, note: current.note, schedule: current.schedule }))
   const [title, setTitle] = useState(current.title)
@@ -49,6 +55,10 @@ export default function PlazaFieldsModal({ open, mode, current, saving, onOk, on
         ? { kind: 'once', deadline: deadline.second(0).millisecond(0).toISOString() }
         : null
   const fields: PlazaFields | null = schedule && title.trim() ? { title: title.trim(), note: note.trim(), schedule } : null
+  // 在这台电脑上是星期几几点（收起的动画里照样显示上一次的）
+  const local = schedule?.kind === 'weekly' ? localScheduleLabel(manualSchedule(schedule), now) : null
+  const shownLocal = useRef(local)
+  if (local) shownLocal.current = local
   // 提出异议：和主进程一样只算自己改了的那几项（弹窗开着时这条又改过，没动的不算）
   const changed = fields ? changedFields(current, mode === 'objection' ? rebaseFields(current, seen, fields) : fields) : []
   const ready = !!fields && changed.length > 0 && (mode === 'edit' || !!reason.trim())
@@ -111,11 +121,23 @@ export default function PlazaFieldsModal({ open, mode, current, saving, onOk, on
                   </button>
                 ))}
               </div>
-              <TimePicker aria-label="每周截止的时刻" format="HH:mm" allowClear={false} value={time} onChange={(v) => v && touch(setTime)(v)} needConfirm={false} />
+              {/* 每周的是北京时间：时间后面写「北京」（换掉时钟图标，放得下一行） */}
+              <TimePicker
+                aria-label="每周截止的时刻（北京时间）"
+                format="HH:mm"
+                allowClear={false}
+                value={time}
+                onChange={(v) => v && touch(setTime)(v)}
+                needConfirm={false}
+                suffixIcon={<span className={form.zone}>北京</span>}
+              />
             </div>
           ) : (
             <DatePicker aria-label="截止时间" showTime={{ format: 'HH:mm' }} format="YYYY-MM-DD HH:mm" value={deadline} onChange={touch(setDeadline)} style={{ width: '100%' }} />
           )}
+          <Reveal open={kind === 'weekly' && !!local}>
+            <p className={form.hint}>作业广场上每周的时间是北京时间，在这台电脑上是{shownLocal.current}。</p>
+          </Reveal>
         </div>
         <label className={form.field}>
           <span className={form.label}>说明</span>

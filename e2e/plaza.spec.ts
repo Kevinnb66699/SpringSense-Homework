@@ -1,15 +1,17 @@
 // 作业广场（#40，离线）：GitHub 接口由本地桩扮演（SPRINGSENSE_GITHUB_API_BASE + SPRINGSENSE_PLAZA_REPO），按 Token 认人。
 // 还没开放（仓库 404）→ 开放后没 Token 只读：按科目看、看讨论、拉取（不拉第二份）、看板上有它（编辑时说只改自己的）→ 连上 Token：添加作业时同时发布、
 // 已有的作业从「…」发布、删掉自己发布的再重新发布、评论、提出异议 → 换成发布的人：通过异议，拉取的那份跟着改（「已按作业广场更新」）
-// → 换成管理员：拒绝别人的异议、删除，别处删掉的刷新后拿掉 → 减少动态效果时过渡是 0。头像（github.com）一律不让加载。
+// → 换成管理员：拒绝别人的异议、删除，别处删掉的刷新后拿掉 → 删除评论（#47：自己的、撤回异议、管理员删别人的，读接口晚几秒也不冒出来）
+// → 减少动态效果时过渡是 0。头像（github.com）一律不让加载。
+// 应用和测试都按洛杉矶时间跑（#44）：作业广场上每周的作业是北京时间，拉取的卡片写「（北京）」、按北京时间截止；在洛杉矶发布每周的作业换成北京时间。
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
-import { WEEKDAY_NAMES } from '../src/shared/manualAssignments'
-import { parseItemBlock, plazaIssueTitle, plazaItemBody, plazaObjectionBody, type PlazaBlock } from '../src/shared/plaza'
+import { localScheduleLabel, nextDeadline, scheduleLabel, WEEKDAY_NAMES, type ManualSchedule } from '../src/shared/manualAssignments'
+import { manualSchedule, parseItemBlock, plazaIssueTitle, plazaItemBody, plazaObjectionBody, plazaSchedule, type PlazaBlock } from '../src/shared/plaza'
 import { cloneFixtureCourse, createCourseFixture, makeTempDir, removeDir, testContext } from '../tests/helpers/fixtures'
 import { launchApp, nav, type LaunchedApp } from './app'
 
@@ -37,10 +39,13 @@ interface Issue {
   comments: Comment[]
 }
 
-const stub = { exists: false }
+/** exists：仓库在不在；lagDeletes：删掉的评论读接口还读得到（GitHub 晚几秒跟上） */
+const stub = { exists: false, lagDeletes: false }
 const issues: Issue[] = []
 const calls: { method: string; path: string; who: string | null; status: number }[] = []
 let nextComment = 5000
+/** lagDeletes 时删掉了、读接口还读得到的评论 */
+const ghosts: { issue: number; comment: Comment }[] = []
 let server: Server
 let base = ''
 
@@ -94,6 +99,20 @@ async function startStub(): Promise<string> {
         issues.push(issue)
         return send(201, view(issue))
       }
+      // 删除评论：发表的人或管理员（204，没有内容）
+      const del = /^\/repos\/[^/]+\/[^/]+\/issues\/comments\/(\d+)$/.exec(p)
+      if (del && req.method === 'DELETE') {
+        const owner = issues.find((i) => i.comments.some((c) => c.id === Number(del[1])))
+        const c = owner?.comments.find((x) => x.id === Number(del[1]))
+        if (!who) return send(401, {})
+        if (!owner || !c) return send(404, { message: 'Not Found' })
+        if (who !== c.user.login && !ADMINS.includes(who)) return send(403, { message: 'Must have admin rights to Repository.' })
+        owner.comments = owner.comments.filter((x) => x !== c)
+        if (stub.lagDeletes) ghosts.push({ issue: owner.number, comment: c })
+        call.status = 204
+        res.statusCode = 204
+        return res.end()
+      }
       const m = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)(\/comments)?$/.exec(p)
       const issue = m ? issues.find((i) => i.number === Number(m[1])) : undefined
       if (!m || !issue) return send(404, { message: 'Not Found' })
@@ -103,7 +122,10 @@ async function startStub(): Promise<string> {
         Object.assign(issue, body)
         return send(200, view(issue))
       }
-      if (m[2] && req.method === 'GET') return send(200, Number(url.searchParams.get('page')) === 1 ? issue.comments : [])
+      if (m[2] && req.method === 'GET') {
+        const lagging = ghosts.filter((g) => g.issue === issue.number).map((g) => g.comment)
+        return send(200, Number(url.searchParams.get('page')) === 1 ? [...issue.comments, ...lagging].sort((a, b) => a.id - b.id) : [])
+      }
       if (m[2] && req.method === 'POST') {
         if (!who) return send(401, {})
         const c: Comment = { id: nextComment++, user: { login: who }, author_association: assoc(who), created_at: new Date().toISOString(), body: String(body.body) }
@@ -156,7 +178,7 @@ async function relaunch(login: 'e2e-student' | 'alice' | 'e2e-owner' | null): Pr
   ctx.config.update((c) => {
     c.github = token ? { tokenEnc: ctx.secrets.encrypt(token), tokenSource: 'manual', login, scopes: ['public_repo'] } : { tokenEnc: null, tokenSource: null, login: null, scopes: [] }
   })
-  launched = await launchApp({ userData, env: { SPRINGSENSE_NO_AUTO_REFRESH: '1', SPRINGSENSE_GITHUB_API_BASE: base, SPRINGSENSE_PLAZA_REPO: REPO } })
+  launched = await launchApp({ userData, env: { SPRINGSENSE_NO_AUTO_REFRESH: '1', SPRINGSENSE_GITHUB_API_BASE: base, SPRINGSENSE_PLAZA_REPO: REPO, TZ: ZONE } })
   page = launched.page
   page.on('pageerror', (e) => console.log('[pageerror]', e.message))
   // 头像（github.com）不让加载：离线，显示首字母
@@ -164,14 +186,35 @@ async function relaunch(login: 'e2e-student' | 'alice' | 'e2e-owner' | null): Pr
   await expect(page.getByText('assignment-01').first()).toBeVisible()
 }
 
-/** 下周四（本机时间） 21:00 → 「每周四 21:00」 */
+/** 应用和这里的时间计算都按这个时区（洛杉矶：和北京差 15 / 16 个小时，有夏令时） */
+const ZONE = 'America/Los_Angeles'
+let prevTz: string | undefined
+/** 作业广场上的「每周四 21:00」（北京时间） */
 const WEEKLY_THU = { kind: 'weekly' as const, weekdays: [4], time: '21:00' }
+const pad = (n: number): string => String(n).padStart(2, '0')
+/** 看板卡片上的截止时间（本机时间，同 ui/format 的 formatDeadline）：「11月12日 周四 05:00 截止」/「今天 05:00 截止」 */
+const localDue = (d: Date): string => {
+  const now = new Date()
+  const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`
+  if (d.toDateString() === now.toDateString()) return `今天 ${hm} 截止`
+  return `${d.getFullYear() === now.getFullYear() ? '' : `${d.getFullYear()}年`}${d.getMonth() + 1}月${d.getDate()}日 ${WEEKDAY_NAMES[d.getDay()]} ${hm} 截止`
+}
+/** 卡片上的「北京 11/12 21:00」 */
+const beijingDue = (d: Date): string => {
+  const b = new Date(d.getTime() + 8 * 3600e3)
+  return `北京 ${b.getUTCMonth() + 1}/${b.getUTCDate()} ${pad(b.getUTCHours())}:${pad(b.getUTCMinutes())}`
+}
 const ALICE_ITEM: PlazaBlock = { course: '2026-TEST', title: '第 3 章习题', note: '课本 P45 第 1–10 题\n写在作业本上拍照交', schedule: WEEKLY_THU, updatedAt: '2026-11-01T08:00:00.000Z' }
 const CAROL_ITEM: PlazaBlock = { course: '2026-CSF', title: 'CSF 小测复习', note: '', schedule: { kind: 'once', deadline: '2099-01-05T13:00:00.000Z' }, updatedAt: '2026-11-01T09:00:00.000Z' }
 
 test.beforeAll(async () => {
+  // 这里的时间计算（本机时间）也按洛杉矶；跑完换回来（同一个 worker 接着跑别的测试文件）
+  prevTz = process.env.TZ
+  process.env.TZ = ZONE
   // 同一个 worker 再跑一遍（--repeat-each）时从头开始
   stub.exists = false
+  stub.lagDeletes = false
+  ghosts.length = 0
   issues.length = 0
   calls.length = 0
   root = makeTempDir('plaza-e2e-')
@@ -187,6 +230,8 @@ test.afterAll(async () => {
   await launched?.app.close()
   server?.close()
   removeDir(root)
+  if (prevTz === undefined) delete process.env.TZ
+  else process.env.TZ = prevTz
 })
 
 test('还没开放：仓库不存在时说「作业广场还没开放」，开放后再看看就有了', async () => {
@@ -215,7 +260,8 @@ test('没有 Token：按科目看、看讨论、拉取（不拉第二份）；�
   await chip(/^全部/).click()
   await expect(row('CSF 小测复习')).toBeVisible()
   await expect(row('CSF 小测复习').getByText(/^截止 /)).toBeVisible()
-  await expect(row('第 3 章习题').getByText('每周四 21:00')).toBeVisible()
+  // 每周的写北京时间
+  await expect(row('第 3 章习题').getByText('每周四 21:00（北京时间）')).toBeVisible()
   await expect(row('第 3 章习题').getByLabel('1 条讨论')).toBeVisible()
 
   // 详情：说明（纯文本）、讨论；评论框换成提示
@@ -223,6 +269,10 @@ test('没有 Token：按科目看、看讨论、拉取（不拉第二份）；�
   await expect(detail().getByRole('heading', { name: '第 3 章习题' })).toBeVisible()
   await expect(detail().getByText('课本 P45 第 1–10 题')).toBeVisible()
   await expect(detail().getByText('alice 发布于')).toBeVisible()
+  // 在洛杉矶：写在这台电脑上是几点（北京周四 21:00 = 洛杉矶周四 05:00，夏令时 06:00）
+  const thuLocal = localScheduleLabel(manualSchedule(WEEKLY_THU), new Date())!
+  expect(thuLocal).toMatch(/^每周四 0[56]:00$/)
+  await expect(detail().getByText(`作业广场上每周的时间是北京时间，在这台电脑上是${thuLocal}。`)).toBeVisible()
   await expect(thread().getByText('第 5 题是什么意思？')).toBeVisible()
   await expect(detail().getByLabel('写评论')).toHaveCount(0)
   await expect(detail().getByRole('note').getByRole('button', { name: '去设置' })).toBeVisible()
@@ -244,13 +294,24 @@ test('没有 Token：按科目看、看讨论、拉取（不拉第二份）；�
   await nav(page, '作业看板').click()
   const pulled = card('第 3 章习题')
   await expect(pulled).toBeVisible()
-  await expect(pulled.getByText('每周四 21:00')).toBeVisible()
+  // 拉取的按北京时间：标签写「（北京）」，截止时间是北京时间下一个周四 21:00（卡片上写本机时间和「北京 …」）
+  await expect(pulled.getByText('每周四 21:00（北京）', { exact: true })).toBeVisible()
+  const due = nextDeadline(manualSchedule(WEEKLY_THU), new Date())!
+  await expect(pulled.getByText(localDue(due), { exact: true })).toBeVisible()
+  await expect(pulled.getByText(beijingDue(due), { exact: true })).toBeVisible()
+  expect(beijingDue(due)).toMatch(/ 21:00$/)
+  await shot('02b-pulled-card-la')
   await expect(pulled.getByText('TEST', { exact: true })).toBeVisible()
   // 编辑连着作业广场的作业：说这里改的只在自己的看板上，能直接去作业广场
   await pulled.getByRole('button', { name: '更多操作' }).click()
   await page.getByRole('menuitem', { name: '编辑' }).click()
   const edit = page.getByRole('dialog', { name: '编辑作业' })
   await expect(edit.getByRole('note')).toContainText('这个作业和作业广场连着：这里改的只在你的看板上')
+  // 按北京时间算的：时间后面写「北京」，下面写在这台电脑上是几点（保存后照样按北京时间）
+  await expect(edit.getByLabel('每周截止的时刻（北京时间）')).toHaveValue('21:00')
+  await expect(edit.getByText(`这个作业按北京时间算（作业广场上的时间），在这台电脑上是${thuLocal}。`)).toBeVisible()
+  await expect(page.locator('.ant-modal[class*="-appear"], .ant-modal[class*="-enter"]')).toHaveCount(0)
+  await shot('02c-edit-beijing')
   await edit.getByRole('button', { name: '去作业广场' }).click()
   await expect(detail().getByRole('heading', { name: '第 3 章习题' })).toBeVisible()
   await nav(page, '作业看板').click()
@@ -282,8 +343,16 @@ test('连上 Token：添加作业时同时发布、已有的作业从「…」�
   await expect(page.getByText('已把「课本 P23 习题」发布到作业广场')).toBeVisible()
   const published = issues.find((i) => i.title === '[2026-TEST] 课本 P23 习题')!
   expect(published.user.login).toBe('e2e-student')
-  expect(parseItemBlock(published.body)).toMatchObject({ course: '2026-TEST', title: '课本 P23 习题', schedule: { kind: 'weekly', weekdays: [day], time: '21:00' } })
-  await expect(card('课本 P23 习题')).toBeVisible()
+  // 在洛杉矶添加的「每周 X 21:00」：作业广场上换成北京时间（第二天 13:00，夏令时 12:00）
+  const added: ManualSchedule = { kind: 'weekly', weekdays: [day], time: '21:00' }
+  const bj = plazaSchedule(added, new Date())
+  expect(bj).toEqual({ kind: 'weekly', weekdays: [(day + 1) % 7], time: expect.stringMatching(/^1[23]:00$/) })
+  expect(parseItemBlock(published.body)).toMatchObject({ course: '2026-TEST', title: '课本 P23 习题', schedule: bj })
+  expect(published.body).toContain(`**截止**：${scheduleLabel(bj)}（北京时间）`)
+  // 看板上的这份也换成按北京时间算（同一个时刻截止）
+  await expect(card('课本 P23 习题').getByText(`${scheduleLabel(bj)}（北京）`, { exact: true })).toBeVisible()
+  const addedDue = nextDeadline(added, new Date())!
+  await expect(card('课本 P23 习题').getByText(localDue(addedDue), { exact: true })).toBeVisible()
 
   // ---- 已有的作业：「…」→ 发布到作业广场（先确认）----
   await page.getByRole('button', { name: '添加作业' }).click()
@@ -371,7 +440,7 @@ test('连上 Token：添加作业时同时发布、已有的作业从「…」�
 
   // ---- 自己发布的删掉：看板上的那份还在、不再连着，能重新发布 ----
   await row('实验报告').getByRole('button', { name: '实验报告' }).click()
-  await detail().getByRole('button', { name: '删除' }).click()
+  await detail().getByRole('button', { name: '删除', exact: true }).click()
   await page.getByRole('dialog').filter({ hasText: '从作业广场删掉这条作业？' }).getByRole('button', { name: '删除', exact: true }).click()
   await expect(row('实验报告')).toHaveCount(0)
   await nav(page, '作业看板').click()
@@ -427,7 +496,7 @@ test('发布的人通过异议：作业广场上的这条改了，拉取的那�
   const objection = thread().getByRole('listitem', { name: 'e2e-student 的异议' })
   await expect(detail().getByText(/有 1 条异议还没处理：看看下面的「原来 → 改为」/)).toBeVisible()
   await expect(detail().getByRole('button', { name: '修改' })).toBeVisible()
-  await expect(detail().getByRole('button', { name: '删除' })).toBeVisible()
+  await expect(detail().getByRole('button', { name: '删除', exact: true })).toBeVisible()
   await shot('05-author')
   await objection.getByRole('button', { name: '通过 e2e-student 的异议' }).click()
   await expect(page.getByText('已通过，作业广场上的这条已经按异议改好了')).toBeVisible()
@@ -462,7 +531,7 @@ test('管理员：处理别人的异议（拒绝）、删除别人发布的；�
   await expect(detail().getByRole('heading', { name: 'CSF 小测复习' })).toBeVisible()
   expect(parseItemBlock(issues[1].body)?.title).toBe('CSF 小测复习')
   // 删除（先确认）
-  await detail().getByRole('button', { name: '删除' }).click()
+  await detail().getByRole('button', { name: '删除', exact: true }).click()
   await page.getByRole('dialog').filter({ hasText: '从作业广场删掉这条作业？' }).getByRole('button', { name: '删除', exact: true }).click()
   await expect(page.getByText('已从作业广场删掉')).toBeVisible()
   await expect(row('CSF 小测复习')).toHaveCount(0)
@@ -483,6 +552,102 @@ test('管理员：处理别人的异议（拒绝）、删除别人发布的；�
   await expect(page.locator('html[data-theme="dark"]')).toHaveCount(1)
   await page.screenshot({ path: 'test-results/plaza-08-dark.png', animations: 'disabled' })
   await page.emulateMedia({ colorScheme: 'light' })
+})
+
+test('删除评论（#47）：自己的评论能删、还没处理的异议能撤回，别人的和处理过的不能；管理员都能删；删掉的不会被晚几秒的读接口带回来', async () => {
+  await relaunch('e2e-student')
+  await nav(page, '作业广场').click()
+  await row('第 3 章习题（1–12 题）').getByRole('button', { name: '第 3 章习题（1–12 题）' }).click()
+  const mine = thread().getByRole('listitem', { name: 'e2e-student 的评论' })
+  await expect(mine.getByText('我也不太懂第 5 题')).toBeVisible()
+  await expect(mine.getByRole('button', { name: '删除 e2e-student 的评论' })).toBeVisible()
+  // 别人的评论、处理过的异议、处理结果：没有「删除」
+  await expect(thread().getByRole('listitem', { name: 'bob 的评论' }).getByRole('button', { name: /删除|撤回/ })).toHaveCount(0)
+  await expect(thread().getByRole('listitem', { name: 'e2e-student 的异议' }).getByRole('button', { name: /删除|撤回/ })).toHaveCount(0)
+  await expect(thread().getByRole('button', { name: /处理结果/ })).toHaveCount(0)
+
+  // ---- 提出异议的表单：每周的时间写着北京时间、在这台电脑上是几点；提出后撤回 ----
+  await detail().getByRole('button', { name: '提出异议' }).click()
+  const form = page.getByRole('dialog', { name: '提出异议' })
+  await expect(form.getByLabel('每周截止的时刻（北京时间）')).toHaveValue('21:00')
+  await expect(form.getByText(`作业广场上每周的时间是北京时间，在这台电脑上是${localScheduleLabel(manualSchedule(WEEKLY_THU), new Date())}。`)).toBeVisible()
+  await expect(page.locator('.ant-modal[class*="-appear"], .ant-modal[class*="-enter"]')).toHaveCount(0)
+  await shot('08b-objection-form-beijing')
+  await form.getByLabel('作业名称').fill('第 3 章习题（1–15 题）')
+  await form.getByLabel('理由').fill('又加了三题')
+  await form.getByRole('button', { name: '提出异议' }).click()
+  await expect(form).toHaveCount(0)
+  const pending = thread().getByRole('listitem', { name: 'e2e-student 的异议' }).filter({ hasText: '待处理' })
+  await pending.getByRole('button', { name: '撤回 e2e-student 的异议' }).click()
+  const withdraw = page.getByRole('dialog').filter({ hasText: '撤回这条异议？' })
+  await expect(withdraw).toContainText('不能恢复')
+  await expect(page.locator('.ant-modal[class*="-appear"], .ant-modal[class*="-enter"]')).toHaveCount(0)
+  await shot('09-withdraw-confirm')
+  await withdraw.getByRole('button', { name: '撤回', exact: true }).click()
+  await expect(page.getByText('已撤回这条异议')).toBeVisible()
+  await expect(pending).toHaveCount(0)
+  expect(issues[0].comments.some((c) => c.body.includes('又加了三题'))).toBe(false)
+
+  // ---- 删掉自己的评论；GitHub 的读接口晚几秒跟上（还读得到它）：刷新后也不冒出来 ----
+  stub.lagDeletes = true
+  await mine.getByRole('button', { name: '删除 e2e-student 的评论' }).click()
+  await page.getByRole('dialog').filter({ hasText: '删除这条评论？' }).getByRole('button', { name: '删除', exact: true }).click()
+  await expect(page.getByText('已删除这条评论')).toBeVisible()
+  await expect(mine).toHaveCount(0)
+  expect(calls.filter((c) => c.method === 'DELETE' && c.who === 'e2e-student' && c.status === 204)).toHaveLength(2)
+  expect(issues[0].comments.some((c) => c.body === '我也不太懂第 5 题')).toBe(false)
+  const reads = calls.filter((c) => c.method === 'GET' && c.path.includes('/issues/1/comments')).length
+  await page.getByRole('banner').getByRole('button', { name: '刷新', exact: true }).click()
+  await expect.poll(() => calls.filter((c) => c.method === 'GET' && c.path.includes('/issues/1/comments')).length).toBeGreaterThan(reads)
+  await expect(thread().getByRole('listitem', { name: 'bob 的评论' })).toBeVisible()
+  await expect(mine).toHaveCount(0)
+  stub.lagDeletes = false
+  ghosts.length = 0
+
+  // ---- 删掉讨论里的最后一条：收起后写「还没有人讨论」（讨论一直挂着，不是一下子换掉） ----
+  await row('语文作文').getByRole('button', { name: '语文作文' }).click()
+  const empty = detail().getByText(/^还没有人讨论/)
+  await expect(empty).toBeVisible()
+  await detail().getByLabel('写评论').fill('要写多少字？')
+  await detail().getByRole('button', { name: '发表评论' }).click()
+  const only = thread().getByRole('listitem', { name: 'e2e-student 的评论' })
+  await expect(only.getByText('要写多少字？')).toBeVisible()
+  await expect(empty).toHaveCount(0)
+  await only.getByRole('button', { name: '删除 e2e-student 的评论' }).click()
+  await page.getByRole('dialog').filter({ hasText: '删除这条评论？' }).getByRole('button', { name: '删除', exact: true }).click()
+  await expect(only).toHaveCount(0)
+  await expect(empty).toBeVisible()
+  await expect(thread().getByRole('listitem')).toHaveCount(0)
+  await shot('09b-thread-empty-again')
+
+  // ---- 管理员：别人的评论、处理结果也能删 ----
+  await relaunch('e2e-owner')
+  await nav(page, '作业广场').click()
+  await row('第 3 章习题（1–12 题）').getByRole('button', { name: '第 3 章习题（1–12 题）' }).click()
+  await expect(thread().getByRole('button', { name: '删除 alice 的处理结果' })).toBeVisible()
+  // 删处理结果前说清楚：那条异议还在、只有这一条处理结果，删掉后它变回待处理（这里先不删）
+  await thread().getByRole('button', { name: '删除 alice 的处理结果' }).click()
+  const undecide = page.getByRole('dialog').filter({ hasText: '删除这条处理结果？' })
+  await expect(undecide).toContainText('删掉后那条异议会变回「待处理」')
+  await undecide.getByRole('button', { name: '取消' }).click()
+  await expect(undecide).toHaveCount(0)
+  await expect(thread().getByRole('listitem', { name: 'e2e-student 的异议' }).getByRole('button', { name: '删除 e2e-student 的异议' })).toBeVisible()
+  const bob = thread().getByRole('listitem', { name: 'bob 的评论' })
+  await bob.getByRole('button', { name: '删除 bob 的评论' }).click()
+  await page.getByRole('dialog').filter({ hasText: '删除这条评论？' }).getByRole('button', { name: '删除', exact: true }).click()
+  await expect(page.getByText('已删除这条评论')).toBeVisible()
+  await expect(bob).toHaveCount(0)
+  expect(issues[0].comments.some((c) => c.user.login === 'bob')).toBe(false)
+  await shot('10-admin-thread')
+  // 减少动态效果：讨论里一条收起、展开的过渡是 0；平时有
+  const rowReveal = thread().locator('[data-reveal]').first()
+  expect(await rowReveal.evaluate((el) => getComputedStyle(el).transitionDuration)).toMatch(/^0\.2s/)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  try {
+    expect(await rowReveal.evaluate((el) => getComputedStyle(el).transitionDuration)).toMatch(/^0s(, 0s)*$/)
+  } finally {
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+  }
 })
 
 test('减少动态效果：出现、消失、淡入的时长都是 0；平时有过渡', async () => {

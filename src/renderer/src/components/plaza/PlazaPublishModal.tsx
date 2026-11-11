@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { AutoComplete, Modal, Segmented, Select } from 'antd'
 import { scheduleLabel, type ManualAssignment } from '@shared/manualAssignments'
-import { PLAZA_SUBJECT_MAX, plazaSubject } from '@shared/plaza'
+import { PLAZA_SUBJECT_MAX, plazaPublishNote, plazaSubject } from '@shared/plaza'
 import type { PlazaPublishChoice } from '../../hooks/usePublishToPlaza'
 import { IconPlaza } from '../../ui/icons'
 import form from '../dashboard/ManualAssignmentModal.module.css'
@@ -65,7 +65,8 @@ export default function PlazaPublishModal({ open, item, choices, subjects, savin
     >
       <div className={form.form}>
         <p className={form.hint}>
-          「{item.title}」（{scheduleLabel(item.schedule)}）还没选是哪个科目。作业广场按科目分，同学们按科目找作业。发布后所有同学都能看到（作业广场是公开的 GitHub 仓库）。
+          「{item.title}」（{scheduleLabel(item.schedule, new Date())}）还没选是哪个科目。作业广场按科目分，同学们按科目找作业。发布后所有同学都能看到（作业广场是公开的 GitHub 仓库）。
+          {plazaPublishNote(item.schedule, new Date())}
         </p>
         <Segmented<Mode>
           aria-label="科目从哪里来"

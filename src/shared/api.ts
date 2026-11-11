@@ -271,6 +271,8 @@ export interface Api {
     /** 拉取到自己的看板：新建一个和这条连着的手动作业；已经拉取过的报错（不用 Token） */
     pull(number: number): Promise<ManualAssignment>
     comment(number: number, text: string): Promise<PlazaDetail>
+    /** 删掉讨论里的一条（commentId = 评论的 id）：自己发的评论、自己还没处理的异议（撤回）；管理员什么都能删。已经不在了也算成功 */
+    deleteComment(number: number, commentId: number): Promise<PlazaDetail>
     /** 提出异议：改成 fields（名称、说明、截止时间）+ 理由。seen：打开表单时的内容（这期间又改过时只提自己改了的那几项） */
     object(number: number, input: { fields: PlazaFields; reason: string; seen?: PlazaFields }): Promise<PlazaDetail>
     /**

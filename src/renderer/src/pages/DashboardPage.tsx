@@ -221,7 +221,7 @@ export default function DashboardPage(): React.JSX.Element {
           content: `所有期和完成记录都会删掉，不能恢复。${c.item.folder?.created ? `作业库里的文件夹「${c.item.folder.dir}」和里面的文件留着，不会删。` : ''}`,
           okText: '删除',
           danger: true,
-          subject: { title: c.item.title, meta: scheduleLabel(c.item.schedule) }
+          subject: { title: c.item.title, meta: scheduleLabel(c.item.schedule, now) }
         })
         if (!ok) return
         try {

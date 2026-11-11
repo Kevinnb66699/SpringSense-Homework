@@ -3,10 +3,12 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cycleKey, MANUAL_NOTE_MAX, MANUAL_TITLE_MAX, manualCards, type ManualSchedule } from '@shared/manualAssignments'
+import { cycleKey, MANUAL_NOTE_MAX, MANUAL_TITLE_MAX, manualCards, nextDeadline, type ManualSchedule } from '@shared/manualAssignments'
 import {
+  canDeleteComment,
   canModerate,
   changedFields,
+  manualSchedule,
   parseDecision,
   parseItemBlock,
   parseObjection,
@@ -17,13 +19,18 @@ import {
   plazaItemBody,
   plazaItemFromIssue,
   plazaObjectionBody,
+  plazaPublishNote,
+  plazaSchedule,
+  plazaScheduleText,
   plazaThread,
   plazaWriteHint,
   readPlazaFields,
   rebaseFields,
+  reopensObjection,
   stripHiddenBlocks,
   trustedDecider,
   validPlazaRepo,
+  withdrawsObjection,
   type PlazaBlock,
   PLAZA_SUBJECT_MAX,
   plazaSubject,
@@ -34,6 +41,7 @@ import {
   closePlazaItem,
   commentOnPlaza,
   decideObjection,
+  deletePlazaComment,
   editPlazaItem,
   followPlazaAfterRefresh,
   listPlaza,
@@ -247,6 +255,14 @@ function fakeGithub(opts: { tokens: Record<string, string>; admins?: string[] })
     lostReply: false,
     /** 下一次发布：建好了，回复读不出来 */
     badBody: false,
+    /** 删掉的评论读接口还读得到（GitHub 的读接口晚几秒跟上） */
+    lagDeletes: false,
+    /** 删除评论回 403（GitHub 不让删） */
+    denyDelete: false,
+    /** 删掉一条评论之后读（GET）都回 502（删掉了，接着重新读的时候连不上） */
+    failGetAfterDelete: false,
+    /** lagDeletes 时删掉了、读接口还读得到的评论 */
+    ghosts: [] as { issue: number; comment: FakeIssue['comments'][number] }[],
     issues: [] as FakeIssue[],
     calls: [] as { method: string; path: string; auth: string | null; ifNoneMatch: string | null; status: number; body?: unknown }[],
     nextId: 1000
@@ -298,6 +314,20 @@ function fakeGithub(opts: { tokens: Record<string, string>; admins?: string[] })
       }
       return send(201, view(issue))
     }
+    // 删除评论：发表的人或管理员；成功回 204（没有内容）
+    const del = /^\/repos\/[^/]+\/[^/]+\/issues\/comments\/(\d+)$/.exec(p)
+    if (del && method === 'DELETE') {
+      if (!login) return send(401, {})
+      const owner = gh.issues.find((i) => i.comments.some((c) => c.id === Number(del[1])))
+      const c = owner?.comments.find((x) => x.id === Number(del[1]))
+      if (!owner || !c) return send(404, { message: 'Not Found' })
+      if (gh.denyDelete || (c.user.login !== login && !(opts.admins ?? []).includes(login))) return send(403, { message: 'Must have admin rights to Repository.' })
+      owner.comments = owner.comments.filter((x) => x !== c)
+      if (gh.lagDeletes) gh.ghosts.push({ issue: owner.number, comment: c })
+      if (gh.failGetAfterDelete) gh.failGet = true
+      call.status = 204
+      return new Response(null, { status: 204 })
+    }
     const m = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)(\/comments)?$/.exec(p)
     const issue = m ? gh.issues.find((i) => i.number === Number(m[1])) : undefined
     if (m && !issue) return send(404, { message: 'Not Found' })
@@ -307,7 +337,10 @@ function fakeGithub(opts: { tokens: Record<string, string>; admins?: string[] })
       Object.assign(issue, JSON.parse(String(init.body)))
       return send(200, view(issue))
     }
-    if (issue && m![2] && method === 'GET') return send(200, Number(url.searchParams.get('page')) === 1 ? issue.comments : [])
+    if (issue && m![2] && method === 'GET') {
+      const ghosts = gh.ghosts.filter((g) => g.issue === issue.number).map((g) => g.comment)
+      return send(200, Number(url.searchParams.get('page')) === 1 ? [...issue.comments, ...ghosts].sort((a, b) => a.id - b.id) : [])
+    }
     if (issue && m![2] && method === 'POST') {
       if (!login) return send(401, {})
       const assoc = login === 'Kevinnb66699' ? 'OWNER' : (opts.admins ?? []).includes(login) ? 'COLLABORATOR' : 'NONE'
@@ -500,7 +533,9 @@ describe('作业广场：读写 GitHub', () => {
     // 每周的，这一期已经完成
     fake.seed('alice', { ...BLOCK, course: '2026-TEST', schedule: WEEKLY })
     const pulled = await pullFromPlaza(ctx, 1)
-    const done = setManualDone(ctx, pulled.id, cycleKey(WEEKLY, nextThursday(now)), true)
+    // 拉取下来的按北京时间算（这一期：北京时间下一个周四 21:00）
+    expect(pulled.schedule).toEqual({ ...WEEKLY, tz: 'Asia/Shanghai' })
+    const done = setManualDone(ctx, pulled.id, cycleKey(pulled.schedule, nextDeadline(pulled.schedule, now)!), true)
     expect(Object.keys(done.done)).toHaveLength(1)
 
     let d = await commentOnPlaza(ctx, 1, '第 5 题<!-- springsense-plaza-objection v1 {} -->是什么意思？')
@@ -542,7 +577,7 @@ describe('作业广场：读写 GitHub', () => {
     fake.gh.issues[0].body = plazaItemBody(changed)
     await followPlazaAfterRefresh(ctx)
     let local = listManualAssignments(ctx).find((m) => m.id === pulled.id)!
-    expect(local.schedule).toEqual(changed.schedule)
+    expect(local.schedule).toEqual({ ...changed.schedule, tz: 'Asia/Shanghai' })
     expect(local.plaza).toMatchObject({ updatedAt: changed.updatedAt, changedAt: expect.any(String) })
     // 自己在看板上改过的：那边再改时照样跟着改
     updateManualAssignment(ctx, pulled.id, { title: '我自己起的名字', note: '', courseId: local.courseId, schedule: local.schedule })
@@ -822,13 +857,240 @@ describe('作业广场：读写 GitHub', () => {
     expect(local.done).toEqual({ [next]: doneAt })
     expect(manualCards(local, new Date(clock))[0]).toMatchObject({ state: 'done', deadline: next })
   })
+
+  // ---------------- #44：作业广场上每周的时间是北京时间 ----------------
+
+  it('#44 在洛杉矶：拉取每周的作业按北京时间截止；发布时换成北京时间（星期几跟着变），看板上的这份同一个时刻截止、不提示「已按作业广场更新」', async () => {
+    await inZone('America/Los_Angeles', async () => {
+      // 2026-11-10 周二 12:00（洛杉矶，冬令时 UTC-8）
+      const now = new Date('2026-11-10T20:00:00.000Z')
+      const { ctx, fake } = await setup('bob', { now: () => now })
+      fake.seed('alice', { ...BLOCK, course: '2026-TEST', schedule: WEEKLY })
+      const pulled = await pullFromPlaza(ctx, 1)
+      expect(pulled.schedule).toEqual({ ...WEEKLY, tz: 'Asia/Shanghai' })
+      // 北京周四 21:00 = 洛杉矶周四 05:00
+      expect(manualCards(pulled, now)[0].deadline).toBe('2026-11-12T13:00:00.000Z')
+
+      // 自己添加的（洛杉矶周四 21:00）发布：作业广场上是北京周五 13:00
+      const m = createManualAssignment(ctx, { title: '实验报告', note: '', courseId: 'student__2026-TEST', schedule: WEEKLY })
+      const due = manualCards(m, now)[0].deadline
+      expect(due).toBe('2026-11-13T05:00:00.000Z')
+      expect(plazaPublishNote(m.schedule, now)).toBe('作业广场按北京时间：每周五 13:00（就是这台电脑上的每周四 21:00）。发布后你看板上的这份也按北京时间算，截止的时刻不变。')
+      const item = await publishToPlaza(ctx, m.id)
+      expect(item.schedule).toEqual({ kind: 'weekly', weekdays: [5], time: '13:00' })
+      expect(parseItemBlock(fake.gh.issues[1].body)?.schedule).toEqual({ kind: 'weekly', weekdays: [5], time: '13:00' })
+      expect(fake.gh.issues[1].body).toContain('**截止**：每周五 13:00（北京时间）')
+      let local = listManualAssignments(ctx).find((x) => x.id === m.id)!
+      expect(local.schedule).toEqual({ kind: 'weekly', weekdays: [5], time: '13:00', tz: 'Asia/Shanghai' })
+      expect(local.since).toBe(m.since)
+      expect(manualCards(local, now)[0].deadline).toBe(due)
+      // 再读作业广场：对得上，什么都不改
+      await listPlaza(ctx, { force: true })
+      local = listManualAssignments(ctx).find((x) => x.id === m.id)!
+      expect(local.schedule).toEqual({ kind: 'weekly', weekdays: [5], time: '13:00', tz: 'Asia/Shanghai' })
+      expect(local.plaza?.changedAt).toBeUndefined()
+
+      // 发布的人改了时间（北京周六、周日 09:00）：拉取的那份按北京时间跟着改
+      const changed: PlazaBlock = { ...BLOCK, course: '2026-TEST', schedule: { kind: 'weekly', weekdays: [0, 6], time: '09:00' }, updatedAt: '2026-11-10T21:00:00.000Z' }
+      fake.gh.issues[0].body = plazaItemBody(changed)
+      await listPlaza(ctx, { force: true })
+      const followed = listManualAssignments(ctx).find((x) => x.id === pulled.id)!
+      expect(followed.schedule).toEqual({ kind: 'weekly', weekdays: [0, 6], time: '09:00', tz: 'Asia/Shanghai' })
+      // 北京周六 09:00 = 洛杉矶周五 17:00
+      expect(manualCards(followed, now)[0].deadline).toBe('2026-11-14T01:00:00.000Z')
+    })
+  })
+
+  it('#44 在北京发布：星期几和时间不变（和以前一样）', async () => {
+    await inZone('Asia/Shanghai', async () => {
+      const now = new Date('2026-11-10T04:00:00.000Z')
+      const { ctx } = await setup('bob', { now: () => now })
+      const m = createManualAssignment(ctx, { title: '周练', note: '', courseId: 'student__2026-TEST', schedule: WEEKLY })
+      expect(plazaPublishNote(m.schedule, now)).toBeNull()
+      expect((await publishToPlaza(ctx, m.id)).schedule).toEqual(WEEKLY)
+      expect(listManualAssignments(ctx).find((x) => x.id === m.id)?.schedule).toEqual({ ...WEEKLY, tz: 'Asia/Shanghai' })
+    })
+  })
+
+  it('#44 这一版之前拉取的副本（每周的按本机时间存着）：读作业广场时改成按北京时间算，完成记录照旧；自己改过时间的不动', async () => {
+    await inZone('America/Los_Angeles', async () => {
+      const now = new Date('2026-11-10T20:00:00.000Z')
+      const { ctx, fake } = await setup(null, { now: () => now })
+      fake.seed('alice', { ...BLOCK, course: '2026-TEST', schedule: WEEKLY })
+      fake.seed('alice', { ...BLOCK, title: '第 4 章习题', course: '2026-TEST', schedule: WEEKLY })
+      const link = (number: number) => ({ repo: PLAZA_REPO, number, updatedAt: BLOCK.updatedAt })
+      const same = createManualAssignment(ctx, { title: BLOCK.title, note: BLOCK.note, courseId: 'student__2026-TEST', schedule: WEEKLY }, link(1))
+      const edited = createManualAssignment(ctx, { title: '第 4 章习题', note: BLOCK.note, courseId: 'student__2026-TEST', schedule: { kind: 'weekly', weekdays: [5], time: '22:00' } }, link(2))
+      const done = { '2026-11-05T21:00': '2026-11-05T20:00:00.000Z' }
+      const file = join(ctx.paths.userData, 'manual-assignments.json')
+      const raw = JSON.parse(readFileSync(file, 'utf8')) as { items: { id: string; done: Record<string, string> }[] }
+      raw.items.find((i) => i.id === same.id)!.done = done
+      writeFileSync(file, JSON.stringify(raw))
+      const fresh = testContext(root, { fetch: fake.fetch, githubApiBase: 'https://api.test', now: () => now })
+      await listPlaza(fresh)
+      const a = listManualAssignments(fresh).find((x) => x.id === same.id)!
+      expect(a.schedule).toEqual({ ...WEEKLY, tz: 'Asia/Shanghai' })
+      expect(a.done).toEqual(done)
+      expect(a.plaza?.changedAt).toBeUndefined()
+      expect(manualCards(a, now)[0].deadline).toBe('2026-11-12T13:00:00.000Z')
+      expect(listManualAssignments(fresh).find((x) => x.id === edited.id)?.schedule).toEqual({ kind: 'weekly', weekdays: [5], time: '22:00' })
+    })
+  })
+
+  it('#44 北京时间的写法：GitHub 上的正文、看板和作业广场之间换来换去', () => {
+    expect(plazaScheduleText(WEEKLY)).toBe('每周四 21:00（北京时间）')
+    expect(plazaScheduleText({ kind: 'once', deadline: '2026-11-20T13:00:00.000Z' })).toBe('2026年11月20日 21:00（北京时间）')
+    expect(manualSchedule(WEEKLY)).toEqual({ ...WEEKLY, tz: 'Asia/Shanghai' })
+    expect(plazaSchedule({ ...WEEKLY, tz: 'Asia/Shanghai' }, new Date())).toEqual(WEEKLY)
+    // 隐藏块里的每周作业不带 tz（读的时候不认）
+    expect(readPlazaFields({ title: 'x', note: '', schedule: { ...WEEKLY, tz: 'America/Los_Angeles' } })?.schedule).toEqual(WEEKLY)
+  })
+
+  // ---------------- #47：删除讨论里的评论 ----------------
+
+  it('#47 谁能删：自己发的评论、自己还没处理的异议（撤回）；处理过的异议、处理结果只有管理员；没 Token 都不能', () => {
+    const me = { login: 'Bob', admin: false, canWrite: true }
+    const comment = { author: 'bob', kind: 'comment' as const }
+    const objection = (status: 'pending' | 'approved' | 'rejected') => ({ author: 'bob', kind: 'objection' as const, objection: { status } as never })
+    expect(canDeleteComment(me, comment)).toBe(true)
+    expect(canDeleteComment(me, { ...comment, author: 'alice' })).toBe(false)
+    expect(canDeleteComment(me, objection('pending'))).toBe(true)
+    expect(withdrawsObjection(me, objection('pending'))).toBe(true)
+    expect(canDeleteComment(me, objection('approved'))).toBe(false)
+    expect(canDeleteComment(me, { author: 'bob', kind: 'decision' })).toBe(false)
+    expect(canDeleteComment({ ...me, admin: true }, { author: 'alice', kind: 'decision' })).toBe(true)
+    expect(withdrawsObjection({ login: 'admin' }, objection('pending'))).toBe(false)
+    expect(canDeleteComment({ login: null, admin: false, canWrite: false }, comment)).toBe(false)
+    expect(canDeleteComment({ ...me, canWrite: false }, comment)).toBe(false)
+  })
+
+  it('#47 删掉处理结果的提示：那条异议还在、没有别的处理结果时才说它会变回待处理', () => {
+    const objection = { id: 1, kind: 'objection' as const }
+    const decision = (id: number, target = 1) => ({ id, kind: 'decision' as const, decision: { objection: target, approve: true } })
+    expect(reopensObjection([objection, decision(2)], decision(2))).toBe(true)
+    // 异议已经删掉了（讨论里写「一条已删掉的异议」）
+    expect(reopensObjection([decision(2)], decision(2))).toBe(false)
+    // 还有别的处理结果（先拒绝、后来又通过）
+    expect(reopensObjection([objection, decision(2), decision(3)], decision(3))).toBe(false)
+    expect(reopensObjection([objection, decision(2), decision(3)], decision(2))).toBe(false)
+    // 处理别的异议的不算
+    expect(reopensObjection([objection, decision(2), decision(3, 9)], decision(2))).toBe(true)
+    expect(reopensObjection([objection], objection)).toBe(false)
+  })
+
+  it('#47 删除：自己的评论、撤回自己的异议；别人的不能（不发请求）；处理过的只有管理员能删，删掉处理结果后异议变回待处理', async () => {
+    const { ctx, fake } = await setup('bob')
+    fake.seed('alice', { ...BLOCK, course: '2026-TEST' })
+    let d = await commentOnPlaza(ctx, 1, '第 5 题是什么意思？')
+    const mine = d.comments[0]
+    switchUser(ctx, 'alice')
+    d = await commentOnPlaza(ctx, 1, '看课本 P45')
+    const hers = d.comments.at(-1)!
+    switchUser(ctx, 'bob')
+    await expect(deletePlazaComment(ctx, 1, hers.id)).rejects.toThrow('只能删除自己发的评论')
+    expect(fake.gh.calls.some((c) => c.method === 'DELETE')).toBe(false)
+    d = await deletePlazaComment(ctx, 1, mine.id)
+    expect(d.comments.map((c) => c.id)).toEqual([hers.id])
+    expect(d.item.comments).toBe(1)
+    expect(fake.gh.issues[0].comments.map((c) => c.id)).toEqual([hers.id])
+    expect(fake.gh.calls.find((c) => c.method === 'DELETE')).toMatchObject({ path: `/repos/${PLAZA_REPO}/issues/comments/${mine.id}`, auth: 'bob', status: 204 })
+    // 已经不在了（别处删掉了）：也算删掉了
+    await expect(deletePlazaComment(ctx, 1, mine.id)).resolves.toMatchObject({ comments: [{ id: hers.id }] })
+    await expect(deletePlazaComment(ctx, 1, -1)).rejects.toThrow('找不到这条评论')
+
+    // 撤回自己还没处理的异议
+    const fields = { title: '第 3 章习题（1–12 题）', note: BLOCK.note, schedule: WEEKLY }
+    d = await objectOnPlaza(ctx, 1, { fields, reason: '加了两题' })
+    const first = d.comments.find((c) => c.kind === 'objection')!
+    d = await deletePlazaComment(ctx, 1, first.id)
+    expect(d.comments.some((c) => c.kind === 'objection')).toBe(false)
+
+    // 处理过的：提出的人、发布的人（不是管理员）都不能删
+    d = await objectOnPlaza(ctx, 1, { fields, reason: '真的加了两题' })
+    const second = d.comments.find((c) => c.kind === 'objection')!
+    switchUser(ctx, 'alice')
+    d = await decideObjection(ctx, 1, second.id, false, second.objection!.fields)
+    const decision = d.comments.find((c) => c.kind === 'decision')!
+    await expect(deletePlazaComment(ctx, 1, decision.id)).rejects.toThrow('处理结果只有作业广场的管理员能删除')
+    switchUser(ctx, 'bob')
+    await expect(deletePlazaComment(ctx, 1, second.id)).rejects.toThrow('这条异议已经处理过了，只有作业广场的管理员能删除')
+    expect(fake.gh.calls.filter((c) => c.method === 'DELETE')).toHaveLength(2)
+
+    // 管理员：删掉处理结果，那条异议变回待处理；别人的评论也能删
+    switchUser(ctx, 'Kevinnb66699')
+    d = await deletePlazaComment(ctx, 1, decision.id)
+    expect(d.comments.find((c) => c.id === second.id)?.objection?.status).toBe('pending')
+    d = await deletePlazaComment(ctx, 1, hers.id)
+    expect(d.comments.map((c) => c.id)).toEqual([second.id])
+    // 处理过的异议：管理员删掉后处理结果留着
+    d = await decideObjection(ctx, 1, second.id, false, second.objection!.fields)
+    d = await deletePlazaComment(ctx, 1, second.id)
+    expect(d.comments.map((c) => c.kind)).toEqual(['decision'])
+  })
+
+  it('#47 刚删掉的：GitHub 的读接口还读得到时也不显示（一分钟后按读到的）；GitHub 不让删时说清楚；没 Token 不能删', async () => {
+    const { ctx, fake } = await setup('bob')
+    fake.seed('alice', { ...BLOCK, course: '2026-TEST' })
+    await commentOnPlaza(ctx, 1, '一')
+    let d = await commentOnPlaza(ctx, 1, '二')
+    fake.gh.lagDeletes = true
+    d = await deletePlazaComment(ctx, 1, d.comments[0].id)
+    expect(d.comments.map((c) => c.text)).toEqual(['二'])
+    expect((await plazaDetail(ctx, 1, { force: true })).comments.map((c) => c.text)).toEqual(['二'])
+    expect((await listPlaza(ctx)).items[0].comments).toBe(1)
+    const spy = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000)
+    try {
+      expect((await plazaDetail(ctx, 1, { force: true })).comments.map((c) => c.text)).toEqual(['一', '二'])
+    } finally {
+      spy.mockRestore()
+    }
+    fake.gh.denyDelete = true
+    await expect(deletePlazaComment(ctx, 1, d.comments[0].id)).rejects.toThrow('GitHub 不让删除这条：只有发表的人和作业广场的管理员能删除')
+    switchUser(ctx, null)
+    await expect(deletePlazaComment(ctx, 1, d.comments[0].id)).rejects.toThrow(/连接 GitHub Token/)
+  })
+
+  it('#47 删掉了、接着重新读讨论读不到：显示之前读到的，里面也没有删掉的那条（评论数减一；删掉处理结果时异议变回待处理）', async () => {
+    const { ctx, fake } = await setup('bob')
+    fake.seed('alice', { ...BLOCK, course: '2026-TEST' })
+    await commentOnPlaza(ctx, 1, '一')
+    let d = await commentOnPlaza(ctx, 1, '二')
+    expect((await listPlaza(ctx, { force: true })).items[0].comments).toBe(2)
+    fake.gh.failGetAfterDelete = true
+    d = await deletePlazaComment(ctx, 1, d.comments[0].id)
+    expect(d.stale).toBeTruthy()
+    expect(d.comments.map((c) => c.text)).toEqual(['二'])
+    expect(d.item.comments).toBe(1)
+    expect((await listPlaza(ctx)).items[0].comments).toBe(1)
+    expect((await plazaDetail(ctx, 1)).comments.map((c) => c.text)).toEqual(['二'])
+
+    // 管理员删掉处理结果：读不到最新的时，之前读到的里那条异议也变回待处理
+    fake.gh.failGet = false
+    fake.gh.failGetAfterDelete = false
+    d = await objectOnPlaza(ctx, 1, { fields: { title: '第 3 章习题（1–12 题）', note: BLOCK.note, schedule: WEEKLY }, reason: '加了两题' })
+    const objection = d.comments.find((c) => c.kind === 'objection')!
+    switchUser(ctx, 'alice')
+    d = await decideObjection(ctx, 1, objection.id, false, objection.objection!.fields)
+    const decision = d.comments.find((c) => c.kind === 'decision')!
+    switchUser(ctx, 'Kevinnb66699')
+    fake.gh.failGetAfterDelete = true
+    d = await deletePlazaComment(ctx, 1, decision.id)
+    expect(d.stale).toBeTruthy()
+    expect(d.comments.map((c) => c.kind)).toEqual(['comment', 'objection'])
+    expect(d.comments.find((c) => c.id === objection.id)?.objection).toMatchObject({ status: 'pending', decidedBy: null })
+  })
 })
 
-/** 下一个周四 21:00（本机时间，严格晚于 now） */
-function nextThursday(now: Date): Date {
-  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 21, 0)
-  while (d.getDay() !== 4 || d <= now) d.setDate(d.getDate() + 1)
-  return d
+/** 在这个时区里跑（process.env.TZ，跑完换回来） */
+async function inZone(tz: string, fn: () => Promise<void>): Promise<void> {
+  const prev = process.env.TZ
+  process.env.TZ = tz
+  try {
+    await fn()
+  } finally {
+    if (prev === undefined) delete process.env.TZ
+    else process.env.TZ = prev
+  }
 }
 
 describe('列表里离开的行', () => {

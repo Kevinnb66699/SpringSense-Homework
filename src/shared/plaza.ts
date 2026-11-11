@@ -2,8 +2,10 @@
 // 一条作业 = 仓库里的一个 issue：正文是给在 GitHub 网页上看的 Markdown + 一段隐藏的机器块（<!-- springsense-plaza v1 {...} -->）；
 // 讨论 = issue 的评论；异议 = 带隐藏块的评论（改成什么 + 理由）；通过 / 拒绝 = 发布的人或管理员发的带隐藏块的评论（通过时同时改正文）。
 // 内容都是别人写的：隐藏块严格校验（类型、长度），不对的整条不要；界面上只当纯文本显示，链接不自动打开。
+// 时间（#44）：一次性的截止时间是带时区的时刻；每周的星期几和时间一律是北京时间（学校的时间；以前发布的也都是在北京发的）——
+// 发布时本机时间的换成北京时间（plazaSchedule），拉取下来的带上 tz（manualSchedule），在哪个时区、夏令时都在同一个时刻截止。
 // 这里是主进程和界面共用的类型和纯函数（不碰网络）；读写 GitHub 在 main/core/plaza.ts。
-import { MANUAL_NOTE_MAX, MANUAL_TITLE_MAX, sameSchedule, scheduleLabel, validTime, type ManualSchedule } from './manualAssignments'
+import { BEIJING_TZ, convertWeekly, MANUAL_NOTE_MAX, MANUAL_TITLE_MAX, sameSchedule, scheduleLabel, validTime, type ManualSchedule } from './manualAssignments'
 import { parseRepoUrl } from './githubUrl'
 
 /** 作业广场的仓库（公开）：管理员发布前建好；还没建时界面显示「作业广场还没开放」。测试用 SPRINGSENSE_PLAZA_REPO 换掉 */
@@ -15,7 +17,7 @@ export const PLAZA_COMMENT_MAX = 5000
 /** 没有课程库的科目（语文、体育……）发布时自己填的科目名最多几个字 */
 export const PLAZA_SUBJECT_MAX = 20
 
-/** 一条作业的内容（发布、异议、修改的都是这几项；和手动作业一样的规则） */
+/** 一条作业的内容（发布、异议、修改的都是这几项；和手动作业一样的规则；每周的是北京时间，不写 tz） */
 export interface PlazaFields {
   title: string
   note: string
@@ -193,6 +195,64 @@ export function trustedDecider(c: { author: string; association: string }, issue
   return c.author.toLowerCase() === issueAuthor.toLowerCase() || TRUSTED_ASSOCIATIONS.includes(c.association)
 }
 
+// ---------------- 北京时间（#44） ----------------
+
+/** 作业广场上的循环规则 → 看板上的（拉取、跟着改时）：每周的按北京时间算（带上 tz） */
+export function manualSchedule(s: ManualSchedule): ManualSchedule {
+  return s.kind === 'weekly' ? { kind: 'weekly', weekdays: [...s.weekdays], time: s.time, tz: BEIJING_TZ } : { kind: 'once', deadline: s.deadline }
+}
+
+/** 看板上的循环规则 → 作业广场上的（发布、比较时）：每周的换成北京时间的星期几和时间（按下一期那时的时差，星期几可能跟着变），不写 tz */
+export function plazaSchedule(s: ManualSchedule, now: Date): ManualSchedule {
+  if (s.kind === 'once') return { kind: 'once', deadline: s.deadline }
+  const b = convertWeekly(s, BEIJING_TZ, now)
+  return { kind: 'weekly', weekdays: b.weekdays, time: b.time }
+}
+
+/**
+ * 发布本机时间的每周作业、本机又不在北京时间时：说一句作业广场上是北京时间的几点（发布后看板上的这份也按北京时间算，截止的时刻不变）；
+ * 不用换返回 null
+ */
+export function plazaPublishNote(s: ManualSchedule, now: Date): string | null {
+  if (s.kind !== 'weekly') return null
+  const b = plazaSchedule(s, now)
+  if (b.kind !== 'weekly' || (b.time === s.time && b.weekdays.join() === [...s.weekdays].sort((x, y) => x - y).join())) return null
+  return `作业广场按北京时间：${scheduleLabel(b)}（就是这台电脑上的${scheduleLabel(s)}）。发布后你看板上的这份也按北京时间算，截止的时刻不变。`
+}
+
+/**
+ * 能不能删掉讨论里的这一条（#47）：自己发的评论、自己提的还没处理的异议（撤回）能删；管理员（作业广场仓库的 push 权限）什么都能删。
+ * 处理过的异议、处理结果只有管理员能删（发布的人也不行）：不然处理过的记录对不上。GitHub 也只让发的人和管理员删
+ */
+export function canDeleteComment(viewer: Pick<PlazaViewer, 'login' | 'admin' | 'canWrite'>, c: Pick<PlazaComment, 'author' | 'kind' | 'objection'>): boolean {
+  if (!viewer.login || !viewer.canWrite) return false
+  if (viewer.admin) return true
+  if (c.author.toLowerCase() !== viewer.login.toLowerCase() || c.kind === 'decision') return false
+  return c.kind === 'comment' || c.objection?.status === 'pending'
+}
+
+/** 删这一条就是撤回自己提的、还没处理的异议（按钮、提示说「撤回」） */
+export function withdrawsObjection(viewer: Pick<PlazaViewer, 'login'>, c: Pick<PlazaComment, 'author' | 'kind' | 'objection'>): boolean {
+  return c.kind === 'objection' && c.objection?.status === 'pending' && !!viewer.login && c.author.toLowerCase() === viewer.login.toLowerCase()
+}
+
+/**
+ * 删掉讨论里的这条处理结果后，它处理的那条异议会变回待处理：那条异议还在，也没有别的处理结果（讨论里的处理结果都是算数的，见 plazaThread）。
+ * 异议已经删掉了、还有别的处理结果时不会（删除前的提示据此说）
+ */
+export function reopensObjection(comments: Pick<PlazaComment, 'id' | 'kind' | 'decision'>[], c: Pick<PlazaComment, 'id' | 'kind' | 'decision'>): boolean {
+  const target = c.kind === 'decision' ? c.decision?.objection : undefined
+  if (target === undefined) return false
+  return comments.some((x) => x.id === target && x.kind === 'objection') && !comments.some((x) => x.id !== c.id && x.kind === 'decision' && x.decision?.objection === target)
+}
+
+/** 不能删时的说明（canDeleteComment 为 false 时） */
+export function deleteCommentDenied(c: Pick<PlazaComment, 'kind' | 'objection'>): string {
+  if (c.kind === 'decision') return '处理结果只有作业广场的管理员能删除'
+  if (c.kind === 'objection' && c.objection?.status !== 'pending') return '这条异议已经处理过了，只有作业广场的管理员能删除'
+  return '只能删除自己发的评论（作业广场的管理员能删除所有评论）'
+}
+
 // ---------------- 内容的校验 ----------------
 
 /** 循环规则：只认这一版知道的两种，只留认识的字段（别人写的，不原样带着走） */
@@ -321,9 +381,9 @@ export function parseDecision(body: unknown): { objection: number; approve: bool
 
 const pad = (n: number): string => String(n).padStart(2, '0')
 
-/** 一次性的截止时间按北京时间写（在 GitHub 网页上看的人多半在北京）；每周的照「每周四 21:00」 */
+/** 按北京时间写（作业广场上的时间都是北京时间）：「2026年11月20日 21:00（北京时间）」/「每周四 21:00（北京时间）」 */
 export function plazaScheduleText(s: ManualSchedule): string {
-  if (s.kind === 'weekly') return scheduleLabel(s)
+  if (s.kind === 'weekly') return `${scheduleLabel(s)}（北京时间）`
   const d = new Date(Date.parse(s.deadline) + 8 * 3600e3)
   return `${d.getUTCFullYear()}年${d.getUTCMonth() + 1}月${d.getUTCDate()}日 ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}（北京时间）`
 }
