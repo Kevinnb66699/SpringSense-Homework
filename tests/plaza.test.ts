@@ -26,6 +26,7 @@ import {
   plazaWriteHint,
   readPlazaFields,
   rebaseFields,
+  reopensObjection,
   stripHiddenBlocks,
   trustedDecider,
   validPlazaRepo,
@@ -258,6 +259,8 @@ function fakeGithub(opts: { tokens: Record<string, string>; admins?: string[] })
     lagDeletes: false,
     /** 删除评论回 403（GitHub 不让删） */
     denyDelete: false,
+    /** 删掉一条评论之后读（GET）都回 502（删掉了，接着重新读的时候连不上） */
+    failGetAfterDelete: false,
     /** lagDeletes 时删掉了、读接口还读得到的评论 */
     ghosts: [] as { issue: number; comment: FakeIssue['comments'][number] }[],
     issues: [] as FakeIssue[],
@@ -321,6 +324,7 @@ function fakeGithub(opts: { tokens: Record<string, string>; admins?: string[] })
       if (gh.denyDelete || (c.user.login !== login && !(opts.admins ?? []).includes(login))) return send(403, { message: 'Must have admin rights to Repository.' })
       owner.comments = owner.comments.filter((x) => x !== c)
       if (gh.lagDeletes) gh.ghosts.push({ issue: owner.number, comment: c })
+      if (gh.failGetAfterDelete) gh.failGet = true
       call.status = 204
       return new Response(null, { status: 204 })
     }
@@ -960,6 +964,20 @@ describe('作业广场：读写 GitHub', () => {
     expect(canDeleteComment({ ...me, canWrite: false }, comment)).toBe(false)
   })
 
+  it('#47 删掉处理结果的提示：那条异议还在、没有别的处理结果时才说它会变回待处理', () => {
+    const objection = { id: 1, kind: 'objection' as const }
+    const decision = (id: number, target = 1) => ({ id, kind: 'decision' as const, decision: { objection: target, approve: true } })
+    expect(reopensObjection([objection, decision(2)], decision(2))).toBe(true)
+    // 异议已经删掉了（讨论里写「一条已删掉的异议」）
+    expect(reopensObjection([decision(2)], decision(2))).toBe(false)
+    // 还有别的处理结果（先拒绝、后来又通过）
+    expect(reopensObjection([objection, decision(2), decision(3)], decision(3))).toBe(false)
+    expect(reopensObjection([objection, decision(2), decision(3)], decision(2))).toBe(false)
+    // 处理别的异议的不算
+    expect(reopensObjection([objection, decision(2), decision(3, 9)], decision(2))).toBe(true)
+    expect(reopensObjection([objection], objection)).toBe(false)
+  })
+
   it('#47 删除：自己的评论、撤回自己的异议；别人的不能（不发请求）；处理过的只有管理员能删，删掉处理结果后异议变回待处理', async () => {
     const { ctx, fake } = await setup('bob')
     fake.seed('alice', { ...BLOCK, course: '2026-TEST' })
@@ -1030,6 +1048,36 @@ describe('作业广场：读写 GitHub', () => {
     await expect(deletePlazaComment(ctx, 1, d.comments[0].id)).rejects.toThrow('GitHub 不让删除这条：只有发表的人和作业广场的管理员能删除')
     switchUser(ctx, null)
     await expect(deletePlazaComment(ctx, 1, d.comments[0].id)).rejects.toThrow(/连接 GitHub Token/)
+  })
+
+  it('#47 删掉了、接着重新读讨论读不到：显示之前读到的，里面也没有删掉的那条（评论数减一；删掉处理结果时异议变回待处理）', async () => {
+    const { ctx, fake } = await setup('bob')
+    fake.seed('alice', { ...BLOCK, course: '2026-TEST' })
+    await commentOnPlaza(ctx, 1, '一')
+    let d = await commentOnPlaza(ctx, 1, '二')
+    expect((await listPlaza(ctx, { force: true })).items[0].comments).toBe(2)
+    fake.gh.failGetAfterDelete = true
+    d = await deletePlazaComment(ctx, 1, d.comments[0].id)
+    expect(d.stale).toBeTruthy()
+    expect(d.comments.map((c) => c.text)).toEqual(['二'])
+    expect(d.item.comments).toBe(1)
+    expect((await listPlaza(ctx)).items[0].comments).toBe(1)
+    expect((await plazaDetail(ctx, 1)).comments.map((c) => c.text)).toEqual(['二'])
+
+    // 管理员删掉处理结果：读不到最新的时，之前读到的里那条异议也变回待处理
+    fake.gh.failGet = false
+    fake.gh.failGetAfterDelete = false
+    d = await objectOnPlaza(ctx, 1, { fields: { title: '第 3 章习题（1–12 题）', note: BLOCK.note, schedule: WEEKLY }, reason: '加了两题' })
+    const objection = d.comments.find((c) => c.kind === 'objection')!
+    switchUser(ctx, 'alice')
+    d = await decideObjection(ctx, 1, objection.id, false, objection.objection!.fields)
+    const decision = d.comments.find((c) => c.kind === 'decision')!
+    switchUser(ctx, 'Kevinnb66699')
+    fake.gh.failGetAfterDelete = true
+    d = await deletePlazaComment(ctx, 1, decision.id)
+    expect(d.stale).toBeTruthy()
+    expect(d.comments.map((c) => c.kind)).toEqual(['comment', 'objection'])
+    expect(d.comments.find((c) => c.id === objection.id)?.objection).toMatchObject({ status: 'pending', decidedBy: null })
   })
 })
 

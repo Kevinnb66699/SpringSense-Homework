@@ -331,8 +331,7 @@ const WEEK_MIN = 7 * 1440
  */
 export function convertWeekly(s: WeeklySchedule, toTz: string | null, now: Date): WeeklySchedule {
   const to = toTz && validTimeZone(toTz) ? toTz : null
-  const at = nextDeadline(s, now) ?? now
-  const shift = zoneOffset(at, to) - zoneOffset(at, scheduleZone(s))
+  const shift = weeklyShift(s, to, now)
   const [h, mi] = s.time.split(':').map(Number)
   const mins = s.weekdays.map((d) => (((d * 1440 + h * 60 + mi + shift) % WEEK_MIN) + WEEK_MIN) % WEEK_MIN)
   const day = (mins[0] ?? 0) % 1440
@@ -340,6 +339,23 @@ export function convertWeekly(s: WeeklySchedule, toTz: string | null, now: Date)
   if (to) out.tz = to
   else delete out.tz
   return out
+}
+
+/** convertWeekly 换的时候星期几和时间往后挪几分钟：now 之后最近一期那时两地的时差 */
+function weeklyShift(s: WeeklySchedule, to: string | null, now: Date): number {
+  const at = nextDeadline(s, now) ?? now
+  return zoneOffset(at, to) - zoneOffset(at, scheduleZone(s))
+}
+
+/**
+ * convertWeekly（同一个 now）换了之后，原来规则里的时刻 t（某一期的截止时间、since）在新规则里对应的时刻：墙上的时间按换的时候的时差挪，
+ * 和换星期几、时间一样。t 那时两地的时差和换的时候一样（一般都是）就是 t；有夏令时的地方、时差变之前的那几期差一小时，
+ * 还是同一期（洛杉矶夏天周四 21:00 那一期 = 冬天换出来的北京周五 13:00 那一期，按时刻找就对不上）
+ */
+export function convertedTime(t: Date, s: WeeklySchedule, toTz: string | null, now: Date): Date {
+  const to = toTz && validTimeZone(toTz) ? toTz : null
+  const then = zoneOffset(t, to) - zoneOffset(t, scheduleZone(s))
+  return new Date(t.getTime() + (weeklyShift(s, to, now) - then) * 60_000)
 }
 
 /** 按别的时区算的每周作业在这台电脑上是「每周三 06:00」（本机时间）；本机这时和它没有时差（或者本来就是本机时间的）返回 null */

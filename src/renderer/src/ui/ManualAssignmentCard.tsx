@@ -66,12 +66,13 @@ export default function ManualAssignmentCard({
   const act = (a: ManualCardAction): void => onAction(a, card)
   // 同一个作业的「已截止」和「这一期」两张卡片并存：名字里带上截止时间，读屏时分得清
   const when = formatDeadline(card.deadline, now)
-  // 按北京时间算的每周作业（作业广场上的）：本机不在北京时间时标签写「（北京）」，悬停说这台电脑上是几点
+  // 按北京时间算的每周作业（作业广场上的）：本机不在北京时间时标签写「（北京）」，悬停说这台电脑上是几点。
+  // 标签太窄时截掉（省略号）：悬停的说明里写着完整的星期几和时间
   const zone = scheduleZone(item.schedule)
   const local = localScheduleLabel(item.schedule, now)
   const scheduleTip =
     item.schedule.kind === 'weekly'
-      ? `每周循环${zone ? `（按${zoneName(zone)}时间）` : ''}：这一期截止后出现下一期${local ? `。在这台电脑上是${local}` : ''}`
+      ? `每周循环${zone ? `（按${zoneName(zone)}时间）` : ''}：${scheduleLabel(item.schedule)}，这一期截止后出现下一期${local ? `。在这台电脑上是${local}` : ''}`
       : '一次性的作业'
   const menu: MenuProps = {
     items: [
@@ -91,8 +92,8 @@ export default function ManualAssignmentCard({
       <div className={styles.head}>
         {item.courseId ? <CourseTag courseId={item.courseId} courseName={courseName} className={own.tag} /> : <span className={own.mine}>我的</span>}
         <span className={own.schedule} title={scheduleTip}>
-          {item.schedule.kind === 'weekly' && <IconRepeat size={12} />}
-          {scheduleLabel(item.schedule, now)}
+          {item.schedule.kind === 'weekly' && <IconRepeat size={12} className={own.scheduleIcon} />}
+          <span className={own.scheduleText}>{scheduleLabel(item.schedule, now)}</span>
         </span>
         <span className={own.spacer} />
         <Dropdown menu={menu} trigger={['click']} placement="bottomRight">

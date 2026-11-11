@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { scheduleLabel, type ManualAssignment } from '@shared/manualAssignments'
-import { plazaPublishNote, withdrawsObjection, type PlazaComment, type PlazaFields, type PlazaItem, type PlazaViewer } from '@shared/plaza'
+import { plazaPublishNote, reopensObjection, withdrawsObjection, type PlazaComment, type PlazaFields, type PlazaItem, type PlazaViewer } from '@shared/plaza'
 import { api } from '../lib/api'
 import { useFeedback } from '../lib/feedback'
 import { formatShortTime } from '../ui/format'
@@ -71,16 +71,18 @@ export function usePlazaActions() {
     comment: (number: number, text: string): Promise<boolean> =>
       run(`comment:${number}`, async () => usePlaza.getState().setDetail(await api.plaza.comment(number, text)), '没能发表评论'),
     /**
-     * 删掉讨论里的一条（#47）：先确认（删了不能恢复）。自己还没处理的异议是「撤回」；管理员删处理结果时说那条异议会变回待处理。
-     * 删掉后讨论里那一条收起（主进程一分钟内读到了也不显示）
+     * 删掉讨论里的一条（#47）：先确认（删了不能恢复）。自己还没处理的异议是「撤回」；管理员删处理结果时，那条异议还在、
+     * 没有别的处理结果的说它会变回待处理（thread：现在显示的讨论）。删掉后讨论里那一条收起（主进程一分钟内读到了也不显示）
      */
-    deleteComment: async (number: number, c: PlazaComment, viewer: Pick<PlazaViewer, 'login'>): Promise<boolean> => {
+    deleteComment: async (number: number, c: PlazaComment, viewer: Pick<PlazaViewer, 'login'>, thread: PlazaComment[]): Promise<boolean> => {
       const withdraw = withdrawsObjection(viewer, c)
       const what = c.kind === 'objection' ? '异议' : c.kind === 'decision' ? '处理结果' : '评论'
       const content = withdraw
         ? '撤回后这条异议就没有了，发布的人和管理员也不用处理了。不能恢复。'
         : c.kind === 'decision'
-          ? '删掉后那条异议会变回「待处理」（作业广场上的这条作业不变）。不能恢复。'
+          ? reopensObjection(thread, c)
+            ? '删掉后那条异议会变回「待处理」（作业广场上的这条作业不变）。不能恢复。'
+            : '删掉后讨论里看不到这条处理结果了（作业广场上的这条作业不变）。不能恢复。'
           : c.kind === 'objection' && c.objection?.status !== 'pending'
             ? '删掉后讨论里看不到这条异议了；已经按它改好的内容不变，处理结果留着。不能恢复。'
             : `删掉后大家都看不到这条${what}了（GitHub 上也删掉）。不能恢复。`

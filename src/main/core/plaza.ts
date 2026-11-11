@@ -72,7 +72,8 @@ interface State {
   /** `${anon|token} ${path}` → 上次的 ETag 和内容 */
   responses: Map<string, Cached>
   list: { repo: string; closed: boolean; items: PlazaItem[]; at: number; fetchedAt: string } | null
-  details: Map<number, { repo: string; item: PlazaItem; comments: PlazaComment[]; at: number }>
+  /** raw：这次显示的讨论的原始 JSON（刚删掉一条时从里面拿掉重新算，见 deletePlazaComment） */
+  details: Map<number, { repo: string; item: PlazaItem; comments: PlazaComment[]; raw: unknown[]; at: number }>
   /** 有没有 push 权限（按 Token 记：换了 Token 重新问） */
   admin: { key: string; value: boolean; at: number } | null
   /** 读的时候 401 了的 Token（之后读不带它；发布、评论前要在设置里重新设置） */
@@ -385,9 +386,10 @@ async function fetchDetail(ctx: AppContext, repo: string, number: number, force:
     if (Date.now() - d.at >= WRITTEN_MS) st.deleted.delete(id)
     else if (d.issue === number) gone.add(id)
   }
-  const comments = plazaThread([...raw, ...posted].filter((r) => !gone.has(plazaRawComment(r)?.id ?? 0)), item.author)
+  const kept = [...raw, ...posted].filter((r) => !gone.has(plazaRawComment(r)?.id ?? 0))
+  const comments = plazaThread(kept, item.author)
   // 评论数：GitHub 记的可能还算着刚删掉的（读到的讨论是准的）
-  st.details.set(number, { repo, item: { ...item, comments: Math.max(item.comments - gone.size, comments.length) }, comments, at: Date.now() })
+  st.details.set(number, { repo, item: { ...item, comments: Math.max(item.comments - gone.size, comments.length) }, comments, raw: kept, at: Date.now() })
   // 列表里的这一条也换成最新的（评论数、改过的内容）；已经删掉的从列表里拿掉
   if (st.list?.repo === repo)
     st.list.items = item.state === 'open' ? st.list.items.map((i) => (i.number === number ? st.details.get(number)!.item : i)) : st.list.items.filter((i) => i.number !== number)
@@ -561,6 +563,15 @@ export async function deletePlazaComment(ctx: AppContext, n: number, commentId: 
   const posted = (st.posted.get(number) ?? []).filter((r) => plazaRawComment(r)?.id !== commentId)
   if (posted.length) st.posted.set(number, posted)
   else st.posted.delete(number)
+  // 接着重新读一次；读不到（连不上、次数用完了）时显示之前读到的：先从里面拿掉这一条（评论数减一，删掉处理结果时异议跟着变回待处理），删掉了的不会还在
+  const old = st.details.get(number)
+  if (old?.repo === repo) {
+    const kept = old.raw.filter((r) => plazaRawComment(r)?.id !== commentId)
+    const comments = plazaThread(kept, old.item.author)
+    const item = { ...old.item, comments: Math.max(old.item.comments - 1, comments.length) }
+    st.details.set(number, { ...old, item, raw: kept, comments })
+    if (st.list?.repo === repo) st.list.items = st.list.items.map((i) => (i.number === number ? item : i))
+  }
   return plazaDetail(ctx, number, { force: true })
 }
 

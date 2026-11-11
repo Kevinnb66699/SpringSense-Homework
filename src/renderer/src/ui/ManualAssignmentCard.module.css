@@ -37,6 +37,15 @@
   color: var(--ss-text-3);
   white-space: nowrap;
 }
+/* 图标不缩；字太长时截掉、写省略号（悬停的说明里有完整的） */
+.scheduleIcon {
+  flex: none;
+}
+.scheduleText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 .spacer {
   flex: 1 1 auto;

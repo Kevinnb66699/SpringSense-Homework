@@ -236,6 +236,16 @@ export function withdrawsObjection(viewer: Pick<PlazaViewer, 'login'>, c: Pick<P
   return c.kind === 'objection' && c.objection?.status === 'pending' && !!viewer.login && c.author.toLowerCase() === viewer.login.toLowerCase()
 }
 
+/**
+ * 删掉讨论里的这条处理结果后，它处理的那条异议会变回待处理：那条异议还在，也没有别的处理结果（讨论里的处理结果都是算数的，见 plazaThread）。
+ * 异议已经删掉了、还有别的处理结果时不会（删除前的提示据此说）
+ */
+export function reopensObjection(comments: Pick<PlazaComment, 'id' | 'kind' | 'decision'>[], c: Pick<PlazaComment, 'id' | 'kind' | 'decision'>): boolean {
+  const target = c.kind === 'decision' ? c.decision?.objection : undefined
+  if (target === undefined) return false
+  return comments.some((x) => x.id === target && x.kind === 'objection') && !comments.some((x) => x.id !== c.id && x.kind === 'decision' && x.decision?.objection === target)
+}
+
 /** 不能删时的说明（canDeleteComment 为 false 时） */
 export function deleteCommentDenied(c: Pick<PlazaComment, 'kind' | 'objection'>): string {
   if (c.kind === 'decision') return '处理结果只有作业广场的管理员能删除'

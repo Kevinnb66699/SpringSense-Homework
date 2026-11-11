@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+  convertedTime,
   cycleKey,
   cycles,
   keyTime,
@@ -328,20 +329,26 @@ function rekey(marks: Record<string, string>, from: ManualSchedule, to: ManualSc
 
 /**
  * 发布到作业广场之后：和那里的这一条连着。schedule：作业广场上的循环规则（每周的按北京时间，见 shared/plaza.ts 的 manualSchedule）——
- * 本机时间的每周作业换成按北京时间算的这一份（同一个时刻截止，不算改了循环规则：since 不变，完成记录、留下的那一期换成新规则的标识），之后跟着作业广场改时对得上
+ * 本机时间的每周作业换成按北京时间算的这一份（同一个时刻截止，不算改了循环规则），之后跟着作业广场改时对得上。
+ * 以前的每一期、since、完成记录、留下的那一期按 convertedTime 换（本机有夏令时、时差变之前完成的那几期还对得上同一期，不会变回没完成）
  */
 export function linkManualToPlaza(ctx: AppContext, id: string, link: PlazaLink, schedule?: ManualSchedule): ManualAssignment {
   const data = load(ctx)
   const cur = requireItem(data, id)
   const next: ManualAssignment = { ...cur, plaza: link }
   if (schedule && cur.schedule.kind === 'weekly' && schedule.kind === 'weekly' && !sameSchedule(cur.schedule, schedule)) {
-    next.schedule = schedule
-    next.done = rekey(cur.done, cur.schedule, schedule)
-    if (cur.carried) {
-      const t = keyTime(cur.carried, scheduleZone(cur.schedule))
-      if (t) next.carried = cycleKey(schedule, t)
+    const now = ctx.now()
+    const from = cur.schedule
+    const move = (t: Date): Date => convertedTime(t, from, scheduleZone(schedule), now)
+    const key = (k: string): string => {
+      const t = keyTime(k, scheduleZone(from))
+      return t ? cycleKey(schedule, move(t)) : k
     }
-    next.updatedAt = ctx.now().toISOString()
+    next.schedule = schedule
+    next.since = move(new Date(cur.since)).toISOString()
+    next.done = Object.fromEntries(Object.entries(cur.done).map(([k, v]) => [key(k), v]))
+    if (cur.carried) next.carried = key(cur.carried)
+    next.updatedAt = now.toISOString()
   }
   save(ctx, { ...data, items: data.items.map((m) => (m.id === cur.id ? next : m)) })
   return next

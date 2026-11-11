@@ -353,7 +353,7 @@ test('主题变量：列出说明和现在的值，点一下插到编辑器里�
   await toggle(page).click()
   const note = page.getByText('「启用自定义 CSS」关着：上面的 CSS 没有用到界面上。')
   await expect(note).toBeVisible()
-  expect(await note.locator('xpath=../..').evaluate((el) => `${getComputedStyle(el).transitionDuration} ${getComputedStyle(el).animationDuration}`)).toBe('0s, 0s 0s')
+  expect(await note.locator('xpath=ancestor::*[@data-reveal][1]').evaluate((el) => `${getComputedStyle(el).transitionDuration} ${getComputedStyle(el).animationDuration}`)).toBe('0s, 0s 0s')
   await page.emulateMedia({ reducedMotion: 'no-preference' })
 
   // 点「--ss-motion」插进去的不带 !important：自己改了时长，系统开了减少动态效果时照样是 0

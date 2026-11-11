@@ -88,7 +88,7 @@ export default function PlazaPage(): React.JSX.Element {
                 onDecide={(id, approve, seen) => void act.decide(item.number, id, approve, seen)}
                 canDeleteComment={(c) => canDeleteComment(viewer, c)}
                 withdraws={(c) => withdrawsObjection(viewer, c)}
-                onDeleteComment={(c) => void act.deleteComment(item.number, c, viewer)}
+                onDeleteComment={(c) => void act.deleteComment(item.number, c, viewer, detail?.data?.comments ?? [])}
                 onRetry={() => void page.refresh()}
                 onOpenGithub={() => openExternal(item.url)}
                 onGoSettings={() => navigate('/settings')}

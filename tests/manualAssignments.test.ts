@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AssignmentInfo } from '@shared/types'
 import {
   BEIJING_TZ,
+  convertedTime,
   convertWeekly,
   cycleKey,
   keyTime,
@@ -480,6 +481,11 @@ describe('按北京时间算的每周作业（#44：作业广场上的）', () =
       // 换出来的下一期和原来是同一个时刻
       const bj = convertWeekly(local, BEIJING_TZ, utc('2026-11-10T00:00'))
       expect(nextDeadline(bj, utc('2026-11-10T00:00'))).toEqual(nextDeadline(local, utc('2026-11-10T00:00')))
+      // 以前的一期对应换出来的哪一期：冬天的是同一个时刻；夏天的（周四 21:00 PDT = 北京周五 12:00）是北京周五 13:00 那一期
+      expect(convertedTime(utc('2026-11-06T05:00'), local, BEIJING_TZ, utc('2026-11-10T00:00'))).toEqual(utc('2026-11-06T05:00'))
+      expect(convertedTime(utc('2026-10-30T04:00'), local, BEIJING_TZ, utc('2026-11-10T00:00'))).toEqual(utc('2026-10-30T05:00'))
+      // 夏天换（夏天的时差）：冬天的那几期早一小时
+      expect(convertedTime(utc('2026-11-06T05:00'), local, BEIJING_TZ, utc('2026-10-20T00:00'))).toEqual(utc('2026-11-06T04:00'))
     })
     // 在北京：星期几和时间不变，只是写上按北京时间
     inZone('Asia/Shanghai', () => {
@@ -555,6 +561,32 @@ describe('按北京时间算的每周作业（#44：作业广场上的）', () =
         expect(linked.since).toBe(m.since)
         expect(Object.keys(linked.done)).toEqual(['2026-11-06T13:00'])
         expect(manualCards(linked, now).map((c) => [c.state, c.deadline])).toEqual(before)
+      })
+    })
+
+    it('在洛杉矶夏天新建、冬天发布：夏令时那几期完成过的还算完成（不会又出现在进行中）；since 跟着挪，不多出一期', () => {
+      root = makeTempDir('manual-tz-')
+      inZone('America/Los_Angeles', () => {
+        // 10 月 1 日（周四，夏令时）21:30 新建「周四 21:00」：第一期是 10 月 8 日
+        let now = utc('2026-10-02T04:30')
+        const ctx = testContext(root, { now: () => now })
+        const m = createManualAssignment(ctx, { title: '周练', note: '', courseId: null, schedule: { kind: 'weekly', weekdays: [4], time: '21:00' } })
+        // 11 月 3 日（11 月 1 日起冬令时）：10 月的四期都完成了
+        now = utc('2026-11-03T20:00')
+        for (const c of manualCards(m, now).filter((x) => x.state !== 'current')) setManualDone(ctx, m.id, c.cycle, true)
+        const before = manualCards(listManualAssignments(ctx)[0], now)
+        expect(before.map((c) => c.state)).toEqual(['current', 'done', 'done', 'done', 'done'])
+        // 按冬天的时差换：北京周五 13:00（夏天那几期是北京周五 12:00 截止的）
+        const bj = convertWeekly(m.schedule as WeeklySchedule, BEIJING_TZ, now)
+        expect(bj).toEqual({ kind: 'weekly', weekdays: [5], time: '13:00', tz: BEIJING_TZ })
+        const linked = linkManualToPlaza(ctx, m.id, { repo: 'a/b', number: 1, updatedAt: now.toISOString() }, bj)
+        // 还是这几期、都还算完成（上一期不会变成「已截止」，也没有对不上的旧完成记录）；这一期在同一个时刻截止
+        const after = manualCards(linked, now)
+        expect(after.map((c) => [c.state, c.legacy])).toEqual(before.map((c) => [c.state, false]))
+        expect(after[0].deadline).toBe(before[0].deadline)
+        expect(Object.keys(linked.done).sort()).toEqual(['2026-10-09T13:00', '2026-10-16T13:00', '2026-10-23T13:00', '2026-10-30T13:00'])
+        // since 也按同样的时差挪（晚一小时）：10 月 1 日那一期（换出来是 22:00 截止）不算，不多出一期
+        expect(linked.since).toBe('2026-10-02T05:30:00.000Z')
       })
     })
 

@@ -136,23 +136,20 @@ export default function PlazaDetail(p: PlazaDetailProps): React.JSX.Element {
 
       <section className={styles.section} aria-label="讨论和异议">
         <h3 className={styles.sectionTitle}>讨论{p.comments ? `（${p.comments.length}）` : ''}</h3>
+        {/* 讨论读到了就一直挂着（一条都没有时它写「还没有人讨论」）：删掉最后一条时照样收起 */}
         {p.comments ? (
-          p.comments.length ? (
-            <PlazaThread
-              item={item}
-              comments={p.comments}
-              now={now}
-              canModerate={p.canModerate}
-              deciding={p.busy.deciding}
-              onDecide={p.onDecide}
-              canDelete={p.canDeleteComment}
-              withdraws={p.withdraws}
-              deleting={p.busy.deletingComment}
-              onDelete={p.onDeleteComment}
-            />
-          ) : (
-            <p className={styles.outdated}>还没有人讨论。看不懂的地方可以问，觉得截止时间、内容不对可以提出异议。</p>
-          )
+          <PlazaThread
+            item={item}
+            comments={p.comments}
+            now={now}
+            canModerate={p.canModerate}
+            deciding={p.busy.deciding}
+            onDecide={p.onDecide}
+            canDelete={p.canDeleteComment}
+            withdraws={p.withdraws}
+            deleting={p.busy.deletingComment}
+            onDelete={p.onDeleteComment}
+          />
         ) : p.error ? (
           <div className={cx(styles.notice, styles.noticeWarn)} role="alert">
             <span>讨论读不出来：{p.error}</span>

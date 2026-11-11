@@ -380,6 +380,14 @@
 .threadGap {
   padding-top: 12px;
 }
+/* 一条都没有（删掉了最后一条）：「还没有人讨论」，上面的间距同 threadGap（也在会收起的那层里） */
+.threadEmpty {
+  margin: 0;
+  padding-top: 12px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+}
 /* 「删除」/「撤回」：在这一行的最右边，平时淡一点，悬停变红（两个类名：盖过 Btn 的 link 样式，不管样式表的先后） */
 .thread .entryDelete {
   margin-left: auto;

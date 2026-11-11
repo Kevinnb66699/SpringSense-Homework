@@ -604,11 +604,33 @@ test('删除评论（#47）：自己的评论能删、还没处理的异议能�
   stub.lagDeletes = false
   ghosts.length = 0
 
+  // ---- 删掉讨论里的最后一条：收起后写「还没有人讨论」（讨论一直挂着，不是一下子换掉） ----
+  await row('语文作文').getByRole('button', { name: '语文作文' }).click()
+  const empty = detail().getByText(/^还没有人讨论/)
+  await expect(empty).toBeVisible()
+  await detail().getByLabel('写评论').fill('要写多少字？')
+  await detail().getByRole('button', { name: '发表评论' }).click()
+  const only = thread().getByRole('listitem', { name: 'e2e-student 的评论' })
+  await expect(only.getByText('要写多少字？')).toBeVisible()
+  await expect(empty).toHaveCount(0)
+  await only.getByRole('button', { name: '删除 e2e-student 的评论' }).click()
+  await page.getByRole('dialog').filter({ hasText: '删除这条评论？' }).getByRole('button', { name: '删除', exact: true }).click()
+  await expect(only).toHaveCount(0)
+  await expect(empty).toBeVisible()
+  await expect(thread().getByRole('listitem')).toHaveCount(0)
+  await shot('09b-thread-empty-again')
+
   // ---- 管理员：别人的评论、处理结果也能删 ----
   await relaunch('e2e-owner')
   await nav(page, '作业广场').click()
   await row('第 3 章习题（1–12 题）').getByRole('button', { name: '第 3 章习题（1–12 题）' }).click()
   await expect(thread().getByRole('button', { name: '删除 alice 的处理结果' })).toBeVisible()
+  // 删处理结果前说清楚：那条异议还在、只有这一条处理结果，删掉后它变回待处理（这里先不删）
+  await thread().getByRole('button', { name: '删除 alice 的处理结果' }).click()
+  const undecide = page.getByRole('dialog').filter({ hasText: '删除这条处理结果？' })
+  await expect(undecide).toContainText('删掉后那条异议会变回「待处理」')
+  await undecide.getByRole('button', { name: '取消' }).click()
+  await expect(undecide).toHaveCount(0)
   await expect(thread().getByRole('listitem', { name: 'e2e-student 的异议' }).getByRole('button', { name: '删除 e2e-student 的异议' })).toBeVisible()
   const bob = thread().getByRole('listitem', { name: 'bob 的评论' })
   await bob.getByRole('button', { name: '删除 bob 的评论' }).click()
