@@ -517,15 +517,15 @@ async function typeRightOfFormula(page, fx) {
       const items = await a.page.getByRole('region', { name: '作业广场的作业' }).getByRole('article').count().catch(() => 0)
       return text.includes('作业广场上还没有作业') || items > 0 ? { items } : null
     }, 30_000, '作业广场')
-    // 主题工坊（0.2.38 起）：用真的 GitHub 接口读得出来（开放了就是主题或「还没有主题」；还没建仓库时是「还没开放」），不是读不出来
+    // 主题工坊（0.2.38 起；仓库 2026-11-10 建好）：用真的 GitHub 接口读得出来——有主题或「还没有主题」，不是读不出来、不是「还没开放」
     await nav(a.page, '外观壁纸').click()
     await a.page.getByRole('tab', { name: '主题工坊', exact: true }).click()
     out.workshop = await until(async () => {
       const text = await a.page.locator('main').innerText().catch(() => '')
       if (/主题工坊读不出来|请求次数用完/.test(text)) throw new Error('主题工坊读不到：' + text.replace(/\s+/g, ' ').slice(0, 160))
-      if (text.includes('主题工坊还没开放')) return { open: false }
+      if (text.includes('主题工坊还没开放')) throw new Error('主题工坊显示「还没开放」：仓库读不到（404）')
       const items = await a.page.getByRole('group', { name: '主题工坊的主题' }).getByRole('article').count().catch(() => 0)
-      return text.includes('主题工坊里还没有主题') || items > 0 ? { open: true, items } : null
+      return text.includes('主题工坊里还没有主题') || items > 0 ? { items } : null
     }, 30_000, '主题工坊')
 
     // 液态玻璃（0.2.35 起，仿 macOS 26）：开一张网格壁纸、材质选液态，导航栏和顶栏要有按自己大小做的透镜滤镜（三层位移），模糊在透镜后面
