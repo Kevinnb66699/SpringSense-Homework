@@ -21,7 +21,8 @@ export const BUILTIN_THEMES: BuiltinTheme[] = [
     id: 'claude',
     name: 'Claude 风格',
     author: 'zMr2010',
-    description: '暖白的纸色、陶土橙的强调色，深炭色的导航栏和顶栏，Markdown 用衬线字体。',
+    // 纸色、强调色这些只写在 :root[data-theme="light"] 里：深色下只换导航栏、顶栏和 Markdown 的字体
+    description: '导航栏和顶栏深炭色、Markdown 用衬线字体；浅色下还有暖白纸色和陶土橙强调色。',
     css: claudeCss
   })
 ]

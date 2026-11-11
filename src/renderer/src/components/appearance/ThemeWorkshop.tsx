@@ -3,6 +3,7 @@ import Btn from '../courses/Btn'
 import Reveal from '../plaza/Reveal'
 import { useClosingModal } from '../../hooks/useClosingModal'
 import { useThemeWorkshop } from '../../hooks/useThemeWorkshop'
+import { TRIAL_SECONDS } from '../../store/customCss'
 import { cx, formatShortTime } from '../../ui/format'
 import { IconAlertTriangle, IconCloudOff, IconExternal, IconKey, IconPicture, IconRefresh, IconUpload } from '../../ui/icons'
 import { useNow } from '../../ui/useNow'
@@ -11,7 +12,7 @@ import ThemeFormModal from './ThemeFormModal'
 import styles from './Themes.module.css'
 
 // 说明文字（一整句写在一行里：JSX 里换行会多出一个空格）
-const INTRO = '同学们分享的自定义 CSS 主题。「套用」把「自定义 CSS」里的 CSS 换成这个主题的（能撤销，套用后还能接着改）；觉得好看就点 👍。「发布我的 CSS」把你现在的自定义 CSS 分享出去。主题工坊是一个公开的 GitHub 仓库：浏览和套用不需要 Token，发布和点 👍 要在设置里连接 GitHub Token；顶栏的「刷新」也会重新读主题工坊。'
+const INTRO = `同学们分享的自定义 CSS 主题。「套用」把「自定义 CSS」里的 CSS 换成这个主题的，先试用 ${TRIAL_SECONDS} 秒：点「保留」才留下，不点就自动撤销（主题把界面弄得点不了时也能退回来）；保留后还能接着改。觉得好看就点 👍。「发布我的 CSS」把你现在的自定义 CSS 分享出去。主题工坊是一个公开的 GitHub 仓库：浏览和套用不需要 Token，发布和点 👍 要在设置里连接 GitHub Token；顶栏的「刷新」也会重新读主题工坊。`
 
 function Placeholder({ icon, title, text, action }: { icon: React.ReactNode; title: string; text: string; action?: { label: string; loading: boolean; onClick(): void } }): React.JSX.Element {
   return (

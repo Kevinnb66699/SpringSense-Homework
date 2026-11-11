@@ -5,6 +5,8 @@ import { api } from '../lib/api'
 
 /** 打字停下多久后生效、保存（毫秒） */
 export const APPLY_DELAY = 300
+/** 试用主题工坊的主题：多久后自动撤销（秒） */
+export const TRIAL_SECONDS = 15
 
 /** 撤销「恢复默认」「导入」时放回去的 */
 export interface SavedCss {
@@ -25,6 +27,11 @@ interface Store {
   error: string
   /** 存着的 custom-theme.css 超过上限、没加载：它的字节数（存了新的 CSS 后是 0） */
   fileTooLarge: number
+  /**
+   * 正在试用的主题工坊的主题（别人写的 CSS，可能把界面弄得点不了、看不见）：已经用上了，但还没存；
+   * until（毫秒时间戳）时自动撤销（CSS 挡不住计时器），点「保留」才存下来。试用时退出、崩溃，下次打开还是原来的
+   */
+  trial: { name: string; until: number } | null
   load(): Promise<void>
   edit(css: string): void
   /** 马上生效、保存（不等打字停下）；不能用时（太大、网上的地址）报错 */
@@ -37,9 +44,14 @@ interface Store {
   restore(saved: SavedCss): Promise<void>
   /**
    * 套用一个主题（内置主题、主题工坊）：CSS 换成它，开关打开，这次按住 ⌥ 跳过的也加载（换掉了原来的）；返回原来的（撤销时 restore）。
-   * 不能用的（太大、引用了网上的地址）报错，什么都不改
+   * 不能用的（太大、引用了网上的地址）报错，什么都不改。
+   * trial（主题工坊的主题）：先试用，不存；TRIAL_SECONDS 秒内不「保留」就自动撤销（onTimeout 在自动撤销后调用）
    */
-  applyTheme(css: string): Promise<SavedCss>
+  applyTheme(css: string, trial?: { name: string; onTimeout?(): void }): Promise<SavedCss>
+  /** 试用的主题：保留（存下来） */
+  keepTrial(): Promise<void>
+  /** 试用的主题：撤销（放回原来的，这次按住 ⌥ 跳过的照样不加载） */
+  revertTrial(): Promise<void>
   /** 选一个 .css 文件换掉现在的；取消返回 null */
   importFile(): Promise<{ name: string; previous: SavedCss } | null>
   /** 先存好再导出；取消返回 false */
@@ -76,6 +88,9 @@ function queue<T>(run: () => Promise<T>): Promise<T> {
 }
 /** 主进程那边存着的 CSS（没变就不再存） */
 let savedCss = ''
+/** 试用主题工坊的主题：到时间自动撤销的计时器、试用之前的（撤销时放回去） */
+let trialTimer: ReturnType<typeof setTimeout> | undefined
+let trialPrevious: (SavedCss & { skipped: boolean }) | null = null
 
 /** 页面上要用的 CSS：开着、这次没跳过时才有 */
 export function activeCss(s: Pick<Store, 'loaded' | 'enabled' | 'skipped' | 'applied'>): string {
@@ -96,6 +111,19 @@ export const useCustomCss = create<Store>((set, get) => {
       throw e
     }
   }
+  /** 不再试用（保留了、撤销了、又做了别的改动）：停掉计时器；返回试用之前的（没在试用时是 null） */
+  const stopTrial = (): (SavedCss & { skipped: boolean }) | null => {
+    const previous = trialPrevious
+    clearTimeout(trialTimer)
+    trialTimer = undefined
+    trialPrevious = null
+    if (get().trial) set({ trial: null })
+    return previous
+  }
+  /** 试用时又做了别的改动（打字、开关、恢复默认、导入导出、套用别的）：还能点、能打字，说明这个主题没把界面弄坏，先当作「保留」存下来 */
+  const keepFirst = (): void => {
+    if (stopTrial()) void save({ css: get().css, enabled: get().enabled }).catch(() => {})
+  }
   return {
     loaded: false,
     css: '',
@@ -104,6 +132,7 @@ export const useCustomCss = create<Store>((set, get) => {
     skipped: false,
     error: '',
     fileTooLarge: 0,
+    trial: null,
     async load() {
       if (get().loaded) return
       try {
@@ -126,6 +155,7 @@ export const useCustomCss = create<Store>((set, get) => {
       }
     },
     edit(css) {
+      keepFirst()
       clearTimeout(timer)
       timer = undefined
       const error = customCssError(css)
@@ -157,6 +187,7 @@ export const useCustomCss = create<Store>((set, get) => {
       if (!timer) settled(true)
     },
     async setEnabled(enabled) {
+      keepFirst()
       set({ enabled })
       await save({ enabled })
     },
@@ -164,6 +195,7 @@ export const useCustomCss = create<Store>((set, get) => {
       set({ skipped: false })
     },
     async reset() {
+      keepFirst()
       const previous = { css: get().css, enabled: get().enabled }
       cancelTimer()
       set({ css: '', applied: '', enabled: true, error: '' })
@@ -171,22 +203,47 @@ export const useCustomCss = create<Store>((set, get) => {
       return previous
     },
     async restore(saved) {
+      keepFirst()
       cancelTimer()
       const error = customCssError(saved.css)
       set({ css: saved.css, enabled: saved.enabled, ...(error ? { error } : { applied: saved.css, error: '' }) })
       await save(error ? { enabled: saved.enabled } : { css: saved.css, enabled: saved.enabled })
     },
-    async applyTheme(css) {
+    async applyTheme(css, trial) {
       const error = customCssError(css)
       if (error) throw new Error(error)
       if (!get().loaded) await get().load()
+      keepFirst()
       const previous = { css: get().css, enabled: get().enabled }
+      const skipped = get().skipped
       cancelTimer()
       set({ css, applied: css, enabled: true, skipped: false, error: '' })
-      await save({ css, enabled: true })
+      if (!trial) {
+        await save({ css, enabled: true })
+        return previous
+      }
+      trialPrevious = { ...previous, skipped }
+      trialTimer = setTimeout(() => {
+        void get()
+          .revertTrial()
+          .catch(() => {})
+          .then(() => trial.onTimeout?.())
+      }, TRIAL_SECONDS * 1000)
+      set({ trial: { name: trial.name, until: Date.now() + TRIAL_SECONDS * 1000 } })
       return previous
     },
+    async keepTrial() {
+      if (stopTrial()) await save({ css: get().css, enabled: get().enabled })
+    },
+    async revertTrial() {
+      const previous = stopTrial()
+      if (!previous) return
+      // 原来的是这次按住 ⌥ 跳过的（可能就是写坏了的）：照样不加载（先设好，放回去的时候也不会闪一下）
+      if (previous.skipped) set({ skipped: true })
+      await get().restore(previous)
+    },
     async importFile() {
+      keepFirst()
       // 先把打着的存好（太大存不了也照样导入：导入的换掉它）
       await get()
         .flush()
@@ -200,6 +257,7 @@ export const useCustomCss = create<Store>((set, get) => {
       return { name: result.name, previous }
     },
     async exportFile() {
+      keepFirst()
       await get().flush()
       return queue(() => api.customCss.exportFile())
     }

@@ -1,7 +1,7 @@
 /*
  * Claude 风格 · SpringSense Homework 内置主题
  * 作者：zMr2010（https://github.com/zMr2010），在 issue #46 里贡献：https://github.com/Kevinnb66699/SpringSense-Homework/issues/46
- * 暖白的纸色、墨色的字、陶土橙的强调色，导航栏和顶栏是深炭色；Markdown 阅读区用衬线字体。
+ * 导航栏和顶栏是深炭色，Markdown 阅读区用衬线字体（浅色、深色都是）；浅色下还有暖白的纸色、墨色的字、陶土橙的强调色。
  * 只有 CSS 变量和选择器，不引用网上的字体、图片。
  */
 :root {

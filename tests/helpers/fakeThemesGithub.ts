@@ -1,4 +1,4 @@
-// 主题工坊（#46）测试用的假 GitHub：issue（主题）+ reactions（👍）。按 Token 认人，admins 有 push 权限；读带 ETag（没变时回 304）。
+// 主题工坊（#46）测试用的假 GitHub：issue（主题）+ reactions（👍）+ GraphQL 问自己点没点过 👍。按 Token 认人，admins 有 push 权限；读带 ETag（没变时回 304）。
 // 单元测试用 fetch（换掉 ctx.fetch），E2E 用 handle 包一个本机的 http 服务（SPRINGSENSE_GITHUB_API_BASE）
 import { createHash } from 'node:crypto'
 import { customCssBytes } from '../../src/shared/customCss'
@@ -84,6 +84,25 @@ export function createFakeThemes(opts: { repo: string; tokens: Record<string, st
     }
     if (gh.rateLimited) return send(403, { message: 'API rate limit exceeded' }, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1793000000' })
     if (who === 'bad') return send(401, { message: 'Bad credentials' })
+    // GraphQL（只认主题工坊问 👍 的那种：别名 t<编号>: issue(number: <编号>)）：要 Token；不在的 issue 是 null（同 GitHub，另带 errors）
+    if (url.pathname === '/graphql' && method === 'POST') {
+      if (!who) return send(401, { message: 'This endpoint requires you to be authenticated.' })
+      const vars = (body?.variables ?? {}) as { owner?: unknown; name?: unknown }
+      if (!gh.exists || `${vars.owner}/${vars.name}` !== repo) return send(200, { data: { repository: null }, errors: [{ type: 'NOT_FOUND' }] })
+      const out: Record<string, unknown> = {}
+      for (const m of String(body?.query).matchAll(/(t\d+): issue\(number: (\d+)\)/g)) {
+        const i = visible().find((x) => x.number === Number(m[2]))
+        out[m[1]] = i
+          ? {
+              reactionGroups: [
+                { content: 'THUMBS_UP', viewerHasReacted: i.likes.some((r) => r.login === who) },
+                { content: 'HEART', viewerHasReacted: false }
+              ]
+            }
+          : null
+      }
+      return send(200, { data: { repository: out } })
+    }
     const p = url.pathname
     if (!p.startsWith(`/repos/${repo}`) || !gh.exists) return send(404, { message: 'Not Found' })
     if (p === `/repos/${repo}` && method === 'GET') return send(200, { full_name: repo, ...(who ? { permissions: { push: admins.includes(who) } } : {}) })

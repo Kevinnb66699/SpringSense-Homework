@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { Input, Modal, Switch } from 'antd'
 import { THEME_DESC_MAX, THEME_NAME_MAX, themeFieldsError, type ThemeFields, type ThemeSwatches } from '@shared/themes'
+import { useOpenMotion } from '../../hooks/useOpenMotion'
+import { cx } from '../../ui/format'
 import { IconPencil, IconUpload } from '../../ui/icons'
 import form from '../dashboard/ManualAssignmentModal.module.css'
 import { ThemePreviewBox } from './ThemeCard'
@@ -21,6 +23,17 @@ interface Props {
   onCancel(): void
   /** 关闭的动画放完了（见 useClosingModal） */
   afterClose(): void
+}
+
+/** 要发布的 CSS 的预览：打开、关掉「换成我现在的自定义 CSS」时横着、竖着一起展开 / 收起并淡入淡出（这一行的高度跟着变，不会跳），收完再拿掉 */
+function PreviewSlot({ open, swatches }: { open: boolean; swatches: ThemeSwatches }): React.JSX.Element | null {
+  const m = useOpenMotion(open)
+  if (!m.shown) return null
+  return (
+    <div className={cx(styles.previewSlot, !open && styles.previewSlotOut)} data-closing={!open || undefined} onTransitionEnd={m.onTransitionEnd}>
+      <ThemePreviewBox swatches={swatches} />
+    </div>
+  )
 }
 
 /** 发布 / 更新主题：名称、介绍，要发布的 CSS（自己现在的自定义 CSS）的预览和大小；更新时可以不换 CSS。填过东西点外面、按 Esc 不关 */
@@ -103,8 +116,11 @@ export default function ThemeFormModal({ open, mode, current, own, mine, saving,
           </div>
         )}
         <div className={styles.cssRow}>
-          {usesMine && <ThemePreviewBox swatches={mine.swatches} />}
-          <span className={styles.cssInfo}>{usesMine ? `要发布的 CSS：你现在的自定义 CSS（${mine.size}）` : 'CSS 不变（还是这个主题原来的）'}</span>
+          <PreviewSlot open={usesMine} swatches={mine.swatches} />
+          {/* 换了说法时淡入 */}
+          <span key={usesMine ? 'mine' : 'kept'} className={styles.cssInfo}>
+            {usesMine ? `要发布的 CSS：你现在的自定义 CSS（${mine.size}）` : 'CSS 不变（还是这个主题原来的）'}
+          </span>
         </div>
         <p className={styles.formError} role="status">
           {cssError ?? (name.trim() || dirty ? fieldsError : null) ?? (unchanged ? '还没有改动。' : '')}

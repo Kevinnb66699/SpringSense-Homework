@@ -111,7 +111,16 @@
   font-size: 11px;
   line-height: 18px;
   font-weight: 600;
+  opacity: 1;
+  transition:
+    opacity var(--ss-motion-fast) var(--ss-ease),
+    transform var(--ss-motion-fast) var(--ss-ease);
   animation: fadeIn var(--ss-motion-fast) var(--ss-ease);
+}
+/* 没了：淡出、缩小一点，放完再拿掉（ThemeCard 的 Badge） */
+.badgeOut {
+  opacity: 0;
+  transform: scale(0.9);
 }
 .desc {
   margin: 0;
@@ -366,15 +375,44 @@
   align-items: center;
   gap: 12px;
 }
-.cssRow .preview {
+/* 要发布的 CSS 的预览：出现 / 没了时宽、高一起展开 / 收起并淡入淡出（右边的间距也一起收），放完再拿掉 */
+.previewSlot {
   flex: none;
   width: 132px;
+  height: 68px;
+  overflow: hidden;
+  opacity: 1;
+  transition:
+    width var(--ss-motion) var(--ss-ease),
+    height var(--ss-motion) var(--ss-ease),
+    margin-right var(--ss-motion) var(--ss-ease),
+    opacity var(--ss-motion) var(--ss-ease);
+  animation: slotIn var(--ss-motion) var(--ss-ease);
+}
+.previewSlotOut {
+  width: 0;
+  height: 0;
+  margin-right: -12px;
+  opacity: 0;
+}
+@keyframes slotIn {
+  from {
+    width: 0;
+    height: 0;
+    margin-right: -12px;
+    opacity: 0;
+  }
+}
+.previewSlot .preview {
+  width: 132px;
+  box-sizing: border-box;
 }
 .cssInfo {
   min-width: 0;
   font-size: 12px;
   line-height: 18px;
   color: var(--ss-text-2);
+  animation: fadeIn var(--ss-motion-fast) var(--ss-ease);
 }
 .switchRow {
   display: flex;
@@ -389,12 +427,64 @@
   color: var(--ss-danger);
 }
 
+/* ---- 试用主题工坊的主题：窗口下面的提示条（ThemeTrialBar）。出现时从下面一点淡入，消失时淡出、往下一点，放完再拿掉 ---- */
+.trial {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(560px, calc(100vw - 32px));
+  box-sizing: border-box;
+  padding: 8px 8px 8px 16px;
+  border: 1px solid var(--ss-border);
+  border-radius: 12px;
+  background: var(--ss-surface);
+  box-shadow: var(--ss-shadow-pop);
+  color: var(--ss-text);
+  font-size: 13px;
+  line-height: 20px;
+  opacity: 1;
+  transform: translateX(-50%);
+  transition:
+    opacity var(--ss-motion) var(--ss-ease),
+    transform var(--ss-motion) var(--ss-ease);
+  animation: trialIn var(--ss-motion) var(--ss-ease);
+}
+.trialOut {
+  opacity: 0;
+  transform: translate(-50%, 8px);
+  pointer-events: none;
+}
+@keyframes trialIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+}
+.trialText {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.trialCount {
+  flex: none;
+  color: var(--ss-text-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .panel,
   .cardWrap,
   .badge,
   .count,
-  .placeholder {
+  .placeholder,
+  .previewSlot,
+  .cssInfo,
+  .trial {
     animation: none;
   }
 }

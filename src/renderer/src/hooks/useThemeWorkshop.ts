@@ -28,7 +28,7 @@ export type ThemeForm = { mode: 'publish' } | { mode: 'edit'; item: ThemeItem }
 /**
  * 外观壁纸 →「主题工坊」这一页的数据和操作（样子在 components/appearance/ThemeWorkshop.tsx）：
  * 第一次打开这一页时读列表；顶栏的「刷新」（和定时自动刷新）一开始也马上重新读（同作业广场，不另放刷新按钮）。
- * 套用（换掉自定义 CSS，能撤销）、点 👍、发布自己现在的自定义 CSS、发布的人或管理员更新 / 删除。
+ * 套用（换掉自定义 CSS 先试用：不点「保留」到时间自动撤销）、点 👍、发布自己现在的自定义 CSS、发布的人或管理员更新 / 删除。
  * 列表的卡片：重新读到后不在了的先留着放完离开的动画（leave 时拿掉）
  */
 export function useThemeWorkshop() {
@@ -96,8 +96,8 @@ export function useThemeWorkshop() {
     retry: () => void useThemes.getState().load(true),
     openRepo: () => list && openExternal(list.repoUrl),
     openItem: (item: ThemeItem) => openExternal(item.url),
-    /** 套用：先从主进程拿 CSS（拿的时候再查一遍能不能用），换掉自定义 CSS，提示里能撤销 */
-    apply: (item: ThemeItem) => run(`apply:${item.number}`, () => applyTheme(item.name, () => api.themes.css(item.number)), '没能套用'),
+    /** 套用：先从主进程拿 CSS（拿的时候再查一遍能不能用），换掉自定义 CSS 先试用（别人写的：不点「保留」到时间自动撤销，见 ThemeTrialBar） */
+    apply: (item: ThemeItem) => run(`apply:${item.number}`, () => applyTheme(item.name, () => api.themes.css(item.number), { trial: true }), '没能套用'),
     like: (item: ThemeItem) =>
       run(`like:${item.number}`, async () => useThemes.getState().put(await api.themes.like(item.number, !item.liked)), item.liked ? '没能取消 👍' : '没能点 👍'),
     form,

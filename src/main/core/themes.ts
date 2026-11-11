@@ -2,7 +2,7 @@
 // 读不用 Token（公开仓库）。响应的 ETag 记在内存里，下次带 If-None-Match，没变时回 304（带 Token 时不算次数，不带 Token 照样算）。
 // 有 Token 时 30 秒内读过的列表直接用；没 Token 时 GitHub 按网络出口每小时只给 60 次（同一个校园网的同学一起算），读过的 5 分钟内直接用。
 // 发布、点 👍 要 Token（public_repo / repo 权限）；更新、删除 = 发布的人或管理员（对仓库有 push 权限）。
-// 自己点过哪些 👍：有 Token 时读有 👍 的主题的 reactions（带 ETag，没变不算次数）。GitHub 写后读有几秒延迟：自己刚写的在本地叠加一分钟
+// 自己点过哪些 👍：有 Token 时用 GraphQL 一次问一批（viewerHasReacted），列表只多等一次往返。GitHub 写后读有几秒延迟：自己刚写的在本地叠加一分钟
 import { createHash } from 'node:crypto'
 import {
   canEditTheme,
@@ -16,15 +16,17 @@ import {
   themeFromIssue,
   themeIssueBody,
   themePreview,
+  themeRemoteError,
   themeWriteHint,
   validThemesRepo,
+  viewerLikes,
   type ThemeBlock,
   type ThemeFields,
   type ThemeItem,
   type ThemeList,
   type ThemeViewer
 } from '@shared/themes'
-import { customCssBytes, customCssUrlError } from '@shared/customCss'
+import { customCssBytes } from '@shared/customCss'
 import { getGithubToken, githubTokenUnreadable, type AppContext } from './context'
 import { UserError } from './errors'
 import { githubGet, githubSend, NETWORK_UNREACHABLE, TOKEN_INVALID } from './githubApi'
@@ -37,10 +39,10 @@ const ADMIN_FRESH_MS = 10 * 60_000
 const WRITTEN_MS = 60_000
 /** 列表最多读这么多页（每页 100 条） */
 const LIST_PAGES = 5
-/** 一个主题的 👍 最多读这么多页（找自己点的那个） */
+/** 一个主题的 👍 最多读这么多页（取消 👍 时找自己点的那个） */
 const REACTION_PAGES = 3
-/** 同时读几个主题的 👍 */
-const REACTION_CONCURRENCY = 4
+/** GraphQL 一次最多问这么多个主题点没点过 👍（几批一起发） */
+const LIKES_BATCH = 100
 export const THEMES_CLOSED = '主题工坊还没开放'
 const GONE = '这个主题已经不在了（可能被删掉了），请刷新主题工坊'
 const BAD_JSON = 'GitHub 返回的内容读不出来，请稍后再试'
@@ -73,8 +75,8 @@ interface State {
   closed: Set<number>
   /** 刚点的 / 取消的 👍：读到的跟不上时用它（一分钟）；id = 刚点的那个 reaction（这期间读到的还没有它，取消时用这个） */
   likes: Map<number, { liked: boolean; likes: number; id: number | null; at: number }>
-  /** 自己点过的 👍（按 Token 记）：主题的编号 → reaction 的 id（取消时要用） */
-  mine: { key: string; ids: Map<number, number> } | null
+  /** 自己点过的 👍（按 Token 记）：主题的编号 → reaction 的 id（取消时要用；GraphQL 读到的不知道 id，是 null，取消时再找） */
+  mine: { key: string; ids: Map<number, number | null> } | null
   /** 正在读的列表：这期间要读的等它，不再读一次 */
   listing: { repo: string; done: Promise<void> } | null
   /** 上次发布没收到 GitHub 的回复（超时、读不出来），可能已经发上去了：那一次的隐藏块（再发布同名的之前先找它） */
@@ -228,7 +230,7 @@ async function viewer(ctx: AppContext, repo: string, force = false): Promise<The
 }
 
 /** 自己点过的 👍（按现在的 Token；换了 Token 重新记） */
-function mine(ctx: AppContext): Map<number, number> {
+function mine(ctx: AppContext): Map<number, number | null> {
   const st = state(ctx)
   const token = readToken(ctx)
   const key = token ? tokenKey(token) : ''
@@ -248,27 +250,37 @@ async function findMyLike(ctx: AppContext, repo: string, number: number, login: 
   return null
 }
 
-/** 有 Token 时：有 👍 的主题里哪些是自己点的（一个读不出来只记日志，当没点过） */
+/** GraphQL：这些主题（编号是校验过的正整数，直接拼进去）上现在的账号点没点过 👍；别名 t<编号>（viewerLikes 按它读） */
+const likesQuery = (numbers: number[]): string =>
+  `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${numbers.map((n) => `t${n}: issue(number: ${n}) { reactionGroups { content viewerHasReacted } }`).join(' ')} } }`
+
+/**
+ * 有 Token 时：有 👍 的主题里哪些是自己点的。用 GraphQL 一次问一批（每批最多 LIKES_BATCH 个，几批一起发）：列表只多等一次往返，
+ * 不再是每个有 👍 的主题读一次 reactions（有很多主题时要等好几秒）。reaction 的 id 这里不知道（记 null），取消 👍 时再找（findMyLike）。
+ * 一批读不出来只记日志，那几个按之前知道的
+ */
 async function readMyLikes(ctx: AppContext, repo: string, entries: Entry[]): Promise<void> {
-  const login = myLogin(ctx)
-  if (!login) return
+  const token = readToken(ctx)
+  if (!token || !myLogin(ctx)) return
   const ids = mine(ctx)
-  const todo = entries.filter((e) => e.item.likes > 0)
   for (const e of entries) if (!e.item.likes) ids.delete(e.item.number)
-  let next = 0
-  const worker = async (): Promise<void> => {
-    while (next < todo.length) {
-      const e = todo[next++]
+  const todo = entries.filter((e) => e.item.likes > 0).map((e) => e.item.number)
+  const [owner, name] = repo.split('/')
+  const batches = Array.from({ length: Math.ceil(todo.length / LIKES_BATCH) }, (_, i) => todo.slice(i * LIKES_BATCH, (i + 1) * LIKES_BATCH))
+  await Promise.all(
+    batches.map(async (numbers) => {
       try {
-        const id = await findMyLike(ctx, repo, e.item.number, login)
-        if (id === null) ids.delete(e.item.number)
-        else ids.set(e.item.number, id)
+        const res = await githubSend(ctx, 'POST', '/graphql', token, { query: likesQuery(numbers), variables: { owner, name } })
+        if (!res.ok) throw await themesFailure(res, true, 'read')
+        for (const [n, liked] of viewerLikes(await json(res), numbers)) {
+          if (!liked) ids.delete(n)
+          else if (!ids.has(n)) ids.set(n, null)
+        }
       } catch (err) {
         console.error('[themes] 读 👍 失败:', err)
       }
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(REACTION_CONCURRENCY, todo.length) }, worker))
+    })
+  )
 }
 
 /**
@@ -321,11 +333,10 @@ async function readList(ctx: AppContext, repo: string): Promise<void> {
     raw.push(...got.data)
     if (got.data.length < 100) break
   }
-  const read = raw
-    .map((r) => themeFromIssue(r, repo))
-    .filter((e): e is Entry => !!e && !st.closed.has(e.item.number))
-    .map((e) => newest(st, e))
-  await readMyLikes(ctx, repo, read)
+  const parsed = raw.map((r) => themeFromIssue(r, repo)).filter((e): e is Entry => !!e)
+  await readMyLikes(ctx, repo, parsed)
+  // 刚删掉的不要、刚更新的用写上去的：读完 👍 再叠加（读 👍 的时候可能正好改完、删完，不能拿开始读时的样子盖掉）
+  const read = parsed.filter((e) => !st.closed.has(e.item.number)).map((e) => newest(st, e))
   // 刚发布的列表里还没有（读接口没跟上）：放在最前面；读到了、删掉了、过了一分钟就不再记着
   const seen = new Set(read.map((e) => e.item.number))
   for (const [n, p] of st.published) if (p.repo !== repo || seen.has(n) || st.closed.has(n) || Date.now() - p.at >= WRITTEN_MS) st.published.delete(n)
@@ -376,23 +387,31 @@ function requireNumber(n: unknown): number {
 async function fetchEntry(ctx: AppContext, repo: string, number: number): Promise<Entry> {
   const st = state(ctx)
   const got = await cachedGet(ctx, `/repos/${repo}/issues/${number}`)
-  if (got.missing || st.closed.has(number)) throw new UserError(GONE)
-  const data = got.data as { state?: unknown } | null
-  if (data?.state !== 'open') throw new UserError(GONE)
-  const parsed = themeFromIssue(got.data, repo)
-  if (!parsed) throw new UserError('这一条不是主题工坊的主题（内容格式不对），读不出来')
+  if (st.closed.has(number)) throw new UserError(GONE)
+  let parsed: Entry | null
+  if (got.missing) {
+    // 刚发布的：读接口一会儿还读不到（404）。用发布时 GitHub 回的那份（更新过的话是更新后的）；更新、删除直接发给主库，照样能成
+    const p = st.published.get(number)
+    if (!p || p.repo !== repo || Date.now() - p.at >= WRITTEN_MS) throw new UserError(GONE)
+    parsed = p.entry
+  } else {
+    const data = got.data as { state?: unknown } | null
+    if (data?.state !== 'open') throw new UserError(GONE)
+    parsed = themeFromIssue(got.data, repo)
+    if (!parsed) throw new UserError('这一条不是主题工坊的主题（内容格式不对），读不出来')
+  }
   const e = newest(st, parsed)
   return { ...e, item: withLike(ctx, e.item) }
 }
 
-/** 一个主题的 CSS（套用时）：列表里读到的那份（没有就单独读）；按自定义 CSS 的规则再查一遍，不能用时报错 */
+/** 一个主题的 CSS（套用时）：列表里读到的那份（没有就单独读）；按自定义 CSS 的规则再查一遍，不能用时报错（网上的地址说给看的人听） */
 export async function themeCss(ctx: AppContext, n: number): Promise<string> {
   const number = requireNumber(n)
   const st = state(ctx)
   const repo = themesRepo()
   const listed = st.list?.repo === repo ? st.list.css.get(number) : undefined
   const css = listed ?? (await fetchEntry(ctx, repo, number)).css
-  const error = themeCssError(css)
+  const error = themeRemoteError(css) ?? themeCssError(css)
   if (error) throw new UserError(error)
   return css
 }
@@ -431,7 +450,7 @@ function bodyFor(block: ThemeBlock, css: string): string {
 
 /** GitHub 回的 issue 读不出来时：按发出去的内容拼一个 */
 function localItem(repo: string, number: number, author: string, createdAt: string, block: ThemeBlock, css: string): ThemeItem {
-  return { ...block, number, url: `https://github.com/${repo}/issues/${number}`, author, createdAt, likes: 0, liked: false, preview: themePreview(css), cssError: customCssUrlError(css) }
+  return { ...block, number, url: `https://github.com/${repo}/issues/${number}`, author, createdAt, likes: 0, liked: false, preview: themePreview(css), cssError: themeRemoteError(css) }
 }
 
 /** 发布：名称、介绍、CSS（一般是自己现在的自定义 CSS）。要 Token；发布的 CSS 先按规则检查 */

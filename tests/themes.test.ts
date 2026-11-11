@@ -26,7 +26,9 @@ import {
   themeFromIssue,
   themeIssueBody,
   themePreview,
+  themeRemoteError,
   themeWriteHint,
+  viewerLikes,
   type ThemeBlock
 } from '@shared/themes'
 import { closeTheme, editTheme, likeTheme, listThemes, publishTheme, themeCss, themesRepo } from '../src/main/core/themes'
@@ -170,6 +172,28 @@ describe('👍 和预览颜色', () => {
     expect(myLikeId(page, 'alice')).toBe(3)
     expect(myLikeId(page, 'carol')).toBeNull()
     expect(myLikeId({}, 'alice')).toBeNull()
+    // GraphQL 问的一批（别名 t<编号>）：点过、没点过；不在的（null）、格式不对的不算（按之前知道的）
+    const graphql = {
+      data: {
+        repository: {
+          t1: { reactionGroups: [{ content: 'HEART', viewerHasReacted: true }, { content: 'THUMBS_UP', viewerHasReacted: true }] },
+          t2: { reactionGroups: [{ content: 'THUMBS_UP', viewerHasReacted: false }] },
+          t3: { reactionGroups: [] },
+          t4: null,
+          t5: { reactionGroups: 'x' },
+          t6: { reactionGroups: [{ content: 'THUMBS_UP', viewerHasReacted: 'true' }] }
+        }
+      },
+      errors: [{ type: 'NOT_FOUND', path: ['repository', 't4'] }]
+    }
+    expect([...viewerLikes(graphql, [1, 2, 3, 4, 5, 6, 7])]).toEqual([
+      [1, true],
+      [2, false],
+      [3, false],
+      [6, false]
+    ])
+    expect(viewerLikes({ data: { repository: null } }, [1]).size).toBe(0)
+    expect(viewerLikes(null, [1]).size).toBe(0)
     expect(reactionId({ id: 9, content: '+1' })).toBe(9)
     expect(reactionId({ id: 9, content: '-1' })).toBeNull()
     expect(reactionId({ id: -1, content: '+1' })).toBeNull()
@@ -290,7 +314,7 @@ describe('主题工坊：读写 GitHub', () => {
     expect(fake.gh.calls.slice(n).filter((c) => c.method !== 'GET')).toEqual([])
   })
 
-  it('有 Token：读有 👍 的主题的 reactions 找自己点的（+1 编码好），点 / 取消，读接口跟不上时一分钟内用本地的', async () => {
+  it('有 Token：有 👍 的主题一次 GraphQL 问自己点没点过（列表不再每个主题读一次 reactions），点 / 取消，读接口跟不上时一分钟内用本地的', async () => {
     const { ctx, fake } = setup('alice')
     fake.seed('bob', { name: '夜航', description: '' }, CSS, ['alice', 'carol'])
     fake.seed('bob', { name: '晨光', description: '' }, CSS)
@@ -299,8 +323,14 @@ describe('主题工坊：读写 GitHub', () => {
       ['夜航', 2, true],
       ['晨光', 0, false]
     ])
-    // 只读了有 👍 的那一个
-    expect(fake.gh.calls.filter((c) => c.path.includes('/reactions')).map((c) => c.path)).toEqual([`/repos/${THEMES_REPO}/issues/1/reactions?content=%2B1&per_page=100&page=1`])
+    // 只问了有 👍 的那一个，一次 GraphQL；读列表时不读 reactions
+    const graphql = fake.gh.calls.filter((c) => c.path === '/graphql')
+    expect(graphql).toHaveLength(1)
+    expect(graphql[0]).toMatchObject({ method: 'POST', who: 'alice', body: { variables: { owner: 'Kevinnb66699', name: 'SpringSense-Homework-Themes' } } })
+    const query = (graphql[0].body as { query: string }).query
+    expect(query).toContain('t1: issue(number: 1) { reactionGroups { content viewerHasReacted } }')
+    expect(query).not.toContain('number: 2)')
+    expect(fake.gh.calls.some((c) => c.path.includes('/reactions'))).toBe(false)
     expect(list.viewer).toMatchObject({ login: 'alice', canWrite: true, admin: false })
     // 点 👍：读接口跟不上（还是点之前的）
     fake.freeze()
@@ -312,8 +342,9 @@ describe('主题工坊：读写 GitHub', () => {
     expect(await likeTheme(ctx, 2, false)).toMatchObject({ likes: 0, liked: false })
     expect(fake.gh.issues[1].likes).toEqual([])
     expect(fake.gh.calls.at(-1)).toMatchObject({ method: 'DELETE', status: 204 })
-    // 取消别的：用读到的 id
+    // 取消列表里读到点过的（GraphQL 不给 reaction 的 id）：先在它的 👍 里找自己点的那个（+1 编码好），再删
     expect(await likeTheme(ctx, 1, false)).toMatchObject({ likes: 1, liked: false })
+    expect(fake.gh.calls.filter((c) => c.path.includes('/reactions') && c.method === 'GET').map((c) => c.path)).toEqual([`/repos/${THEMES_REPO}/issues/1/reactions?content=%2B1&per_page=100&page=1`])
     expect(fake.gh.issues[0].likes.map((r) => r.login)).toEqual(['carol'])
     fake.unfreeze()
     later(61_000)
@@ -326,6 +357,73 @@ describe('主题工坊：读写 GitHub', () => {
     fake.gh.issues[1].likes.push({ id: 1, login: 'alice' })
     expect(await likeTheme(ctx, 2, true)).toMatchObject({ likes: 0, liked: true })
     expect(fake.gh.issues[1].likes).toHaveLength(1)
+  })
+
+  it('有 👍 的主题很多：GraphQL 每批 100 个，几批一起发（列表只多等一次往返）；一批出错只是那几个看不出点没点过', async () => {
+    const { ctx, fake } = setup('alice')
+    for (let i = 0; i < 150; i++) fake.seed('bob', { name: `主题 ${i + 1}`, description: '' }, CSS, i % 2 ? ['alice'] : ['carol'])
+    const list = await listThemes(ctx)
+    expect(list.items).toHaveLength(150)
+    expect(list.items.filter((i) => i.liked).map((i) => i.number).sort((a, b) => a - b)).toEqual(Array.from({ length: 75 }, (_, i) => (i + 1) * 2))
+    const graphql = fake.gh.calls.filter((c) => c.path === '/graphql')
+    expect(graphql.map((c) => ((c.body as { query: string }).query.match(/: issue\(/g) ?? []).length)).toEqual([100, 50])
+    expect(fake.gh.calls.some((c) => c.path.includes('/reactions'))).toBe(false)
+    // GraphQL 出错（次数用完了）：列表照样有，点过的还按之前知道的
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    fake.gh.calls.length = 0
+    ctx.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
+      String(input).endsWith('/graphql') ? new Response('{"message":"API rate limit exceeded"}', { status: 403, headers: { 'x-ratelimit-remaining': '0' } }) : fake.fetch(input, init)) as typeof fetch
+    const again = await listThemes(ctx, { force: true })
+    expect(again.items.filter((i) => i.liked)).toHaveLength(75)
+    expect(errors).toHaveBeenCalledWith('[themes] 读 👍 失败:', expect.anything())
+  })
+
+  it('列表读到一半（等着问 👍 的时候）正好更新完、删完：读完的列表不拿开始读时的样子盖掉（套用拿到的是新的 CSS，删掉的不回来）', async () => {
+    const { ctx, fake } = setup('alice')
+    const css2 = ':root { --ss-primary: #2a9d8f !important; }\n'
+    fake.seed('alice', { name: '玫瑰', description: '' }, CSS, ['bob'])
+    fake.seed('alice', { name: '夜航', description: '' }, CSS, ['bob'])
+    await listThemes(ctx)
+    // 下一次问 👍 卡住，等放行
+    let reached: () => void = () => {}
+    const atGraphql = new Promise<void>((r) => (reached = r))
+    let release: () => void = () => {}
+    const gate = new Promise<void>((r) => (release = r))
+    ctx.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input).endsWith('/graphql')) {
+        reached()
+        await gate
+      }
+      return fake.fetch(input, init)
+    }) as typeof fetch
+    const reading = listThemes(ctx, { force: true })
+    await atGraphql
+    await editTheme(ctx, 1, { name: '玫瑰 2', description: '新的', css: css2 })
+    await closeTheme(ctx, 2)
+    release()
+    expect((await reading).items.map((i) => [i.number, i.name])).toEqual([[1, '玫瑰 2']])
+    expect(await themeCss(ctx, 1)).toBe(css2)
+    await expect(themeCss(ctx, 2)).rejects.toThrow(/已经不在了/)
+    // 30 秒内再打开（不重新读）：还是新的
+    expect((await listThemes(ctx)).items.map((i) => [i.name, i.description])).toEqual([['玫瑰 2', '新的']])
+  })
+
+  it('刚发布的读接口还读不到（404）：马上更新、删除照样能成（用发布时 GitHub 回的那份），不说「已经不在了」；一分钟后还读不到才算不在了', async () => {
+    const { ctx, fake } = setup('alice')
+    await listThemes(ctx)
+    fake.freeze()
+    const item = await publishTheme(ctx, { name: '玫瑰', description: '', css: CSS })
+    const edited = await editTheme(ctx, item.number, { name: '玫瑰（改）', description: '改了个错字' })
+    expect(edited).toMatchObject({ number: item.number, name: '玫瑰（改）', author: 'alice' })
+    expect(fake.gh.issues[0]).toMatchObject({ title: '玫瑰（改）' })
+    expect(fake.gh.calls.filter((c) => c.path === `/repos/${THEMES_REPO}/issues/${item.number}` && c.method === 'GET').map((c) => c.status)).toEqual([404])
+    await closeTheme(ctx, item.number)
+    expect(fake.gh.issues[0]).toMatchObject({ state: 'closed' })
+    // 别人的、或者发布了一分钟还读不到：那就是不在了
+    const other = await publishTheme(ctx, { name: '夜航', description: '', css: CSS })
+    later(61_000)
+    await expect(editTheme(ctx, other.number, { name: '夜航 2', description: '' })).rejects.toThrow(/已经不在了/)
+    expect(fake.gh.issues[1].title).toBe('夜航')
   })
 
   it('发布：正文按格式写好（标题 = 名称），列表跟不上时放在最前面；网上的地址、太大的不发；没收到回复时再发布先找上次的', async () => {
@@ -366,8 +464,12 @@ describe('主题工坊：读写 GitHub', () => {
     const bad = 'a { background: url(https://x.example/a.png) }'
     fake.seed('mallory', { name: '坏的', description: '' }, bad)
     const list = await listThemes(ctx)
-    expect(list.items[0].cssError).toMatch(/不能引用网上的地址：https:\/\/x\.example\/a\.png/)
-    await expect(themeCss(ctx, 1)).rejects.toThrow(/不能引用网上的地址/)
+    // 说给看的人听（不是作者，改不了它）：不教他换成 data: 地址
+    expect(list.items[0].cssError).toBe('这个主题引用了网上的地址（https://x.example/a.png），可能是在 GitHub 网页上改过')
+    expect(themeRemoteError(bad)).toBe(list.items[0].cssError)
+    expect(themeRemoteError(CSS)).toBeNull()
+    expect(themeRemoteError(`a { background: url(https://x.example/${'a'.repeat(80)}) }`)).toMatch(/^这个主题引用了网上的地址（https:\/\/x\.example\/a+…）/)
+    await expect(themeCss(ctx, 1)).rejects.toThrow('这个主题引用了网上的地址（https://x.example/a.png），可能是在 GitHub 网页上改过')
     await expect(themeCss(ctx, 99)).rejects.toThrow(/已经不在了/)
   })
 

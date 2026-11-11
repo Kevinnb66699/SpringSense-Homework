@@ -3,7 +3,7 @@
 // 👍 = 这个 issue 的 reaction（+1）。内容都是别人写的：隐藏块严格校验（类型、长度），CSS 的字节数要和隐藏块里记的一样，不对的整条不要；
 // CSS 发布时、套用时都按自定义 CSS 的规则再查一遍（大小、不能引用网上的地址，见 shared/customCss.ts）；名称、介绍界面上只当纯文本显示。
 // 这里是主进程和界面共用的类型和纯函数（不碰网络）；读写 GitHub 在 main/core/themes.ts。做法和作业广场（shared/plaza.ts）一样，几个小函数抄了一份（两边各改各的）
-import { customCssBytes, customCssUrlError, formatKb } from './customCss'
+import { customCssBytes, customCssRemoteUrl, customCssUrlError, formatKb } from './customCss'
 
 /** 主题工坊的仓库（公开）：管理员发布前建好；还没建时界面显示「主题工坊还没开放」。测试用 SPRINGSENSE_THEMES_REPO 换掉 */
 export const THEMES_REPO = 'Kevinnb66699/SpringSense-Homework-Themes'
@@ -60,7 +60,7 @@ export interface ThemeItem extends ThemeBlock {
   /** 现在的账号点过 👍（没有 Token 时是 false） */
   liked: boolean
   preview: ThemePreview
-  /** CSS 不能套用的原因（引用了网上的地址：应用里发布时挡住了，只有在 GitHub 网页上改过的才会有）；能用时是 null */
+  /** CSS 不能套用的原因（引用了网上的地址：应用里发布时挡住了，只有在 GitHub 网页上改过的才会有；说给看的人听，见 themeRemoteError）；能用时是 null */
   cssError: string | null
 }
 
@@ -154,6 +154,16 @@ export function themeCssError(css: unknown): string | null {
   if (bytes > THEME_CSS_MAX_BYTES) return `主题的 CSS 最多 ${THEME_CSS_MAX_BYTES / 1024} KB，现在 ${formatKb(bytes)}。删掉一些再发布。`
   if (css.includes('\0')) return '主题的 CSS 不是文本'
   return customCssUrlError(css)
+}
+
+/**
+ * 主题工坊里的一个主题为什么不能套用（说给看的人听：他不是作者，改不了它，所以不像 customCssUrlError 那样教他换成 data: 地址）：
+ * 引用了网上的地址；能用时是 null
+ */
+export function themeRemoteError(css: string): string | null {
+  const url = customCssRemoteUrl(css)
+  if (url === null) return null
+  return `这个主题引用了网上的地址（${url.length > 60 ? `${url.slice(0, 60)}…` : url}），可能是在 GitHub 网页上改过`
 }
 
 /** 能更新、删除这个主题：发布的人或管理员 */
@@ -271,6 +281,23 @@ export function myLikeId(raw: unknown, login: string): number | null {
   return null
 }
 
+/**
+ * GraphQL 一次问的一批主题（别名 t<编号>，见 main/core/themes.ts）里，现在的账号点没点过 👍：编号 → 点过没有。
+ * 读不出来的（issue 不在了时是 null、格式不对）不在结果里（调用方按之前知道的）
+ */
+export function viewerLikes(raw: unknown, numbers: number[]): Map<number, boolean> {
+  const out = new Map<number, boolean>()
+  const data = isObj(raw) && isObj(raw.data) ? raw.data : null
+  const repo = data && isObj(data.repository) ? data.repository : null
+  if (!repo) return out
+  for (const n of numbers) {
+    const issue = repo[`t${n}`]
+    if (!isObj(issue) || !Array.isArray(issue.reactionGroups)) continue
+    out.set(n, issue.reactionGroups.some((g) => isObj(g) && g.content === 'THUMBS_UP' && g.viewerHasReacted === true))
+  }
+  return out
+}
+
 /** 一个 👍（reaction）的 id：格式不对、不是 +1 返回 null */
 export function reactionId(raw: unknown): number | null {
   if (!isObj(raw) || raw.content !== '+1' || !Number.isSafeInteger(raw.id) || (raw.id as number) <= 0) return null
@@ -297,7 +324,7 @@ export function themeFromIssue(raw: unknown, repo: string): { item: ThemeItem; c
     likes: issueLikes(raw),
     liked: false,
     preview: themePreview(css),
-    cssError: customCssUrlError(css)
+    cssError: themeRemoteError(css)
   }
   return { item, css }
 }

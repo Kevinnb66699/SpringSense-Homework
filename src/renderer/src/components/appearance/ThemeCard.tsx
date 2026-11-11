@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import type { ThemeSwatches } from '@shared/themes'
 import { useOpenMotion } from '../../hooks/useOpenMotion'
 import { cx } from '../../ui/format'
@@ -70,7 +70,7 @@ export default function ThemeCard({ name, author, description, swatches, when, b
         <h4 className={styles.name} title={name}>
           {name}
         </h4>
-        {badge && <span className={styles.badge}>{badge}</span>}
+        <Badge text={badge} />
       </div>
       <p className={cx(styles.desc, !description && styles.descEmpty)}>{description || '（没有介绍）'}</p>
       <div className={styles.meta}>
@@ -85,6 +85,19 @@ export default function ThemeCard({ name, author, description, swatches, when, b
       )}
       <div className={styles.actions}>{children}</div>
     </article>
+  )
+}
+
+/** 名称后面的小标签：出现时淡入，没了时淡出、缩小一点，放完再拿掉（字留着上一次的）。减少动态效果时直接出现、没了 */
+function Badge({ text }: { text?: string }): React.JSX.Element | null {
+  const m = useOpenMotion(!!text)
+  const last = useRef(text)
+  if (text) last.current = text
+  if (!m.shown) return null
+  return (
+    <span className={cx(styles.badge, !text && styles.badgeOut)} data-closing={!text || undefined} onTransitionEnd={m.onTransitionEnd}>
+      {last.current}
+    </span>
   )
 }
 

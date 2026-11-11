@@ -1,5 +1,6 @@
 // 内置主题和主题工坊（#46，离线）：GitHub 接口由本地桩扮演（SPRINGSENSE_GITHUB_API_BASE + SPRINGSENSE_THEMES_REPO，tests/helpers/fakeThemesGithub），按 Token 认人。
-// 内置的「Claude 风格」套用 + 撤销 → 主题工坊还没开放（404）→ 开放后没 Token 只读：浏览（预览、作者、介绍、👍、更新时间）、套用（能撤销）、引用网上地址的不能套用
+// 内置的「Claude 风格」套用 + 撤销 → 主题工坊还没开放（404）→ 开放后没 Token 只读：浏览（预览、作者、介绍、👍、更新时间）、引用网上地址的不能套用、
+// 套用先试用（不存）：撤销、保留，把界面弄得点不了的什么都不点 15 秒后自动撤销
 // → 连上 Token：点 / 取消 👍、发布自己的 CSS（引用网上地址的发布不了）、更新、删除自己的，别人的没有这两个按钮 → 管理员删别人的 → 减少动态效果时过渡是 0。
 // 最后一个用例把 Claude 风格在浅色 / 深色、没有壁纸 / 磨砂 / 液态（自动变色）下各截一张图，查导航栏的字看得清。头像（github.com）一律不让加载
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -20,6 +21,8 @@ const CLAUDE = readFileSync(join(__dirname, '..', 'src', 'renderer', 'src', 'the
 const NIGHT = ':root[data-theme="light"] {\n  --ss-primary: #4a6cf7 !important;\n  --ss-paper: #eef1fb !important;\n}\n'
 const MINT = ':root { --ss-primary: #2a9d8f !important; }\n'
 const MINE = ':root[data-theme="light"] { --ss-primary: #d6455d !important; --ss-surface: #fff5f6 !important; }\n'
+/** 别人发布的、把整个界面弄得点不了的主题（包括「保留」按钮） */
+const STUCK = '* { pointer-events: none !important; }\n'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -93,7 +96,8 @@ const card = (name: string): Locator => page.getByRole('article', { name: `主�
 const workshop = (): Locator => page.getByRole('region', { name: '主题工坊' })
 const cssVar = (name: string): Promise<string> => page.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim().toLowerCase(), name)
 const stored = (): string => (existsSync(join(userData, 'custom-theme.css')) ? readFileSync(join(userData, 'custom-theme.css'), 'utf8') : '')
-const writes = (): string[] => fake.gh.calls.filter((c) => c.method !== 'GET').map((c) => `${c.method} ${c.path} ${c.who}`)
+/** 写 GitHub 的请求（问自己点没点过 👍 的 GraphQL 是读，不算） */
+const writes = (): string[] => fake.gh.calls.filter((c) => c.method !== 'GET' && c.path !== '/graphql').map((c) => `${c.method} ${c.path} ${c.who}`)
 
 async function openTab(name: '自定义 CSS' | '主题工坊'): Promise<void> {
   await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '外观壁纸', exact: true }).click()
@@ -143,6 +147,7 @@ test.beforeAll(async () => {
   fake.seed('alice', { name: '夜航', description: '蓝色的强调色，\n页面带一点蓝' }, NIGHT, ['bob', 'carol'], '2026-11-09T08:00:00.000Z')
   fake.seed('carol', { name: '坏的', description: '引用了网上的图片' }, 'body { background: url(https://x.example/a.png) }')
   fake.seed('bob', { name: '薄荷', description: '' }, MINT)
+  fake.seed('mallory', { name: '点不了', description: '' }, STUCK)
 })
 
 test.afterEach(() => {
@@ -176,6 +181,10 @@ test('内置主题「Claude 风格」：套用后编辑器里是它（开头写�
   await expect(claude).toContainText('使用中')
   await expect(claude.getByRole('button', { name: '已套用' })).toBeDisabled()
   await shot('02-builtin-applied')
+  // 减少动态效果：「使用中」出现、消失的过渡是 0
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect(claude.getByText('使用中', { exact: true })).toHaveCSS('transition-duration', '0s, 0s')
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
 
   await done.getByRole('button', { name: '撤销' }).click()
   await expect.poll(() => cssVar('--ss-primary')).toBe('#3355c8')
@@ -187,7 +196,7 @@ test('内置主题「Claude 风格」：套用后编辑器里是它（开头写�
   expect(fake.gh.calls).toEqual([])
 })
 
-test('主题工坊还没开放（仓库 404）：说明，开放后「再看看」就有了；没 Token 只读：浏览、套用（能撤销），引用网上地址的不能套用', async () => {
+test('主题工坊还没开放（仓库 404）：说明，开放后「再看看」就有了；没 Token 只读：浏览、套用（先试用：撤销、保留、不管它到时间自动撤销），引用网上地址的不能套用', async () => {
   await openTab('主题工坊')
   await expect(workshop().getByText('主题工坊还没开放')).toBeVisible()
   await expect(workshop().getByText(`GitHub 仓库 ${REPO}`, { exact: false })).toBeVisible()
@@ -198,7 +207,7 @@ test('主题工坊还没开放（仓库 404）：说明，开放后「再看看�
 
   // 👍 多的在前；预览、作者、介绍、👍、更新时间
   const cards = workshop().getByRole('group', { name: '主题工坊的主题' }).getByRole('article')
-  await expect(cards).toHaveCount(3)
+  await expect(cards).toHaveCount(4)
   await expect(cards.first()).toHaveAccessibleName('主题：夜航')
   const night = card('夜航')
   await expect(night).toContainText('alice')
@@ -214,20 +223,41 @@ test('主题工坊还没开放（仓库 404）：说明，开放后「再看看�
   await expect(night.getByRole('button', { name: '点 👍（2）' })).toBeDisabled()
   await expect(night.getByRole('button', { name: '更新' })).toHaveCount(0)
   expect(fake.gh.calls.some((c) => c.path.includes('/reactions'))).toBe(false)
-  // 引用了网上地址的：标出来，套用点不了
-  await expect(card('坏的')).toContainText('不能套用：自定义 CSS 不能引用网上的地址：https://x.example/a.png')
+  // 引用了网上地址的：标出来（说给看的人听，不教他改图片），套用点不了
+  await expect(card('坏的')).toContainText('不能套用：这个主题引用了网上的地址（https://x.example/a.png），可能是在 GitHub 网页上改过')
+  await expect(card('坏的')).not.toContainText('data:')
   await expect(card('坏的').getByRole('button', { name: '套用', exact: true })).toBeDisabled()
   await shot('04-browse')
 
-  // 套用：换掉自定义 CSS（开关打开），能撤销
+  // 套用：先试用（马上用上、还没存），窗口下面问保不保留；「撤销」放回去
   await night.getByRole('button', { name: '套用', exact: true }).click()
-  const done = toast('已套用「夜航」：换掉了自定义 CSS')
-  await expect(done).toBeVisible()
+  const trial = page.getByRole('group', { name: '保留这个主题？' })
+  await expect(trial).toContainText('已套用「夜航」，保留这个主题吗？')
+  await expect(trial).toContainText(/\b1?\d 秒后自动撤销/)
   await expect.poll(() => cssVar('--ss-primary')).toBe('#4a6cf7')
-  await expect.poll(stored).toBe(NIGHT)
-  await done.getByRole('button', { name: '撤销' }).click()
+  expect(stored()).toBe('')
+  await shot('04b-trial')
+  await trial.getByRole('button', { name: '撤销' }).click()
+  await expect(trial).toHaveCount(0)
   await expect.poll(() => cssVar('--ss-primary')).toBe('#3355c8')
-  await expect.poll(stored).toBe('')
+  expect(stored()).toBe('')
+  // 「保留」：存下来
+  await night.getByRole('button', { name: '套用', exact: true }).click()
+  await trial.getByRole('button', { name: '保留' }).click()
+  await expect(toast('已保留「夜航」')).toBeVisible()
+  await expect(trial).toHaveCount(0)
+  await expect.poll(stored).toBe(NIGHT)
+
+  // 把整个界面弄得点不了的（「保留」也点不了）：什么都不点，15 秒后自动换回原来的（夜航），说一声
+  await card('点不了').getByRole('button', { name: '套用', exact: true }).click()
+  await expect(trial).toContainText('已套用「点不了」')
+  await expect.poll(() => trial.getByRole('button', { name: '保留' }).evaluate((b) => getComputedStyle(b).pointerEvents)).toBe('none')
+  expect(stored()).toBe(NIGHT)
+  await expect(trial).toHaveCount(0, { timeout: 25_000 })
+  await expect(toast('15 秒内没有点「保留」，已撤销「点不了」')).toBeVisible()
+  expect(await page.locator('body').evaluate((b) => getComputedStyle(b).pointerEvents)).toBe('auto')
+  expect(await cssVar('--ss-primary')).toBe('#4a6cf7')
+  expect(stored()).toBe(NIGHT)
   expect(writes()).toEqual([])
 })
 
@@ -280,24 +310,32 @@ test('连上 Token：点 / 取消 👍；发布自己的 CSS（引用网上地�
   const mine = card('我的玫瑰')
   await expect(mine).toContainText('e2e-student')
   await expect(workshop().getByRole('group', { name: '主题工坊的主题' }).getByRole('article').first()).toHaveAccessibleName('主题：我的玫瑰')
-  const sent = fake.gh.issues[3]
+  const sent = fake.gh.issues[4]
   expect(sent).toMatchObject({ title: '我的玫瑰', user: { login: 'e2e-student' } })
   expect(themeCssFromBody(sent.body)).toBe(MINE)
   expect(parseThemeBlock(sent.body)).toMatchObject({ name: '我的玫瑰', description: '粉色的强调色' })
   await expect(mine.getByRole('button', { name: '更新' })).toBeVisible()
   await shot('06-mine')
 
-  // 更新自己的：改名称（「换成我现在的自定义 CSS」默认打开，CSS 一样）
+  // 更新自己的：改名称（「换成我现在的自定义 CSS」默认打开，CSS 一样）；关掉时预览收起、说 CSS 不变，再打开预览回来
   await mine.getByRole('button', { name: '更新' }).click()
   const edit = page.getByRole('dialog', { name: '更新主题' })
   await expect(edit.getByLabel('主题名称')).toHaveValue('我的玫瑰')
-  await expect(edit.getByRole('switch', { name: '换成我现在的自定义 CSS' })).toBeChecked()
+  const replace = edit.getByRole('switch', { name: '换成我现在的自定义 CSS' })
+  await expect(replace).toBeChecked()
+  await expect(edit.locator('[data-theme-preview]')).toBeVisible()
+  await replace.click()
+  await expect(edit.locator('[data-theme-preview]')).toHaveCount(0)
+  await expect(edit).toContainText('CSS 不变（还是这个主题原来的）')
+  await replace.click()
+  await expect(edit.locator('[data-theme-preview]')).toBeVisible()
+  await expect(edit).toContainText('要发布的 CSS：你现在的自定义 CSS')
   await edit.getByLabel('主题名称').fill('我的玫瑰 2')
   await edit.getByRole('button', { name: '保存更新' }).click()
   await expect(toast('已更新，大家下次打开主题工坊时看到的就是新的')).toBeVisible()
   await expect(card('我的玫瑰 2')).toBeVisible()
-  expect(fake.gh.issues[3].title).toBe('我的玫瑰 2')
-  expect(themeCssFromBody(fake.gh.issues[3].body)).toBe(MINE)
+  expect(fake.gh.issues[4].title).toBe('我的玫瑰 2')
+  expect(themeCssFromBody(fake.gh.issues[4].body)).toBe(MINE)
 
   // 删掉自己的：先确认，卡片收起后没了
   await card('我的玫瑰 2').getByRole('button', { name: '删除' }).click()
@@ -306,10 +344,10 @@ test('连上 Token：点 / 取消 👍；发布自己的 CSS（引用网上地�
   await confirm.getByRole('button', { name: '删除' }).click()
   await expect(toast('已从主题工坊删掉')).toBeVisible()
   await expect(card('我的玫瑰 2')).toHaveCount(0)
-  expect(fake.gh.issues[3]).toMatchObject({ state: 'closed', state_reason: 'not_planned' })
+  expect(fake.gh.issues[4]).toMatchObject({ state: 'closed', state_reason: 'not_planned' })
 })
 
-test('管理员：别人的主题也能更新、删除；减少动态效果时卡片、提示的过渡是 0', async () => {
+test('管理员：别人的主题也能更新、删除；减少动态效果时卡片、提示、试用的提示条、弹窗里的预览的过渡是 0', async () => {
   await relaunch('e2e-owner')
   await openTab('主题工坊')
   const mint = card('薄荷')
@@ -326,6 +364,26 @@ test('管理员：别人的主题也能更新、删除；减少动态效果时�
   await expect(wrap).toHaveCSS('transition-duration', '0s, 0s')
   await expect(wrap).toHaveCSS('animation-name', 'none')
   await expect(card('夜航').getByRole('button', { name: /👍/ })).toHaveCSS('transition-duration', /^0s(, 0s)*$/)
+  // 试用的提示条：出现、消失都不动
+  await card('夜航').getByRole('button', { name: '套用', exact: true }).click()
+  const trial = page.getByRole('group', { name: '保留这个主题？' })
+  await expect(trial).toHaveCSS('transition-duration', '0s, 0s')
+  await expect(trial).toHaveCSS('animation-name', 'none')
+  await trial.getByRole('button', { name: '撤销' }).click()
+  await expect(trial).toHaveCount(0)
+  // 更新的弹窗里，打开「换成我现在的自定义 CSS」时的预览：展开、收起都不动
+  await card('夜航').getByRole('button', { name: '更新' }).click()
+  const edit = page.getByRole('dialog', { name: '更新主题' })
+  const replace = edit.getByRole('switch', { name: '换成我现在的自定义 CSS' })
+  await expect(replace).not.toBeChecked()
+  await expect(edit.locator('[data-theme-preview]')).toHaveCount(0)
+  await replace.click()
+  await expect(edit.locator('[data-theme-preview]').locator('xpath=..')).toHaveCSS('transition-duration', '0s, 0s, 0s, 0s')
+  await expect(edit.locator('[data-theme-preview]').locator('xpath=..')).toHaveCSS('animation-name', 'none')
+  await replace.click()
+  await expect(edit.locator('[data-theme-preview]')).toHaveCount(0)
+  await edit.getByRole('button', { name: '取消' }).click()
+  await expect(edit).toBeHidden()
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await expect(wrap).toHaveCSS('transition-duration', '0.2s, 0.2s')
 })
