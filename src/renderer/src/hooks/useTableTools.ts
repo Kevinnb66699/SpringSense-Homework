@@ -54,7 +54,7 @@ const sameCell = (a: TableCell | null, b: TableCell | null): boolean =>
  * Markdown 编辑器（即时渲染）表格的小工具条和右键菜单（逻辑部分；样子在 components/workspace/TableTools.tsx，做什么在 tableActions.ts）。
  * - 工具条：光标在表格格子里、编辑区有焦点（或者焦点在工具条、菜单上）时显示在表格上面，跟着滚动；表格上面放不下（滚出去了一截）时贴在编辑区顶上；
  *   表格整个滚出编辑区、光标离开表格、编辑区没有焦点时收起。出现 / 收起有动画（useOpenMotion，收起的动画放完才拿掉）。
- * - 右键菜单：只在表格的格子里右键时打开（表格外面照旧：编辑器没有右键菜单），打开时焦点在第一项；点外面时关掉（点的地方拿焦点），
+ * - 右键菜单：只在表格的格子里右键时打开（表格外面照旧：编辑器没有右键菜单），打开时焦点在第一项；点外面、焦点到了外面时关掉（焦点留在那里），
  *   Esc / Tab、滚动编辑区、切到别的窗口时关掉并回到编辑区（光标放回右键时的地方）。
  * wrapRef：编辑器外层（工具条、菜单按它定位）；host()：编辑器准备好了时给出编辑区等；ready：编辑器好了没有
  */
@@ -92,7 +92,8 @@ export function useTableTools(wrapRef: React.RefObject<HTMLElement | null>, host
     const left = Math.round(Math.max(v.left + 8, Math.min(t.left, v.right - bw - 16)) - w.left)
     setBar((b) => {
       if (b.open && sameCell(b.at, at) && b.top === top && b.left === left) return b
-      return { open: true, at, top, left, smooth: b.open && !!b.at && b.at.table !== at.table }
+      // 原来那张表格不在了：是 Vditor 打字时把整张表格换成了新的（ir/input.ts），还是这一张，不滑
+      return { open: true, at, top, left, smooth: b.open && !!b.at && b.at.table.isConnected && b.at.table !== at.table }
     })
   }, [wrapRef])
   const schedule = useCallback((): void => {
@@ -152,7 +153,8 @@ export function useTableTools(wrapRef: React.RefObject<HTMLElement | null>, host
       setMenu(next)
       schedule()
     }
-    const onBlur = (): void => closeMenu(true)
+    // 切到别的窗口：关掉，回来时光标在编辑区里；焦点只是到了这个窗口里的 iframe（另一栏的 PDF 预览）时 document 还有焦点，不拉回来
+    const onBlur = (): void => closeMenu(!document.hasFocus())
     const ro = new ResizeObserver(schedule)
     ro.observe(root)
     document.addEventListener('selectionchange', schedule)
@@ -202,15 +204,24 @@ export function useTableTools(wrapRef: React.RefObject<HTMLElement | null>, host
     getSelection()?.removeAllRanges()
   }, [menu, wrapRef])
 
-  // 菜单开着时点了外面：关掉（点的地方自己拿焦点）；点的是表格工具条时光标放回去，工具条照样对这一格做
+  // 菜单开着时点了外面：关掉（点的地方自己拿焦点）；点的是表格工具条时光标放回去，工具条照样对这一格做。
+  // 没点鼠标、焦点到了菜单外面（⌘J 打开终端之类）：也关掉，焦点留在那里
   useEffect(() => {
     if (!menu.open) return
+    const outside = (t: EventTarget | null): boolean => !(t instanceof Node && menuRef.current?.contains(t))
     const onDown = (e: MouseEvent): void => {
       const t = e.target instanceof Node ? e.target : null
-      if (!t || !menuRef.current?.contains(t)) closeMenu(!!t && !!barRef.current?.contains(t))
+      if (outside(t)) closeMenu(!!t && !!barRef.current?.contains(t))
+    }
+    const onFocus = (e: FocusEvent): void => {
+      if (outside(e.target)) closeMenu(false)
     }
     document.addEventListener('mousedown', onDown, true)
-    return () => document.removeEventListener('mousedown', onDown, true)
+    document.addEventListener('focusin', onFocus)
+    return () => {
+      document.removeEventListener('mousedown', onDown, true)
+      document.removeEventListener('focusin', onFocus)
+    }
   }, [menu.open, closeMenu])
 
   const run = (action: TableAction): void => {

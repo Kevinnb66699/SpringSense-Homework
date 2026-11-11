@@ -3,6 +3,7 @@
 // 格子里右键有同样的菜单（键盘能用，Esc 关掉回到原来的光标，表格外面右键照旧没有菜单）；快捷键 ⌘= ⇧⌘F ⇧⌘G ⇧⌘= ⌘- ⇧⌘- ⇧⌘L ⇧⌘C ⇧⌘R（⇧= ⇧- 给的是 + _ 也认）。
 // 三种做法保存的文件逐字节对：改了的表格按 Lute 的格式重写（对齐行、格子里的 \|），别的块（Setext 标题、* 列表、紧凑的表格）一个字不变；插入后光标在新的格子里；
 // 表头那一行不能删、只剩一列不能删列；⌘Z / ⇧⌘Z 撤销重做。应用菜单换成自己的：没有放大 / 缩小，⌘= ⌘- 之后界面不缩放；编辑菜单还在。
+// 表头上「上方插入行」后原来的表头是普通的一行（不打字接着做也对）；HTML 块预览里的表格不管；菜单在焦点到了外面、切到别的窗口时关掉；在表格里打字时工具条不滑。
 // 「减少动态效果」时工具条、菜单的过渡时长是 0
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -22,7 +23,7 @@ const DOC = HEAD + T + TAIL
 /** 改过之后这张表格应该存成的样子（其余不变） */
 const doc = (table: string): string => HEAD + table + TAIL
 
-const NAMES = ['show', 'scroll', 'one-col', 'two', 'header-only', 'undo']
+const NAMES = ['show', 'scroll', 'one-col', 'two', 'track', 'header-only', 'head-twice', 'head-delrow', 'head-below', 'html', 'menu-focus', 'menu-frame', 'undo']
 const ACTIONS = ['bar-above', 'bar-below', 'bar-left', 'bar-right', 'bar-delrow', 'bar-delcol', 'bar-align', 'menu', 'menu-head', 'menu-esc']
 const KEYS = ['key-below', 'key-above', 'key-left', 'key-right', 'key-delrow', 'key-delcol', 'key-align', 'key-zoom']
 const FILLER = Array.from({ length: 40 }, (_, i) => `第 ${i + 1} 段。`).join('\n\n')
@@ -30,6 +31,10 @@ const FILES: Record<string, string> = Object.fromEntries([...NAMES, ...ACTIONS, 
 FILES['scroll.md'] = `${FILLER}\n\n${T}\n${FILLER}\n\n| c | d |\n| - | - |\n| 1 | 2 |\n\n${FILLER}\n`
 FILES['one-col.md'] = 'p\n\n| only |\n| - |\n| v |\n'
 FILES['two.md'] = 'p\n\n| a | b |\n| - | - |\n| x | y |\n\nq\n\n| c | d |\n| - | - |\n| 1 | 2 |\n'
+FILES['track.md'] = FILES['two.md']
+/** 原始 HTML 的表格：Vditor 在 HTML 块的预览里画成真的表格，存的是源码 */
+const HTML = 'p\n\n<table><tr><td>h1</td></tr></table>\n\nq\n'
+FILES['html.md'] = HTML
 FILES['header-only.md'] = HEAD + '| a | b |\n| - | - |\n' + TAIL
 
 const root = makeTempDir('table-rows-columns-')
@@ -77,6 +82,14 @@ const caretCellText = (): Promise<string | null> =>
     const n = getSelection()?.rangeCount ? getSelection()!.getRangeAt(0).startContainer : null
     const el = n instanceof Element ? n : (n?.parentElement ?? null)
     return el?.closest('td, th')?.textContent ?? null
+  })
+
+/** 光标所在格子在表格里是第几行（table.rows 的下标）；不在格子里时 -1 */
+const caretRow = (): Promise<number> =>
+  page.evaluate(() => {
+    const n = getSelection()?.rangeCount ? getSelection()!.getRangeAt(0).startContainer : null
+    const el = n instanceof Element ? n : (n?.parentElement ?? null)
+    return el?.closest('tr')?.rowIndex ?? -1
   })
 
 /** ⌘S 保存，等文件内容变成 expected */
@@ -227,6 +240,23 @@ test('工具条跟着表格滚动，表格上面滚出去一截时贴在编辑�
     .toBe(6)
 })
 
+test('工具条：在表格里打字（Vditor 每次把整张表格换成新的）不算换了表格，位置不带过渡、跟着表格走', async () => {
+  await open('track.md')
+  await caret('x')
+  await expect(bar()).toBeVisible()
+  await expect(bar()).toHaveCSS('transition-property', 'opacity, transform')
+  await editor().evaluate((el) => ((el.querySelector('table') as unknown as { __old: boolean }).__old = true))
+  await page.keyboard.type('k')
+  // 打字后表格是新的元素
+  await expect.poll(() => editor().evaluate((el) => !!(el.querySelector('table') as unknown as { __old?: boolean }).__old)).toBe(false)
+  await page.waitForTimeout(300)
+  await expect(bar()).toHaveCSS('transition-property', 'opacity, transform')
+  // 换到另一张表格时照样滑过去
+  await caret('1')
+  await expect(bar()).toHaveCSS('transition-property', /top/)
+  await saved('track.md', 'p\n\n| a  | b |\n| -- | - |\n| xk | y |\n\nq\n\n| c | d |\n| - | - |\n| 1 | 2 |\n')
+})
+
 test('工具条的每个按钮：保存的文件逐字节对（改了的表格按格式重写、对齐行和 \\| 都对，别的块不动），插入后光标在新的格子里', async () => {
   await open('bar-above.md')
   await caret('x')
@@ -285,6 +315,117 @@ test('只有表头的表格：在表头上「上方插入行」，原来的表�
   await tool('上方插入行').click()
   await page.keyboard.type('h')
   await saved('header-only.md', doc('| h |   |\n| - | - |\n| a | b |\n'))
+})
+
+test('表头上「上方插入行」之后、不打字接着做：原来的表头（有对齐、短的格子）变成普通的一行，上方插入行 / 删除行 / 下方插入行都对、存的字节对', async () => {
+  /** 光标在表头 a 里「上方插入行」：原来的表头挪进表身，里面不能留着表头的格子（th） */
+  const headAbove = async (name: string): Promise<void> => {
+    await open(name)
+    await caret('a')
+    await expect(editor().locator('th[align="left"]').first()).toHaveAttribute('data-short', '')
+    await tool('上方插入行').click()
+    expect(await caretRow()).toBe(0)
+    await expect(editor().locator('table').first().locator('thead')).toHaveCount(1)
+    await expect(editor().locator('table').first().locator('tbody th')).toHaveCount(0)
+    await expect(editor().locator('table').first().locator('tbody td[align="left"]').first()).toHaveText('a')
+    // 光标回到原来的表头那一行（不打字）
+    await caret('a')
+    expect(await caretRow()).toBe(1)
+  }
+  await headAbove('head-twice.md')
+  await expect(tool('删除行')).not.toHaveAttribute('aria-disabled')
+  await tool('上方插入行').click()
+  expect(await caretRow()).toBe(1)
+  expect(await caretCellText()).toBe(' ')
+  await expect(editor().locator('table').first().locator('thead')).toHaveCount(1)
+  await expect(editor().locator('table').first().locator('tbody th')).toHaveCount(0)
+  await saved('head-twice.md', doc('|      |       |\n| :--- | ----: |\n|      |       |\n| a    |     b |\n| x\\|1 | **y** |\n'))
+
+  await headAbove('head-delrow.md')
+  await tool('删除行').click()
+  await expect(tip()).toHaveCount(0)
+  expect(await caretRow()).toBe(0)
+  await saved('head-delrow.md', doc('|      |       |\n| :--- | ----: |\n| x\\|1 | **y** |\n'))
+
+  await headAbove('head-below.md')
+  await tool('下方插入行').click()
+  expect(await caretRow()).toBe(2)
+  expect(await caretCellText()).toBe(' ')
+  await expect(editor().locator('table').first().locator('tbody')).toHaveCount(1)
+  await saved('head-below.md', doc('|      |       |\n| :--- | ----: |\n| a    |     b |\n|      |       |\n| x\\|1 | **y** |\n'))
+})
+
+test('HTML 块里的表格（预览）：右键没有菜单、光标在里面时没有工具条、快捷键不改它（存的是 HTML 源码）', async () => {
+  await open('html.md')
+  const cell = editor().locator('.vditor-ir__preview td')
+  await expect(cell).toHaveText('h1')
+  // 右键：光标落进预览的格子里（左键点的时候 Vditor 会挪到源码里），没有菜单、没有工具条
+  await cell.click({ button: 'right' })
+  await page.waitForTimeout(300)
+  await expect(menu()).toHaveCount(0)
+  await expect(bar()).toHaveCount(0)
+  expect(await page.evaluate(() => !!getSelection()?.getRangeAt(0).startContainer.parentElement?.closest('.vditor-ir__preview td'))).toBe(true)
+  // 快捷键：什么都不做（Vditor 自己会往预览里加一行，存不进去）
+  for (const key of ['Meta+=', 'Meta+Shift+F', 'Meta+Shift+G', 'Meta+Shift+Equal', 'Meta+Shift+C']) await page.keyboard.press(key)
+  await page.waitForTimeout(300)
+  await expect(cell).toHaveCount(1)
+  await expect(editor().locator('.vditor-ir__preview td[align]')).toHaveCount(0)
+  await expect(bar()).toHaveCount(0)
+  expect(await zoom()).toBe(1)
+  await page.keyboard.press('Meta+S')
+  await page.waitForTimeout(300)
+  expect(file('html.md')).toBe(HTML)
+})
+
+test('右键菜单开着时焦点挪到了别处（⌘J 打开终端之类，没有点鼠标）：关掉，焦点留在那里', async () => {
+  await open('menu-focus.md')
+  // 刚打开时编辑区还会滚一下（滚动编辑区会关掉菜单）
+  await page.waitForTimeout(300)
+  await editor().locator('td').first().click({ button: 'right' })
+  await expect(item('上方插入行')).toBeFocused()
+  const commit = page.getByRole('textbox', { name: '提交说明' })
+  await commit.focus()
+  await expect(menu()).toHaveCount(0)
+  await expect(commit).toBeFocused()
+  expect(file('menu-focus.md')).toBe(DOC)
+})
+
+test('右键菜单开着时切到别的窗口：关掉、回到编辑区；焦点只是到了同一个窗口里的 iframe（另一栏的 PDF 预览之类）：关掉，焦点留在 iframe 里，不拉回编辑区', async () => {
+  await open('menu-frame.md')
+  await page.evaluate(() => {
+    const f = document.createElement('iframe')
+    f.title = 'frame-test'
+    f.style.cssText = 'position:fixed;right:0;bottom:0;width:80px;height:40px'
+    document.body.append(f)
+    f.contentDocument!.body.innerHTML = '<input>'
+  })
+  await page.waitForTimeout(300)
+  try {
+    // 切到别的窗口（测试里窗口是隐藏的：假装 document 没有焦点、窗口收到 blur）：关掉，焦点回到编辑区，光标还在右键的那一格
+    await editor().locator('td').first().click({ button: 'right' })
+    await expect(item('上方插入行')).toBeFocused()
+    await page.evaluate(() => {
+      document.hasFocus = () => false
+      window.dispatchEvent(new Event('blur'))
+      delete (document as { hasFocus?: unknown }).hasFocus
+    })
+    await expect(menu()).toHaveCount(0)
+    await expect(editor()).toBeFocused()
+    expect(await caretCellText()).toBe('x\\|1')
+
+    await editor().locator('td').first().click({ button: 'right' })
+    await expect(item('上方插入行')).toBeFocused()
+    await page.evaluate(() => {
+      const f = document.querySelector<HTMLIFrameElement>('iframe[title="frame-test"]')!
+      f.contentWindow!.focus()
+      f.contentDocument!.querySelector('input')!.focus()
+    })
+    await expect(menu()).toHaveCount(0)
+    await page.waitForTimeout(200)
+    expect(await page.evaluate(() => document.activeElement?.getAttribute('title'))).toBe('frame-test')
+  } finally {
+    await page.evaluate(() => document.querySelector('iframe[title="frame-test"]')?.remove())
+  }
 })
 
 test('右键菜单：只在表格的格子里有，键盘能用（↑↓、Enter），和工具条一样做；Esc 关掉、光标回到右键的地方；表头上的「删除行」灰掉、给提示', async () => {

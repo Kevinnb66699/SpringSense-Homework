@@ -7,10 +7,12 @@
  * - Vditor 做完之后补几处：
  *   新插入的格子带着 align="null"（它把没有对齐的格子的 getAttribute 写了进去）：去掉；
  *   只有表头、没有表身的表格在表头上「上方插入行」：Vditor 把原来的表头挪进表身时找不到表身、报错，表格坏掉（存成两行表头）——先补一个空的表身；
+ *   挪进表身的那一行里有属性的格子还是 th（Vditor 只换不带属性的 <th>）——换成 td；
  *   对齐：Vditor 按「光标所在节点的父元素」找这一格，光标在空格子里、加粗 / 行内代码里时找不到，改的是第一列——先记下每一格原来的对齐，Vditor 改完后还原，
  *   再改光标所在的这一列；这一列已经是这种对齐时去掉对齐（存成 ---）；
  *   光标：插入后放到新的格子里（插入行是同一列、插入列是同一行），删除后放到上一行 / 左边一列的同一格（Vditor 放到上一行的最后一格、旁边一列的开头）。
  * - 表头那一行不能删（Markdown 的表格一定有表头，Vditor 也不删），只剩一列时不能删列（Vditor 会把整张表格删掉、光标没了）：按钮、菜单项灰掉，快捷键给个提示。
+ * - HTML 块（原始 HTML 的 <table>）预览里画出来的表格不管：没有工具条、右键菜单，快捷键什么都不做（存的是 HTML 源码，改预览存不进去）。
  * 依赖 Vditor 3.11.3 的这些内部做法（安装包指纹里固定了版本），升级时要重新核对
  */
 import { isMod } from './editorKeys'
@@ -83,9 +85,12 @@ export interface TableCell {
 
 const elementOf = (n: Node): Element | null => (n instanceof Element ? n : n.parentElement)
 
-/** cell 的位置；不是编辑区 root 里表格的格子时 null */
+/**
+ * cell 的位置；不是编辑区 root 里 Markdown 表格的格子时 null。
+ * HTML 块（<table>…</table> 这样的原始 HTML）的预览里画出来的表格不算：存的是 HTML 源码，改预览什么都存不进去（Vditor 点的时候也把光标挪到源码里）
+ */
 export function tableCellOf(root: HTMLElement, cell: Element | null): TableCell | null {
-  if (!(cell instanceof HTMLTableCellElement) || !root.contains(cell)) return null
+  if (!(cell instanceof HTMLTableCellElement) || !root.contains(cell) || cell.closest('.vditor-ir__preview')) return null
   const table = cell.closest('table')
   const tr = cell.parentElement
   if (!table || !(tr instanceof HTMLTableRowElement)) return null
@@ -95,17 +100,23 @@ export function tableCellOf(root: HTMLElement, cell: Element | null): TableCell 
     table,
     row: tr.rowIndex,
     col: cell.cellIndex,
-    header: cell.tagName === 'TH',
+    // 按这一行在不在表头里（不按格子是 th 还是 td）
+    header: tr.parentElement?.tagName === 'THEAD',
     columns: table.rows[0]?.cells.length ?? 0,
     align: a === 'left' || a === 'center' || a === 'right' ? a : null
   }
 }
 
-/** 光标（选区的开头）所在的格子 */
-export function caretCell(root: HTMLElement): TableCell | null {
+/** 光标（选区的开头）所在的 td / th（哪里的都算） */
+function caretCellElement(): Element | null {
   const sel = getSelection()
   const node = sel?.rangeCount ? sel.getRangeAt(0).startContainer : null
-  return node ? tableCellOf(root, elementOf(node)?.closest('td, th') ?? null) : null
+  return node ? (elementOf(node)?.closest('td, th') ?? null) : null
+}
+
+/** 光标（选区的开头）所在的格子 */
+export function caretCell(root: HTMLElement): TableCell | null {
+  return tableCellOf(root, caretCellElement())
 }
 
 /** 这一格上不能做这件事的原因（按钮、菜单项灰掉，悬停时说明）；能做时 null */
@@ -208,6 +219,14 @@ export function runTableAction(host: TableHost, at: TableCell, action: TableActi
     )
   }
   for (const c of Array.from(table.querySelectorAll('[align="null"]'))) c.removeAttribute('align')
+  // 表身里的 th 换成 td（属性、里面的内容不变）：「上方插入行」把原来的表头挪进表身时，Vditor 只换不带属性的 <th>，
+  // 有对齐、data-short（tableCells.ts）的还是 th，在它上面接着做时 Vditor 当成表头（报错、存成两行表头，或者删掉整个表身）
+  for (const th of Array.from(table.querySelectorAll('tbody th'))) {
+    const td = document.createElement('td')
+    for (const a of Array.from(th.attributes)) td.setAttribute(a.name, a.value)
+    td.append(...Array.from(th.childNodes))
+    th.replaceWith(td)
+  }
   const [r, c] = targetOf(action, at)
   const to = table.rows[r]?.cells[c]
   if (to) placeCaretIn(to)
@@ -225,11 +244,14 @@ export function watchTableKeys(el: HTMLElement, host: () => TableHost | null): (
     if (dispatched.has(e) || e.defaultPrevented || e.isComposing) return
     const action = tableActionOfKey(e)
     const h = action ? host() : null
-    const at = h ? caretCell(h.root) : null
-    if (!action || !h || !at) return
+    if (!action || !h) return
+    const at = caretCell(h.root)
+    const cell = at ? null : caretCellElement()
+    // HTML 块预览里的表格（tableCellOf 不算它；右键时光标会落进去）：Vditor 自己也会改它、改了存不进去——拦下，什么都不做（和表格外面一样）
+    if (!at && !(cell && h.root.contains(cell) && cell.closest('.vditor-ir__preview'))) return
     e.preventDefault()
     e.stopPropagation()
-    runTableAction(h, at, action)
+    if (at) runTableAction(h, at, action)
   }
   el.addEventListener('keydown', onKey, true)
   return () => el.removeEventListener('keydown', onKey, true)
