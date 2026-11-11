@@ -35,6 +35,11 @@ interface Store {
   /** 恢复默认：清空 CSS、开关打开；返回原来的（撤销时 restore） */
   reset(): Promise<SavedCss>
   restore(saved: SavedCss): Promise<void>
+  /**
+   * 套用一个主题（内置主题、主题工坊）：CSS 换成它，开关打开，这次按住 ⌥ 跳过的也加载（换掉了原来的）；返回原来的（撤销时 restore）。
+   * 不能用的（太大、引用了网上的地址）报错，什么都不改
+   */
+  applyTheme(css: string): Promise<SavedCss>
   /** 选一个 .css 文件换掉现在的；取消返回 null */
   importFile(): Promise<{ name: string; previous: SavedCss } | null>
   /** 先存好再导出；取消返回 false */
@@ -170,6 +175,16 @@ export const useCustomCss = create<Store>((set, get) => {
       const error = customCssError(saved.css)
       set({ css: saved.css, enabled: saved.enabled, ...(error ? { error } : { applied: saved.css, error: '' }) })
       await save(error ? { enabled: saved.enabled } : { css: saved.css, enabled: saved.enabled })
+    },
+    async applyTheme(css) {
+      const error = customCssError(css)
+      if (error) throw new Error(error)
+      if (!get().loaded) await get().load()
+      const previous = { css: get().css, enabled: get().enabled }
+      cancelTimer()
+      set({ css, applied: css, enabled: true, skipped: false, error: '' })
+      await save({ css, enabled: true })
+      return previous
     },
     async importFile() {
       // 先把打着的存好（太大存不了也照样导入：导入的换掉它）

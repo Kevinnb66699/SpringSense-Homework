@@ -1,0 +1,400 @@
+/* 内置主题（自定义 CSS 页）和主题工坊：主题卡片、小预览、提示条、空的 / 出错的占位。时长、缓动只用 tokens（规则 6） */
+
+/* 切到主题工坊这一页时淡入（antd 把没选中的页 display: none，切回来动画重新放） */
+.panel {
+  animation: fadeIn var(--ss-motion) var(--ss-ease);
+}
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+.head h3 {
+  margin: 0 !important;
+}
+.headActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.hint {
+  margin: 10px 0 0;
+}
+
+/* ---- 卡片 ---- */
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(232px, 1fr));
+  gap: 14px;
+  margin-top: 16px;
+  align-items: stretch;
+}
+/* 出现：淡入、从下面一点上来；离开：淡出、缩小一点，放完再拿掉（useOpenMotion） */
+.cardWrap {
+  display: flex;
+  min-width: 0;
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity var(--ss-motion) var(--ss-ease),
+    transform var(--ss-motion) var(--ss-ease);
+  animation: cardIn var(--ss-motion) var(--ss-ease);
+}
+.cardOut {
+  opacity: 0;
+  transform: scale(0.96);
+  pointer-events: none;
+}
+@keyframes cardIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+.card {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--ss-border);
+  border-radius: var(--ss-radius-card);
+  background: var(--ss-surface);
+  transition:
+    border-color var(--ss-motion-fast) var(--ss-ease),
+    box-shadow var(--ss-motion-fast) var(--ss-ease);
+}
+.card:hover {
+  border-color: var(--ss-border-strong);
+}
+.cardOn {
+  border-color: var(--ss-primary);
+  box-shadow: 0 0 0 1px var(--ss-primary);
+}
+.cardOn:hover {
+  border-color: var(--ss-primary);
+}
+.titleRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.name {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--ss-text);
+}
+.badge {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--ss-primary-tint);
+  color: var(--ss-primary-text);
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 600;
+  animation: fadeIn var(--ss-motion-fast) var(--ss-ease);
+}
+.desc {
+  margin: 0;
+  min-height: 36px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-2);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.descEmpty {
+  color: var(--ss-text-3);
+}
+.meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+}
+.author {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ss-text-2);
+}
+.when {
+  flex: none;
+}
+.warn {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-danger);
+}
+.actions {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.spacer {
+  flex: 1;
+}
+.actions .remove {
+  color: var(--ss-danger);
+}
+
+/* 👍：点过的是实心的强调色；个数变了数字淡入（两个类：盖过 Btn 自己的过渡） */
+.actions .like {
+  font-variant-numeric: tabular-nums;
+  transition:
+    color var(--ss-motion-fast) var(--ss-ease),
+    background-color var(--ss-motion-fast) var(--ss-ease),
+    border-color var(--ss-motion-fast) var(--ss-ease);
+}
+.like[aria-pressed='true'] {
+  color: var(--ss-primary-text);
+  border-color: var(--ss-primary);
+  background: var(--ss-primary-soft);
+}
+.like svg {
+  transition: fill var(--ss-motion-fast) var(--ss-ease);
+}
+.like[aria-pressed='true'] svg {
+  fill: currentColor;
+}
+.count {
+  display: inline-block;
+  min-width: 1ch;
+  animation: fadeIn var(--ss-motion-fast) var(--ss-ease);
+}
+
+/* ---- 小预览：一个缩小的窗口（导航栏 + 页面 + 一张卡片：两行字、一个强调色的按钮） ---- */
+.preview {
+  display: flex;
+  height: 68px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--ss-border);
+  background: var(--tp-paper, var(--ss-paper));
+  transition: background-color var(--ss-motion) var(--ss-ease);
+}
+.pvRail {
+  flex: none;
+  width: 22px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding-top: 9px;
+  background: var(--tp-rail, var(--ss-rail));
+}
+.pvRail i {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  background: color-mix(in oklab, var(--tp-rail, var(--ss-rail)), var(--tp-paper, var(--ss-paper)) 45%);
+}
+.pvRail i:first-child {
+  background: var(--tp-primary, var(--ss-primary));
+}
+.pvMain {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 10px;
+}
+.pvCard {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 7px 8px;
+  border-radius: 6px;
+  background: var(--tp-surface, var(--ss-surface));
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--tp-text, var(--ss-text)) 10%, transparent);
+}
+.pvLine {
+  height: 5px;
+  width: 70%;
+  border-radius: 3px;
+  background: var(--tp-text, var(--ss-text));
+  opacity: 0.85;
+}
+.pvShort {
+  width: 45%;
+  opacity: 0.45;
+}
+.pvBtn {
+  margin-top: auto;
+  width: 34px;
+  height: 9px;
+  border-radius: 4px;
+  background: var(--tp-primary, var(--ss-primary));
+}
+
+/* ---- 提示条（没 Token、没读到最新的）---- */
+.notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  box-sizing: border-box;
+  padding: 6px 8px 6px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--ss-border);
+  background: var(--ss-surface-muted);
+  color: var(--ss-text-2);
+  font-size: 13px;
+  line-height: 20px;
+}
+.notice > span {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.notice > .noticeIcon {
+  flex: none;
+  display: inline-flex;
+}
+.noticeWarn {
+  border-color: var(--ss-warning-border);
+  background: var(--ss-warning-tint);
+  color: var(--ss-warning-strong);
+}
+.gapTop {
+  padding-top: 12px;
+}
+
+/* ---- 读的时候、还没开放、读不出来、空的 ---- */
+.skeletons {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(232px, 1fr));
+  gap: 14px;
+  margin-top: 16px;
+}
+.skeleton {
+  height: 210px;
+  border-radius: var(--ss-radius-card);
+  background: var(--ss-skeleton-from);
+}
+.placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 220px;
+  padding: 36px 24px;
+  text-align: center;
+  animation: fadeIn var(--ss-motion) var(--ss-ease);
+}
+.placeholderIcon {
+  width: 44px;
+  height: 44px;
+  margin-bottom: 4px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ss-neutral-tint);
+  color: var(--ss-text-3);
+}
+.placeholderTitle {
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--ss-text);
+}
+.placeholderText {
+  max-width: 440px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+}
+.placeholderBtn {
+  margin-top: 8px;
+}
+
+/* ---- 发布 / 更新的弹窗 ---- */
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ss-text);
+}
+.formHint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+}
+.cssRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.cssRow .preview {
+  flex: none;
+  width: 132px;
+}
+.cssInfo {
+  min-width: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-2);
+}
+.switchRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.formError {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-danger);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .panel,
+  .cardWrap,
+  .badge,
+  .count,
+  .placeholder {
+    animation: none;
+  }
+}

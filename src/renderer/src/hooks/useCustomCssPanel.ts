@@ -6,8 +6,8 @@ import { activeCss, useCustomCss, type SavedCss } from '../store/customCss'
 import { CSS_VARIABLE_GROUPS, CSS_VARIABLES, declaration, declarationInsert, variableMatches, wrapperFor } from '../theme/cssVariables'
 import { useCssVariableValues } from './useCssVariableValues'
 
-/** 「恢复默认」「导入」后的「撤销」能点多久（秒） */
-const UNDO_SECONDS = 8
+/** 「恢复默认」「导入」「套用」主题后的「撤销」能点多久（秒） */
+export const UNDO_SECONDS = 8
 const NAMES = CSS_VARIABLES.map((v) => v.name)
 /** 按住 ⌥ 跳过自定义 CSS 只在 macOS 上有（别的系统上说明里换成删掉文件） */
 const MAC = typeof navigator !== 'undefined' && navigator.userAgent.includes('Mac')

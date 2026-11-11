@@ -2,6 +2,7 @@ import { Alert, Button, Empty, Input, Space, Spin, Switch } from 'antd'
 import { useCustomCssPanel } from '../../hooks/useCustomCssPanel'
 import { cx } from '../../ui/format'
 import Reveal from '../plaza/Reveal'
+import BuiltinThemes from './BuiltinThemes'
 import CssEditor from './CssEditor'
 import styles from './CustomCssPanel.module.css'
 
@@ -15,11 +16,12 @@ const RECOVER_OTHER = 'CSS 写坏了、界面看不清了：退出应用，删�
 const INSERT = '点一下把「变量: 现在的值」插到编辑器的光标处（不在 { } 里时连同 { } 一起插）：随浅色 / 深色变的（大多数颜色）套在 :root[data-theme="light"]（或 dark）里，只改现在这一套；字体、圆角、动画套在 :root 里。都带 !important：配色、强调色、玻璃这些外观设置会把变量直接写在页面上，不加盖不过它们；动画时长不带，系统开了「减少动态效果」时照样是 0。'
 const TONE = '液态玻璃后面的壁纸和应用的深浅相反时，导航栏、顶栏、卡片会自动换成另一套文字和底色：要改它们里面的颜色，写在 [data-glass-tone] { } 里（如 [data-glass-tone] { --ss-text: #000 !important; }），底色改 --glass-*-liquid-bg-light / -dark。'
 
-/** 外观壁纸 →「自定义 CSS」：编辑器、开关、导入导出、可以改的主题变量（数据和操作在 hooks/useCustomCssPanel） */
+/** 外观壁纸 →「自定义 CSS」：内置主题、编辑器、开关、导入导出、可以改的主题变量（数据和操作在 hooks/useCustomCssPanel） */
 export default function CustomCssPanel(): React.JSX.Element {
   const p = useCustomCssPanel()
   return (
     <div className={styles.panel}>
+      <BuiltinThemes />
       <section className="appearance-group" data-glass="cards">
         <h3>自定义 CSS</h3>
         <p className="appearance-hint">{INTRO}</p>

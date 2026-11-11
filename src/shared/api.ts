@@ -5,6 +5,7 @@ import type { AIProviderUpdate } from './aiProvider'
 import type { CustomCssState } from './customCss'
 import type { ManualAssignment, ManualAssignmentInput } from './manualAssignments'
 import type { PlazaDetail, PlazaFields, PlazaItem, PlazaList } from './plaza'
+import type { ThemeFields, ThemeItem, ThemeList } from './themes'
 import type { AppearanceSettings, AuthorValue, WallpaperState, WallpaperImportResult, WallpaperRuntime } from './wallpaper'
 import type {
   AddCourseInput,
@@ -282,6 +283,24 @@ export interface Api {
     edit(number: number, fields: PlazaFields): Promise<PlazaDetail>
     /** 发布的人或管理员从作业广场删掉；拉取了的同学看板上的那份还在，只是不再跟着改；自己看板上的那份不再连着（能重新发布） */
     close(number: number): Promise<void>
+  }
+  /**
+   * 主题工坊（#46）：大家分享的自定义 CSS 主题，放在一个公开的 GitHub 仓库里（一个 = 一个 issue，👍 = reaction）。读、套用不用 Token；发布、点 👍 要 Token；
+   * 更新、删除 = 发布的人或管理员。CSS 发布时和套用时都按自定义 CSS 的规则检查（大小、不能引用网上的地址）
+   */
+  themes: {
+    /** 主题（👍 多的在前）：30 秒内读过的直接用（没 Token 时 5 分钟）；force = 马上重新读 */
+    list(opts?: { force?: boolean }): Promise<ThemeList>
+    /** 一个主题的 CSS（套用时）；不能用时报错 */
+    css(number: number): Promise<string>
+    /** 发布：名称、介绍、CSS（最多 60 KB） */
+    publish(input: ThemeFields & { css: string }): Promise<ThemeItem>
+    /** 发布的人或管理员更新名称、介绍；css 不传时 CSS 不变 */
+    edit(number: number, input: ThemeFields & { css?: string }): Promise<ThemeItem>
+    /** 发布的人或管理员删掉；已经套用了的不受影响 */
+    close(number: number): Promise<void>
+    /** 点 👍 / 取消；返回点完之后的这个主题 */
+    like(number: number, liked: boolean): Promise<ThemeItem>
   }
   /**
    * 老师的评语（只读）：老师推到你作业库里的评语文件。每次获取更新之后检查，有变化发 feedback-changed；
