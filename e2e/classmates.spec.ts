@@ -43,7 +43,7 @@ const ALICE_FILES: Record<string, string | Buffer> = {
     `<span style="background-image:url(https://${TRACKER}/bg.png)">背景</span> <img src="https://${TRACKER}/raw.png" srcset="https://${TRACKER}/2x.png 2x">\n\n` +
     // 内嵌的 SVG 也能自己去请求外部地址（url() 填充、<image>、<use>）
     `<svg width="10" height="10"><rect width="10" height="10" fill="url(https://${TRACKER}/fill.svg#p)"/><image href="https://${TRACKER}/svgimg.png"/><use href="https://${TRACKER}/use.svg#x"/></svg>\n\n` +
-    `\`\`\`mermaid\ngraph TD\n  A[受力分析] --> B["<img src='https://${MERMAID_TRACKER}/mm.png'> 结论"]\n  click A call window.__pwned()\n\`\`\`\n`,
+    `\`\`\`mermaid\ngraph TD\n  A[受力分析] --> B["<img src='https://${MERMAID_TRACKER}/mm.png'> 结论"]\n  click A call window.__pwned()\n  click B href "javascript:window.__pwned=1"\n\`\`\`\n`,
   'assignment-01/report.pdf': PDF,
   'assignment-01/assets/fig.png': PNG
 }
@@ -208,6 +208,16 @@ test('同学列表 → 只读查看 alice 的文件：Markdown（含相对路径
   await expect(dialog.getByText(/1 位同学的作业库查不到/)).toBeVisible()
   await expect(dialog.getByText(/只读：内容直接从 GitHub 读取/)).toBeVisible()
 
+  // 记下之后写成的图片（blob）里的 SVG 原文（页面的 CSP 不许 fetch blob:）：看她的 Mermaid 图画成了什么
+  await page.evaluate(() => {
+    const svgs: string[] = []
+    ;(window as unknown as { __svgs: string[] }).__svgs = svgs
+    const create = URL.createObjectURL.bind(URL)
+    URL.createObjectURL = (o: Blob | MediaSource) => {
+      if (o instanceof Blob && o.type === 'image/svg+xml') void o.text().then((t) => svgs.push(t))
+      return create(o)
+    }
+  })
   await dialog.getByRole('button', { name: 'alice', exact: true }).click()
   const files = dialog.getByRole('region', { name: 'alice 的文件' })
   // 她改过的标着「改动」排在前面，老师放的题目、README 在后面
@@ -231,7 +241,15 @@ test('同学列表 → 只读查看 alice 的文件：Markdown（含相对路径
   const diagram = dialog.locator('.vditor-reset .ss-mermaid > img')
   await expect(diagram).toHaveAttribute('src', /^blob:/)
   await expect.poll(() => diagram.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0)).toBe(true)
-  expect(await page.evaluate(() => (window as unknown as { __pwned?: unknown }).__pwned)).toBeUndefined()
+  // strict：javascript: 链接被去掉（<a> 没有 href），标签里的 HTML 过滤过（没有 on… 属性、没有外部图片）
+  const svgs = (): Promise<string[]> => page.evaluate(() => (window as unknown as { __svgs: string[] }).__svgs.filter((t) => t.includes('受力分析')))
+  await expect.poll(async () => (await svgs()).length).toBeGreaterThan(0)
+  const svg = (await svgs())[0]
+  expect(svg).not.toMatch(/javascript:/i)
+  expect(svg).toMatch(/<a\b/)
+  expect(svg).not.toMatch(/<a\b[^>]*href=/)
+  expect(svg).not.toMatch(/\son[a-z]+\s*=/i)
+  expect(svg).not.toContain(MERMAID_TRACKER)
   await diagram.scrollIntoViewIfNeeded()
   await page.waitForTimeout(300)
   await page.screenshot({ path: 'test-results/mermaid-classmates-light.png', animations: 'disabled' })

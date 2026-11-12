@@ -257,8 +257,9 @@
 .host :global(.vditor-ir__node[data-type='code-block'] > .ss-mermaid) {
   transition: margin-top var(--ss-motion) var(--ss-ease);
 }
-/* 展开时原文和图之间留一点；画不出来、没有图时代码和原因那一行之间也是 */
+/* 展开时原文和图之间留一点；画不出来、没有图时代码和原因那一行之间也是（正在离开的图接着原来的位置收起） */
 .host :global(.vditor-ir__node--expand[data-type='code-block'] > .ss-mermaid),
+.host :global(.vditor-ir__node--expand[data-type='code-block'] > .ss-mermaid-out),
 .host :global(.vditor-ir__node[data-type='code-block'] > .ss-mermaid[data-state='failed']:not(:has(> img))) {
   margin-top: 8px;
 }

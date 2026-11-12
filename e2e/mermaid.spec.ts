@@ -3,7 +3,9 @@
 // 方向键、点图旁边和公式块一样（在整篇最前 / 最后也能到图外面写）；保存的文件逐字节不变（没动的块），改了的块就是打的字；
 // 撤销 / 重做时图在同一个赋值里放回去（不闪）；查找替换找不到图里的字、找得到原文（当前匹配在原文里时展开）；深浅色换了重画；
 // 写错了留着上一张图（变淡）+ 一行原因；别的语言的代码块照旧；宽的图横向滚动；关了再打开读到哪不跳；
-// 「源码 + 预览」、作业说明、老师的评语（不受信任）里也画；strict：click / javascript: 链接什么都不做，标签里的外部图片不请求（主进程的 webRequest 数）；
+// 「源码 + 预览」、作业说明、老师的评语（不受信任）里也画；strict：画出的图片里 javascript: 链接被去掉、没有事件属性（%%{init}%% 改不成 loose），
+// 标签里的外部图片不请求（主进程的 webRequest 数）；拖宽的图的滚动条不挪光标；双击图不打开看大图的层；输入法拼字时不画拼了一半的字；
+// 报错的第几行算上 %% 注释行；点原因那一行改原文；从只读预览复制图得到原文；新出现 / 离开的图有过渡；
 // 减少动态效果时过渡都是 0。每种新样子在浅色 / 深色下各截一张图（test-results/mermaid-*.png）
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -20,7 +22,9 @@ const mm = (body: string): string => '```mermaid\n' + body + '\n```\n'
 const FLOW = 'graph TD\n  A[开始] --> B{判断}\n  B -->|是| C[好]\n  B -->|否| D[结束]'
 const VIEW = `before para\n\n${mm(FLOW)}\nafter para\n`
 const README = `# 作业 1\n\n截止时间：2099 年 1 月 1 日 21:00\n\n${mm('graph LR\n  读题 --> 写答案 --> 提交')}`
-const REVIEW = `# 评语\n\n流程图画得不错：\n\n${mm(`graph TD\n  A[审题] --> B["<img src='https://${TRACKER}/review.png'> 计算"]\n  B --> C[结论]`)}`
+/** 不受信任的内容里太大的图（超过 mermaidRender.ts 的 UNTRUSTED.text）：不画 */
+const HUGE = mm(`graph TD\n  A["${'很长'.repeat(5100)}"]`)
+const REVIEW = `# 评语\n\n流程图画得不错：\n\n${mm(`graph TD\n  A[审题] --> B["<img src='https://${TRACKER}/review.png'> 计算"]\n  B --> C[结论]`)}\n${HUGE}`
 const BYTES = '| a | b |\n|---|---|\n| 1 | 22 |\n\n[链式法则](链式法则.md)\n\n~~~mermaid\ngraph TD\n    A-->B\n~~~\n\n```js\nlet x = 1\n```\n\nedit me\n'
 const FILES: Record<string, string> = {
   'view.md': VIEW,
@@ -33,12 +37,18 @@ const FILES: Record<string, string> = {
   'find.md': `开始写作业\n\n${mm(FLOW)}`,
   'invalid.md': `${mm('graph TD\n  A --> B')}\nend\n`,
   'dark.md': mm('sequenceDiagram\n  Alice->>Bob: 你好\n  Bob-->>Alice: 好的'),
-  'strict.md': `${mm(`graph TD\n  A[点我] --> B[链接]\n  B --> C["<img src='https://${TRACKER}/label.png'> 图"]\n  click A call window.__pwned()\n  click B href "javascript:window.__pwned=1"`)}\nend\n`,
+  'strict.md': `${mm(`%%{init: {"securityLevel": "loose"}}%%\ngraph TD\n  A[点我] --> B[链接]\n  B --> C["<img src='https://${TRACKER}/label.png'> 图"]\n  click A call window.__pwned()\n  click B href "javascript:window.__pwned=1"`)}\nend\n`,
   'xml.md': mm('graph TD\n  A["第一行<br>第二行 &amp; <b>粗</b>&nbsp;x"] --> B[中文 &lt;b&gt;]'),
-  'wide.md': mm(`graph LR\n  ${Array.from({ length: 24 }, (_, i) => `N${i}[节点${i}]`).join(' --> ')}`),
+  'wide.md': `top\n\n${mm(`graph LR\n  ${Array.from({ length: 24 }, (_, i) => `N${i}[节点${i}]`).join(' --> ')}`)}\nend\n`,
   'broken.md': `${mm('grph TD\n  A --> B')}\nend\n`,
   'list.md': '- item one\n\n  ```mermaid\n  graph TD\n    A-->B\n  ```\n- item two\n',
-  'position.md': `${mm(FLOW)}\n${Array.from({ length: 80 }, (_, i) => `第 ${i + 1} 段，撑高文档。`).join('\n\n')}\n`
+  'position.md': `${mm(FLOW)}\n${Array.from({ length: 80 }, (_, i) => `第 ${i + 1} 段，撑高文档。`).join('\n\n')}\n`,
+  'comment.md': `${mm('%% 受力分析\ngraph TD\n  A --> B]\n  B --> C')}\nend\n`,
+  'ime.md': `${mm('graph TD\n  A[开始] --> B')}\nend\n`,
+  // 语言少写了一个字母（还是代码块），补上就画成图
+  'motion.md': 'start\n\n```mermai\ngraph TD\n  动 --> 画\n```\n\nend\n',
+  'motion2.md': 'start\n\n```mermai\ngraph TD\n  静 --> 止\n```\n\nend\n',
+  'paste.md': 'start\n'
 }
 
 const root = makeTempDir('mermaid-')
@@ -63,10 +73,11 @@ async function open(name: string): Promise<void> {
   await expect(editor()).toBeVisible()
 }
 
-/** 图画好了：blob: 的图片、有大小、不是报错 */
+/** 图画好了：blob: 的图片、有大小、不是报错；框长高的动画放完了（最后的样子） */
 async function drawn(scope: Locator = editor()): Promise<string> {
   await expect(host(scope)).toHaveAttribute('data-state', 'ok')
   await expect.poll(() => image(scope).evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0)).toBe(true)
+  await expect.poll(() => host(scope).evaluate((h) => h.getAnimations().length)).toBe(0)
   const src = (await image(scope).getAttribute('src')) ?? ''
   expect(src).toMatch(/^blob:/)
   return src
@@ -140,6 +151,33 @@ async function teacherPushes(path: string, content: string, message: string): Pr
   const who = { GIT_AUTHOR_NAME: 'M RY', GIT_AUTHOR_EMAIL: 'mry@school.example', GIT_COMMITTER_NAME: 'M RY', GIT_COMMITTER_EMAIL: 'mry@school.example' }
   await git(work, ['commit', '-m', message], who)
   await git(work, ['push', 'origin', 'HEAD:main'])
+}
+
+/** 光标放到 ```mermaid 那一行（语言）的最后 */
+const caretAtInfoEnd = (): Promise<void> =>
+  editor().evaluate((el) => {
+    ;(el as HTMLElement).focus()
+    const t = el.querySelector('[data-type="code-block-info"]')!.lastChild!
+    const r = document.createRange()
+    r.setStart(t, t.textContent!.length)
+    getSelection()!.removeAllRanges()
+    getSelection()!.addRange(r)
+  })
+
+/** 以后写成的图片（blob）里的 SVG 原文：URL.createObjectURL 时记下（页面的 CSP 不许 fetch blob:） */
+async function recordSvgs(): Promise<() => Promise<string[]>> {
+  await page.evaluate(() => {
+    const w = window as unknown as { __svgs?: string[] }
+    if (w.__svgs) return
+    const svgs: string[] = []
+    w.__svgs = svgs
+    const create = URL.createObjectURL.bind(URL)
+    URL.createObjectURL = (o: Blob | MediaSource) => {
+      if (o instanceof Blob && o.type === 'image/svg+xml') void o.text().then((t) => svgs.push(t))
+      return create(o)
+    }
+  })
+  return () => page.evaluate(() => (window as unknown as { __svgs: string[] }).__svgs)
 }
 
 /** 主进程看到的、发往 TRACKER 的请求 */
@@ -219,6 +257,20 @@ test('点图：光标进原文的开头，原文出来、图在下面跟着打�
   await sourceShown(false)
   expect(await image().getAttribute('src')).toBe(after)
   await saved('live.md', '```mermaid\n' + typed + '```\n\nend\n')
+})
+
+test('双击图：和点一下一样改原文，不打开 Vditor 看大图的那一层（那一层的关闭按钮被 CSP 挡住，关不掉）', async () => {
+  await open('view.md')
+  await drawn()
+  const b = (await image().boundingBox())!
+  await page.mouse.dblclick(b.x + b.width / 2, b.y + b.height / 2)
+  await page.waitForTimeout(500)
+  await expect(page.locator('.vditor-img')).toHaveCount(0)
+  expect(await page.evaluate(() => document.body.style.overflow)).toBe('')
+  expect((await where()).in).toBe('code')
+  await sourceShown(true)
+  await editor().getByText('after para', { exact: true }).click()
+  await sourceShown(false)
 })
 
 test('方向键：从上一行 ↓ / → 进来在代码开头，从下一行 ↑ / ← 进来在代码最后；代码最后一行 ↓ 出去，```mermaid 那一行 ↑ 出去', async () => {
@@ -375,6 +427,19 @@ test('写错了：上一张图变淡留着，下面一行写原因（是属性�
   })
   await page.waitForTimeout(300)
   await shot('ir-error-light')
+  // 离开后只剩变淡的图和原因那一行：点原因那一行是改原文（和公式的报错一样），不是到后面一行
+  await editor().getByText('end', { exact: true }).click()
+  await sourceShown(false)
+  const reason = await host().evaluate((h) => {
+    const r = h.getBoundingClientRect()
+    const s = getComputedStyle(h)
+    return { x: r.left + parseFloat(s.paddingLeft) + 20, y: r.bottom - parseFloat(s.paddingBottom) - 9 }
+  })
+  await page.mouse.click(reason.x, reason.y)
+  expect((await where()).in).toBe('code')
+  await sourceShown(true)
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Meta+ArrowRight')
   for (let i = 0; i < 4; i++) await page.keyboard.press('Backspace')
   await expect(host()).toHaveAttribute('data-state', 'ok')
   expect(await image().getAttribute('src')).toBe(good)
@@ -393,6 +458,11 @@ test('一打开就画不出来（没有上一张图）：照旧显示代码，�
   expect(await node().locator(':scope > pre').evaluate((p) => getComputedStyle(p).visibility === 'visible' && p.getBoundingClientRect().height > 20)).toBe(true)
   await page.waitForTimeout(300)
   await shot('ir-broken-light')
+  // mermaid 数行时去掉了 %% 注释行：报的是代码块里的第几行（写错的是第 3 行）
+  await open('comment.md')
+  await expect(host()).toHaveAttribute('data-error', 'Mermaid 语法有误（第 3 行）')
+  await open('broken.md')
+  await expect(host()).toHaveAttribute('data-state', 'failed')
   await page.emulateMedia({ colorScheme: 'dark' })
   await expect(host()).toHaveAttribute('data-state', 'failed')
   await page.waitForTimeout(300)
@@ -413,16 +483,27 @@ test('一打开就画不出来（没有上一张图）：照旧显示代码，�
   await expect(editor()).toBeVisible()
 })
 
-test('strict：图里的 click / javascript: 链接什么都不做，标签里的外部图片不请求；写成的 SVG 是合法的图片（<br>、&、中文）', async () => {
+test('strict：画出的图片里 javascript: 链接被去掉、没有事件属性（%%{init}%% 改不成 loose），标签里的外部图片不请求；写成的 SVG 是合法的图片（<br>、&、中文）；拖宽的图的滚动条', async () => {
+  const svgs = await recordSvgs()
   await open('strict.md')
   await drawn()
   await clickDiagram()
   expect((await where()).in).toBe('code')
-  const pwned = await page.evaluate(() => {
+  // 写成图片的 SVG：strict 时 javascript: 链接被去掉（<a> 没有 href；loose 时原样留着），标签里的 HTML 过滤过（没有 on… 属性）
+  await expect.poll(async () => (await svgs()).filter((t) => t.includes('点我')).length).toBe(1)
+  const svg = (await svgs()).find((t) => t.includes('点我'))!
+  expect(svg).not.toMatch(/javascript:/i)
+  expect(svg).toMatch(/<a\b/)
+  expect(svg).not.toMatch(/<a\b[^>]*href=/)
+  expect(svg).not.toMatch(/\son[a-z]+\s*=/i)
+  expect(svg).not.toContain(TRACKER)
+  // 画图的 frame 里的设置还是 strict（图里的 %%{init}%% 改不了）
+  const level = await page.evaluate(() => {
     const frame = document.querySelector<HTMLIFrameElement>('iframe[title="Mermaid"]')
-    return [(window as unknown as { __pwned?: unknown }).__pwned, (frame?.contentWindow as unknown as { __pwned?: unknown } | null)?.__pwned]
+    const m = (frame?.contentWindow as unknown as { mermaid: { mermaidAPI: { getSiteConfig(): { securityLevel: string } } } }).mermaid
+    return m.mermaidAPI.getSiteConfig().securityLevel
   })
-  expect(pwned).toEqual([undefined, undefined])
+  expect(level).toBe('strict')
   await open('xml.md')
   await drawn()
   await open('wide.md')
@@ -431,6 +512,24 @@ test('strict：图里的 click / javascript: 链接什么都不做，标签里�
   expect(await host().evaluate((h) => h.scrollWidth > h.clientWidth + 10)).toBe(true)
   expect(await editor().evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true)
   await shot('ir-wide-light')
+  // 用鼠标拖框下面的横向滚动条：照旧滚动，光标不动（不当成点在图的下面：不跳到后面一行、不新开一行、不展开原文）
+  await editor().getByText('top', { exact: true }).click()
+  await page.keyboard.press('Meta+ArrowRight')
+  const at = await where()
+  expect(at).toMatchObject({ in: 'other', text: 'top' })
+  const bar = await host().evaluate((h: HTMLElement) => {
+    const r = h.getBoundingClientRect()
+    return { x: r.left + 20, y: r.top + h.clientTop + h.clientHeight + (h.offsetHeight - h.clientHeight - h.clientTop) / 2, room: h.offsetHeight - h.clientHeight }
+  })
+  expect(bar.room).toBeGreaterThan(0)
+  await page.mouse.move(bar.x, bar.y)
+  await page.mouse.down()
+  await page.mouse.move(bar.x + 200, bar.y, { steps: 5 })
+  await page.mouse.up()
+  expect(await host().evaluate((h) => h.scrollLeft)).toBeGreaterThan(0)
+  expect(await where()).toEqual(at)
+  await expect(editor().locator('[data-math-gap]')).toHaveCount(0)
+  await sourceShown(false)
   await page.waitForTimeout(300)
   expect(await trackerRequests()).toEqual([])
   expect(attempts).toEqual([])
@@ -481,6 +580,130 @@ test('关了再打开：图从缓存里马上放回，读到哪不跳', async ()
   await expect.poll(() => editor().evaluate((e) => Math.round(e.scrollTop))).toBe(Math.round(top))
   await page.waitForTimeout(500)
   expect(Math.abs((await editor().evaluate((e) => e.scrollTop)) - top)).toBeLessThan(2)
+})
+
+test('输入法拼字时不拿拼了一半的字画（图里不出现拼音、不报错），选定后再画', async () => {
+  await open('ime.md')
+  const before = await drawn()
+  await clickDiagram()
+  await sourceShown(true)
+  // 光标放到「开始」后面
+  await node()
+    .locator(':scope > pre > code')
+    .evaluate((c) => {
+      const t = c.firstChild!
+      const r = document.createRange()
+      r.setStart(t, t.textContent!.indexOf('开始') + 2)
+      getSelection()!.removeAllRanges()
+      getSelection()!.addRange(r)
+    })
+  const cdp = await page.context().newCDPSession(page)
+  try {
+    // 每次停得比边打字边画的等待（150ms）久
+    for (const t of ['j', 'ji', 'jie', "jie'", "jie's", "jie'sh", "jie'shu"]) {
+      await cdp.send('Input.imeSetComposition', { text: t, selectionStart: t.length, selectionEnd: t.length })
+      await page.waitForTimeout(250)
+    }
+    expect(await codeText()).toContain("开始jie'shu")
+    expect(await image().getAttribute('src')).toBe(before)
+    await expect(host()).toHaveAttribute('data-state', 'ok')
+    // 选定：Vditor 重画这一块，图在同一下里放回（不闪成空框），再画新的
+    const flicker = await watchFlicker(editor(), '.vditor-ir__node[data-type="code-block"]:has(> pre > code.language-mermaid)')
+    await cdp.send('Input.insertText', { text: '结束' })
+    await expect.poll(() => image().getAttribute('src')).not.toBe(before)
+    await drawn()
+    expect(await flicker()).toBe(0)
+  } finally {
+    await cdp.detach()
+  }
+  expect(await codeText()).toBe('graph TD\n  A[开始结束] --> B\n')
+  await editor().getByText('end', { exact: true }).click()
+  await saved('ime.md', `${mm('graph TD\n  A[开始结束] --> B')}\nend\n`)
+})
+
+/** 从现在起记下编辑区里每个新放上的图（.ss-mermaid）、离开的图（.ss-mermaid-out）、图的状态变化，和那一刻它身上的动画（时长、从多高开始） */
+async function recordMotion(): Promise<() => Promise<{ why: string; cls: string; state: string; anims: { ms: number; from: string }[] }[]>> {
+  await editor().evaluate((el) => {
+    const w = window as unknown as { __motion: unknown[]; __motionObserver?: MutationObserver }
+    w.__motion = []
+    w.__motionObserver?.disconnect()
+    const note = (n: Element, why: string): void =>
+      void w.__motion.push({
+        why,
+        cls: n.className,
+        state: n.getAttribute('data-state') ?? '',
+        anims: n.getAnimations().map((a) => ({ ms: Number((a.effect as KeyframeEffect).getTiming().duration), from: String((a.effect as KeyframeEffect).getKeyframes()[0]?.height ?? '') }))
+      })
+    w.__motionObserver = new MutationObserver((rs) => {
+      for (const r of rs) {
+        if (r.type === 'attributes') note(r.target as Element, 'state')
+        else for (const n of r.addedNodes) if (n instanceof Element && n.matches('.ss-mermaid, .ss-mermaid-out')) note(n, 'add')
+      }
+    })
+    w.__motionObserver.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-state'] })
+  })
+  return () => page.evaluate(() => (window as unknown as { __motion: { why: string; cls: string; state: string; anims: { ms: number; from: string }[] }[] }).__motion)
+}
+
+test('出现 / 离开有过渡：语言补成 mermaid 时图从 0 展开、第一次有图时框长高；语言改掉、原文删光时收起再拿掉；减少动态效果时都不动', async () => {
+  await open('motion.md')
+  const log = await recordMotion()
+  const settled = (): Promise<void> => expect.poll(() => editor().evaluate((el) => Array.from(el.querySelectorAll('.ss-mermaid, .ss-mermaid-out')).some((n) => n.getAnimations().length))).toBe(false)
+  // 补上 d：新出现的图从 0 展开（200ms），第一次有图时框从原来的高度长高
+  await caretAtInfoEnd()
+  await page.keyboard.type('d')
+  await drawn()
+  await settled()
+  let l = await log()
+  expect(l.some((e) => e.why === 'add' && e.cls === 'ss-mermaid' && e.anims.some((a) => a.ms === 200 && a.from === '0px'))).toBe(true)
+  expect(l.some((e) => e.why === 'state' && e.state === 'ok' && e.anims.some((a) => a.ms === 200 && /^[1-9][\d.]*px$/.test(a.from)))).toBe(true)
+  // 删掉 d：图收起、淡出，放完拿掉
+  await page.keyboard.press('Backspace')
+  await expect(editor().locator('.ss-mermaid, .ss-mermaid-out')).toHaveCount(0)
+  l = await log()
+  expect(l.some((e) => e.why === 'add' && e.cls === 'ss-mermaid-out' && e.anims.some((a) => a.ms === 200))).toBe(true)
+  await expect(node().locator(':scope > pre > code')).toHaveClass('language-mermai')
+  // 再补上：缓存里的图，也从 0 展开
+  await page.keyboard.type('d')
+  await drawn()
+  await settled()
+  l = await log()
+  expect(l.filter((e) => e.why === 'add' && e.cls === 'ss-mermaid' && e.anims.some((a) => a.from === '0px'))).toHaveLength(2)
+  // 原文删光：图收起再拿掉
+  await node()
+    .locator(':scope > pre > code')
+    .evaluate((c) => {
+      const r = document.createRange()
+      r.selectNodeContents(c)
+      getSelection()!.removeAllRanges()
+      getSelection()!.addRange(r)
+    })
+  await page.keyboard.press('Backspace')
+  await expect(editor().locator('.ss-mermaid, .ss-mermaid-out')).toHaveCount(0)
+  l = await log()
+  expect(l.filter((e) => e.why === 'add' && e.cls === 'ss-mermaid-out' && e.anims.some((a) => a.ms === 200))).toHaveLength(2)
+  // 存下来没有图的东西
+  await editor().getByText('end', { exact: true }).click()
+  await page.keyboard.press('Meta+S')
+  await expect.poll(() => file('motion.md')).toMatch(/^start\n\n```mermaid\n\n?```\n\nend\n$/)
+
+  // 减少动态效果：一样出现、离开，但没有动画，也不留离开的那一层
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  try {
+    await open('motion2.md')
+    const log2 = await recordMotion()
+    await caretAtInfoEnd()
+    await page.keyboard.type('d')
+    await drawn()
+    await page.keyboard.press('Backspace')
+    await expect(editor().locator('.ss-mermaid, .ss-mermaid-out')).toHaveCount(0)
+    const l2 = await log2()
+    expect(l2.some((e) => e.why === 'add' && e.cls === 'ss-mermaid')).toBe(true)
+    expect(l2.filter((e) => e.anims.length)).toEqual([])
+    expect(l2.filter((e) => e.cls === 'ss-mermaid-out')).toEqual([])
+  } finally {
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+  }
 })
 
 test('深色：按深色的配色重画（图的地址换了、颜色变深），换回浅色再换回来；截图', async () => {
@@ -586,6 +809,52 @@ test('源码 + 预览：预览里画成图，跟着打的字变；作业说明�
   await page.waitForTimeout(300)
   await shot('readme-dark')
   await page.emulateMedia({ colorScheme: 'light' })
+
+  // 复制作业说明里的一段（从「截止时间」选到图里）：剪贴板里是图的原文（```mermaid 代码块），不是只在这次打开时有效的 blob: 图片
+  const copy = (whole: boolean): Promise<{ html: string; plain: string; prevented: boolean }> =>
+    readme.evaluate((el, all) => {
+      const r = document.createRange()
+      if (all) r.selectNodeContents(el)
+      else {
+        const p = Array.from(el.querySelectorAll('p')).find((x) => x.textContent?.includes('截止时间'))!
+        r.setStart(p.firstChild!, 0)
+        r.setEnd(el.querySelector('.ss-mermaid')!, 1)
+      }
+      getSelection()!.removeAllRanges()
+      getSelection()!.addRange(r)
+      const dt = new DataTransfer()
+      const e = new ClipboardEvent('copy', { clipboardData: dt, bubbles: true, cancelable: true })
+      el.querySelector('p')!.dispatchEvent(e)
+      return { html: dt.getData('text/html'), plain: dt.getData('text/plain'), prevented: e.defaultPrevented }
+    }, whole)
+  const SOURCE = 'graph LR\n  读题 --> 写答案 --> 提交'
+  for (const whole of [false, true]) {
+    const c = await copy(whole)
+    expect(c.prevented).toBe(true)
+    expect(c.html).toContain(`<pre><code class="language-mermaid">${SOURCE.replaceAll('>', '&gt;')}</code></pre>`)
+    expect(c.html).toContain('截止时间')
+    expect(c.html).not.toContain('blob:')
+    expect(c.plain).toContain('截止时间')
+    expect(c.plain).toContain(SOURCE)
+  }
+  // 粘贴进自己的文件：存下来是图的原文，编辑器里画成图
+  const data = await copy(false)
+  await open('paste.md')
+  await editor().getByText('start', { exact: true }).click()
+  await page.keyboard.press('Meta+ArrowRight')
+  await page.keyboard.press('Enter')
+  await editor().evaluate((el, d) => {
+    const dt = new DataTransfer()
+    dt.setData('text/html', d.html)
+    dt.setData('text/plain', d.plain)
+    const n = getSelection()?.anchorNode
+    ;((n instanceof Element ? n : n?.parentElement) ?? el).dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
+  }, data)
+  await drawn()
+  await page.keyboard.press('Meta+S')
+  await expect.poll(() => file('paste.md')).toContain('```mermaid\n' + SOURCE + '\n```')
+  expect(file('paste.md')).not.toContain('blob:')
+  expect(file('paste.md')).toContain('截止时间')
 })
 
 test('减少动态效果：原文展开 / 收起、原因那一行、图的淡入都是 0；平时有过渡', async () => {
@@ -601,6 +870,19 @@ test('减少动态效果：原文展开 / 收起、原因那一行、图的淡�
       probe.remove()
       return [getComputedStyle(pre).transitionDuration, getComputedStyle(h).transitionDuration, getComputedStyle(h, '::after').transitionDuration, fade]
     })
+  /** 只读预览（作业说明）里原文收起 / 展开的过渡 */
+  const previewDurations = (): Promise<string> =>
+    page
+      .locator('.vditor-reset')
+      .filter({ visible: true })
+      .first()
+      .locator('.ss-mermaid-source')
+      .evaluate((c) => getComputedStyle(c).transitionDuration)
+  await tab('README.md').click()
+  expect((await previewDurations()).split(',').some((x) => parseFloat(x) > 0)).toBe(true)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  expect((await previewDurations()).split(',').every((x) => parseFloat(x) === 0)).toBe(true)
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
   await open('view.md')
   await drawn()
   expect((await durations()).every((d) => d.split(',').some((x) => parseFloat(x) > 0))).toBe(true)
@@ -626,7 +908,17 @@ test('老师的评语（不受信任的内容）：一样画成图，标签里�
   await drawn(viewer)
   await page.waitForTimeout(400)
   await shot('feedback-light')
+  // 不受信任的内容里太大的图：不交给 mermaid 画，显示原文和一行原因
+  const huge = viewer.locator('.ss-mermaid[data-state="failed"]')
+  await expect(huge).toHaveAttribute('data-error', 'Mermaid 图太大了，不画（最多 10000 个字）')
+  await expect(huge.locator('img')).toHaveCount(0)
+  await huge.scrollIntoViewIfNeeded()
+  await page.waitForTimeout(300)
+  await huge.screenshot({ path: 'test-results/mermaid-feedback-too-big-light.png', animations: 'disabled' })
   await page.emulateMedia({ colorScheme: 'dark' })
+  await page.waitForTimeout(300)
+  await huge.screenshot({ path: 'test-results/mermaid-feedback-too-big-dark.png', animations: 'disabled' })
+  await viewer.locator('.ss-mermaid').first().scrollIntoViewIfNeeded()
   await drawn(viewer)
   await page.waitForTimeout(400)
   await shot('feedback-dark')

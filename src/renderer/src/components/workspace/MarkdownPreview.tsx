@@ -72,16 +72,16 @@ export default function MarkdownPreview({
   darkRef.current = dark
   const mermaid = useRef<MermaidWatch | null>(null)
 
-  // Mermaid 代码块画成图（markdownMermaid.ts）：内容换了（下面的 effect 放进去的）它自己跟上
+  // Mermaid 代码块画成图（markdownMermaid.ts）：内容换了（下面的 effect 放进去的）它自己跟上；同学的内容、老师的评语上限更严
   useEffect(() => {
     const el = ref.current
     if (!el) return
-    const watch = (mermaid.current = watchMermaidPreview(el, () => (darkRef.current ? 'dark' : 'default')))
+    const watch = (mermaid.current = watchMermaidPreview(el, () => (darkRef.current ? 'dark' : 'default'), untrusted))
     return () => {
       watch.stop()
       mermaid.current = null
     }
-  }, [])
+  }, [untrusted])
   useEffect(() => mermaid.current?.refresh(), [dark])
 
   // 自己的内容、老师的评语：KaTeX 渲染不了的公式换成 MathJax 的结果（mathFallback.ts）；同学的内容只用 KaTeX

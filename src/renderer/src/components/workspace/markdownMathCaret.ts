@@ -136,9 +136,18 @@ function union(rects: DOMRect[]): Box | null {
   }
 }
 
-/** 公式块 node 里渲染出来的公式在哪：KaTeX 的式子（.base）、MathJax 的 SVG（mathFallback.ts），都没有时是预览里的字（报错、还没渲染）；Mermaid：图 */
+/**
+ * 公式块 node 里渲染出来的公式在哪：KaTeX 的式子（.base）、MathJax 的 SVG（mathFallback.ts），都没有时是预览里的字（报错、还没渲染）；
+ * Mermaid：图，画不出来时（变淡的上一张图 + 下面一行原因）是整个框里面（去掉留白）：点原因那一行也是改原文，和公式的报错一样
+ */
 function formulaBox(node: Element): Box | null {
-  if (isDiagram(node)) return union(Array.from(node.querySelectorAll(':scope > .ss-mermaid > img'), (el) => el.getBoundingClientRect()))
+  if (isDiagram(node)) {
+    const host = node.querySelector<HTMLElement>(':scope > .ss-mermaid')
+    if (host?.getAttribute('data-state') !== 'failed') return union(Array.from(node.querySelectorAll(':scope > .ss-mermaid > img'), (el) => el.getBoundingClientRect()))
+    const r = host.getBoundingClientRect()
+    const pad = getComputedStyle(host)
+    return { left: r.left + parseFloat(pad.paddingLeft), top: r.top + parseFloat(pad.paddingTop), right: r.right - parseFloat(pad.paddingRight), bottom: r.bottom - parseFloat(pad.paddingBottom) }
+  }
   const preview = node.querySelector(':scope > .vditor-ir__preview')
   if (!preview) return null
   const parts = Array.from(preview.querySelectorAll('.katex-html > .base, mjx-container > svg'), (el) => el.getBoundingClientRect())
@@ -164,6 +173,14 @@ function boxOf(node: Element): Box | null {
 }
 
 const within = (b: DOMRect, x: number, y: number): boolean => !!(b.width && b.height) && x >= b.left && x <= b.right && y >= b.top && y <= b.bottom
+
+/** 按在 e.target 自己的滚动条上（宽的公式、图在框里横向滚动）：在它的内容区（clientWidth × clientHeight）外面、框里面 */
+function onScrollbar(e: MouseEvent): boolean {
+  const el = e.target instanceof HTMLElement ? e.target : null
+  if (!el || (el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)) return false
+  const r = el.getBoundingClientRect()
+  return e.clientY >= r.top + el.clientTop + el.clientHeight || e.clientX >= r.left + el.clientLeft + el.clientWidth
+}
 
 /** 不算东西的节点：只有空白、零宽空格的字，光标 <wbr> */
 const blank = (n: Node): boolean => (n instanceof Text && !n.data.replace(/[\s​]/g, '')) || (n instanceof Element && n.tagName === 'WBR')
@@ -317,7 +334,8 @@ export function watchMathCaret(el: HTMLElement, editor: () => CaretEditor | null
     const r = ed?.root
     if (!ed || !r || e.button !== 0 || e.detail > 1 || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return
     const node = mathAt(r, e)
-    if (!node) return
+    // 拖宽的公式、图的横向滚动条：照旧滚动，不是点在公式旁边
+    if (!node || onScrollbar(e)) return
     // 点在展开的公式原文上：照旧改原文
     const source = node.querySelector(':scope > .vditor-ir__marker--pre')
     if (source && within(source.getBoundingClientRect(), e.clientX, e.clientY)) return

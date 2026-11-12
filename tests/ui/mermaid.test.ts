@@ -1,16 +1,20 @@
-// Mermaid 图（#49）的纯逻辑：渲染器（mermaidRender.ts 的 createRenderer：每次画之前都设回 strict、一个一个画、缓存、不要了的不画、
-// 缓存满了扔掉没在显示的并 revoke）、报错一句话、viewBox 的大小；编辑区 HTML 里去掉图（stripMermaid、记撤销时）；
+// Mermaid 图（#49）的纯逻辑：渲染器（mermaidRender.ts 的 createRenderer：每次画之前都设回 strict、一个一个画（每张之前让出主线程）、缓存、
+// 不要了的不画、缓存满了扔掉没在显示的并 revoke、不受信任的内容上限更严）、报错一句话（第几行按代码块里的行数）、viewBox 的大小；
+// 编辑区 HTML 里去掉图（stripMermaid、记撤销时，正在离开的图也去掉）；
 // 光标在画成图的 Mermaid 代码块里按方向键（markdownMathCaret.ts 的 diagramSide、diagramEntered）；查找时原文算藏着的、图里没有字（findReplace.ts）。
 // 真的 mermaid（要排版）在 e2e/mermaid.spec.ts 里测：strict 下 click / javascript: 链接不起作用、写成的 SVG 是合法的 XML、图片画得出来
 import { beforeAll, describe, expect, it } from 'vitest'
 import { collectBlocks, textOf } from '../../src/renderer/src/components/workspace/findReplace'
 import { diagramEntered, diagramSide } from '../../src/renderer/src/components/workspace/markdownMathCaret'
-import { HOST, keepMermaidOutOfUndo, stripMermaid } from '../../src/renderer/src/components/workspace/markdownMermaid'
+import { HOST, keepMermaidOutOfUndo, LEAVING, stripMermaid } from '../../src/renderer/src/components/workspace/markdownMermaid'
 import {
   createRenderer,
   errorLine,
   mermaidConfig,
   SANDBOX_CSP,
+  sourceLine,
+  TRUSTED,
+  UNTRUSTED,
   viewBoxSize,
   type MermaidEngine,
   type MermaidImage,
@@ -42,9 +46,14 @@ function fakeEngine(): MermaidEngine & {
   return engine
 }
 
-/** 等排着的 promise 都走完 */
-const flush = async (): Promise<void> => {
+const microtasks = async (): Promise<void> => {
   for (let i = 0; i < 10; i++) await Promise.resolve()
+}
+/** 等排着的 promise 都走完（渲染队列每张图之前让出一次主线程：也等一个 setTimeout） */
+const flush = async (): Promise<void> => {
+  await microtasks()
+  await new Promise((r) => setTimeout(r))
+  await microtasks()
 }
 
 function deps(engine: MermaidEngine, over: Partial<RendererDeps> = {}): RendererDeps & { revoked: string[]; images: number } {
@@ -69,8 +78,13 @@ describe('设置', () => {
   it('strict、不自己在页面上画、出错不画报错图；图里的 %%{init}%% 改不了安全设置和 HTML 过滤规则', () => {
     const c = mermaidConfig('dark')
     expect(c).toMatchObject({ securityLevel: 'strict', startOnLoad: false, suppressErrorRendering: true, theme: 'dark' })
-    expect(c.secure).toEqual(expect.arrayContaining(['securityLevel', 'secure', 'dompurifyConfig', 'startOnLoad', 'maxTextSize']))
+    expect(c.secure).toEqual(expect.arrayContaining(['securityLevel', 'secure', 'dompurifyConfig', 'startOnLoad', 'maxTextSize', 'maxEdges']))
     expect(mermaidConfig('default').theme).toBe('default')
+    // 上限每次都写上：自己的内容是 mermaid 默认的，不受信任的更严（initialize 是全局的，不留给下一张）
+    expect(c).toMatchObject({ maxTextSize: TRUSTED.text, maxEdges: TRUSTED.edges })
+    expect(mermaidConfig('dark', true)).toMatchObject({ securityLevel: 'strict', maxTextSize: UNTRUSTED.text, maxEdges: UNTRUSTED.edges })
+    expect(UNTRUSTED.text).toBeLessThan(TRUSTED.text)
+    expect(UNTRUSTED.edges).toBeLessThan(TRUSTED.edges)
     // 标签里的 HTML：会去加载东西的元素、属性都去掉
     const purify = c.dompurifyConfig as { FORBID_TAGS: string[]; FORBID_ATTR: string[] }
     expect(purify.FORBID_TAGS).toEqual(expect.arrayContaining(['img', 'image', 'style', 'iframe', 'video', 'svg']))
@@ -93,7 +107,9 @@ describe('报错一句话（只当文字显示）', () => {
     expect(errorLine(new Error('Parse error on line 7:\n...url(https://x\n----^\nExpecting SEMI'))).toBe('Mermaid 语法有误（第 7 行）')
     expect(errorLine(new Error('Lexical error on line 2. Unrecognized text.\n...'))).toBe('Mermaid 语法有误（第 2 行）')
     // 写到最后没写完：mermaid 说的是最后一行的下一行
-    expect(errorLine(new Error("Parse error on line 3:\n...got 'EOF'"), 2)).toBe('Mermaid 语法有误（第 2 行）')
+    expect(errorLine(new Error("Parse error on line 3:\n...got 'EOF'"), 'graph TD\n  A -->')).toBe('Mermaid 语法有误（第 2 行）')
+    // mermaid 数行之前去掉了 %% 注释：换回代码块里的第几行
+    expect(errorLine(new Error('Parse error on line 2:\n...'), '%% 受力分析\ngraph TD\n  A -->\n  B --> C')).toBe('Mermaid 语法有误（第 3 行）')
     expect(errorLine(new Error('No diagram type detected matching given configuration for text: grph TD'))).toMatch(/^认不出是哪种图/)
   })
 
@@ -103,6 +119,26 @@ describe('报错一句话（只当文字显示）', () => {
     expect(errorLine({ message: 'plain object' })).toBe('Mermaid 画不出来：plain object')
     expect(errorLine('x'.repeat(500)).length).toBeLessThanOrEqual('Mermaid 画不出来：'.length + 120)
     expect(errorLine(new Error(''))).toBe('Mermaid 画不出来')
+  })
+})
+
+describe('mermaid 说的第几行 → 代码块里的第几行', () => {
+  it('没有被 mermaid 去掉的行：一样', () => {
+    expect(sourceLine('graph TD\n  A --> B\n  B -->', 2)).toBe(2)
+    expect(sourceLine('graph TD\n  A --> B', 1)).toBe(1)
+  })
+  it('%% 注释行（开头、中间、连着几行）、开头的空行、front matter、%%{init}%% 都算行', () => {
+    expect(sourceLine('%% 受力分析\ngraph TD\n  A -->', 2)).toBe(3)
+    expect(sourceLine('graph TD\n  %% 中间的注释\n  A -->\n  B', 2)).toBe(3)
+    expect(sourceLine('graph TD\n%% 一\n%% 二\n\n  A -->', 3)).toBe(5)
+    expect(sourceLine('\n\ngraph TD\n  A', 2)).toBe(4)
+    expect(sourceLine('---\ntitle: 受力\n---\ngraph TD\n  A -->', 2)).toBe(5)
+    expect(sourceLine('%%{init: {"theme": "dark"}}%%\ngraph TD\n  A -->', 2)).toBe(3)
+  })
+  it('说的是最后一行的下一行（没写完）：最后一行有字的那一行；后面的注释不算', () => {
+    expect(sourceLine('graph TD\n  A -->', 3)).toBe(2)
+    expect(sourceLine('graph TD\n  A -->\n%% 最后的注释', 3)).toBe(2)
+    expect(sourceLine('%% 只有注释', 1)).toBe(1)
   })
 })
 
@@ -141,6 +177,48 @@ describe('渲染器：strict、一个一个画、缓存', () => {
     const r = createRenderer(deps(engine))
     expect(await r.render('graph TD', 'default')).toEqual({ error: expect.stringMatching(/安全设置/) })
     expect(engine.pending).toHaveLength(0)
+  })
+
+  it('每张开画之前先让出主线程：一张画完到下一张之间不只是微任务（点「关闭」、打字能在中间处理），让出之后不要了的不画', async () => {
+    const engine = fakeEngine()
+    const r = createRenderer(deps(engine))
+    const a = r.render('a', 'default')
+    await microtasks()
+    // 还没开画：先让出了一次
+    expect(engine.log).toEqual([])
+    await flush()
+    expect(engine.log).toEqual(['init strict default', 'render a'])
+    let want = true
+    const b = r.render('b', 'default', () => want)
+    engine.pending[0].resolve('A')
+    await a
+    await microtasks()
+    expect(engine.log.filter((l) => l.startsWith('render'))).toEqual(['render a'])
+    // 让出的这一下里关掉了（这块不在了）：不画
+    want = false
+    expect(await b).toBeNull()
+    expect(engine.log.filter((l) => l.startsWith('render'))).toEqual(['render a'])
+  })
+
+  it('不受信任的内容：原文太长不交给 mermaid；上限更严的设置；和自己的内容分开缓存', async () => {
+    const engine = fakeEngine()
+    const r = createRenderer(deps(engine))
+    const long = 'graph TD\n' + 'A-->B\n'.repeat(Math.ceil(UNTRUSTED.text / 6))
+    expect(await r.render(long, 'default', undefined, true)).toEqual({ error: `Mermaid 图太大了，不画（最多 ${UNTRUSTED.text} 个字）` })
+    expect(engine.log).toEqual([])
+    // 同样长的放在自己的文件里照样画
+    const own = r.render(long, 'default')
+    await flush()
+    expect(engine.site).toMatchObject({ securityLevel: 'strict', maxTextSize: TRUSTED.text, maxEdges: TRUSTED.edges })
+    engine.pending[0].resolve('OWN')
+    expect((await own)?.image?.url).toBe('blob:OWN')
+    const small = r.render('graph TD', 'default', undefined, true)
+    await flush()
+    expect(engine.site).toMatchObject({ securityLevel: 'strict', maxTextSize: UNTRUSTED.text, maxEdges: UNTRUSTED.edges })
+    engine.pending[1].resolve('U')
+    expect((await small)?.image?.url).toBe('blob:U')
+    expect(r.cached('graph TD', 'default', true)?.image?.url).toBe('blob:U')
+    expect(r.cached('graph TD', 'default')).toBeUndefined()
   })
 
   it('一个一个画：前一张没画完，后一张不 initialize（initialize 是全局的）', async () => {
@@ -257,6 +335,13 @@ describe('编辑区的 HTML 里去掉图（保存、记撤销都不带它）', (
     const preview = '<div class="language-mermaid"><code class="ss-mermaid-source">graph TD</code></div>'
     expect(stripMermaid(preview)).toBe(preview)
     expect(stripMermaid('<p>x</p>')).toBe('<p>x</p>')
+  })
+
+  it('正在离开的图（包了一层 LEAVING）连外面这一层一起去掉', () => {
+    const tail = '<span data-type="code-block-close-marker">```</span></div>'
+    const out = `<div class="${LEAVING}" contenteditable="false">${host('data-state="ok"')}</div>`
+    expect(stripMermaid(code + out + tail)).toBe(code + tail)
+    expect(stripMermaid(code + `<div class="${LEAVING}" contenteditable="false"></div>` + host('data-state="loading"', '') + tail)).toBe(code + tail)
   })
 
   it('Vditor 记撤销时（addCaret）也去掉', () => {
