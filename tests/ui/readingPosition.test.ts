@@ -189,6 +189,34 @@ describe('光标第几个字', () => {
     expect(caretOf(N(root), { anchorNode: cd, anchorOffset: 0, focusNode: cd, focusOffset: 0 } as unknown as Selection)).toEqual({ anchor: 4, head: 4 })
   })
 
+  it('Mermaid 的图（没有字的 div.ss-mermaid，正在离开的 .ss-mermaid-out）不数：有没有图数出来一样，光标不会放进图里', () => {
+    const doc = (diagram: boolean) => {
+      const after = t('after')
+      const code = el('CODE', t('graph TD\nA-->B\n'))
+      const node = elc(
+        'DIV',
+        'vditor-ir__node',
+        elc('SPAN', 'vditor-ir__marker', t('```')),
+        elc('SPAN', 'vditor-ir__marker--info', t('mermaid')),
+        elc('PRE', 'vditor-ir__marker--pre vditor-ir__marker', code),
+        ...(diagram ? [elc('DIV', 'ss-mermaid', el('IMG')), elc('DIV', 'ss-mermaid-out', elc('DIV', 'ss-mermaid', el('IMG')))] : []),
+        elc('SPAN', 'vditor-ir__marker', t('```'))
+      )
+      return { root: el('PRE', node, el('P', after)), after, code }
+    }
+    const plain = doc(false)
+    const drawn = doc(true)
+    expect(textOffset(N(drawn.root), N(drawn.after), 0)).toBe(textOffset(N(plain.root), N(plain.after), 0))
+    expect(textOffset(N(drawn.root), N(drawn.after), 0)).toBe(31)
+    // 以前的版本（没有图）记下的「after 开头」放回去还在 after 开头，不在藏着的结尾标记里
+    expect(textPoint(N(drawn.root), 31)).toEqual({ node: drawn.after, offset: 0 })
+    for (let i = 0; i <= 40; i++) {
+      const p = textPoint(N(drawn.root), i)
+      expect(p.node.nodeType === 1 && (p.node as unknown as FakeNode).classList.contains('ss-mermaid')).toBe(false)
+      expect(textOffset(N(drawn.root), p.node as Node, p.offset)).toBe(textOffset(N(plain.root), textPoint(N(plain.root), i).node as Node, textPoint(N(plain.root), i).offset))
+    }
+  })
+
   it('公式等的预览不数：画好前（原来的 TeX）、画好后（KaTeX）数出来一样；位置在预览里时算在它开头', () => {
     const doc = (preview: FakeNode[]) => {
       const after = t('后面的字')

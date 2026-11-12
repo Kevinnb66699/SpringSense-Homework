@@ -1,10 +1,12 @@
 import { useEffect, useRef } from 'react'
 import Vditor from 'vditor'
+import { useDarkMode } from '../../hooks/useDarkMode'
 import { useFeedback } from '../../lib/feedback'
 import { cx } from '../../ui/format'
 import { md2html } from './lute'
 import { linkLabel, resolveLink } from './markdownLinks'
 import { mathOptions } from './markdownMath'
+import { watchMermaidPreview, type MermaidWatch } from './markdownMermaid'
 import { watchMathFallback } from './mathFallback'
 import { followLink } from './openLink'
 import { patchBlocks } from './previewPatch'
@@ -41,8 +43,8 @@ const CDN = './vditor'
 const FALLBACK = { box: md.mathjax, fadeIn: md.mathjaxIn }
 
 /**
- * 只读的 Markdown 渲染（和编辑器同一个 Lute 引擎）。只渲染 KaTeX 公式；
- * 代码块不做 mermaid / echarts 等预览——这些渲染器会执行文件里的代码。
+ * 只读的 Markdown 渲染（和编辑器同一个 Lute 引擎）。渲染 KaTeX 公式和 Mermaid 图（markdownMermaid.ts：画成不能加载、不能运行任何东西的图片，
+ * 同学的内容、老师的评语也画）；别的代码块（echarts 等）不做预览——这些渲染器会执行文件里的代码。
  */
 export default function MarkdownPreview({
   markdown,
@@ -64,6 +66,23 @@ export default function MarkdownPreview({
   const fallback = !untrusted || mathFallback
   // incremental：上次放进去的每个顶层块
   const blocks = useRef<string[] | null>(null)
+  // Mermaid 图跟着应用的深浅色配色，换了就重画
+  const dark = useDarkMode()
+  const darkRef = useRef(dark)
+  darkRef.current = dark
+  const mermaid = useRef<MermaidWatch | null>(null)
+
+  // Mermaid 代码块画成图（markdownMermaid.ts）：内容换了（下面的 effect 放进去的）它自己跟上；同学的内容、老师的评语上限更严
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const watch = (mermaid.current = watchMermaidPreview(el, () => (darkRef.current ? 'dark' : 'default'), untrusted))
+    return () => {
+      watch.stop()
+      mermaid.current = null
+    }
+  }, [untrusted])
+  useEffect(() => mermaid.current?.refresh(), [dark])
 
   // 自己的内容、老师的评语：KaTeX 渲染不了的公式换成 MathJax 的结果（mathFallback.ts）；同学的内容只用 KaTeX
   useEffect(() => {

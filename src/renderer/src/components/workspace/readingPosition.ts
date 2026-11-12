@@ -1,12 +1,13 @@
 // 编辑区里一个文件读到哪了：量出滚到哪、光标在哪，再打开时滚回去（记在哪见 hooks/useReadingPositions.ts）。
 // 还原时直接设 scrollTop（不平滑滚动），内容还在变高（图片、公式晚一点才撑开）时每帧跟上，用户自己一动就停
 import type { ReadingPosition } from '@shared/types'
+import { HOST as MERMAID, LEAVING as MERMAID_LEAVING, mermaidPending } from './markdownMermaid'
 import { mathFallbackPending } from './mathFallback'
 
 export type ScrollView = 'edit' | 'read' | 'code'
 
 /**
- * 内容高度这么多帧没变（图片也都载入了，也没有 KaTeX 渲染不了的公式在等 MathJax）就算稳定了。
+ * 内容高度这么多帧没变（图片也都载入了，也没有 KaTeX 渲染不了的公式在等 MathJax、没有 Mermaid 图在第一次画）就算稳定了。
  * MathJax 第一次要载入、解析 1.8MB 的脚本（快的电脑上也要几十毫秒，慢的更久），光等 10 帧（120Hz 的屏幕上只有 83ms）不一定等得到它换上
  */
 const SETTLE_FRAMES = 10
@@ -117,7 +118,7 @@ export function settleScroll(scroller: HTMLElement, target: () => number, done?:
     const t = Math.max(0, target())
     if (Math.abs(scroller.scrollTop - t) >= 1) scroller.scrollTop = t
     const h = scroller.scrollHeight
-    stable = h === last && Array.from(scroller.querySelectorAll('img'), (i) => i.complete).every(Boolean) && !mathFallbackPending(scroller) ? stable + 1 : 0
+    stable = h === last && Array.from(scroller.querySelectorAll('img'), (i) => i.complete).every(Boolean) && !mathFallbackPending(scroller) && !mermaidPending(scroller) ? stable + 1 : 0
     last = h
     if (stable >= SETTLE_FRAMES || performance.now() - start > SETTLE_MAX_MS) return stop()
     frame = requestAnimationFrame(step)
@@ -191,9 +192,10 @@ const isBlock = (n: Node): boolean => n.nodeType === ELEMENT && BLOCKS.has((n as
 const isBreak = (n: Node): boolean => n.nodeType === ELEMENT && (n as Element).tagName === 'BR'
 /**
  * Vditor 画出来的预览（公式、代码高亮、HTML）不数：只是显示，光标放不进去；公式是打开之后才画好的（KaTeX），
- * 画好前后里面的字不一样多，数了的话记下时、放回去时数出来的位置会差好几段
+ * 画好前后里面的字不一样多，数了的话记下时、放回去时数出来的位置会差好几段。Mermaid 的图（markdownMermaid.ts，没有字的 div）也不数：
+ * 不然每张图多算一个字，有没有图（以前的版本记下的位置、还没画好）数出来不一样，还会把光标放进图里
  */
-const isPreview = (n: Node): boolean => n.nodeType === ELEMENT && (n as Element).classList.contains('vditor-ir__preview')
+const isPreview = (n: Node): boolean => n.nodeType === ELEMENT && ['vditor-ir__preview', MERMAID, MERMAID_LEAVING].some((c) => (n as Element).classList.contains(c))
 
 /** root 里 (node, offset) 这个位置前面一共有几个字（按文档顺序数文字节点里的字，每块开头、每个 <br> 多算一个；注释、预览里的不算） */
 export function textOffset(root: Node, node: Node, offset: number): number {

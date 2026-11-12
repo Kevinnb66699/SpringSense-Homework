@@ -12,12 +12,27 @@
  *   打了字就是这个容器里普通的一段（Vditor 重画时去掉标记），撤销时和打的字一起撤掉。新开的空行上按回车、退格、方向键见 gapKey；
  * - 一行的最后（新开的空行上）按 Delete，后面紧挨着公式块：光标放进公式原文的开头。浏览器会把公式块并进这一行（公式原文、预览变成两段字）。
  * 新开、去掉空行是一下子的，和 Vditor 自己新开的空行一样，没有过渡。代码块的原文一直看得见，点它就是改代码，不用这些。
+ *
+ * 画成图的 Mermaid 代码块（#49，markdownMermaid.ts 的 DIAGRAM_NODE）也一样（用户定的：和公式块一样）：平时只有图，原文藏着。
+ * 点图：光标放进原文的开头（Vditor 不管它，这里放）；点图的左右两边、框的上下：到前面 / 后面的一行。原文多一行 ```mermaid（语言，可以改）：
+ * 在代码最后一行按 ↓（最后按 →）到后面的一行；在 ```mermaid 那一行按 ↑（最开头按 ←）到前面的一行；代码第一行按 ↑ 照旧到 ```mermaid 那一行。
+ * 从别的行用方向键进来：浏览器只能把光标放在 ```mermaid 那一行上（原文藏着），往下（↓ →）进来的放到代码的开头，往上（↑ ←）进来的放到代码的最后
+ * （diagramEntered）。新开的空行上按 ↑ ↓ ← → 和公式块一样进到原文里
  */
+import { DIAGRAM_NODE } from './markdownMermaid'
 
 /** 公式块前后新开的空行（段落）的标记 */
 export const GAP = 'data-math-gap'
 
-const MATH = '.vditor-ir__node[data-type="math-block"]'
+const MATH_ONLY = '.vditor-ir__node[data-type="math-block"]'
+/** 公式块，和画成图的 Mermaid 代码块（下面说的「公式块」都包括它） */
+const MATH = `${MATH_ONLY}, ${DIAGRAM_NODE}`
+/** 是画成图的 Mermaid 代码块（不是公式块） */
+const isDiagram = (node: Element): boolean => node.getAttribute('data-type') === 'code-block'
+/** 公式块的原文（Mermaid：代码） */
+const sourceOf = (node: Element): Element | null => node.querySelector(':scope > .vditor-ir__marker--pre > code')
+/** Mermaid 代码块的语言（```mermaid 那一行） */
+const INFO = '[data-type="code-block-info"]'
 /** Vditor 展开一个节点（显示公式原文）用的 class */
 const EXPAND = 'vditor-ir__node--expand'
 const ZWSP = '​'
@@ -62,6 +77,28 @@ export function keySide(key: string, text: string, at: number): Side | null {
   return null
 }
 
+/**
+ * 光标在画成图的 Mermaid 代码块里按 key：要不要挪出去、挪到哪边。info：光标在 ```mermaid 那一行（text 是这一行的字，开头是 Vditor 放的零宽空格），
+ * 不然在代码里（text 是代码）；at：光标在 text 的第几个字前。代码：最后一行按 ↓、最后按 →（同 keySide）到后面，↑ ← 照旧（浏览器挪到 ```mermaid 那一行）；
+ * ```mermaid 那一行：按 ↑、最开头按 ← 到前面，↓ → 照旧（到代码里）
+ */
+export function diagramSide(key: string, info: boolean, text: string, at: number): Side | null {
+  if (!info) return key === 'ArrowDown' || key === 'ArrowRight' ? keySide(key, text, at) : null
+  if (key === 'ArrowUp') return 'before'
+  if (key === 'ArrowLeft') return text.slice(0, at).replace(/\u200b/g, '') ? null : 'before'
+  return null
+}
+
+/**
+ * 方向键 key 把光标从别处挪进了藏着原文的 Mermaid 代码块（浏览器能放的只有 ```mermaid 那一行）：放到代码的开头（true：往下、往右进来的）
+ * 还是最后（false：往上、往左进来的，从下面一行按 ↑ 到的是这一块最后一行）；不是方向键是 null
+ */
+export function diagramEntered(key: string): boolean | null {
+  if (key === 'ArrowDown' || key === 'ArrowRight') return true
+  if (key === 'ArrowUp' || key === 'ArrowLeft') return false
+  return null
+}
+
 /** 新开的空行前面 / 后面紧挨着的块：公式块、代码块（Vditor 的块节点），别的（段落、表格……）、没有是 null */
 export type Kind = 'math' | 'code' | null
 
@@ -99,8 +136,18 @@ function union(rects: DOMRect[]): Box | null {
   }
 }
 
-/** 公式块 node 里渲染出来的公式在哪：KaTeX 的式子（.base）、MathJax 的 SVG（mathFallback.ts），都没有时是预览里的字（报错、还没渲染） */
+/**
+ * 公式块 node 里渲染出来的公式在哪：KaTeX 的式子（.base）、MathJax 的 SVG（mathFallback.ts），都没有时是预览里的字（报错、还没渲染）；
+ * Mermaid：图，画不出来时（变淡的上一张图 + 下面一行原因）是整个框里面（去掉留白）：点原因那一行也是改原文，和公式的报错一样
+ */
 function formulaBox(node: Element): Box | null {
+  if (isDiagram(node)) {
+    const host = node.querySelector<HTMLElement>(':scope > .ss-mermaid')
+    if (host?.getAttribute('data-state') !== 'failed') return union(Array.from(node.querySelectorAll(':scope > .ss-mermaid > img'), (el) => el.getBoundingClientRect()))
+    const r = host.getBoundingClientRect()
+    const pad = getComputedStyle(host)
+    return { left: r.left + parseFloat(pad.paddingLeft), top: r.top + parseFloat(pad.paddingTop), right: r.right - parseFloat(pad.paddingRight), bottom: r.bottom - parseFloat(pad.paddingBottom) }
+  }
   const preview = node.querySelector(':scope > .vditor-ir__preview')
   if (!preview) return null
   const parts = Array.from(preview.querySelectorAll('.katex-html > .base, mjx-container > svg'), (el) => el.getBoundingClientRect())
@@ -117,13 +164,23 @@ function formulaBox(node: Element): Box | null {
   return union(rects)
 }
 
-/** 公式框（带底色的那一块） */
+/** 公式框（带底色的那一块；Mermaid：放图的框） */
 function boxOf(node: Element): Box | null {
-  const el = node.querySelector(':scope > .vditor-ir__preview > .language-math') ?? node.querySelector(':scope > .vditor-ir__preview')
+  const el = isDiagram(node)
+    ? node.querySelector(':scope > .ss-mermaid')
+    : (node.querySelector(':scope > .vditor-ir__preview > .language-math') ?? node.querySelector(':scope > .vditor-ir__preview'))
   return el ? union([el.getBoundingClientRect()]) : null
 }
 
 const within = (b: DOMRect, x: number, y: number): boolean => !!(b.width && b.height) && x >= b.left && x <= b.right && y >= b.top && y <= b.bottom
+
+/** 按在 e.target 自己的滚动条上（宽的公式、图在框里横向滚动）：在它的内容区（clientWidth × clientHeight）外面、框里面 */
+function onScrollbar(e: MouseEvent): boolean {
+  const el = e.target instanceof HTMLElement ? e.target : null
+  if (!el || (el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)) return false
+  const r = el.getBoundingClientRect()
+  return e.clientY >= r.top + el.clientTop + el.clientHeight || e.clientX >= r.left + el.clientLeft + el.clientWidth
+}
 
 /** 不算东西的节点：只有空白、零宽空格的字，光标 <wbr> */
 const blank = (n: Node): boolean => (n instanceof Text && !n.data.replace(/[\s​]/g, '')) || (n instanceof Element && n.tagName === 'WBR')
@@ -178,7 +235,7 @@ function moveBeside(node: Element, side: Side, ed: CaretEditor): void {
   let r = lineBeside(node, side)
   if (!r) {
     // 新开空行前记下的光标放在公式原文的开头 / 最后（点进来时光标还不在原文里）
-    const code = node.querySelector('code[data-type="math-block"]')
+    const code = sourceOf(node)
     if (code && sel && !(sel.rangeCount && code.contains(sel.getRangeAt(0).startContainer))) {
       const at = document.createRange()
       at.selectNodeContents(code)
@@ -196,7 +253,7 @@ function moveBeside(node: Element, side: Side, ed: CaretEditor): void {
 
 /** 光标放进公式块 node 的原文的开头 / 最后，展开公式块（和 Vditor 退格到公式里时一样） */
 function moveInto(node: Element, start: boolean): void {
-  const code = node.querySelector('code[data-type="math-block"]')
+  const code = sourceOf(node)
   const sel = getSelection()
   if (!code || !sel) return
   const r = document.createRange()
@@ -268,19 +325,30 @@ function mathAt(root: Element, e: MouseEvent): Element | null {
 export function watchMathCaret(el: HTMLElement, editor: () => CaretEditor | null): () => void {
   // 按下鼠标时挪了光标：接着的这次点击不交给 Vditor（它看点到的是公式预览，会把光标挪回公式原文里）
   let moved = false
+  // 刚按的方向键、按之前光标在哪个 Mermaid 代码块里（见 onMoved）
+  let entering: { key: string; from: Element | null } | null = null
   const onDown = (e: MouseEvent): void => {
     moved = false
+    entering = null
     const ed = editor()
     const r = ed?.root
     if (!ed || !r || e.button !== 0 || e.detail > 1 || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return
     const node = mathAt(r, e)
-    if (!node) return
+    // 拖宽的公式、图的横向滚动条：照旧滚动，不是点在公式旁边
+    if (!node || onScrollbar(e)) return
     // 点在展开的公式原文上：照旧改原文
     const source = node.querySelector(':scope > .vditor-ir__marker--pre')
     if (source && within(source.getBoundingClientRect(), e.clientX, e.clientY)) return
-    // 点在公式编号（\tag{1} 的「(1)」，在公式框的最右边）上：也是改公式
-    if (e.target instanceof Element && e.target.closest('.katex-html > .tag')) return
+    // 点在公式编号（\tag{1} 的「(1)」，在公式框的最右边）上：也是改公式；Mermaid 的 ```mermaid 那一行：改语言
+    if (e.target instanceof Element && e.target.closest(`.katex-html > .tag, ${INFO}`)) return
     const side = clickSide(e.clientX, e.clientY, formulaBox(node), boxOf(node))
+    if (!side && isDiagram(node)) {
+      // 点在 Mermaid 图上：改它的原文（光标放在开头，和点公式一样）。不让浏览器把光标放到图旁边；接着的点击照常交给 Vditor（它展开这一块）
+      e.preventDefault()
+      if (document.activeElement !== r) r.focus({ preventScroll: true })
+      moveInto(node, true)
+      return
+    }
     if (!side) return
     // 不让浏览器把光标放进公式预览（之后再挪会闪一下，选区变化时还会去掉别处的空行、公式跟着上下动）
     e.preventDefault()
@@ -318,27 +386,46 @@ export function watchMathCaret(el: HTMLElement, editor: () => CaretEditor | null
   const onKey = (e: KeyboardEvent): void => {
     // 光标已经离开的空行先去掉（选区变化的事件可能还没来）：Vditor 处理这个键、重画时不会把它一起画进列表项、引用里
     onSelection()
+    entering = null
     const ed = editor()
     const r = ed?.root
     if (!ed || !r || e.isComposing || e.shiftKey || e.altKey || e.metaKey || e.ctrlKey) return
     const sel = getSelection()
     if (!sel?.rangeCount || !sel.isCollapsed) return
     const range = sel.getRangeAt(0)
-    const code = elementOf(range.startContainer)?.closest('code[data-type="math-block"]')
-    const node = code?.closest(MATH)
-    if (!code || !node || !r.contains(node)) return besideKey(e, r, range)
+    const at = elementOf(range.startContainer)
+    entering = e.key.startsWith('Arrow') ? { key: e.key, from: at?.closest(DIAGRAM_NODE) ?? null } : null
+    const code = at?.closest('.vditor-ir__marker--pre > code, ' + INFO)
+    const node = code?.parentElement?.closest(MATH)
+    if (!code || !node || !r.contains(node) || (code.matches(INFO) && !isDiagram(node))) return besideKey(e, r, range)
     const before = document.createRange()
     before.setStart(code, 0)
     before.setEnd(range.startContainer, range.startOffset)
-    const side = keySide(e.key, code.textContent ?? '', before.toString().length)
+    const side = isDiagram(node) ? diagramSide(e.key, code.matches(INFO), code.textContent ?? '', before.toString().length) : keySide(e.key, code.textContent ?? '', before.toString().length)
     if (!side) return
     // Vditor 自己也会挪出去，但引用里的会挪到引用外面（列表项里的还会放到两个列表项中间）、点不进去的空行不去掉；松开键时它照样收起公式块、更新工具条
     e.preventDefault()
     e.stopPropagation()
     moveBeside(node, side, ed)
   }
+  // 方向键把光标从别处挪进了藏着原文的 Mermaid 代码块（落在 ```mermaid 那一行上）：放进代码里（见 diagramEntered）
+  const onMoved = (): void => {
+    const key = entering?.key
+    const from = entering?.from
+    entering = null
+    const r = editor()?.root
+    const sel = getSelection()
+    if (!key || !r || !sel?.rangeCount || !sel.isCollapsed) return
+    const node = elementOf(sel.getRangeAt(0).startContainer)?.closest(DIAGRAM_NODE)
+    const start = node && node !== from && r.contains(node) ? diagramEntered(key) : null
+    if (node && start !== null) moveInto(node, start)
+  }
+  const onKeyUp = (): void => {
+    if (entering) onMoved()
+  }
   // 光标离开了新开的空行：没打字就去掉，打了字的去掉标记
   const onSelection = (): void => {
+    if (entering) onMoved()
     const r = editor()?.root
     const gaps = r ? Array.from(r.querySelectorAll(`[${GAP}]`)) : []
     if (!gaps.length) return
@@ -353,11 +440,14 @@ export function watchMathCaret(el: HTMLElement, editor: () => CaretEditor | null
   el.addEventListener('mousedown', onDown, true)
   el.addEventListener('click', onClick, true)
   el.addEventListener('keydown', onKey, true)
+  // 松开方向键时（在 Vditor 自己的 keyup 之前：它按光标展开这一块）；按住不放时由 selectionchange、下一次 keydown 接上
+  el.addEventListener('keyup', onKeyUp, true)
   document.addEventListener('selectionchange', onSelection)
   return () => {
     el.removeEventListener('mousedown', onDown, true)
     el.removeEventListener('click', onClick, true)
     el.removeEventListener('keydown', onKey, true)
+    el.removeEventListener('keyup', onKeyUp, true)
     document.removeEventListener('selectionchange', onSelection)
   }
 }

@@ -22,6 +22,7 @@ import { linkRefDest, resolveLink } from './markdownLinks'
 import { mathOptions } from './markdownMath'
 import { watchMathCaret } from './markdownMathCaret'
 import { keepMathLines, oneLineMath } from './markdownMathLines'
+import { keepMermaidOutOfUndo, stripMermaid, watchMermaidEditor, type MermaidWatch } from './markdownMermaid'
 import { watchPaste } from './markdownPaste'
 import { skipHiddenOutline, touchedTables, trackEditorHeight } from './markdownPerf'
 import { keepCellPipes, watchTableCells } from './markdownTables'
@@ -95,6 +96,8 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
   const dark = useDarkMode()
   const darkRef = useRef(dark)
   darkRef.current = dark
+  // Mermaid 图（markdownMermaid.ts）：深浅色换了要重画
+  const mermaidRef = useRef<MermaidWatch | null>(null)
   const [ready, setReady] = useState(false)
   const [dragging, setDragging] = useState(false)
   const dragDepth = useRef(0)
@@ -124,6 +127,8 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
     let undo: UndoKeeper | null = null
     // ⌘B / ⌘I / ⌘K（editorFormat.ts）：没打字的空 ** 取内容时不算
     let format: FormatKeys | null = null
+    // 打开后才有：Mermaid 代码块画成图（markdownMermaid.ts）
+    let mermaid: MermaidWatch | null = null
     let disposed = false
     let isReady = false
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -142,11 +147,14 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
     let lastTop = 0
     let caretFrame = 0
 
-    const irHtml = (): string => vditor.vditor.ir?.element.innerHTML ?? ''
-    // 取内容用的编辑区 HTML：行首打了 $$、还没变成公式块的按空公式块算（markdownDollars.ts）；raw 是编辑区原样的
+    // 编辑区的 HTML，不带 Mermaid 图（markdownMermaid.ts：图不进保存的内容）
+    const irHtml = (): string => stripMermaid(vditor.vditor.ir?.element.innerHTML ?? '')
+    // 取内容用的编辑区 HTML：行首打了 $$、还没变成公式块的按空公式块算（markdownDollars.ts）；raw 是编辑区原样的（都不带 Mermaid 图）。
+    // format.strip 要拿编辑区原样的 innerHTML 和它自己看到的比，所以在它之后才去掉图
     const prepared = (): { raw: string; html: string } => {
-      const raw = irHtml()
-      const html = format?.strip(raw) ?? raw
+      const full = vditor.vditor.ir?.element.innerHTML ?? ''
+      const raw = stripMermaid(full)
+      const html = stripMermaid(format?.strip(full) ?? full)
       return { raw, html: held ? closeDollarLines(html, held.spin) : html }
     }
     // 取内容：有还没变成公式块的 $$ 时，Vditor 转出的整篇（v）里是落单的 $$ 行，不能用
@@ -207,7 +215,8 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
       ],
       // 代码、公式、HTML 块里按 Tab 插入 4 个空格（别处的 Tab 在 editorKeys.ts 里先处理掉了）
       tab: '    ',
-      // 代码块（echarts / mermaid 等）只显示代码、不渲染：这些渲染器会执行文件里的脚本。公式仍用 KaTeX 渲染
+      // 代码块（echarts / mermaid 等）Vditor 只显示代码、不渲染：这些渲染器会执行文件里的脚本。公式仍用 KaTeX 渲染；
+      // Mermaid 由我们自己画成不能运行任何东西的图片（markdownMermaid.ts、mermaidRender.ts）
       preview: { maxWidth: 580, math: mathOptions(), markdown: { linkBase, codeBlockPreview: false } },
       // 链接由下面的点击处理（⌘ + 点击才打开）
       link: { isOpen: false },
@@ -253,6 +262,9 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
         held = holdDollars(vditor.vditor.lute)
         // 听编辑器外层（工具条、查找栏也在里面）的捕获阶段，先于编辑器里所有的按键处理
         undo = keepUndo(vditor.vditor, wrap ?? el)
+        // Mermaid 代码块画成图（markdownMermaid.ts）；Vditor 记撤销时不带图
+        keepMermaidOutOfUndo(vditor.vditor.undo)
+        if (vditor.vditor.ir) mermaid = mermaidRef.current = watchMermaidEditor(vditor.vditor.ir.element, () => (darkRef.current ? 'dark' : 'default'))
         isReady = true
         vditorRef.current = vditor
         setReady(true)
@@ -458,6 +470,8 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
       disposed = true
       stopFollow?.()
       stopHeight?.()
+      mermaid?.stop()
+      if (mermaidRef.current === mermaid) mermaidRef.current = null
       cancelAnimationFrame(caretFrame)
       for (const type of ['pointerdown', 'keydown', 'dragenter']) wrap?.removeEventListener(type, dropPending, true)
       document.removeEventListener('selectionchange', onSelection)
@@ -483,9 +497,10 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
     }
   }, [linkBase, lute])
 
-  // 跟随系统深浅色
+  // 跟随系统深浅色（Mermaid 图也按新的配色重画）
   useEffect(() => {
     if (ready) vditorRef.current?.setTheme(dark ? 'dark' : 'classic')
+    mermaidRef.current?.refresh()
   }, [dark, ready])
 
   // 按着 ⌘（Windows 上 Ctrl）时链接显示成可以点的样子；切到别的程序时松开的键收不到，失去焦点时复原
