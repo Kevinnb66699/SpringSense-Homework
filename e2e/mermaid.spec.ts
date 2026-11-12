@@ -4,7 +4,7 @@
 // 撤销 / 重做时图在同一个赋值里放回去（不闪）；查找替换找不到图里的字、找得到原文（当前匹配在原文里时展开）；深浅色换了重画；
 // 写错了留着上一张图（变淡）+ 一行原因；别的语言的代码块照旧；宽的图横向滚动；关了再打开读到哪不跳；
 // 「源码 + 预览」、作业说明、老师的评语（不受信任）里也画；strict：画出的图片里 javascript: 链接被去掉、没有事件属性（%%{init}%% 改不成 loose），
-// 标签里的外部图片不请求（主进程的 webRequest 数）；拖宽的图的滚动条不挪光标；双击图不打开看大图的层；输入法拼字时不画拼了一半的字；
+// 标签里的外部图片不请求（主进程的 webRequest 数）；拖宽的图的滚动条不挪光标；双击图（和普通图片）不打开看大图的层；输入法拼字时不画拼了一半的字；
 // 报错的第几行算上 %% 注释行；点原因那一行改原文；从只读预览复制图得到原文；新出现 / 离开的图有过渡；
 // 减少动态效果时过渡都是 0。每种新样子在浅色 / 深色下各截一张图（test-results/mermaid-*.png）
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -48,7 +48,10 @@ const FILES: Record<string, string> = {
   // 语言少写了一个字母（还是代码块），补上就画成图
   'motion.md': 'start\n\n```mermai\ngraph TD\n  动 --> 画\n```\n\nend\n',
   'motion2.md': 'start\n\n```mermai\ngraph TD\n  静 --> 止\n```\n\nend\n',
-  'paste.md': 'start\n'
+  'paste.md': 'start\n',
+  // 普通图片（双击不弹 Vditor 看大图的那一层）
+  'dot.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect width="80" height="40" fill="#4a7"/></svg>',
+  'pic.md': 'top\n\n![小图](dot.svg)\n\nend\n'
 }
 
 const root = makeTempDir('mermaid-')
@@ -271,6 +274,18 @@ test('双击图：和点一下一样改原文，不打开 Vditor 看大图的那
   await sourceShown(true)
   await editor().getByText('after para', { exact: true }).click()
   await sourceShown(false)
+})
+
+test('双击普通图片：也不打开 Vditor 看大图的那一层（关不掉），文件不变', async () => {
+  await open('pic.md')
+  const img = editor().locator('img[src*="dot.svg"]')
+  await expect.poll(() => img.evaluate((n: HTMLImageElement) => n.complete && n.naturalWidth > 0)).toBe(true)
+  // 直接在图片上发双击（鼠标双击时第一下点进去会展开 ![](…) 原文、图片挪开，第二下不一定还落在图片上）
+  await img.dispatchEvent('dblclick')
+  await page.waitForTimeout(500)
+  await expect(page.locator('.vditor-img')).toHaveCount(0)
+  expect(await page.evaluate(() => document.body.style.overflow)).toBe('')
+  expect(file('pic.md')).toBe(FILES['pic.md'])
 })
 
 test('方向键：从上一行 ↓ / → 进来在代码开头，从下一行 ↑ / ← 进来在代码最后；代码最后一行 ↓ 出去，```mermaid 那一行 ↑ 出去', async () => {
@@ -656,7 +671,8 @@ test('出现 / 离开有过渡：语言补成 mermaid 时图从 0 展开、第�
   await settled()
   let l = await log()
   expect(l.some((e) => e.why === 'add' && e.cls === 'ss-mermaid' && e.anims.some((a) => a.ms === 200 && a.from === '0px'))).toBe(true)
-  expect(l.some((e) => e.why === 'state' && e.state === 'ok' && e.anims.some((a) => a.ms === 200 && /^[1-9][\d.]*px$/.test(a.from)))).toBe(true)
+  // 第一次有图时框在动：从原来的高度长高；图来得早（框还在从 0 展开的开头）时不另外长高，接着那个展开放完（展开结束就是图的高度）——满负荷时会这样
+  expect(l.some((e) => e.why === 'state' && e.state === 'ok' && e.anims.some((a) => a.ms === 200 && (a.from === '0px' || /^[1-9][\d.]*px$/.test(a.from))))).toBe(true)
   // 删掉 d：图收起、淡出，放完拿掉
   await page.keyboard.press('Backspace')
   await expect(editor().locator('.ss-mermaid, .ss-mermaid-out')).toHaveCount(0)

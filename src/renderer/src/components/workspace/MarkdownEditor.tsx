@@ -220,6 +220,8 @@ export default function MarkdownEditor(props: Props): React.JSX.Element {
       preview: { maxWidth: 580, math: mathOptions(), markdown: { linkBase, codeBlockPreview: false } },
       // 链接由下面的点击处理（⌘ + 点击才打开）
       link: { isOpen: false },
+      // 双击图片不弹 Vditor 的大图：它的关闭按钮是行内 onclick，被 CSP 拦下，弹出来就关不掉了
+      image: { isPreview: false },
       upload: {
         accept: 'image/*',
         multiple: true,

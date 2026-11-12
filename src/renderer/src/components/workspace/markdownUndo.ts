@@ -69,6 +69,17 @@ export function keepUndo(v: Editor, target: EventTarget): UndoKeeper {
     add(vd)
     seen = ir.processTimeoutId
   }
+  // 停顿后记撤销时 Vditor 会把选区重新设回编辑区（addCaret 的 setFocus），Chromium 里这会把焦点拉回编辑区：
+  // 焦点已经去了别处（另一栏、文件树、查找栏、菜单）时就被抢回来了（分两栏时 ⌘F、打字跑到这一栏）。
+  // 只在焦点就在这个编辑区里、或者哪儿都不在（body）时才让它重设选区
+  const root = ir.element
+  const caret = undo as unknown as { addCaret?: (vd: unknown, setFocus?: boolean) => string }
+  const addCaret = caret.addCaret?.bind(undo)
+  if (addCaret)
+    caret.addCaret = (vd, setFocus = false) => {
+      const a = document.activeElement
+      return addCaret(vd, setFocus && (!a || a === document.body || root.contains(a)))
+    }
   // 还没记下打开时的样子时不管：第一次改动前 base 已经记下了，这时还空着就是没改过
   const flush = (): void => {
     if (stacksOf(v).undoStack.length && ir.processTimeoutId !== seen) undo.addToUndoStack(v)

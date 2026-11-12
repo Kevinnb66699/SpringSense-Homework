@@ -240,8 +240,11 @@ test('⌘F：焦点在文件树、标签上时只在焦点那一栏开查找栏�
   await expect(pane('answer.md').getByRole('search').getByRole('status')).toHaveText('1/1')
   await page.keyboard.press('Escape')
   await expect(page.getByRole('search', { name: '查找和替换' })).toHaveCount(0)
-  // 左边的代码编辑器：点一下左边的标签栏，焦点在文件树上按 ⌘F 也是左边开
+  // 左边的代码编辑器：点一下左边的标签栏，焦点在文件树上按 ⌘F 也是左边开。
+  // 等过 Vditor 停顿后记撤销的时间（800ms）：右边编辑器记撤销时重设选区不能把焦点拉回右边（以前满负荷时偶尔开在右边）
   await tabIn(leftBar(), 'b.md').click()
+  await page.waitForTimeout(1200)
+  expect(await page.evaluate(() => !!document.activeElement?.closest('[data-pane="assignment-01/answer.md"]'))).toBe(false)
   await treeRow('README.md').focus()
   await page.keyboard.press('Meta+F')
   await expect(pane('b.md').getByRole('search', { name: '查找和替换' })).toBeVisible()
