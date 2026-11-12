@@ -229,6 +229,48 @@
   background: var(--ss-surface-muted);
 }
 
+/*
+ * Mermaid 图（markdownMermaid.ts）：和公式块一样，光标不在这一块里时只显示图，原文（和 ```mermaid）藏起来；还在第一次画时也先藏着。
+ * 光标进来 / 离开时原文展开 / 收起有过渡（同一个元素上的变化才有：Vditor 每打一个字换上的新元素直接是展开的样子，不会每个字都放一遍）。
+ * 藏起来时 visibility: hidden：方向键不会把光标放进看不见的原文里（从别的行进来时只能落在 ```mermaid 那一行上，见 markdownMathCaret.ts）
+ */
+.host :global(.vditor-ir__node[data-type='code-block']:has(> .ss-mermaid) > .vditor-ir__marker--pre) {
+  interpolate-size: allow-keywords;
+  overflow: hidden;
+  /* 展开时马上看得见（不然刚点进来、动画的第一帧里原文还是 hidden，光标会被挪到别处） */
+  transition:
+    height var(--ss-motion) var(--ss-ease),
+    opacity var(--ss-motion) var(--ss-ease),
+    visibility 0s;
+}
+.host :global(.vditor-ir__node[data-type='code-block']:not(.vditor-ir__node--expand):has(> .ss-mermaid > img) > .vditor-ir__marker--pre),
+.host :global(.vditor-ir__node[data-type='code-block']:not(.vditor-ir__node--expand):has(> .ss-mermaid[data-state='loading']) > .vditor-ir__marker--pre) {
+  height: 0;
+  opacity: 0;
+  visibility: hidden;
+  /* 收起时放完动画才 hidden */
+  transition:
+    height var(--ss-motion) var(--ss-ease),
+    opacity var(--ss-motion) var(--ss-ease),
+    visibility 0s var(--ss-motion);
+}
+.host :global(.vditor-ir__node[data-type='code-block'] > .ss-mermaid) {
+  transition: margin-top var(--ss-motion) var(--ss-ease);
+}
+/* 展开时原文和图之间留一点；画不出来、没有图时代码和原因那一行之间也是 */
+.host :global(.vditor-ir__node--expand[data-type='code-block'] > .ss-mermaid),
+.host :global(.vditor-ir__node[data-type='code-block'] > .ss-mermaid[data-state='failed']:not(:has(> img))) {
+  margin-top: 8px;
+}
+/* Mermaid 的代码靠左（Vditor 给 .language-mermaid 的是居中，只在展开时改回靠左：画不出来、没展开时代码会居中） */
+.host :global(.vditor-ir__node[data-type='code-block'] > .vditor-ir__marker--pre > code.language-mermaid) {
+  text-align: left;
+}
+/* 点图是改它的原文（markdownMathCaret.ts） */
+.host :global(.ss-mermaid > img) {
+  cursor: pointer;
+}
+
 /* 链接点一下是把光标放进去改它（Vditor 原来点一下就打开，给的是手形光标）；按着 ⌘ 时才能点开：手形光标 + 下划线 */
 .host :global(.vditor-ir .vditor-ir__node[data-type='a']) {
   cursor: text;

@@ -193,9 +193,19 @@ const DEF_LABEL = /^ {0,3}\[[^\]\n]*\]:[ \t]*/gm
 
 const hasClass = (el: ElementLike, name: string): boolean => ` ${el.getAttribute('class') ?? ''} `.includes(` ${name} `)
 
+const elementsOf = (el: ElementLike): ElementLike[] => (Array.from(el.childNodes) as ElementLike[]).filter((c) => c.nodeType === 1)
+
+/**
+ * 画成图的 Mermaid 代码块（markdownMermaid.ts：里面有放图的 .ss-mermaid，有图或者还在第一次画）：原文平时藏着，和公式块一样，
+ * 当前匹配在它的原文里时展开它。图本身是一张图片，没有字，找不到
+ */
+const drawnDiagram = (node: ElementLike | null): boolean =>
+  !!node &&
+  elementsOf(node).some((c) => hasClass(c, 'ss-mermaid') && (c.getAttribute('data-state') === 'loading' || elementsOf(c).some((i) => i.tagName.toUpperCase() === 'IMG')))
+
 /**
  * 编辑区 root（Vditor 的 pre.vditor-reset）里能查找的字，按段分好：每段是几个片段，连起来就是这一段的字。
- * 不算的：预览（.vditor-ir__preview、data-render 的渲染结果）、藏起来的标记（.vditor-ir__marker，代码块等的开头结尾标记）、
+ * 不算的：预览（.vditor-ir__preview、data-render 的渲染结果；Mermaid 的图是图片，也没有字）、藏起来的标记（.vditor-ir__marker，代码块等的开头结尾标记）、
  * HTML 实体的源码、脚注和链接引用定义开头的标签；算的：代码块、公式块、HTML 块、行内公式的源码（.vditor-ir__marker--pre，自己算一段）。
  * 看得见的预览（emoji、HTML 实体、脚注的角标）、图片和换行一样把两边的字分成两段
  */
@@ -239,7 +249,7 @@ export function collectBlocks<T extends TextLike, E extends ElementLike>(root: E
       const block = !INLINE.has(tag)
       const node = hasClass(c, 'vditor-ir__node')
       if (block || source) cut()
-      walk(c, top ?? c, block ? [] : node ? [...inline, c] : inline, node ? c : owner, source && marker ? owner : hidden)
+      walk(c, top ?? c, block ? [] : node ? [...inline, c] : inline, node ? c : owner, source && (marker || drawnDiagram(owner)) ? owner : hidden)
       if (block || source) cut()
     }
   }

@@ -30,6 +30,8 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 
 /** 同学 Markdown 里指向外部服务器的图片（端口 1 上没有服务）：不能被请求 */
 const TRACKER = '127.0.0.1:1'
+/** 同学的 Mermaid 图（#49）的标签里的外部图片：画图的时候、显示的时候都不能被请求 */
+const MERMAID_TRACKER = '127.0.0.1:2'
 
 /** alice 的作业库里的文件：A0_task.md、README.md 是老师放的（她没改过），按名字排在她的答案前面 */
 const ALICE_FILES: Record<string, string | Buffer> = {
@@ -40,7 +42,8 @@ const ALICE_FILES: Record<string, string | Buffer> = {
     `![t](https://${TRACKER}/track.png?viewer=1) ![p](//${TRACKER}/pr.png)\n\n` +
     `<span style="background-image:url(https://${TRACKER}/bg.png)">背景</span> <img src="https://${TRACKER}/raw.png" srcset="https://${TRACKER}/2x.png 2x">\n\n` +
     // 内嵌的 SVG 也能自己去请求外部地址（url() 填充、<image>、<use>）
-    `<svg width="10" height="10"><rect width="10" height="10" fill="url(https://${TRACKER}/fill.svg#p)"/><image href="https://${TRACKER}/svgimg.png"/><use href="https://${TRACKER}/use.svg#x"/></svg>\n`,
+    `<svg width="10" height="10"><rect width="10" height="10" fill="url(https://${TRACKER}/fill.svg#p)"/><image href="https://${TRACKER}/svgimg.png"/><use href="https://${TRACKER}/use.svg#x"/></svg>\n\n` +
+    `\`\`\`mermaid\ngraph TD\n  A[受力分析] --> B["<img src='https://${MERMAID_TRACKER}/mm.png'> 结论"]\n  click A call window.__pwned()\n\`\`\`\n`,
   'assignment-01/report.pdf': PDF,
   'assignment-01/assets/fig.png': PNG
 }
@@ -221,9 +224,25 @@ test('同学列表 → 只读查看 alice 的文件：Markdown（含相对路径
   // 外部图片（可以用来知道谁在什么时候看了）不加载，换成说明；内联样式里的外部地址也去掉
   await expect(dialog.getByText('外部图片没有加载：t')).toBeVisible()
   await expect(dialog.getByText('外部图片没有加载：p')).toBeVisible()
-  expect(await dialog.locator('.vditor-reset img').evaluateAll((list) => list.map((i) => (i as HTMLImageElement).src))).toEqual([
+  expect(await dialog.locator('.vditor-reset img:not(.ss-mermaid > img)').evaluateAll((list) => list.map((i) => (i as HTMLImageElement).src))).toEqual([
     expect.stringMatching(/^hwfile:\/\/classmate\//)
   ])
+  // 她的 Mermaid 图画成一张图片（blob:，不能加载、不能运行任何东西），标签里的外部图片不请求（#49）
+  const diagram = dialog.locator('.vditor-reset .ss-mermaid > img')
+  await expect(diagram).toHaveAttribute('src', /^blob:/)
+  await expect.poll(() => diagram.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0)).toBe(true)
+  expect(await page.evaluate(() => (window as unknown as { __pwned?: unknown }).__pwned)).toBeUndefined()
+  await diagram.scrollIntoViewIfNeeded()
+  await page.waitForTimeout(300)
+  await page.screenshot({ path: 'test-results/mermaid-classmates-light.png', animations: 'disabled' })
+  const lightSrc = await diagram.getAttribute('src')
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await expect.poll(() => diagram.getAttribute('src')).not.toBe(lightSrc)
+  await expect.poll(() => diagram.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0)).toBe(true)
+  await page.waitForTimeout(300)
+  await page.screenshot({ path: 'test-results/mermaid-classmates-dark.png', animations: 'disabled' })
+  await page.emulateMedia({ colorScheme: 'light' })
+  expect(pageRequests.filter((u) => u.includes(MERMAID_TRACKER))).toEqual([])
   expect(await dialog.locator('.vditor-reset').innerHTML()).not.toContain(TRACKER)
   await page.waitForTimeout(300)
   expect(pageRequests.filter((u) => u.includes(TRACKER))).toEqual([])

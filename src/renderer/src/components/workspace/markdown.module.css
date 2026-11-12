@@ -338,6 +338,104 @@ div.mathjax {
   }
 }
 
+/*
+ * Mermaid 图（markdownMermaid.ts：.ss-mermaid 里只有一张图片）：和块级公式一样的框，图按自己的大小居中；比正文宽时在框里横向滚动
+ * （safe center：放不下时从左边排起，左边不会滚不到）。画不出来时图变淡，下面一行写原因（data-error，用 attr() 显示，不是文字），
+ * 这一行展开 / 收起有过渡。第一次有图时淡入；还在第一次画时是个空框（原文先藏着，见下面和 MarkdownEditor.module.css）
+ */
+.typo :global(.vditor-reset .ss-mermaid) {
+  interpolate-size: allow-keywords;
+  display: flex;
+  flex-direction: column;
+  align-items: safe center;
+  margin: 0 0 14px;
+  padding: 12px 16px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border-radius: 8px;
+  background: var(--ss-surface-muted);
+  white-space: normal;
+  user-select: none;
+}
+.typo :global(.vditor-reset .ss-mermaid[data-state='loading']) {
+  min-height: 48px;
+  box-sizing: border-box;
+}
+.typo :global(.vditor-reset .ss-mermaid)::-webkit-scrollbar {
+  height: 6px;
+}
+.typo :global(.vditor-reset .ss-mermaid)::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: var(--ss-border-strong);
+}
+.typo :global(.vditor-reset .ss-mermaid) > img {
+  flex: none;
+  max-width: none;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  transition: opacity var(--ss-motion-fast) var(--ss-ease);
+}
+.typo :global(.vditor-reset .ss-mermaid[data-state='failed']) > img {
+  opacity: 0.4;
+}
+.typo :global(.vditor-reset .ss-mermaid)::after {
+  content: attr(data-error);
+  position: sticky;
+  left: 0;
+  align-self: stretch;
+  height: 0;
+  margin-top: 0;
+  overflow: hidden;
+  opacity: 0;
+  color: var(--ss-danger);
+  font-family: var(--ss-font);
+  font-size: 12px;
+  line-height: 18px;
+  text-align: left;
+  transition:
+    height var(--ss-motion) var(--ss-ease),
+    margin-top var(--ss-motion) var(--ss-ease),
+    opacity var(--ss-motion) var(--ss-ease);
+}
+.typo :global(.vditor-reset .ss-mermaid[data-state='failed'])::after {
+  height: auto;
+  opacity: 1;
+}
+.typo :global(.vditor-reset .ss-mermaid[data-state='failed']:has(> img))::after {
+  margin-top: 8px;
+}
+:global(.ss-mermaid-in) {
+  animation: mermaidIn var(--ss-motion) var(--ss-ease);
+}
+@keyframes mermaidIn {
+  from {
+    opacity: 0;
+  }
+}
+/* 只读预览：Lute 画的 div.language-mermaid 里是原文（.ss-mermaid-source，像代码块）和图；有图、还在第一次画时原文藏起来 */
+.typo :global(.vditor-reset div.language-mermaid) {
+  margin: 0 0 14px;
+  text-align: initial;
+}
+.typo :global(.vditor-reset div.language-mermaid > .ss-mermaid) {
+  margin: 0;
+}
+.typo :global(.vditor-reset div.language-mermaid > .ss-mermaid-source) {
+  display: block;
+  margin: 0 0 8px;
+  padding: 12px 16px;
+  border-radius: 8px;
+  background: var(--ss-surface-muted);
+  border: 1px solid var(--ss-divider);
+  white-space: pre-wrap;
+  line-height: max(21px, 1.5em);
+}
+.typo :global(.vditor-reset div.language-mermaid:has(> .ss-mermaid > img) > .ss-mermaid-source),
+.typo :global(.vditor-reset div.language-mermaid:has(> .ss-mermaid[data-state='loading']) > .ss-mermaid-source) {
+  display: none;
+}
+
 /* 版本历史里的小号排版（不跟自定义的字号走：没写的标题等按 15px 的比例算，和原来一样） */
 .compact :global(.vditor-reset) {
   --md-size: 15px;

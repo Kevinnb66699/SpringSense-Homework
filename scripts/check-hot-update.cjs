@@ -1,7 +1,7 @@
 // 发布热更新前后的实测（打包好的应用、隐藏窗口、临时数据目录，不碰你自己的应用数据）：
 // 用 release/mac-arm64 里的 0.2.0 安装包，按真的更新流程一路更新上去，再检查更新本身和各版的功能：
 // 第一次打开新版本时的引导（盖住整个窗口：放得出来、「跳过」后拿掉并记下）、
-// 编辑器（任务列表、⇧↵、$$、#39 公式块、表格里的 |、⌘B 整个词、代码块开头退格、表格工具条）、文件栏拖动 / ⌘Z / 删除撤销、头像、多启动、PDF、加粗、MathJax、源码 + 预览、菜单栏图标（测试状态）；之后「已是最新」。
+// 编辑器（任务列表、⇧↵、$$、#39 公式块、表格里的 |、⌘B 整个词、代码块开头退格、表格工具条）、文件栏拖动 / ⌘Z / 删除撤销、头像、多启动、PDF、加粗、MathJax、Mermaid 图、源码 + 预览、菜单栏图标（测试状态）；之后「已是最新」。
 //
 // 用法（见 docs/DEVLOG.md 里的发布步骤）：
 //   npm run release:hot -- --version x.y.z --dry-run --out /tmp/hot-x.y.z --notes "…"   先只生成更新包
@@ -152,6 +152,7 @@ function fixtures(dir) {
   writeFileSync(join(A, 'tbl.md'), '| a | b |\n| - | - |\n| x | y |\n')
   writeFileSync(join(A, 'word.md'), 'one two three\n')
   writeFileSync(join(A, 'code.md'), 'intro\n\n```py\ndef f():\n    return 1\n```\n')
+  writeFileSync(join(A, 'mm.md'), '# 流程\n\n```mermaid\ngraph TD\n  A[开始] --> B{判断}\n  B -->|是| C[好]\n```\n')
   git(teacher, 'add', '-A')
   git(teacher, 'commit', '-qm', 'Publish assignment 01')
   git(teacher, 'push', '-q', 'origin', 'HEAD:main')
@@ -282,7 +283,7 @@ async function avatars(page) {
   }
   return out
 }
-/** 打开作业：PDF 画出来没有；cjk.md 里「重点」加粗、multline 换成 MathJax、E=mc^2 还是 KaTeX */
+/** 打开作业：PDF 画出来没有；cjk.md 里「重点」加粗、multline 换成 MathJax、E=mc^2 还是 KaTeX；mm.md 的 Mermaid 画成图（blob: 的图片，有大小） */
 async function probe(app, page) {
   await row(page, 'doc.pdf').click()
   let pdf = false
@@ -300,7 +301,20 @@ async function probe(app, page) {
     katex: el.querySelectorAll('.katex').length,
     errors: el.querySelectorAll('.vditor-reset--error').length
   }))
-  return { ...r, pdf }
+  // Mermaid（#49）：安装包里 vditor 带的 mermaid.min.js 加载得到（热更新目录里也有），画成 blob: 的图片
+  await row(page, 'mm.md').click()
+  const mm = page.locator('.vditor-ir .vditor-reset').filter({ visible: true }).first()
+  await until(async () => ((await mm.textContent()) || '').includes('graph TD'), 10_000, 'mm.md 打开')
+  const mermaid = await until(
+    () =>
+      mm.evaluate((el) => {
+        const img = el.querySelector('.ss-mermaid[data-state="ok"] > img')
+        return img && img.complete && img.naturalWidth > 0 ? { src: img.getAttribute('src').slice(0, 5), width: img.naturalWidth } : null
+      }),
+    20_000,
+    'Mermaid 画成图'
+  )
+  return { ...r, pdf, mermaid }
 }
 /** 打开 name，光标放到含 find 的文字第 offset 个字前，按顺序打字 / 按键，⌘S，返回存下来的内容 */
 async function editFile(page, fx, name, find, offset, steps) {
@@ -441,7 +455,8 @@ async function typeRightOfFormula(page, fx) {
 
     await openAssignment(page)
     out.probe = await probe(a.app, page)
-    if (!(out.probe.pdf && out.probe.bold.includes('「重点」') && out.probe.mathjax >= 1 && out.probe.katex >= 1 && out.probe.errors === 0)) throw new Error('PDF / 加粗 / 公式不对：' + JSON.stringify(out.probe))
+    if (!(out.probe.pdf && out.probe.bold.includes('「重点」') && out.probe.mathjax >= 1 && out.probe.katex >= 1 && out.probe.errors === 0 && out.probe.mermaid.src === 'blob:'))
+      throw new Error('PDF / 加粗 / 公式 / Mermaid 不对：' + JSON.stringify(out.probe))
 
     // 文件栏：拖进文件夹、⌘Z、⇧⌘Z；删除不确认、先放着、撤销放回来
     const at = (rel) => existsSync(join(fx.myRepo, 'assignment-01', rel))
