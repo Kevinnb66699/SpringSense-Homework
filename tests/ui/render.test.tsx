@@ -115,6 +115,18 @@ describe('DeadlineCountdown', () => {
     expect(none).toContain('未注明截止时间')
     expect(none).toContain('手动设置')
   })
+  it('课程默认：角标「课程默认」；手动设成没有截止时间：「没有截止时间」，不再显示「手动设置」按钮', () => {
+    const course = html(<DeadlineCountdown deadline="2026-10-22T08:00:00+08:00" deadlineSource="course" now={NOW} />)
+    expect(course).toContain('10月22日 周四 08:00 截止')
+    expect(course).toContain('课程默认')
+    const optedOut = html(<DeadlineCountdown deadline={null} deadlineSource="manual" now={NOW} onSetDeadline={noop} />)
+    expect(optedOut).toContain('没有截止时间')
+    expect(optedOut).toContain('你设置了这个作业没有截止时间')
+    expect(optedOut).not.toContain('未注明截止时间')
+    expect(optedOut.match(/手动设置/g)).toHaveLength(1)
+    const pill = html(<DeadlineCountdown variant="pill" deadline="2026-10-22T08:00:00+08:00" deadlineSource="course" now={NOW} />)
+    expect(pill).toContain('截止 · 课程默认"')
+  })
   it('顶栏胶囊用短写法', () => {
     const out = html(<DeadlineCountdown variant="pill" deadline="2026-10-17T21:00:00+08:00" deadlineSource="ai" now={NOW} />)
     expect(out.replace(/<[^>]+>/g, '')).toContain('还剩 1 天 10 小时 · 周六 21:00')

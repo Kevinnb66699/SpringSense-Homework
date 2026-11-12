@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
-import type { AssignmentOverride, ConflictKind, Course, GitSource, MenuBarSettings, ReminderSettings, SshMode } from '@shared/types'
+import type { AssignmentOverride, ConflictKind, Course, CourseDeadlineRule, GitSource, MenuBarSettings, ReminderSettings, SshMode } from '@shared/types'
 
 export interface CourseRuntimeState {
   /** 应用为了合并而自动暂存（stash）了未提交修改、尚未恢复 */
@@ -71,6 +71,11 @@ export interface AppConfig {
   menuBar?: MenuBarSettings
   /** 第一次打开时的引导放过了（见 guide.ts）；没有 = 还没放过（老用户第一次用这个版本时也放一次）。旧版本不认识，原样保留 */
   guideTourSeen?: boolean
+  /**
+   * 每门课的默认截止时间（key = Course.id，见 courseDeadlines.ts）：README 里没写截止时间的作业按它算。
+   * 不放进 overrides（理由同备忘）；旧版本不认识，原样保留（热更新退回旧版本时只是不用它）。移除课程时删掉那门课的
+   */
+  courseDeadlines?: Record<string, CourseDeadlineRule>
 }
 
 export function defaultConfig(): AppConfig {

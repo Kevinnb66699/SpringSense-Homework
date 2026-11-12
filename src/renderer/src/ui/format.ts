@@ -62,6 +62,12 @@ export function beijingHintShort(deadline: string): string | null {
   return `北京 ${bj.getUTCMonth() + 1}/${bj.getUTCDate()} ${pad(bj.getUTCHours())}:${pad(bj.getUTCMinutes())}`
 }
 
+/** 「10月17日 周六 13:00」，本机不在北京时间时后面补「（北京 10/18 05:00）」（默认截止时间的预览、说明里用） */
+export function withBeijing(iso: string, now: Date): string {
+  const hint = beijingHintShort(iso)
+  return hint ? `${formatDeadline(iso, now)}（${hint}）` : formatDeadline(iso, now)
+}
+
 /** 本机不在北京时间（UTC+8）时，补一句「北京时间 10月18日 21:00」；否则 null */
 export function beijingHint(deadline: string): string | null {
   const d = new Date(deadline)

@@ -5,6 +5,7 @@ import { buildRepoUrl, courseIdOf, parseRepoUrl } from '@shared/githubUrl'
 import type { AddCourseInput, Course, CourseInspectResult, CourseStatus, FolderScan, FolderScanItem, LocalFolderPlan, ParsedRepoUrl } from '@shared/types'
 import type { CourseRuntimeState } from './config'
 import { getConflictState } from './conflicts'
+import { courseDeadlineRule } from './courseDeadlines'
 import {
   getBusy,
   getGithubToken,
@@ -539,6 +540,8 @@ export async function getCourseStatus(ctx: AppContext, courseId: string): Promis
     dirtyFiles: 0,
     stashPending: !!st.stashPending
   }
+  const rule = courseDeadlineRule(ctx, courseId)
+  if (rule) status.defaultDeadline = rule
   const cwd = course.localPath
   // clone 进行中也显示进度（此时仓库还不完整，不做统计）
   if (!isRepo(cwd) || busy?.phase === 'clone') {
@@ -882,7 +885,7 @@ export async function scanFolders(ctx: AppContext, folders: string[]): Promise<F
   return { items: scanned.map((s) => s.item), teacherOwners: knownTeacherOwners(ctx) }
 }
 
-/** 从配置中移除课程及其手动设置、备忘、运行状态；deleteLocal 时把本地副本移到废纸篓（复用的、你自己的仓库永远不删） */
+/** 从配置中移除课程及其手动设置、备忘、默认截止时间、运行状态；deleteLocal 时把本地副本移到废纸篓（复用的、你自己的仓库永远不删） */
 export async function removeCourse(ctx: AppContext, courseId: string, opts: { deleteLocal: boolean }): Promise<void> {
   requireCourse(ctx, courseId)
   await ctx.withCourseLock(courseId, async () => {
@@ -895,6 +898,10 @@ export async function removeCourse(ctx: AppContext, courseId: string, opts: { de
         for (const key of Object.keys(c.overrides)) if (key.startsWith(`${courseId}/`)) delete c.overrides[key]
         // 发过的截止提醒留着（截止后自动清掉）：马上重新添加这门课也不会再提醒一遍
         if (c.memos) c.memos = Object.fromEntries(Object.entries(c.memos).filter(([key]) => !key.startsWith(`${courseId}/`)))
+        if (c.courseDeadlines) {
+          delete c.courseDeadlines[courseId]
+          if (!Object.keys(c.courseDeadlines).length) delete c.courseDeadlines
+        }
         delete c.courseState[courseId]
       })
     })

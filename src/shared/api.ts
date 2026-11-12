@@ -22,6 +22,7 @@ import type {
   CommitInfo,
   ConflictChoice,
   CourseClassmates,
+  CourseDeadlineRule,
   ConflictState,
   CourseInspectResult,
   CourseStatus,
@@ -168,6 +169,8 @@ export interface Api {
     inspect(originUrl: string): Promise<CourseInspectResult>
     add(input: AddCourseInput): Promise<CourseStatus>
     update(id: string, patch: { name?: string; upstreamUrl?: string | null }): Promise<CourseStatus>
+    /** 这门课的默认截止时间（README 里没写截止时间的作业按它算）；null = 不要。改了发 assignments-changed */
+    setDefaultDeadline(id: string, rule: CourseDeadlineRule | null): Promise<CourseStatus>
     remove(id: string, opts: { deleteLocal: boolean }): Promise<void>
     sync(id: string): Promise<SyncResult>
     /** 手动重试恢复应用自动暂存（stashPending）的未提交修改 */

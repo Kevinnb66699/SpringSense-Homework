@@ -109,7 +109,15 @@ export interface CourseStatus {
   behindOrigin: number
   dirtyFiles: number // 未提交修改的文件数
   stashPending: boolean // 有被应用自动暂存、尚未恢复的修改
+  /** 这门课的默认截止时间（README 里没写截止时间的作业按它算）；没设没有 */
+  defaultDeadline?: CourseDeadlineRule
 }
+
+/**
+ * 一门课的默认截止时间（课程管理 → 编辑，#48），时间都是北京时间（学校的时间）：
+ * days = 作业发布（课程库里第一次出现这个文件夹）那天往后 days 天的 time；weekday = 发布之后（不含）第一个星期 weekday（0 = 周日）的 time
+ */
+export type CourseDeadlineRule = { kind: 'days'; days: number; time: string } | { kind: 'weekday'; weekday: number; time: string }
 
 export interface SyncResult {
   courseId: string
@@ -164,7 +172,10 @@ export interface AssignmentInfo {
   requirements: string[] // 提交要求，如 "提交单个 Markdown 文件，命名 assignment-xx.md"
   deadline: string | null // ISO 8601（带时区）
   deadlineText: string | null // README 中的原文片段
-  deadlineSource: 'ai' | 'regex' | 'manual' | null
+  /** course = README 里没找到截止时间，按这门课的默认截止时间（defaultRule）算的 */
+  deadlineSource: 'ai' | 'regex' | 'manual' | 'course' | null
+  /** deadlineSource 为 course 时：这门课的默认截止时间（卡片上说明是按哪条规则算的） */
+  defaultRule?: CourseDeadlineRule
   isAssignment: boolean // AI/规则判断（被 override.hidden 覆盖前）
   hidden: boolean
   archived: boolean

@@ -101,6 +101,21 @@
   padding: 0 18px;
 }
 
+/* 默认截止时间：「发布后 [7] 天 [08:00]」/「发布后的下一个 [一 二 …] [08:00]」（上面的间距放在里面，和内容一起收起） */
+.ruleRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 4px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ss-text-2);
+}
+.days {
+  width: 72px;
+}
+
 /* ---- 移除 ---- */
 
 .dangerIcon {

@@ -1,9 +1,11 @@
 import { useState } from 'react'
 import { Checkbox, Input, Modal } from 'antd'
 import { parseRepoUrl, sameRepoUrl } from '@shared/githubUrl'
-import type { Course, CourseStatus, LocalFolderPlan } from '@shared/types'
+import type { AssignmentInfo, Course, CourseDeadlineRule, CourseStatus, LocalFolderPlan } from '@shared/types'
+import { useDefaultDeadlineDraft } from '../../hooks/useDefaultDeadlineDraft'
 import { CourseTag } from '../../ui'
 import Btn from './Btn'
+import DefaultDeadlineField from './DefaultDeadlineField'
 import { panelModalStyles } from './modalStyles'
 import { tildePath } from './paths'
 import { leftBehind, oldFolderGone, relocateBlockedReason } from './relocation'
@@ -11,10 +13,17 @@ import styles from './CourseModals.module.css'
 
 interface Props {
   course: Course
+  /** false：正在放关闭的动画（父组件用 useClosingModal 留着它） */
+  open: boolean
   /** 当前文件夹的状态（换文件夹前提醒没推送的提交、没提交的修改）；还没读到为 null */
   status: CourseStatus | null
-  onOk(patch: { name?: string; upstreamUrl?: string | null }): Promise<void>
+  /** 这门课最新发布的作业（预览默认截止时间）；没有为 null */
+  newest: AssignmentInfo | null
+  /** defaultDeadline：改了的默认截止时间（null = 不设）；没改是 undefined */
+  onOk(patch: { name?: string; upstreamUrl?: string | null }, defaultDeadline: CourseDeadlineRule | null | undefined): Promise<void>
   onCancel(): void
+  /** 关闭的动画放完了 */
+  afterClose(): void
   /** 在 Finder 中显示本地副本 */
   onReveal(): void
   /** 选文件夹并检查能不能用（取消返回 null；不能用抛错） */
@@ -25,10 +34,11 @@ interface Props {
 
 const MONO: React.CSSProperties = { fontFamily: 'var(--ss-font-mono)', fontSize: 12 }
 
-/** 编辑课程：显示名称、课程库链接（挂载即打开） */
-export default function EditCourseModal({ course, status, onOk, onCancel, onReveal, onPickFolder, onRelocate }: Props): React.JSX.Element {
+/** 编辑课程：显示名称、课程库链接、默认截止时间 */
+export default function EditCourseModal({ course, open, status, newest, onOk, onCancel, afterClose, onReveal, onPickFolder, onRelocate }: Props): React.JSX.Element {
   const [name, setName] = useState(course.name)
   const [upstream, setUpstream] = useState(course.upstreamUrl ?? '')
+  const deadline = useDefaultDeadlineDraft(status?.defaultDeadline ?? null, newest)
   const [saving, setSaving] = useState(false)
   // 换成已有文件夹：选好的文件夹、不能用的原因、仓库里 upstream 指向别处时的确认
   const [plan, setPlan] = useState<LocalFolderPlan | null>(null)
@@ -87,10 +97,11 @@ export default function EditCourseModal({ course, status, onOk, onCancel, onReve
     if (n !== course.name) patch.name = n
     const u = upstream.trim() || null
     if (u !== course.upstreamUrl) patch.upstreamUrl = u
-    if (Object.keys(patch).length === 0) return onCancel()
+    if (!deadline.valid) return
+    if (Object.keys(patch).length === 0 && !deadline.changed) return onCancel()
     setSaving(true)
     try {
-      await onOk(patch)
+      await onOk(patch, deadline.changed ? deadline.rule : undefined)
     } finally {
       setSaving(false)
     }
@@ -110,7 +121,7 @@ export default function EditCourseModal({ course, status, onOk, onCancel, onReve
 
   return (
     <Modal
-      open
+      open={open}
       centered
       width={560}
       closable={false}
@@ -123,12 +134,13 @@ export default function EditCourseModal({ course, status, onOk, onCancel, onReve
         </span>
       }
       onCancel={cancel}
+      afterClose={afterClose}
       footer={
         <div className={styles.footer}>
           <Btn size="lg" disabled={moving} onClick={cancel}>
             取消
           </Btn>
-          <Btn variant="primary" size="lg" className={styles.save} loading={saving} disabled={upstreamInvalid || moving} onClick={() => void submit()}>
+          <Btn variant="primary" size="lg" className={styles.save} loading={saving} disabled={upstreamInvalid || !deadline.valid || moving} onClick={() => void submit()}>
             保存
           </Btn>
         </div>
@@ -173,6 +185,8 @@ export default function EditCourseModal({ course, status, onOk, onCancel, onReve
             </span>
           )}
         </div>
+
+        <DefaultDeadlineField draft={deadline} newest={newest} />
 
         <div className={styles.field}>
           <span className={styles.label}>本地位置</span>

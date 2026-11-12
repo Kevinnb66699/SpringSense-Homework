@@ -13,8 +13,11 @@ import RemoveCourseModal from '../components/courses/RemoveCourseModal'
 import { useAddCourses } from '../components/courses/useAddCourses'
 import { useLocalChanges } from '../components/courses/useLocalChanges'
 import { useRestoreStash, useSyncCourse } from '../components/courses/useSyncCourse'
+import { useClosingModal } from '../hooks/useClosingModal'
+import { newestAssignment } from '../hooks/useDefaultDeadlineDraft'
 import { api, ApiError } from '../lib/api'
 import { useFeedback } from '../lib/feedback'
+import { useAssignments } from '../store/assignments'
 import { useCourses } from '../store/courses'
 import { useSettings } from '../store/settings'
 import { IconFolder, IconLibrary } from '../ui/icons'
@@ -31,6 +34,10 @@ export default function CoursesPage(): React.JSX.Element {
   const add = useAddCourses(statuses)
   const local = useLocalChanges(statuses)
   const [editing, setEditing] = useState<Course | null>(null)
+  // 编辑课程（关的时候放完动画再拿掉；这期间显示关之前的那门课）
+  const editModal = useClosingModal(!!editing, editing)
+  const edited = editModal.value
+  const assignments = useAssignments((s) => s.items)
   const [removing, setRemoving] = useState<CourseStatus | null>(null)
 
   // 从看板的引导清单进入时直接打开添加弹窗，或直接选文件夹（fromFolders）
@@ -146,21 +153,25 @@ export default function CoursesPage(): React.JSX.Element {
           navigate('/settings')
         }}
       />
-      {editing && (
+      {editModal.mounted && edited && (
         <EditCourseModal
-          course={editing}
-          status={statuses.find((s) => s.course.id === editing.id) ?? null}
-          onReveal={() => reveal(editing.id)}
+          key={edited.id}
+          course={edited}
+          open={!!editing}
+          status={statuses.find((s) => s.course.id === edited.id) ?? null}
+          newest={newestAssignment(assignments, edited.id)}
+          onReveal={() => reveal(edited.id)}
           onCancel={() => setEditing(null)}
+          afterClose={editModal.afterClose}
           onPickFolder={async () => {
-            const folder = await api.app.pickFolder({ title: `选择电脑上已有的「${editing.repo}」仓库` })
-            return folder ? api.courses.inspectFolder({ courseId: editing.id }, folder) : null
+            const folder = await api.app.pickFolder({ title: `选择电脑上已有的「${edited.repo}」仓库` })
+            return folder ? api.courses.inspectFolder({ courseId: edited.id }, folder) : null
           }}
           onRelocate={async (folder, opts) => {
-            const old = editing.localPath
-            const oldGone = statuses.find((s) => s.course.id === editing.id)?.state.kind === 'not_cloned'
+            const old = edited.localPath
+            const oldGone = statuses.find((s) => s.course.id === edited.id)?.state.kind === 'not_cloned'
             try {
-              const { course } = await api.courses.relocate(editing.id, folder, opts)
+              const { course } = await api.courses.relocate(edited.id, folder, opts)
               fb.success(oldGone ? '已改为使用你的文件夹' : `已改为使用你的文件夹。原来的文件夹还在：${old}`)
               setEditing(course)
               return course
@@ -169,9 +180,10 @@ export default function CoursesPage(): React.JSX.Element {
               return null
             }
           }}
-          onOk={async (patch) => {
+          onOk={async (patch, defaultDeadline) => {
             try {
-              await api.courses.update(editing.id, patch)
+              if (Object.keys(patch).length) await api.courses.update(edited.id, patch)
+              if (defaultDeadline !== undefined) useCourses.getState().applyStatus(await api.courses.setDefaultDeadline(edited.id, defaultDeadline))
               fb.success('已保存')
               setEditing(null)
             } catch (err) {

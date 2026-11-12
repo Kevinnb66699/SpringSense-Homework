@@ -1,6 +1,7 @@
 import { githubConnection } from '../lib/connection'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { ruleLabel } from '@shared/courseDeadline'
 import { manualCards, scheduleLabel, type ManualAssignment, type ManualAssignmentInput, type ManualCard } from '@shared/manualAssignments'
 import { plazaWriteHint } from '@shared/plaza'
 import type { AssignmentInfo, AssignmentOverride } from '@shared/types'
@@ -20,6 +21,7 @@ import PlazaPublishModal from '../components/plaza/PlazaPublishModal'
 import { useRestoreStash, useSyncCourse } from '../components/courses/useSyncCourse'
 import { useClassmateViewer } from '../hooks/useClassmateViewer'
 import { useClosingModal } from '../hooks/useClosingModal'
+import type { DeadlineResult } from '../hooks/useDeadlineDraft'
 import { useManualFolders } from '../hooks/useManualFolders'
 import { usePlazaActions } from '../hooks/usePlazaActions'
 import { usePlazaSubjects, usePublishToPlaza } from '../hooks/usePublishToPlaza'
@@ -95,6 +97,8 @@ export default function DashboardPage(): React.JSX.Element {
   // 自己填科目名时提示作业广场上已有的科目名
   const plazaSubjects = usePlazaSubjects()
   const publishModal = useClosingModal(!!publishing.item, publishing.item)
+  // 修改截止时间（关的时候放完动画再拿掉）
+  const deadlineModal = useClosingModal(!!editing, editing)
   const classmates = useClassmates((s) => s.byCourse)
   const classmatesRefreshing = useClassmates((s) => s.refreshing > 0)
   // 正在看哪个作业的同学提交情况
@@ -135,10 +139,25 @@ export default function DashboardPage(): React.JSX.Element {
   const save = async (a: AssignmentInfo, override: AssignmentOverride, done: string): Promise<boolean> => {
     try {
       upsert(await api.assignments.setOverride(a.key, override))
-      fb.success(done)
+      if (done) fb.success(done)
       return true
     } catch (err) {
       fb.error(err, '保存失败')
+      return false
+    }
+  }
+
+  /** 修改截止时间：这个作业的（null = 没有截止时间）；勾了「以后都按这个规则」的同时设成这门课的默认截止时间 */
+  const saveDeadline = async (a: AssignmentInfo, { deadline, rule }: DeadlineResult): Promise<boolean> => {
+    const done = deadline === null ? '已设为没有截止时间' : '截止时间已更新'
+    if (!(await save(a, { ...a.override, deadline }, rule ? '' : done))) return false
+    if (!rule) return true
+    try {
+      useCourses.getState().applyStatus(await api.courses.setDefaultDeadline(a.courseId, rule))
+      fb.success(`${done}；以后 ${a.courseName} 没写截止时间的作业按「${ruleLabel(rule)}」`)
+      return true
+    } catch (err) {
+      fb.error(err, '这个作业的截止时间已更新，但没能设成这门课的默认')
       return false
     }
   }
@@ -420,12 +439,16 @@ export default function DashboardPage(): React.JSX.Element {
           onClose={() => setPeers(null)}
         />
       )}
-      {editing && (
+      {deadlineModal.mounted && deadlineModal.value && (
         <DeadlineModal
-          item={editing}
+          key={deadlineModal.value.key}
+          item={deadlineModal.value}
+          open={!!editing}
+          courseRule={statuses.find((s) => s.course.id === deadlineModal.value!.courseId)?.defaultDeadline ?? null}
           onCancel={() => setEditing(null)}
-          onOk={async (deadline) => {
-            if (await save(editing, { ...editing.override, deadline }, '截止时间已更新')) setEditing(null)
+          afterClose={deadlineModal.afterClose}
+          onOk={async (result) => {
+            if (editing && (await saveDeadline(editing, result))) setEditing(null)
           }}
         />
       )}
