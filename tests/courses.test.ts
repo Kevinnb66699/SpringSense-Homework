@@ -602,6 +602,25 @@ describe('addCourse / updateCourse / removeCourse', () => {
     await expect(addCourse(ctx, { originUrl: 'git@github.com:student/origin.git', upstreamUrl: null })).rejects.toThrow('这门课已经添加过了')
   })
 
+  it('a freshly added course has no default deadline, even if an older version left one behind when it removed the course', async () => {
+    const ctx = testContext(root, { fetch: githubFetch(FORK) })
+    // 热更新退回的旧版本移除这门课时不认识 courseDeadlines，留下了；别的课的不动
+    const other = { kind: 'weekday', weekday: 2, time: '21:00' } as const
+    ctx.config.update((c) => {
+      c.courseDeadlines = { student__origin: { kind: 'days', days: 7, time: '08:00' }, other__course: other }
+    })
+    const course = await addCourse(ctx, { originUrl: 'https://github.com/student/origin', upstreamUrl: null })
+    expect(ctx.config.get().courseDeadlines).toEqual({ other__course: other })
+    expect((await getCourseStatus(ctx, course.id)).defaultDeadline).toBeUndefined()
+    // 只剩这门课的：整个字段去掉
+    await removeCourse(ctx, course.id, { deleteLocal: true })
+    ctx.config.update((c) => {
+      c.courseDeadlines = { student__origin: { kind: 'days', days: 7, time: '08:00' } }
+    })
+    await addCourse(ctx, { originUrl: 'https://github.com/student/origin', upstreamUrl: null })
+    expect(ctx.config.get()).not.toHaveProperty('courseDeadlines')
+  })
+
   it('merges assignments the teacher published after the fork', async () => {
     await fx.teacherCommit({ 'assignment-03/README.md': '# 作业 3' }, 'Publish 03')
     const ctx = testContext(root, { fetch: githubFetch(FORK) })

@@ -60,3 +60,51 @@
   line-height: 18px;
   color: var(--ss-text-3);
 }
+
+/* 这台电脑不在北京时间：选的时间在北京是几点（上面的间距放在里面，和内容一起收起） */
+.zoneHint {
+  margin: 0;
+  padding-top: 6px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+}
+
+/* 「这个作业没有截止时间」 */
+.check {
+  margin-top: 10px;
+}
+
+/* 「以后这门课没写截止时间的作业都按这个规则」：上面的间距放在里面（和内容一起收起） */
+.offer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding-top: 6px;
+}
+/* 规则：和勾选框的字对齐；没有 gap（gap 不跟着展开收起的那句收起，拿掉时会跳一下），间距放在各自上面 */
+.rule {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 8px 0 2px 24px;
+}
+.ruleText {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--ss-text);
+}
+.ruleError {
+  font-weight: 400;
+  color: var(--ss-danger);
+}
+.rule .note {
+  margin: 6px 0 0;
+}
+/* 「按这个规则，这个作业是 …」：展开收起，上面的间距放在里面（和内容一起收起） */
+.rule .gives {
+  margin: 0;
+  padding-top: 6px;
+}

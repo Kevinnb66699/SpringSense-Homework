@@ -1,10 +1,12 @@
 // 作业看板：扫描课程库的顶层文件夹，结合提交记录、未提交改动、AI/规则提取结果和手动设置生成 AssignmentInfo
+import { ruleDeadline } from '@shared/courseDeadline'
 import { topDirOf } from '@shared/fileUrl'
 import { cycles, type ManualAssignment } from '@shared/manualAssignments'
 import type { AssignmentInfo, AssignmentOverride, AssignmentTime, Course, SubmissionStatus } from '@shared/types'
 import { activeAiProvider, aiFingerprint, RELAY_ID } from './aiProvider'
 import { setEstimateMinutes, timeRecord } from './assignmentTime'
 import { getDeepseekKey, type AppContext } from './context'
+import { courseDeadlineRule } from './courseDeadlines'
 import { deadlineLine, extractByRules, looksLikeAssignmentDir } from './deadlineRules'
 import { GitError, UserError } from './errors'
 import { cachedEstimate, estimateAssignment } from './estimate'
@@ -324,6 +326,7 @@ export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: stri
   // 免费 AI 只拿来读课程库里老师写的作业说明：没有课程库时读的是你自己的仓库（「作业说明」可能就是你的答案），不自动发出去
   const hasKey = !!getDeepseekKey(ctx) && (!!upstreamSha || activeAiProvider(ctx).id !== RELAY_ID)
   const { overrides } = ctx.config.get()
+  const rule = courseDeadlineRule(ctx, course.id)
   const failed = extractionFailures(ctx)
   const estimateFailed = estimateFailures(ctx)
 
@@ -364,9 +367,13 @@ export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: stri
 
     const ov: AssignmentOverride = overrides[key] ?? {}
     const manual = ov.deadline !== undefined
-    const deadline = manual ? (ov.deadline ?? null) : ex.deadline
     const archived = ov.archived ?? false
     const hidden = ov.hidden ?? !(ex.isAssignment || looksLikeAssignmentDir(dir))
+    // 手动设置的（包括「没有截止时间」）优先，然后是 README 里找到的（AI / 规则）；都没有的、没隐藏的才按这门课的默认截止时间算（要有发布时间）。
+    // 没有课程库时不按默认：那时的「发布时间」是你自己第一次提交这个文件夹的时间，不是老师发布的。
+    // AI 还在提取时也先按默认的显示（和规则找到的一样，AI 找到了再换掉；提取中的不提醒，见 reminders.ts 的 needsReminder）
+    const byCourse = !manual && !ex.deadline && !hidden && upstreamSha && rule && pub ? ruleDeadline(rule, pub.first) : null
+    const deadline = manual ? (ov.deadline ?? null) : (ex.deadline ?? byCourse)
     const category = archived || status === 'submitted' ? 'history' : 'ongoing'
     const info: AssignmentInfo = {
       key,
@@ -378,7 +385,8 @@ export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: stri
       requirements: ex.requirements,
       deadline,
       deadlineText: ex.deadlineText,
-      deadlineSource: manual ? 'manual' : deadline ? ex.source : null,
+      deadlineSource: manual ? 'manual' : ex.deadline ? ex.source : byCourse ? 'course' : null,
+      ...(byCourse && rule ? { defaultRule: rule } : {}),
       isAssignment: ex.isAssignment || looksLikeAssignmentDir(dir),
       hidden,
       archived,

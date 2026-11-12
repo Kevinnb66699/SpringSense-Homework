@@ -5,6 +5,7 @@ import { buildRepoUrl, courseIdOf, parseRepoUrl } from '@shared/githubUrl'
 import type { AddCourseInput, Course, CourseInspectResult, CourseStatus, FolderScan, FolderScanItem, LocalFolderPlan, ParsedRepoUrl } from '@shared/types'
 import type { CourseRuntimeState } from './config'
 import { getConflictState } from './conflicts'
+import { courseDeadlineRule } from './courseDeadlines'
 import {
   getBusy,
   getGithubToken,
@@ -286,6 +287,11 @@ export async function addCourse(ctx: AppContext, input: AddCourseInput): Promise
   ctx.config.update((c) => {
     c.courses.push(course)
     delete c.courseState[id]
+    // 新加的课没有默认截止时间：热更新退回的旧版本移除这门课时不认识 courseDeadlines，可能留下了以前的
+    if (c.courseDeadlines?.[id]) {
+      delete c.courseDeadlines[id]
+      if (!Object.keys(c.courseDeadlines).length) delete c.courseDeadlines
+    }
     // 下载完成前退出了应用：下次同步接着下载（见 canReclone）
     if (!reused) c.courseState[id] = { pendingClone: true }
   })
@@ -543,7 +549,7 @@ export async function getCourseStatus(ctx: AppContext, courseId: string): Promis
   // clone 进行中也显示进度（此时仓库还不完整，不做统计）
   if (!isRepo(cwd) || busy?.phase === 'clone') {
     status.state = busy ? { kind: 'busy', ...busy } : canReclone(ctx, course) ? { kind: 'not_cloned' } : { kind: 'not_cloned', moved: true }
-    return status
+    return withDeadlineRule(ctx, status)
   }
   try {
     const [unpushed, mine, behind, behindOrigin, entries, conflict, problem] = await Promise.all([
@@ -569,11 +575,23 @@ export async function getCourseStatus(ctx: AppContext, courseId: string): Promis
     const message = err instanceof Error ? err.message : String(err)
     status.state = { kind: 'error', message: `读取仓库状态失败：${message}`, detail: errorDetail(err) }
   }
+  return withDeadlineRule(ctx, status)
+}
+
+/**
+ * 默认截止时间在算完 git 状态、要返回时才读：算的时候改了规则（编辑课程里改名又改默认截止时间：改名触发的重新读课程列表先发出去），
+ * 返回的也是改过的，不会盖掉 setDefaultDeadline 返回的新状态
+ */
+function withDeadlineRule(ctx: AppContext, status: CourseStatus): CourseStatus {
+  const rule = courseDeadlineRule(ctx, status.course.id)
+  if (rule) status.defaultDeadline = rule
+  else delete status.defaultDeadline
   return status
 }
 
 export async function listCourseStatuses(ctx: AppContext): Promise<CourseStatus[]> {
-  return Promise.all(ctx.config.get().courses.map((c) => getCourseStatus(ctx, c.id)))
+  // 每门课的状态先后算完：默认截止时间等全部算完再读一遍（理由同 withDeadlineRule）
+  return (await Promise.all(ctx.config.get().courses.map((c) => getCourseStatus(ctx, c.id)))).map((s) => withDeadlineRule(ctx, s))
 }
 
 /** 计算课程状态并发送 { type: 'course-status' } 事件；任何模块改变了仓库状态后都应调用 */
@@ -882,7 +900,7 @@ export async function scanFolders(ctx: AppContext, folders: string[]): Promise<F
   return { items: scanned.map((s) => s.item), teacherOwners: knownTeacherOwners(ctx) }
 }
 
-/** 从配置中移除课程及其手动设置、备忘、运行状态；deleteLocal 时把本地副本移到废纸篓（复用的、你自己的仓库永远不删） */
+/** 从配置中移除课程及其手动设置、备忘、默认截止时间、运行状态；deleteLocal 时把本地副本移到废纸篓（复用的、你自己的仓库永远不删） */
 export async function removeCourse(ctx: AppContext, courseId: string, opts: { deleteLocal: boolean }): Promise<void> {
   requireCourse(ctx, courseId)
   await ctx.withCourseLock(courseId, async () => {
@@ -895,6 +913,10 @@ export async function removeCourse(ctx: AppContext, courseId: string, opts: { de
         for (const key of Object.keys(c.overrides)) if (key.startsWith(`${courseId}/`)) delete c.overrides[key]
         // 发过的截止提醒留着（截止后自动清掉）：马上重新添加这门课也不会再提醒一遍
         if (c.memos) c.memos = Object.fromEntries(Object.entries(c.memos).filter(([key]) => !key.startsWith(`${courseId}/`)))
+        if (c.courseDeadlines) {
+          delete c.courseDeadlines[courseId]
+          if (!Object.keys(c.courseDeadlines).length) delete c.courseDeadlines
+        }
         delete c.courseState[courseId]
       })
     })

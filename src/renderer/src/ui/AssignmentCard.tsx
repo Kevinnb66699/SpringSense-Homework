@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Dropdown, type MenuProps } from 'antd'
+import { ruleLabel } from '@shared/courseDeadline'
 import type { AssignmentInfo } from './types'
 import CourseTag from './CourseTag'
 import DeadlineCountdown from './DeadlineCountdown'
@@ -241,6 +242,12 @@ export default function AssignmentCard({
             deadline={item.deadline}
             deadlineText={item.deadlineText}
             deadlineSource={item.deadlineSource}
+            {...(item.deadlineSource === 'course' && item.defaultRule
+              ? {
+                  sourceTitle: `${item.courseName} 的默认：${ruleLabel(item.defaultRule, now)}`,
+                  sourceText: 'README 里没写截止时间，按这门课的默认算（在「课程管理 → 编辑」里改）'
+                }
+              : {})}
             now={now}
             onSetDeadline={() => act('editDeadline')}
           />

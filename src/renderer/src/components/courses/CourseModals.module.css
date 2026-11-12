@@ -101,6 +101,29 @@
   padding: 0 18px;
 }
 
+/* 默认截止时间：分段选择、展开收起的规则行、提示排成一列，没有 gap（gap 不跟着行收起，拿掉行的时候会跳一下）；间距放在各自里面 */
+.ruleBox {
+  display: flex;
+  flex-direction: column;
+}
+.ruleHint {
+  margin-top: 6px;
+}
+/* 「发布后 [7] 天 [08:00]」/「发布后的下一个 [一 二 …] [08:00]」（上面的间距放在里面，和内容一起收起） */
+.ruleRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 10px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ss-text-2);
+}
+.days {
+  width: 72px;
+}
+
 /* ---- 移除 ---- */
 
 .dangerIcon {
