@@ -99,6 +99,7 @@ export default function DashboardPage(): React.JSX.Element {
   const publishModal = useClosingModal(!!publishing.item, publishing.item)
   // 修改截止时间（关的时候放完动画再拿掉）
   const deadlineModal = useClosingModal(!!editing, editing)
+  const deadlineCourse = deadlineModal.value ? statuses.find((s) => s.course.id === deadlineModal.value!.courseId) : undefined
   const classmates = useClassmates((s) => s.byCourse)
   const classmatesRefreshing = useClassmates((s) => s.refreshing > 0)
   // 正在看哪个作业的同学提交情况
@@ -154,7 +155,8 @@ export default function DashboardPage(): React.JSX.Element {
     if (!rule) return true
     try {
       useCourses.getState().applyStatus(await api.courses.setDefaultDeadline(a.courseId, rule))
-      fb.success(`${done}；以后 ${a.courseName} 没写截止时间的作业按「${ruleLabel(rule)}」`)
+      // 不在北京时间的电脑上写「（北京时间）」：规则的钟点是北京的，不是刚才选的本地钟点
+      fb.success(`${done}；${a.courseName} 没写截止时间的作业（包括以前的）都按「${ruleLabel(rule, new Date())}」`)
       return true
     } catch (err) {
       fb.error(err, '这个作业的截止时间已更新，但没能设成这门课的默认')
@@ -444,7 +446,8 @@ export default function DashboardPage(): React.JSX.Element {
           key={deadlineModal.value.key}
           item={deadlineModal.value}
           open={!!editing}
-          courseRule={statuses.find((s) => s.course.id === deadlineModal.value!.courseId)?.defaultDeadline ?? null}
+          courseRule={deadlineCourse?.defaultDeadline ?? null}
+          courseRepo={!!deadlineCourse?.course.upstreamUrl}
           onCancel={() => setEditing(null)}
           afterClose={deadlineModal.afterClose}
           onOk={async (result) => {

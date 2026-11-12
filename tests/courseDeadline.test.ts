@@ -204,6 +204,30 @@ describe('配置：存、读、校验、移除课程', () => {
     await expect(api.setDefaultDeadline(ID, { kind: 'days', days: 100, time: '08:00' } as CourseDeadlineRule)).rejects.toThrow('默认截止时间不对')
   })
 
+  it('算课程状态的时候改了默认截止时间：算完返回的是改过的（不会盖掉 setDefaultDeadline 返回的新状态）', async () => {
+    const ctx = await setup()
+    // 第二门课没下载（状态马上算完，git 那门还在算）
+    const fx = await createCourseFixture(join(root, 'second'))
+    const second = await cloneFixtureCourse(ctx, fx, 'student__second')
+    removeDir(second.localPath)
+    const api = createCoursesApi(ctx)
+    // 编辑课程里同时改名和默认截止时间：改名发 courses-changed，界面重新读课程列表（先发出去），然后才设规则
+    const listing = api.list()
+    const single = getCourseStatus(ctx, ID)
+    const setting = api.setDefaultDeadline(ID, DAYS7)
+    const rule2 = { kind: 'weekday', weekday: 2, time: '21:00' } as const
+    setCourseDeadlineRule(ctx, 'student__second', rule2)
+    expect((await setting).defaultDeadline).toEqual(DAYS7)
+    expect((await single).defaultDeadline).toEqual(DAYS7)
+    const list = await listing
+    expect(list.find((s) => s.course.id === ID)?.defaultDeadline).toEqual(DAYS7)
+    expect(list.find((s) => s.course.id === 'student__second')).toMatchObject({ state: { kind: 'not_cloned' }, defaultDeadline: rule2 })
+    // 不设了：同样
+    const again = api.list()
+    setCourseDeadlineRule(ctx, ID, null)
+    expect((await again).find((s) => s.course.id === ID)).not.toHaveProperty('defaultDeadline')
+  })
+
   it('旧版本（热更新退回）读写配置时原样留着这个字段；以后的版本写的认不出的规则当没设，也不删', async () => {
     const ctx = await setup()
     setCourseDeadlineRule(ctx, ID, DAYS7)
@@ -353,6 +377,22 @@ describe('谁优先：手动 > README 里的（AI / 规则）> 课程默认', ()
     expect(needsReminder(a['assignment-05'])).toBe(true)
     // AI 判断不是作业（隐藏了）：不按默认
     expect(a.CODE).toMatchObject({ hidden: true, deadline: null })
+  })
+
+  it('没有课程库的课（你自己的仓库、清掉了课程库链接）不按课程默认：「发布时间」是你自己第一次提交的时间，不是老师发布的', async () => {
+    const ctx = await setup()
+    setCourseDeadlineRule(ctx, ID, DAYS7)
+    ctx.config.update((c) => {
+      c.courses = c.courses.map((x) => (x.id === ID ? { ...x, upstreamUrl: null, upstreamSource: null } : x))
+    })
+    const list = await listAssignments(ctx)
+    const a = byDir(list)
+    expect(a['assignment-02']).toMatchObject({ hidden: false, deadline: null, deadlineSource: null })
+    expect(a['assignment-02'].publishedAt).toBeTruthy()
+    expect(a['assignment-02'].defaultRule).toBeUndefined()
+    expect(list.filter((x) => x.deadlineSource === 'course')).toEqual([])
+    // README 里写了的照旧
+    expect(a['assignment-01']).toMatchObject({ deadlineSource: 'regex' })
   })
 
   it('手动添加的作业建在作业库里的文件夹不按课程默认（截止时间是那个手动作业这一期的）', async () => {

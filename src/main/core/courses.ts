@@ -287,6 +287,11 @@ export async function addCourse(ctx: AppContext, input: AddCourseInput): Promise
   ctx.config.update((c) => {
     c.courses.push(course)
     delete c.courseState[id]
+    // 新加的课没有默认截止时间：热更新退回的旧版本移除这门课时不认识 courseDeadlines，可能留下了以前的
+    if (c.courseDeadlines?.[id]) {
+      delete c.courseDeadlines[id]
+      if (!Object.keys(c.courseDeadlines).length) delete c.courseDeadlines
+    }
     // 下载完成前退出了应用：下次同步接着下载（见 canReclone）
     if (!reused) c.courseState[id] = { pendingClone: true }
   })
@@ -540,13 +545,11 @@ export async function getCourseStatus(ctx: AppContext, courseId: string): Promis
     dirtyFiles: 0,
     stashPending: !!st.stashPending
   }
-  const rule = courseDeadlineRule(ctx, courseId)
-  if (rule) status.defaultDeadline = rule
   const cwd = course.localPath
   // clone 进行中也显示进度（此时仓库还不完整，不做统计）
   if (!isRepo(cwd) || busy?.phase === 'clone') {
     status.state = busy ? { kind: 'busy', ...busy } : canReclone(ctx, course) ? { kind: 'not_cloned' } : { kind: 'not_cloned', moved: true }
-    return status
+    return withDeadlineRule(ctx, status)
   }
   try {
     const [unpushed, mine, behind, behindOrigin, entries, conflict, problem] = await Promise.all([
@@ -572,11 +575,23 @@ export async function getCourseStatus(ctx: AppContext, courseId: string): Promis
     const message = err instanceof Error ? err.message : String(err)
     status.state = { kind: 'error', message: `读取仓库状态失败：${message}`, detail: errorDetail(err) }
   }
+  return withDeadlineRule(ctx, status)
+}
+
+/**
+ * 默认截止时间在算完 git 状态、要返回时才读：算的时候改了规则（编辑课程里改名又改默认截止时间：改名触发的重新读课程列表先发出去），
+ * 返回的也是改过的，不会盖掉 setDefaultDeadline 返回的新状态
+ */
+function withDeadlineRule(ctx: AppContext, status: CourseStatus): CourseStatus {
+  const rule = courseDeadlineRule(ctx, status.course.id)
+  if (rule) status.defaultDeadline = rule
+  else delete status.defaultDeadline
   return status
 }
 
 export async function listCourseStatuses(ctx: AppContext): Promise<CourseStatus[]> {
-  return Promise.all(ctx.config.get().courses.map((c) => getCourseStatus(ctx, c.id)))
+  // 每门课的状态先后算完：默认截止时间等全部算完再读一遍（理由同 withDeadlineRule）
+  return (await Promise.all(ctx.config.get().courses.map((c) => getCourseStatus(ctx, c.id)))).map((s) => withDeadlineRule(ctx, s))
 }
 
 /** 计算课程状态并发送 { type: 'course-status' } 事件；任何模块改变了仓库状态后都应调用 */

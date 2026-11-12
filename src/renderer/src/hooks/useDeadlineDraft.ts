@@ -21,7 +21,7 @@ export interface DeadlineDraft {
   /** 「这个作业没有截止时间」（不按 README、也不按课程默认） */
   none: boolean
   setNone(v: boolean): void
-  /** 知道这个作业的发布时间：可以「以后这门课没写截止时间的作业都按这个规则」 */
+  /** 这门课有课程库、知道这个作业的发布时间：可以「以后这门课没写截止时间的作业都按这个规则」 */
   canOffer: boolean
   ruleOn: boolean
   setRuleOn(v: boolean): void
@@ -40,14 +40,15 @@ export interface DeadlineDraft {
 
 /**
  * 修改截止时间弹窗的状态（逻辑部分；样子在 DeadlineModal）：选一个时间，或者「这个作业没有截止时间」；
- * 选了时间可以顺便设成这门课的默认截止时间——按这个作业的发布时间推出「发布后 N 天 HH:MM」（默认）或「发布后的下一个周X HH:MM」，都是北京时间
+ * 选了时间可以顺便设成这门课的默认截止时间——按这个作业的发布时间推出「发布后 N 天 HH:MM」（默认）或「发布后的下一个周X HH:MM」，都是北京时间。
+ * courseRepo：这门课有课程库（没有时用不了默认截止时间：没有老师发布的时间）
  */
-export function useDeadlineDraft(item: AssignmentInfo, courseRule: CourseDeadlineRule | null): DeadlineDraft {
+export function useDeadlineDraft(item: AssignmentInfo, courseRule: CourseDeadlineRule | null, courseRepo: boolean): DeadlineDraft {
   const [value, setValue] = useState<Dayjs | null>(item.deadline ? dayjs(item.deadline) : null)
   const [none, setNone] = useState(item.deadlineSource === 'manual' && !item.deadline)
   const [ruleOn, setRuleOn] = useState(false)
   const [ruleKind, setRuleKind] = useState<CourseDeadlineRule['kind']>('days')
-  const canOffer = !!item.publishedAt
+  const canOffer = courseRepo && !!item.publishedAt
   const picked = value ? toBeijingIso(value) : null
   const wantsRule = canOffer && ruleOn && !none
   const derived = wantsRule && picked ? deriveRule(ruleKind, item.publishedAt!, picked) : null

@@ -19,6 +19,8 @@ interface Props {
   open: boolean
   /** 这门课现在的默认截止时间（没设为 null） */
   courseRule: CourseDeadlineRule | null
+  /** 这门课有课程库（没有时用不了默认截止时间，不提供「以后都按这个规则」） */
+  courseRepo: boolean
   onOk(result: DeadlineResult): Promise<void>
   onCancel(): void
   /** 关闭的动画放完了 */
@@ -26,16 +28,19 @@ interface Props {
 }
 
 /** 修改截止时间：选一个时间（可以顺便设成这门课的默认截止时间），或者「这个作业没有截止时间」 */
-export default function DeadlineModal({ item, open, courseRule, onOk, onCancel, afterClose }: Props): React.JSX.Element {
+export default function DeadlineModal({ item, open, courseRule, courseRepo, onOk, onCancel, afterClose }: Props): React.JSX.Element {
   const now = useNow()
-  const d = useDeadlineDraft(item, courseRule)
+  const d = useDeadlineDraft(item, courseRule, courseRepo)
   const [saving, setSaving] = useState(false)
   const rule = d.derived && 'rule' in d.derived ? d.derived.rule : null
   const error = d.derived && 'error' in d.derived ? d.derived.error : null
   // 收起的动画里照样显示上一次的规则（不然收起时变成空的）
-  const shownRule = useRef<{ rule: CourseDeadlineRule | null; error: string | null; gives: string | null }>({ rule: null, error: null, gives: null })
-  if (d.derived) shownRule.current = { rule, error, gives: d.ruleGives }
+  const shownRule = useRef<{ rule: CourseDeadlineRule | null; error: string | null }>({ rule: null, error: null })
+  if (d.derived) shownRule.current = { rule, error }
   const shown = shownRule.current
+  // 按规则这个作业是什么时候（和选的不一样时才说；清掉了选的时间、换了规则就收起，收起的动画里照样显示上一次的）
+  const shownGives = useRef(d.ruleGives)
+  if (d.ruleGives) shownGives.current = d.ruleGives
   const offerOpen = d.canOffer && !d.none
   // 这台电脑不在北京时间：选的时间在北京是几点（收起的动画里照样显示上一次的）
   const hint = d.value && !d.none ? beijingHint(toBeijingIso(d.value)) : null
@@ -122,14 +127,15 @@ export default function DeadlineModal({ item, open, courseRule, onOk, onCancel, 
                       ? `规则：${ruleLabel(shown.rule, now)}${d.sameAsCourse ? '（和这门课现在的默认一样）' : ''}`
                       : ''}
               </p>
-              {shown.rule && shown.gives && !shown.error && (
-                <p className={styles.note}>
-                  按这个规则，这个作业是 {withBeijing(shown.gives, now)}；这次保存的是你选的时间。
+              <Reveal open={!!d.ruleGives}>
+                <p className={cx(styles.note, styles.gives)}>
+                  按这个规则，这个作业是 {shownGives.current && withBeijing(shownGives.current, now)}；这次保存的是你选的时间。
                 </p>
-              )}
+              </Reveal>
               <p className={styles.note}>
                 {item.publishedAt && `这个作业 ${withBeijing(item.publishedAt, now)} 发布。`}
-                README 里写了截止时间的、你手动设置过的作业不受影响；{courseRule && !d.sameAsCourse ? `会替换这门课现在的默认（${ruleLabel(courseRule)}）；` : ''}
+                已经发布的、README 里没写截止时间的作业（包括以前的）也马上按它算；README 里写了的、你手动设置过的不受影响；
+                {courseRule && !d.sameAsCourse ? `会替换这门课现在的默认（${ruleLabel(courseRule, now)}）；` : ''}
                 之后可以在「课程管理 → 编辑」里改。
               </p>
             </div>

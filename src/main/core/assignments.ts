@@ -370,8 +370,9 @@ export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: stri
     const archived = ov.archived ?? false
     const hidden = ov.hidden ?? !(ex.isAssignment || looksLikeAssignmentDir(dir))
     // 手动设置的（包括「没有截止时间」）优先，然后是 README 里找到的（AI / 规则）；都没有的、没隐藏的才按这门课的默认截止时间算（要有发布时间）。
+    // 没有课程库时不按默认：那时的「发布时间」是你自己第一次提交这个文件夹的时间，不是老师发布的。
     // AI 还在提取时也先按默认的显示（和规则找到的一样，AI 找到了再换掉；提取中的不提醒，见 reminders.ts 的 needsReminder）
-    const byCourse = !manual && !ex.deadline && !hidden && rule && pub ? ruleDeadline(rule, pub.first) : null
+    const byCourse = !manual && !ex.deadline && !hidden && upstreamSha && rule && pub ? ruleDeadline(rule, pub.first) : null
     const deadline = manual ? (ov.deadline ?? null) : (ex.deadline ?? byCourse)
     const category = archived || status === 'submitted' ? 'history' : 'ongoing'
     const info: AssignmentInfo = {

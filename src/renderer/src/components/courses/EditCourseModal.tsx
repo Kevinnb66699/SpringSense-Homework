@@ -89,6 +89,10 @@ export default function EditCourseModal({ course, open, status, newest, onOk, on
     }
   }
   const upstreamInvalid = !!upstream.trim() && !parseRepoUrl(upstream)
+  // 课程库链接空着：用不了默认截止时间（按老师在课程库里发布作业的时间算），不能改、也不保存
+  const noCourseRepo = !upstream.trim()
+  const deadlineInvalid = !noCourseRepo && !deadline.valid
+  const deadlineChanged = !noCourseRepo && deadline.changed
 
   const submit = async (): Promise<void> => {
     if (moving) return
@@ -97,11 +101,11 @@ export default function EditCourseModal({ course, open, status, newest, onOk, on
     if (n !== course.name) patch.name = n
     const u = upstream.trim() || null
     if (u !== course.upstreamUrl) patch.upstreamUrl = u
-    if (!deadline.valid) return
-    if (Object.keys(patch).length === 0 && !deadline.changed) return onCancel()
+    if (deadlineInvalid) return
+    if (Object.keys(patch).length === 0 && !deadlineChanged) return onCancel()
     setSaving(true)
     try {
-      await onOk(patch, deadline.changed ? deadline.rule : undefined)
+      await onOk(patch, deadlineChanged ? deadline.rule : undefined)
     } finally {
       setSaving(false)
     }
@@ -140,7 +144,7 @@ export default function EditCourseModal({ course, open, status, newest, onOk, on
           <Btn size="lg" disabled={moving} onClick={cancel}>
             取消
           </Btn>
-          <Btn variant="primary" size="lg" className={styles.save} loading={saving} disabled={upstreamInvalid || !deadline.valid || moving} onClick={() => void submit()}>
+          <Btn variant="primary" size="lg" className={styles.save} loading={saving} disabled={upstreamInvalid || deadlineInvalid || moving} onClick={() => void submit()}>
             保存
           </Btn>
         </div>
@@ -186,7 +190,7 @@ export default function EditCourseModal({ course, open, status, newest, onOk, on
           )}
         </div>
 
-        <DefaultDeadlineField draft={deadline} newest={newest} />
+        <DefaultDeadlineField draft={deadline} newest={newest} noCourseRepo={noCourseRepo} />
 
         <div className={styles.field}>
           <span className={styles.label}>本地位置</span>
