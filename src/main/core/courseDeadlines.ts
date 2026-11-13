@@ -13,7 +13,7 @@ export function courseDeadlineRule(ctx: AppContext, courseId: string): CourseDea
 export function setCourseDeadlineRule(ctx: AppContext, courseId: string, rule: unknown): CourseDeadlineRule | null {
   requireCourse(ctx, courseId)
   const clean = rule === null ? null : cleanRule(rule)
-  if (rule !== null && !clean) throw new UserError(`默认截止时间不对：要是「发布后 ${RULE_DAYS_MIN}–${RULE_DAYS_MAX} 天」或「发布后的下一个星期几」，时间是 HH:MM`)
+  if (rule !== null && !clean) throw new UserError(`默认截止时间不对：要是「发布后 ${RULE_DAYS_MIN}–${RULE_DAYS_MAX} 天」或「发布后的下周几」，时间是 HH:MM`)
   if (sameRule(clean, courseDeadlineRule(ctx, courseId))) return clean
   ctx.config.update((c) => {
     const all = { ...c.courseDeadlines }

@@ -47,7 +47,8 @@ function beijingIso(t: number): string {
 
 /**
  * 按规则算出的截止时间（带 +08:00 的 ISO）：days = 发布时间在北京是哪天，往后 days 天的 time；
- * weekday = 发布之后（不含：正好在那个钟点发布的算下一周）第一个北京时间的星期 weekday 的 time。发布时间不对返回 null
+ * weekday = 「下周X」：发布那一周（北京时间，周一到周日算一周）的下一周里星期 weekday 的 time（周二发布、规则下周三 → 下一周的周三，不是第二天；
+ * 周日发布 → 三天后的周三，已经是下一周了）。发布时间不对返回 null
  */
 export function ruleDeadline(rule: CourseDeadlineRule, publishedAt: string | Date): string | null {
   const t = new Date(publishedAt).getTime()
@@ -55,9 +56,9 @@ export function ruleDeadline(rule: CourseDeadlineRule, publishedAt: string | Dat
   const p = beijingParts(t)
   const [h, mi] = rule.time.split(':').map(Number)
   if (rule.kind === 'days') return beijingIso(fromBeijing(p.y, p.mo, p.d + rule.days, h, mi))
-  let at = fromBeijing(p.y, p.mo, p.d + ((rule.weekday - p.day + 7) % 7), h, mi)
-  if (at <= t) at += 7 * DAY_MS
-  return beijingIso(at)
+  // 周一是一周的第 0 天：发布那天是这一周的第几天、规则的星期几是一周的第几天
+  const sinceMonday = (p.day + 6) % 7
+  return beijingIso(fromBeijing(p.y, p.mo, p.d - sinceMonday + 7 + ((rule.weekday + 6) % 7), h, mi))
 }
 
 /** 这台电脑在 at 那时是不是北京时间（UTC+8） */
@@ -66,10 +67,10 @@ export function onBeijingTime(at: Date): boolean {
 }
 
 /**
- * 「发布后 7 天 08:00」/「发布后的下一个周四 08:00」。传了 now、这台电脑这时不在北京时间时后面加「（北京时间）」（写的是北京的钟点）
+ * 「发布后 7 天 08:00」/「发布后的下周四 08:00」。传了 now、这台电脑这时不在北京时间时后面加「（北京时间）」（写的是北京的钟点）
  */
 export function ruleLabel(rule: CourseDeadlineRule, now?: Date): string {
-  const label = rule.kind === 'days' ? `发布后 ${rule.days} 天 ${rule.time}` : `发布后的下一个${WEEKDAY_NAMES[rule.weekday]} ${rule.time}`
+  const label = rule.kind === 'days' ? `发布后 ${rule.days} 天 ${rule.time}` : `发布后的下${WEEKDAY_NAMES[rule.weekday]} ${rule.time}`
   return now && !onBeijingTime(now) ? `${label}（北京时间）` : label
 }
 

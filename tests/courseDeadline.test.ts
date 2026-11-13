@@ -51,21 +51,28 @@ describe('规则怎么算（北京时间）', () => {
     expect(ruleDeadline({ kind: 'weekday', weekday: 1, time: '08:00' }, '2026-12-31T10:00:00+08:00')).toBe('2027-01-04T08:00:00+08:00')
   })
 
-  it('发布后的下一个周X HH:MM：发布之后（不含）第一个；正好在那个钟点发布的算下一周', () => {
-    const thu = '2026-10-15T13:34:00+08:00' // 周四
+  it('发布后的下周X HH:MM：发布那一周（周一到周日）的下一周里的周X，不是发布后的下一个周X', () => {
+    const thu = '2026-10-15T13:34:00+08:00' // 周四；这一周是 10 月 12 日（周一）到 18 日（周日），下一周是 19 日到 25 日
     expect(ruleDeadline({ kind: 'weekday', weekday: 4, time: '08:20' }, thu)).toBe('2026-10-22T08:20:00+08:00')
-    expect(ruleDeadline({ kind: 'weekday', weekday: 4, time: '14:00' }, thu)).toBe('2026-10-15T14:00:00+08:00')
+    expect(ruleDeadline({ kind: 'weekday', weekday: 4, time: '14:00' }, thu)).toBe('2026-10-22T14:00:00+08:00')
     expect(ruleDeadline({ kind: 'weekday', weekday: 1, time: '08:00' }, thu)).toBe('2026-10-19T08:00:00+08:00')
-    expect(ruleDeadline({ kind: 'weekday', weekday: 0, time: '21:00' }, thu)).toBe('2026-10-18T21:00:00+08:00')
+    expect(ruleDeadline({ kind: 'weekday', weekday: 0, time: '21:00' }, thu)).toBe('2026-10-25T21:00:00+08:00')
     expect(ruleDeadline({ kind: 'weekday', weekday: 3, time: '08:00' }, thu)).toBe('2026-10-21T08:00:00+08:00')
-    // 正好在规则的那一刻发布：不算这一刻，下一周
-    expect(ruleDeadline({ kind: 'weekday', weekday: 4, time: '08:00' }, '2026-10-15T08:00:00+08:00')).toBe('2026-10-22T08:00:00+08:00')
-    expect(ruleDeadline({ kind: 'weekday', weekday: 4, time: '08:00' }, '2026-10-15T07:59:59+08:00')).toBe('2026-10-15T08:00:00+08:00')
+    // issue #48 的反馈：周二 17:46 发布、规则下周三 08:00 → 下一周的周三（11 月 18 日），不是第二天
+    expect(ruleDeadline({ kind: 'weekday', weekday: 3, time: '08:00' }, '2026-11-10T17:46:00+08:00')).toBe('2026-11-18T08:00:00+08:00')
+    // 周一发布也是下一周；周日发布（这一周的最后一天）：下一周的周三就在三天后
+    expect(ruleDeadline({ kind: 'weekday', weekday: 3, time: '08:00' }, '2026-11-09T09:00:00+08:00')).toBe('2026-11-18T08:00:00+08:00')
+    expect(ruleDeadline({ kind: 'weekday', weekday: 3, time: '08:00' }, '2026-11-15T22:00:00+08:00')).toBe('2026-11-18T08:00:00+08:00')
+    // 发布的钟点在规则之前、之后都一样
+    expect(ruleDeadline({ kind: 'weekday', weekday: 4, time: '08:00' }, '2026-10-15T07:59:59+08:00')).toBe('2026-10-22T08:00:00+08:00')
     expect(ruleDeadline({ kind: 'weekday', weekday: 4, time: '08:00' }, '2026-10-15T08:00:01+08:00')).toBe('2026-10-22T08:00:00+08:00')
+    // 跨年：2026 年 12 月 30 日（周三）发布 → 下一周从 2027 年 1 月 4 日（周一）起
+    expect(ruleDeadline({ kind: 'weekday', weekday: 3, time: '21:00' }, '2026-12-30T10:00:00+08:00')).toBe('2027-01-06T21:00:00+08:00')
     // 「发布后 N 天」正好在那个钟点发布也照样是 N 天后
     expect(ruleDeadline(DAYS7, '2026-10-15T08:00:00+08:00')).toBe('2026-10-22T08:00:00+08:00')
-    // 星期几按北京：洛杉矶的周三晚上 = 北京的周四
-    expect(ruleDeadline({ kind: 'weekday', weekday: 4, time: '20:00' }, '2026-10-14T22:00:00-07:00')).toBe('2026-10-15T20:00:00+08:00')
+    // 哪一周按北京：洛杉矶的周日晚上 = 北京的周一（已经是新的一周）→ 再下一周的周一
+    expect(ruleDeadline({ kind: 'weekday', weekday: 1, time: '08:00' }, '2026-10-18T22:00:00-07:00')).toBe('2026-10-26T08:00:00+08:00')
+    expect(ruleDeadline({ kind: 'weekday', weekday: 4, time: '20:00' }, '2026-10-14T22:00:00-07:00')).toBe('2026-10-22T20:00:00+08:00')
   })
 
   it('这台电脑在洛杉矶（有夏令时）还是在北京，算出来的一样；跨过美国夏令时结束那天也一样', () => {
@@ -79,7 +86,7 @@ describe('规则怎么算（北京时间）', () => {
     const shanghai = inZone('Asia/Shanghai', run)
     const la = inZone('America/Los_Angeles', run)
     expect(la).toEqual(shanghai)
-    expect(shanghai).toEqual(['2026-11-05T08:00:00+08:00', '2026-11-03T01:30:00+08:00', '2026-03-09T23:30:00+08:00', '2026-03-08T02:30:00+08:00'])
+    expect(shanghai).toEqual(['2026-11-05T08:00:00+08:00', '2026-11-03T01:30:00+08:00', '2026-03-09T23:30:00+08:00', '2026-03-15T02:30:00+08:00'])
   })
 
   it('发布时间不对返回 null', () => {
@@ -88,9 +95,9 @@ describe('规则怎么算（北京时间）', () => {
 })
 
 describe('规则的写法、校验、推出规则', () => {
-  it('写法：发布后 7 天 08:00 / 发布后的下一个周四 08:20；电脑不在北京时间时加「（北京时间）」', () => {
+  it('写法：发布后 7 天 08:00 / 发布后的下周四 08:20；电脑不在北京时间时加「（北京时间）」', () => {
     expect(ruleLabel(DAYS7)).toBe('发布后 7 天 08:00')
-    expect(ruleLabel({ kind: 'weekday', weekday: 4, time: '08:20' })).toBe('发布后的下一个周四 08:20')
+    expect(ruleLabel({ kind: 'weekday', weekday: 4, time: '08:20' })).toBe('发布后的下周四 08:20')
     const now = new Date('2026-11-12T12:00:00+08:00')
     expect(inZone('Asia/Shanghai', () => [onBeijingTime(now), ruleLabel(DAYS7, now)])).toEqual([true, '发布后 7 天 08:00'])
     expect(inZone('America/Los_Angeles', () => [onBeijingTime(now), ruleLabel(DAYS7, now)])).toEqual([false, '发布后 7 天 08:00（北京时间）'])
@@ -308,7 +315,7 @@ describe('谁优先：手动 > README 里的（AI / 规则）> 课程默认', ()
     const list = await listAssignments(ctx)
     expect(list.map((x) => x.dir)).toEqual(['assignment-02', 'assignment-03', 'assignment-01', 'assignment-05', 'CODE'])
 
-    // 下一个周四 08:20：9 月 20 日（周日）发布的 → 9 月 24 日；10 月 15 日（周四）13:34 发布的 → 10 月 22 日
+    // 下周四 08:20：9 月 20 日（周日，那一周的最后一天）发布的 → 9 月 24 日；10 月 15 日（周四）13:34 发布的 → 10 月 22 日
     setCourseDeadlineRule(ctx, ID, { kind: 'weekday', weekday: 4, time: '08:20' })
     a = byDir(await scanCourseAssignments(ctx, ctx.config.course(ID)!))
     expect(a['assignment-02'].deadline).toBe('2026-09-24T08:20:00+08:00')

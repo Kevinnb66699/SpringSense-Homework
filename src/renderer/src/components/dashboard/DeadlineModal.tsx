@@ -115,7 +115,7 @@ export default function DeadlineModal({ item, open, courseRule, courseRepo, onOk
                 onChange={d.setRuleKind}
                 options={[
                   { value: 'days', label: '发布后几天' },
-                  { value: 'weekday', label: '发布后的下一个星期几' }
+                  { value: 'weekday', label: '发布后的下周几' }
                 ]}
               />
               <p className={cx(styles.ruleText, shown.error && styles.ruleError)} role="status">

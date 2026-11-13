@@ -109,12 +109,12 @@ test('设默认截止时间：「修改截止时间」里顺便设、「课程�
     await expect(dialog.getByRole('status')).toHaveText('规则：发布后 7 天 08:20')
     await expect(dialog.getByText(/已经发布的、README 里没写截止时间的作业（包括以前的）也马上按它算/)).toBeVisible()
     await shots(page, 'deadline-modal-rule', dialog)
-    // 换成「发布后的下一个星期几」：发布那天 13:34 之后的下一个同一天 08:20 = 选的那天
-    await dialog.getByRole('radio', { name: '发布后的下一个星期几' }).click()
+    // 换成「发布后的下周几」：发布那一周的下一周里的同一天 08:20 = 选的那天（发布后 7 天）
+    await dialog.getByRole('radio', { name: '发布后的下周几' }).click()
     const weekday = WEEKDAY_NAMES[new Date(Date.parse(picked) + BJ).getUTCDay()]
-    await expect(dialog.getByRole('status')).toHaveText(`规则：发布后的下一个${weekday} 08:20`)
+    await expect(dialog.getByRole('status')).toHaveText(`规则：发布后的下${weekday} 08:20`)
     await shots(page, 'deadline-modal-weekday', dialog)
-    // 选两周后的同一天：按「下一个周X」这个作业是一周后，说一下；那句展开收起，不在有 gap 的一列里
+    // 选两周后的同一天：按「下周X」这个作业是一周后，说一下；那句展开收起，不在有 gap 的一列里
     await fillPicker(picker, pickerText(ruleDeadline({ kind: 'days', days: 14, time: '08:20' }, pub4)!))
     const gives = dialog.getByText(/按这个规则，这个作业是/)
     await expect(gives).toContainText(new RegExp(cardDate(picked).source.replace(' 截止', '')))
@@ -172,11 +172,11 @@ test('设默认截止时间：「修改截止时间」里顺便设、「课程�
     await expect(preview).toContainText('例：最新的「新作业」')
     await expect(preview).toContainText(cardDate(ruleDeadline(rule, pub3)!).source.replace(' 截止', ''))
     await shots(page, 'edit-days', dialog)
-    // 「发布后的下一个星期几」：还没选星期几时不能保存
-    await dialog.getByRole('radio', { name: '发布后的下一个星期几' }).click()
+    // 「发布后的下周几」：还没选星期几时不能保存
+    await dialog.getByRole('radio', { name: '发布后的下周几' }).click()
     await expect(preview).toHaveText('选一个星期几。')
     await expect(dialog.getByRole('button', { name: '保存' })).toBeDisabled()
-    // 后天（北京时间）是星期几：最新的作业（昨天发布）按它在后天截止
+    // 后天（北京时间）是星期几：最新的作业（昨天发布）按它是下一周的那一天（预览和共用的 ruleDeadline 算的一样）
     const day = (new Date(Date.now() + BJ).getUTCDay() + 2) % 7
     await dialog.getByRole('group', { name: '星期几' }).getByRole('button', { name: WEEKDAY_NAMES[day].slice(1), exact: true }).click()
     await expect(preview).toContainText(cardDate(ruleDeadline({ kind: 'weekday', weekday: day, time: '08:00' }, pub3)!).source.replace(' 截止', ''))
@@ -340,14 +340,14 @@ for (const material of ['liquid', 'frost'] as const)
       // 默认填的是课程默认算出来的那个时刻（洛杉矶的本地时间显示），推出来还是「发布后 7 天 08:00」
       await expect(modal.getByRole('status')).toHaveText('规则：发布后 7 天 08:00（北京时间）（和这门课现在的默认一样）')
       await shots(page, `la-${material}-deadline-modal`, modal)
-      // 换成「下一个星期几」：和现在的默认不一样，说会替换它（也写北京时间）；保存后的提示也写北京时间
-      await modal.getByRole('radio', { name: '发布后的下一个星期几' }).click()
+      // 换成「下周几」：和现在的默认不一样，说会替换它（也写北京时间）；保存后的提示也写北京时间
+      await modal.getByRole('radio', { name: '发布后的下周几' }).click()
       const weekday = WEEKDAY_NAMES[g.getUTCDay()]
-      await expect(modal.getByRole('status')).toHaveText(`规则：发布后的下一个${weekday} 08:00（北京时间）`)
+      await expect(modal.getByRole('status')).toHaveText(`规则：发布后的下${weekday} 08:00（北京时间）`)
       await expect(modal.getByText('会替换这门课现在的默认（发布后 7 天 08:00（北京时间））', { exact: false })).toBeVisible()
       await shots(page, `la-${material}-deadline-modal-replace`, modal)
       await modal.getByRole('button', { name: '保存' }).click()
-      await expect(toast(page, `截止时间已更新；2026-TEST 没写截止时间的作业（包括以前的）都按「发布后的下一个${weekday} 08:00（北京时间）」`)).toBeVisible()
+      await expect(toast(page, `截止时间已更新；2026-TEST 没写截止时间的作业（包括以前的）都按「发布后的下${weekday} 08:00（北京时间）」`)).toBeVisible()
       await expect(modal).toHaveCount(0)
     } finally {
       await app.close()

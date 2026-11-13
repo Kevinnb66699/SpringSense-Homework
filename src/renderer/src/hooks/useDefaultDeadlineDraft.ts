@@ -14,7 +14,7 @@ export interface DefaultDeadlineDraft {
   setKind(k: DefaultDeadlineKind): void
   days: number | null
   setDays(n: number | null): void
-  /** 「下一个星期几」：0 = 周日；还没选为 null */
+  /** 「下周几」：0 = 周日；还没选为 null */
   weekday: number | null
   setWeekday(d: number): void
   /** 钟点（北京时间；只用时和分） */
@@ -38,7 +38,7 @@ export function newestAssignment(items: AssignmentInfo[], courseId: string): Ass
   return newest
 }
 
-/** 编辑课程里「默认截止时间」的状态（逻辑部分；样子在 DefaultDeadlineField）：不设 / 发布后 N 天 HH:MM / 发布后的下一个周X HH:MM，都是北京时间 */
+/** 编辑课程里「默认截止时间」的状态（逻辑部分；样子在 DefaultDeadlineField）：不设 / 发布后 N 天 HH:MM / 发布后的下周X HH:MM，都是北京时间 */
 export function useDefaultDeadlineDraft(initial: CourseDeadlineRule | null, newest: AssignmentInfo | null): DefaultDeadlineDraft {
   // 打开时的规则：和它比改没改（之后课程状态刷新了也不变）
   const [base] = useState(initial)

@@ -24,7 +24,7 @@ function ownDeadline(a: AssignmentInfo): string | null {
   return null
 }
 
-/** 编辑课程里的「默认截止时间」（状态在 useDefaultDeadlineDraft）：不设 / 发布后几天 / 发布后的下一个星期几 + 钟点，下面预览最新的作业按它是什么时候 */
+/** 编辑课程里的「默认截止时间」（状态在 useDefaultDeadlineDraft）：不设 / 发布后几天 / 发布后的下周几 + 钟点，下面预览最新的作业按它是什么时候 */
 export default function DefaultDeadlineField({ draft: d, newest, noCourseRepo }: Props): React.JSX.Element {
   const now = useNow()
   // 这台电脑不在北京时间：钟点后面写「北京」
@@ -67,7 +67,7 @@ export default function DefaultDeadlineField({ draft: d, newest, noCourseRepo }:
           options={[
             { value: 'off', label: '不设' },
             { value: 'days', label: '发布后几天' },
-            { value: 'weekday', label: '发布后的下一个星期几' }
+            { value: 'weekday', label: '发布后的下周几' }
           ]}
         />
         <Reveal open={!noCourseRepo && d.kind === 'days'}>
@@ -87,7 +87,7 @@ export default function DefaultDeadlineField({ draft: d, newest, noCourseRepo }:
         </Reveal>
         <Reveal open={!noCourseRepo && d.kind === 'weekday'}>
           <div className={styles.ruleRow}>
-            <span>发布后的下一个</span>
+            <span>发布后的下周</span>
             <div role="group" aria-label="星期几" className={manual.days}>
               {WEEKDAY_ORDER.map((day) => (
                 <button key={day} type="button" aria-pressed={d.weekday === day} className={cx(manual.day, d.weekday === day && manual.dayOn)} onClick={() => d.setWeekday(day)}>

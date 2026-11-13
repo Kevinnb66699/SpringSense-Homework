@@ -29,7 +29,7 @@ export interface DeadlineDraft {
   setRuleKind(k: CourseDeadlineRule['kind']): void
   /** 选的时间推出来的规则（推不出来时是原因）；没选时间、不要规则时为 null */
   derived: { rule: CourseDeadlineRule } | { error: string } | null
-  /** 按推出来的规则这个作业该是什么时候（「下一个周X」时可能和选的不一样）；一样为 null */
+  /** 按推出来的规则这个作业该是什么时候（「下周X」时可能和选的不一样）；一样为 null */
   ruleGives: string | null
   /** 推出来的和这门课现在的默认一样 */
   sameAsCourse: boolean
@@ -40,7 +40,7 @@ export interface DeadlineDraft {
 
 /**
  * 修改截止时间弹窗的状态（逻辑部分；样子在 DeadlineModal）：选一个时间，或者「这个作业没有截止时间」；
- * 选了时间可以顺便设成这门课的默认截止时间——按这个作业的发布时间推出「发布后 N 天 HH:MM」（默认）或「发布后的下一个周X HH:MM」，都是北京时间。
+ * 选了时间可以顺便设成这门课的默认截止时间——按这个作业的发布时间推出「发布后 N 天 HH:MM」（默认）或「发布后的下周X HH:MM」，都是北京时间。
  * courseRepo：这门课有课程库（没有时用不了默认截止时间：没有老师发布的时间）
  */
 export function useDeadlineDraft(item: AssignmentInfo, courseRule: CourseDeadlineRule | null, courseRepo: boolean): DeadlineDraft {
