@@ -55,6 +55,11 @@ export function setUnsaved(unsaved: boolean): void {
   window.bridge.setUnsaved(unsaved)
 }
 
+/** 告诉主进程编辑器里有没保存的修改的是哪些文件（AI 工具不改、不提交它们） */
+export function setUnsavedFiles(files: { courseId: string; path: string }[]): void {
+  window.bridge.setUnsavedFiles(files)
+}
+
 /** 主进程关闭窗口前请求"全部保存"：handler 返回是否全部保存成功。返回取消注册函数 */
 export function onSaveAllRequest(handler: () => Promise<boolean>): () => void {
   return window.bridge.onSaveAllRequest(handler)

@@ -109,8 +109,11 @@ export function useWorkspace(courseId: string, dir: string, openPath?: string) {
     beforeChange: tabs.settle,
     onChanged: (r) => {
       tabs.flush()
-      for (const p of r.removed) tabs.closeUnder(p)
+      // AI 工具改了的文件（修改）撤销 / 重做：同一个路径拿走又放回来，是换了一版内容——标签留着，从磁盘重新读（没保存的在撤销前已经存好、跟着那一版放着）
+      const swapped = r.removed.filter((p) => r.restored.includes(p))
+      for (const p of r.removed) if (!swapped.includes(p)) tabs.closeUnder(p)
       for (const m of r.moves) tabs.renamePath(m.from, m.to)
+      if (swapped.length) void tabs.reloadFromDisk(swapped, true)
       void submit.reload()
     },
     arrive: tree.arrive

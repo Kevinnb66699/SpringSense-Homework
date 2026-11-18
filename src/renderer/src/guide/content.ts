@@ -455,7 +455,7 @@ export const GUIDE_MODULES: GuideModule[] = [
   {
     id: 'settings',
     title: '设置',
-    summary: '连接 GitHub、AI 供应商、自动刷新、提醒和更新。改动自动保存。',
+    summary: '连接 GitHub、AI 供应商、自动刷新、提醒、AI 工具接入和更新。改动自动保存。',
     sections: [
       {
         id: 'set-github',
@@ -490,6 +490,17 @@ export const GUIDE_MODULES: GuideModule[] = [
           '「Git」默认用应用内置的 Git，也可以换成电脑上的系统 Git。「存储位置」是新课程默认放的文件夹，改了只影响之后添加的课程。'
         ],
         keywords: ['刷新', '提醒', 'git', '存储', '文件夹']
+      },
+      {
+        id: 'set-agent',
+        title: 'AI 工具接入（MCP / 命令行）',
+        body: [
+          '「AI 工具接入」让 Claude Code、Cursor、Codex 这些 AI 工具来用这个应用：查看课程、作业和截止时间，读作业说明和文件，改作业文件夹里的文件，刷新（拉取老师的新作业）、提交，管理备忘录和手动添加的作业。只有这台电脑上你自己的账号能连上，Token 和 Key 不会交给它们。',
+          '一键添加：在 Claude Code、Cursor、Codex 那一行点「添加」，再重新打开那个工具。没找到 claude 命令时，照着显示的那行命令在终端里运行。别的支持 MCP 的工具，用「其他支持 MCP 的工具（通用配置）」里的 JSON。',
+          '命令行：点「安装命令行工具」后，在终端里输入 springsense help 看能用的命令，比如 springsense assignments（进行中的作业）、springsense show CSF/assignment-6（作业说明）、springsense submit CSF/assignment-6（提交）。作业写成「课程代号/文件夹」。不安装也能用设置里显示的完整命令。',
+          'AI 工具改了的文件在文件栏里马上看得到，在文件栏里按 `⌘Z` 能撤销；编辑器里还没保存的文件它不会改、也不会提交。「提交」会马上推送到你的 GitHub 作业库、不再问你，只在你要它提交时才让它提交。它做了什么都会在窗口里提示，提交历史里也看得到。应用没打开时，AI 工具用到它会在后台打开它（窗口先不出来，点 Dock 图标显示）。'
+        ],
+        keywords: ['ai', 'mcp', 'claude', 'claude code', 'cursor', 'codex', '命令行', 'cli', 'springsense', '终端', 'agent']
       }
     ]
   },

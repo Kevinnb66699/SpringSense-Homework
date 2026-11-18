@@ -113,7 +113,8 @@ export const PAGE_HELP: Record<HelpPage, PageHelp> = {
     items: [
       'GitHub：Token（HTTPS 链接的课程）和 SSH 密钥（SSH 链接的课程）任选一种。',
       'AI 供应商：不填 Key 也能用免费 AI；也可以填自己的 DeepSeek 或兼容 OpenAI 接口的供应商。',
-      '自动刷新、截止提醒、菜单栏图标、提交身份、Git、存储位置、检查更新。'
+      '自动刷新、截止提醒、菜单栏图标、提交身份、Git、存储位置、检查更新。',
+      'AI 工具接入：一键添加到 Claude Code、Cursor、Codex，或者安装命令行工具 springsense。'
     ],
     shortcuts: [],
     anchor: 'settings'

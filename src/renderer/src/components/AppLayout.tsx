@@ -10,6 +10,7 @@ import { useRefresh } from '../store/refresh'
 import { useSettings } from '../store/settings'
 import { api } from '../lib/api'
 import { useAppEvent } from '../lib/useAppEvent'
+import { useAgentNotices } from '../hooks/useAgentNotices'
 import TeacherFeedback from './feedback/TeacherFeedback'
 import GuideTour from './guide/GuideTour'
 import HelpButton from './guide/HelpButton'
@@ -68,6 +69,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }): 
   const [claims, setClaims] = useState(0)
 
   useEffect(() => connectStores(), [])
+  // AI 工具（MCP / 命令行）改了东西：轻提示一下
+  useAgentNotices()
   // 点了截止提醒的系统通知：打开那个作业；点了备忘提醒：打开备忘录、定位到那条备忘（工作区里没保存的修改离开页面时会自动保存）
   useAppEvent(['open-assignment', 'open-memo', 'open-board'], (e) => {
     if (e.type === 'open-assignment') navigate(`/assignment/${encodeURIComponent(e.courseId)}/${encodeURIComponent(e.dir)}`)

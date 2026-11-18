@@ -157,7 +157,7 @@ export function historyKeyOf(e: { key: string; metaKey: boolean; ctrlKey: boolea
   return e.shiftKey ? 'redo' : 'undo'
 }
 
-const VERB: Record<FileActionKind, string> = { move: '移动', delete: '删除', rename: '重命名', create: '新建', import: '复制' }
+const VERB: Record<FileActionKind, string> = { move: '移动', delete: '删除', rename: '重命名', create: '新建', import: '复制', edit: '修改' }
 
 /** 撤销历史里的一步怎么说：移动「笔记.md」、删除 3 项 */
 export function stepLabel(kind: FileActionKind, names: string[]): string {

@@ -339,8 +339,8 @@ export interface MoveResult {
   undoId: string | null
 }
 
-/** 文件栏里能撤销 / 重做的操作：移动、删除、重命名、新建、复制进来（从 Finder 拖进来、粘贴） */
-export type FileActionKind = 'move' | 'delete' | 'rename' | 'create' | 'import'
+/** 文件栏里能撤销 / 重做的操作：移动、删除、重命名、新建、复制进来（从 Finder 拖进来、粘贴）；edit = AI 工具改了已有的文件（换回原来的内容） */
+export type FileActionKind = 'move' | 'delete' | 'rename' | 'create' | 'import' | 'edit'
 
 /** 文件栏的撤销 / 重做历史里接下来要撤销（或重做）的那一步 */
 export interface FileHistoryStep {
@@ -762,3 +762,8 @@ export type AppEvent =
   | { type: 'terminal-output'; id: string; seq: number; data: string }
   /** 终端里的 shell 退出了（code 为 null：被结束或启动失败） */
   | { type: 'terminal-exit'; id: string; code: number | null }
+  /**
+   * AI 工具（MCP / 命令行 springsense）改了东西：界面上提示一下（不挡操作）。text 如「AI 工具提交了 assignment-08（3 个文件）」；
+   * warning = 只做成了一部分（如提交了但没推送上去）；open：提示里「打开」这个作业
+   */
+  | { type: 'agent-activity'; text: string; tone: 'success' | 'warning'; open?: { courseId: string; dir: string } }

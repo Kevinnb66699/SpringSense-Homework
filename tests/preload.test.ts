@@ -34,6 +34,16 @@ describe('preload bridge', () => {
     ])
   })
 
+  it('setUnsavedFiles 把没保存的文件报给主进程（AI 工具不改、不提交它们）；不是数组的当没有', async () => {
+    const { bridge, ipcRenderer } = await loadPreload()
+    bridge.setUnsavedFiles([{ courseId: 'me__hw', path: 'a1/x.md' }])
+    bridge.setUnsavedFiles(null as never)
+    expect(ipcRenderer.send.mock.calls).toEqual([
+      ['unsaved-files', [{ courseId: 'me__hw', path: 'a1/x.md' }]],
+      ['unsaved-files', []]
+    ])
+  })
+
   it('save-all-request：运行已注册的保存函数并回复结果', async () => {
     const { bridge, ipcRenderer } = await loadPreload()
     const request = async (id: number): Promise<unknown> => {

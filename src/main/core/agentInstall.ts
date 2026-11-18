@@ -1,0 +1,104 @@
+// 命令行工具（MCP 也是它：springsense mcp）放在哪、怎么启动，socket 在哪。
+// 应用每次启动都把这一版的 out/main/agent.cjs 复制到 userData/agent/agent.cjs，并重写一个小脚本 userData/agent/springsense：
+//   ELECTRON_RUN_AS_NODE=1 exec "<这个应用的可执行文件>" "<userData>/agent/agent.cjs" "$@"
+// 这样 AI 工具的配置里写的命令一直不变（热更新、把应用挪了位置之后打开一次应用就好），学生的电脑上也不用装 Node。
+// agent.json 记下 socket 在哪、应用没在运行时怎么在后台打开它（见 shared/agent.ts 的 AgentEndpoint）
+import { createHash } from 'node:crypto'
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { AGENT_PROTOCOL, type AgentEndpoint } from '@shared/agent'
+import { ensurePrivateDir } from './agentServer'
+
+export const AGENT_SCRIPT = 'agent.cjs'
+export const AGENT_ENDPOINT = 'agent.json'
+
+export const agentDir = (userData: string): string => join(userData, 'agent')
+
+/** 小脚本的名字：Windows 上是 .cmd */
+export const shimName = (platform: NodeJS.Platform): string => (platform === 'win32' ? 'springsense.cmd' : 'springsense')
+
+export const shimPath = (userData: string, platform: NodeJS.Platform = process.platform): string => join(agentDir(userData), shimName(platform))
+
+/** macOS 的 sun_path 最多 104 字节（含结尾的 0）：再长就放到 /tmp 下自己的文件夹里 */
+const SUN_PATH_MAX = 103
+
+const hashOf = (s: string): string => createHash('sha256').update(s).digest('hex').slice(0, 16)
+
+/**
+ * socket 放在哪：SPRINGSENSE_AGENT_SOCKET（测试用，E2E 的临时文件夹路径很长）；Windows 上是按数据目录起名的命名管道；
+ * 别的系统上是 userData/agent/s.sock，路径太长时换成 /tmp/springsense-<uid>/<数据目录的 hash>.sock（文件夹 0700，见 ensurePrivateDir）
+ */
+export function agentSocketPath(userData: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
+  if (env.SPRINGSENSE_AGENT_SOCKET) return env.SPRINGSENSE_AGENT_SOCKET
+  if (platform === 'win32') return `\\\\.\\pipe\\springsense-${hashOf(userData.toLowerCase())}`
+  const p = join(agentDir(userData), 's.sock')
+  if (Buffer.byteLength(p) <= SUN_PATH_MAX) return p
+  const uid = typeof process.getuid === 'function' ? process.getuid() : 0
+  return join('/tmp', `springsense-${uid}`, `${hashOf(userData)}.sock`)
+}
+
+/** sh 里的单引号字符串（里面的 ' 写成 '\''） */
+const shQuote = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`
+
+/** 小脚本的内容：用应用自己的可执行文件当 Node 运行 agent.cjs */
+export function shimText(execPath: string, script: string, platform: NodeJS.Platform): string {
+  if (platform === 'win32')
+    return ['@echo off', 'rem SpringSense Homework 的命令行工具（应用每次启动时重写这个文件）', 'set ELECTRON_RUN_AS_NODE=1', `"${execPath}" "${script}" %*`, ''].join('\r\n')
+  return ['#!/bin/sh', '# SpringSense Homework 的命令行工具（应用每次启动时重写这个文件）', `ELECTRON_RUN_AS_NODE=1 exec ${shQuote(execPath)} ${shQuote(script)} "$@"`, ''].join('\n')
+}
+
+/** 内容不一样才写（写临时文件再改名，正在运行的命令行工具不会读到一半的文件） */
+function writeIfChanged(file: string, data: Buffer | string, mode: number): void {
+  const next = typeof data === 'string' ? Buffer.from(data, 'utf8') : data
+  let same = false
+  try {
+    same = readFileSync(file).equals(next)
+  } catch {
+    // 还没有
+  }
+  if (!same) {
+    const tmp = `${file}.tmp-${process.pid}`
+    writeFileSync(tmp, next, { mode })
+    renameSync(tmp, file)
+  }
+  chmodSync(file, mode)
+}
+
+export interface InstallHelperOptions {
+  userData: string
+  /** 这一版的 out/main/agent.cjs */
+  source: string
+  /** 应用的可执行文件（process.execPath） */
+  execPath: string
+  socket: string
+  version: string
+  /** macOS 上打包好的应用的 .app；没有为 null */
+  appBundle: string | null
+  /** 别的系统上打包好的应用的可执行文件；没有为 null */
+  exec: string | null
+  platform?: NodeJS.Platform
+}
+
+/** 放好命令行工具、小脚本和 agent.json。这一版里没有 agent.cjs（单元测试直接跑源码）时只写 agent.json；返回小脚本的路径 */
+export function installHelper(o: InstallHelperOptions): { shim: string; script: string } {
+  const platform = o.platform ?? process.platform
+  const dir = agentDir(o.userData)
+  // Windows 上没有 0700 这回事（用户目录下的 AppData 本来就只有自己能进）
+  if (platform === 'win32') mkdirSync(dir, { recursive: true })
+  else ensurePrivateDir(dir)
+  const script = join(dir, AGENT_SCRIPT)
+  const shim = join(dir, shimName(platform))
+  if (existsSync(o.source)) {
+    writeIfChanged(script, readFileSync(o.source), 0o644)
+    writeIfChanged(shim, shimText(o.execPath, script, platform), 0o755)
+  }
+  const endpoint: AgentEndpoint = { v: AGENT_PROTOCOL, socket: o.socket, app: o.appBundle, exec: o.exec, version: o.version }
+  writeIfChanged(join(dir, AGENT_ENDPOINT), JSON.stringify(endpoint, null, 2) + '\n', 0o600)
+  return { shim, script }
+}
+
+/** 打包好的 macOS 应用的 .app（可执行文件在 <x>.app/Contents/MacOS/ 下） */
+export function appBundleOf(execPath: string): string | null {
+  const m = /^(.*?\.app)\/Contents\/MacOS\/[^/]+$/.exec(execPath)
+  return m ? m[1] : null
+}

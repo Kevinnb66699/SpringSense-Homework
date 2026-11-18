@@ -787,3 +787,31 @@ describe('未保存修改', () => {
     expect(later.defaultPrevented).toBe(false)
   })
 })
+
+describe('AI 工具接入', () => {
+  it('启动时开好本机的 socket（userData/agent），命令行工具连得上；agent.json 记下 socket（开发运行：不在后台打开应用）', async () => {
+    await loadMain()
+    const sock = join(userData, 'agent', 's.sock')
+    const { AgentClient } = await import('../src/agent/client')
+    await vi.waitFor(async () => expect(await new AgentClient({ socket: sock, launch: null }).call('ping')).toMatchObject({ app: 'SpringSense Homework', protocol: 1 }))
+    expect(JSON.parse(readFileSync(join(userData, 'agent', 'agent.json'), 'utf8'))).toMatchObject({ socket: sock, app: null, exec: null })
+  })
+
+  it('命令行工具在后台打开的（--ss-background）：第一个窗口先不显示；点 Dock 图标（activate）再显示', async () => {
+    process.argv.push('--ss-background')
+    try {
+      const e = await loadMain()
+      const win = e.windows[0]
+      win.emit('ready-to-show')
+      expect(win.show).not.toHaveBeenCalled()
+      e.app.emit('activate')
+      expect(win.show).toHaveBeenCalledTimes(1)
+      expect(e.windows).toHaveLength(1)
+    } finally {
+      process.argv.splice(process.argv.indexOf('--ss-background'), 1)
+    }
+    const e = await loadMain()
+    e.windows[0].emit('ready-to-show')
+    expect(e.windows[0].show).toHaveBeenCalledTimes(1)
+  })
+})

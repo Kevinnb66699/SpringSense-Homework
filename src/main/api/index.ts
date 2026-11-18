@@ -2,6 +2,7 @@ import type { Api } from '@shared/api'
 import type { AppContext } from '../core/context'
 import type { TerminalManager } from '../core/terminal'
 import type { Updater } from '../core/updater'
+import { createAgentApi } from './agent'
 import { createAppApi } from './app'
 import { createAssignmentsApi } from './assignments'
 import { createClassmatesApi } from './classmates'
@@ -44,6 +45,7 @@ export function createApi(ctx: AppContext, updater: Updater, wallpaper: Api['wal
     positions: createPositionsApi(),
     files: createFilesApi(ctx),
     git: createGitApi(ctx),
+    agent: createAgentApi(ctx),
     conflicts: createConflictsApi(ctx)
   }
 }

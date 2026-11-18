@@ -17,6 +17,10 @@ import { undoBootAttempt, type ShellInfo } from '../boot/hot'
 import { createApi } from './api'
 import { appMenuTemplate } from './appMenu'
 import { createCustomCssApi, type CssFileDialogs } from './api/customCss'
+import { AGENT_BACKGROUND_ARG } from '@shared/agent'
+import { AGENT_SCRIPT, agentSocketPath, appBundleOf, installHelper } from './core/agentInstall'
+import { agentRedactor, createAgentHandler } from './core/agentOps'
+import { createAgentServer } from './core/agentServer'
 import { aiRelayFromEnv } from './core/aiProvider'
 import { createAutoRefresh } from './core/autoRefresh'
 import { serveClassmateFile } from './core/classmates'
@@ -48,6 +52,14 @@ protocol.registerSchemesAsPrivileged([
 let mainWindow: BrowserWindow | null = null
 /** 编辑器里有未保存修改的 webContents（渲染进程通过 bridge.setUnsaved 上报） */
 const unsavedContents = new Set<number>()
+/** 每个 webContents 的编辑器里有没保存的修改的文件（bridge.setUnsavedFiles 上报）：AI 工具不改、不提交它们 */
+const unsavedFiles = new Map<number, { courseId: string; path: string }[]>()
+/**
+ * AI 工具调用时应用没在运行，命令行工具在后台打开了它（带 --ss-background）：第一个窗口先不显示、不抢焦点，
+ * 点 Dock 图标（activate）时再显示
+ */
+let startHidden = process.argv.includes(AGENT_BACKGROUND_ARG)
+let hiddenWindow: BrowserWindow | null = null
 /** 等待渲染进程回复"全部保存"结果的请求 */
 const saveRequests = new Map<number, { wcId: number; done: (ok: boolean) => void }>()
 let saveSeq = 0
@@ -198,6 +210,16 @@ function registerUnsavedTracking(): void {
     if (unsaved === true) unsavedContents.add(e.sender.id)
     else unsavedContents.delete(e.sender.id)
   })
+  ipcMain.on('unsaved-files', (e, files: unknown) => {
+    const list = Array.isArray(files)
+      ? files
+          .filter((f): f is { courseId: string; path: string } => !!f && typeof f.courseId === 'string' && typeof f.path === 'string')
+          .slice(0, 1000)
+          .map((f) => ({ courseId: f.courseId, path: f.path }))
+      : []
+    if (list.length) unsavedFiles.set(e.sender.id, list)
+    else unsavedFiles.delete(e.sender.id)
+  })
   ipcMain.on('save-all-result', (e, r: { id?: unknown; ok?: unknown } | null) => {
     const req = typeof r?.id === 'number' ? saveRequests.get(r.id) : undefined
     if (req && req.wcId === e.sender.id) req.done(r?.ok === true)
@@ -221,7 +243,8 @@ function registerUnsavedTracking(): void {
     if (relaunchOnQuit) {
       // 退出前还要等一下（文件栏里删掉的、替换掉的移到废纸篓，见 main()）时 will-quit 会再来一次：只重启一次
       relaunchOnQuit = false
-      app.relaunch()
+      // 重启以更新是在窗口里点的：命令行工具在后台打开时带的 --ss-background 不带过去（不然重启后窗口不出来）
+      app.relaunch({ args: process.argv.slice(1).filter((a) => a !== AGENT_BACKGROUND_ARG) })
     }
   })
 }
@@ -339,8 +362,12 @@ function guardUnsaved(win: BrowserWindow): void {
     terminals?.detachAll()
     allowUnload = false
     unsavedContents.delete(wcId)
+    unsavedFiles.delete(wcId)
   })
-  win.on('closed', () => unsavedContents.delete(wcId))
+  win.on('closed', () => {
+    unsavedContents.delete(wcId)
+    unsavedFiles.delete(wcId)
+  })
 }
 
 // 自动化测试用：窗口不显示、不占 Dock、不抢焦点（页面照常渲染，截图和操作都不受影响）
@@ -365,7 +392,14 @@ function createWindow(api: Api, route?: string): void {
   })
   const win = mainWindow
   win.on('ready-to-show', () => {
-    if (!HIDE_WINDOW) win.show()
+    if (HIDE_WINDOW) return
+    // 命令行工具在后台打开的：先不显示（见 startHidden）
+    if (startHidden) {
+      startHidden = false
+      hiddenWindow = win
+      return
+    }
+    win.show()
   })
   win.webContents.on('will-frame-navigate', (event) => {
     const wallpaperBlob = isWallpaperBlobNavigation(event.url, event.frame?.parent?.url)
@@ -491,6 +525,33 @@ const cssDialogs: CssFileDialogs = {
   }
 }
 
+/**
+ * AI 工具接入（MCP / 命令行 springsense，见 core/agentInstall.ts、agentServer.ts、agentOps.ts）：把这一版的命令行工具放到 userData/agent，
+ * 开本机的 socket 服务（只有这台电脑上自己的账号连得上）。出了问题只记下来，不影响应用别的功能
+ */
+function startAgent(ctx: AppContext, version: string): void {
+  const userData = app.getPath('userData')
+  const socket = agentSocketPath(userData)
+  const exec = process.execPath
+  try {
+    installHelper({
+      userData,
+      source: join(__dirname, AGENT_SCRIPT),
+      execPath: exec,
+      socket,
+      version,
+      appBundle: app.isPackaged && process.platform === 'darwin' ? appBundleOf(exec) : null,
+      exec: app.isPackaged && process.platform !== 'darwin' ? exec : null
+    })
+  } catch (err) {
+    console.error('[agent] 命令行工具没放好:', err)
+  }
+  const dirty = (courseId: string): string[] => [...unsavedFiles.values()].flat().filter((f) => f.courseId === courseId).map((f) => f.path)
+  const server = createAgentServer({ path: socket, handle: createAgentHandler(ctx, { unsavedFiles: dirty, version }), redact: agentRedactor(ctx) })
+  server.listen().catch((err) => console.error('[agent] 本机服务没能启动:', err))
+  app.on('will-quit', () => void server.close())
+}
+
 async function start(): Promise<void> {
   if (HIDE_WINDOW) app.dock?.hide()
   // 自己的应用菜单：没有放大 / 缩小（⌘= ⌘- 留给编辑器的表格），安装包里没有重新载入、开发者工具（appMenu.ts）
@@ -581,6 +642,7 @@ async function start(): Promise<void> {
   const customCss = createCustomCssApi(new CustomCssStore(app.getPath('userData')), cssDialogs, optionAtLaunch)
   const api = createApi(ctx, updater, createWallpaperApi(library), terminals, customCss)
   registerApi(api)
+  startAgent(ctx, current.code)
   registerFileImport((courseId, destDir, paths, dir) => importPaths(ctx, courseId, destDir, paths, importTracker(ctx, courseId, dir, destDir)))
   reminders = createReminderScheduler(ctx)
   memoReminders = createMemoReminderScheduler(ctx)
@@ -623,7 +685,10 @@ async function start(): Promise<void> {
     }
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow(api)
+    if (BrowserWindow.getAllWindows().length === 0) return createWindow(api)
+    // 在后台打开、还没显示过的窗口：点 Dock 图标时显示
+    if (hiddenWindow && !hiddenWindow.isDestroyed()) hiddenWindow.show()
+    hiddenWindow = null
   })
   // 再次启动应用时，聚焦已有的窗口（没有窗口就新建一个）
   app.on('second-instance', () => {
