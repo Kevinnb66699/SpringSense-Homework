@@ -1462,3 +1462,11 @@ UI 接入时各区域 agent 报告的四个小遗留，每项都有单元测试�
 - **用户要求**：同学的提交弹窗里左边的同学列表、中间的文件列表也要能自由拖动宽度（文件名长时被截断）。
 - **做法**：复用工作区的拖动条 `components/workspace/ResizeHandle`（拖、左右方向键一次 16px、悬停 / 拖动时变成蓝色粗线，过渡用 motion tokens），放在同学列表、文件列表的右边；没选同学时只有第一条。宽度在 `hooks/useClassmateViewer.ts`（`CLASSMATE_COLUMNS`：同学列表默认 210、150–340，文件列表默认 250、180–460；`clampColumn` 取整、限范围），记在本机 localStorage `ss.classmates.widths`（和「放大查看」一样，读写失败用默认）。两栏原来的 border-right 去掉，分隔线由拖动条画。使用指南「同学的提交」加了一句。
 - **测试**：classmates.spec.ts 加用例：拖两条、最宽最窄、方向键、存进 localStorage、关掉换页面再打开还是这个宽度、拖回默认（截图 test-results/classmates-resized.png）。**坑**：antd 弹窗刚打开时在放大的动画里，量到的宽度按比例偏小（满负荷时量到 182 而不是 340）——量宽度要 expect.poll 等动画放完。单元 1817、E2E 519 全过。没发热更新。
+
+---
+
+## 2026-11-17 · 热更新 0.2.41：同学的提交两栏拖宽度
+
+- **内容**（main 1123c2a）：上一条。安装包兼容指纹没变（b039f553ede75315），更新包 14 个文件、2712 KB；扫过没有私钥、Token、Key。
+- **本地实测**：0.2.0 → 0.2.40（线上）→ 0.2.41 全部通过。**发布**：`--no-build`，manifest 只有 publishedAt 不同，更新包逐字节相同（`bundles/0.2.41.ssb` sha256 c49536fc…，服务器上下载回来也一样）。
+- **线上复核**：0.2.0 → 0.2.41（线上）全部通过。发版仓库的 CHANGELOG 补上了 0.2.41（scratchpad 里旧的克隆只剩一个空的 .git，换了个新目录重新克隆）。
