@@ -1492,3 +1492,14 @@ UI 接入时各区域 agent 报告的四个小遗留，每项都有单元测试�
 - **检查脚本**（release:check）新加 agentCheck：用打包好的可执行文件跑复制过去的辅助脚本 `assignments --json`，再走一遍 MCP initialize + tools/list + 一次调用。
 - **测试**：单元 1903、E2E 529（合并后连跑两遍全过）；指纹不变（b039f553ede75315），package.json 只多了 devDependencies（@modelcontextprotocol/sdk、smol-toml，rolldown 写明版本）——合并后要在 main 上 `npm install` 一次。
 - **没测到的**：真的打包版里自动在后台打开应用（只有单元测试）；Windows；fish shell 下找 PATH；两个命令行同时启动应用时第二个可能把窗口带到前面。
+
+---
+
+## 2026-11-18 · 热更新 0.2.42：AI 工具接入（MCP、命令行）
+
+- **内容**（main a655fe8）：上一条的 MCP 服务器 + `springsense` 命令行 + 设置里的「AI 工具接入」。安装包兼容指纹没变（b039f553ede75315），更新包 16 个文件（多了 agent.cjs 和 smol-toml 的许可证）、2769 KB；扫过没有私钥、Token、Key。
+- **本地实测**：0.2.0 → 0.2.41（线上）→ 0.2.42 全部通过，包括新的 agentCheck（打包好的可执行文件跑复制过去的辅助脚本：列出 1 门课、1 个作业；MCP 握手协议 2025-06-18、19 个工具、一次工具调用）。
+- **发布**：`--no-build`，manifest 只有 publishedAt 不同，更新包逐字节相同（`bundles/0.2.42.ssb` sha256 98867c4e…，服务器上下载回来也一样）。
+- **线上复核**：第一次在 agentCheck、文件栏都过了之后、编辑器打字那一步测试应用的页面没了（「Target page … has been closed」，锁文件还在、没留下日志；本地同一个包这一步过了，0.2.38–0.2.41 的线上复核也都过了）；查过没有多出来的应用实例（只有用户自己开着的那个）。再跑一次全部通过（包括 agentCheck）。先记着：以后线上复核再在这一步出事要细查。
+- 发版仓库的 CHANGELOG 补上了 0.2.42。
+- **待用户自己试**：安装命令行工具后在新终端里 `springsense assignments`；添加到 Claude Code 后让它列作业；退出应用再问一次，看应用会不会在后台打开、点 Dock 图标能不能显示（打包版自动启动没测过——用打包版测会用到真的数据）。提交只在 homework-app-test 上试。
