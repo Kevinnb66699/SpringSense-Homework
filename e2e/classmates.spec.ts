@@ -324,6 +324,60 @@ test('放大查看：弹窗差不多占满窗口，Markdown 用正常字号、�
   expect(await page.evaluate(() => localStorage.getItem('ss.classmates.maximized'))).toBe('0')
 })
 
+test('两栏可以拖宽度：同学列表、文件列表右边的拖动条（拖、方向键），有最窄最宽；关掉再打开还记得', async () => {
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'alice', exact: true }).click()
+  const people = dialog.getByRole('complementary', { name: '已提交的同学' })
+  const files = dialog.getByRole('region', { name: 'alice 的文件' })
+  await expect(files).toBeVisible()
+  const width = async (l: typeof people): Promise<number> => Math.round((await l.boundingBox())!.width)
+  await expect.poll(() => width(people)).toBe(210)
+  await expect.poll(() => width(files)).toBe(250)
+  const drag = async (name: string, dx: number): Promise<void> => {
+    const box = (await dialog.getByRole('separator', { name }).boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, box.y + 120)
+    await page.mouse.down()
+    await page.mouse.move(box.x + box.width / 2 + dx, box.y + 120, { steps: 4 })
+    await page.mouse.up()
+  }
+  await drag('拖动调整同学列表宽度', 60)
+  await expect.poll(() => width(people)).toBe(270)
+  await drag('拖动调整文件列表宽度', 80)
+  await expect.poll(() => width(files)).toBe(330)
+  // 预览那一栏跟着变窄，不出弹窗
+  const preview = dialog.getByRole('region', { name: '文件内容' })
+  const dialogBox = (await dialog.boundingBox())!
+  const previewBox = (await preview.boundingBox())!
+  expect(previewBox.x + previewBox.width).toBeLessThanOrEqual(dialogBox.x + dialogBox.width + 1)
+  await page.screenshot({ path: 'test-results/classmates-resized.png', animations: 'disabled' })
+  // 最宽、最窄
+  await drag('拖动调整同学列表宽度', 400)
+  await expect.poll(() => width(people)).toBe(340)
+  await drag('拖动调整文件列表宽度', -400)
+  await expect.poll(() => width(files)).toBe(180)
+  // 方向键：一次 16
+  await dialog.getByRole('separator', { name: '拖动调整文件列表宽度' }).focus()
+  await page.keyboard.press('ArrowRight')
+  await expect.poll(() => width(files)).toBe(196)
+  expect(JSON.parse((await page.evaluate(() => localStorage.getItem('ss.classmates.widths')))!)).toEqual({ people: 340, files: 196 })
+  // 关掉、换个页面再回来（看板重新挂载，从 localStorage 读）：还是这个宽度
+  await dialog.getByRole('button', { name: '关闭' }).last().click()
+  await expect(dialog).toBeHidden()
+  await nav(page, '备忘录').click()
+  await nav(page, '作业看板').click()
+  await card('assignment-01').getByRole('button', { name: '同学已提交 1/3' }).click()
+  await dialog.getByRole('button', { name: 'alice', exact: true }).click()
+  await expect(files).toBeVisible()
+  // 弹窗刚打开时在放大的动画里（量到的宽度按比例小一些）：等它放完
+  await expect.poll(() => width(people)).toBe(340)
+  await expect.poll(() => width(files)).toBe(196)
+  // 拖回默认，后面的用例照原来的样子
+  await drag('拖动调整同学列表宽度', -130)
+  await drag('拖动调整文件列表宽度', 54)
+  await expect.poll(() => width(people)).toBe(210)
+  await expect.poll(() => width(files)).toBe(250)
+})
+
 test('重新查询：bob 在 assignment-01 里也提交了 → 已提交 2/3', async () => {
   forks.bob = { pushedAt: '2026-10-20T00:00:00Z', files: ['assignment-02/notes.md', 'assignment-01/bob.md'] }
   const before = calls.filter((c) => c.url.includes('/compare/')).length

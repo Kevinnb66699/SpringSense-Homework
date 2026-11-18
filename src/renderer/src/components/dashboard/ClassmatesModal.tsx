@@ -1,6 +1,6 @@
 import { Button, Modal, Spin } from 'antd'
 import { baseName, formatSize, isMarkdownPath } from '../../hooks/fileKind'
-import { classmateSizeLimit, type ClassmateViewer } from '../../hooks/useClassmateViewer'
+import { CLASSMATE_COLUMNS, classmateSizeLimit, type ClassmateViewer } from '../../hooks/useClassmateViewer'
 import type { AssignmentClassmates } from '../../store/classmates'
 import { courseCode } from '../../ui/courseColors'
 import { cx, formatShortTime } from '../../ui/format'
@@ -10,6 +10,7 @@ import FilePreview from '../workspace/FilePreview'
 import IconButton from '../workspace/IconButton'
 import { IconInfo } from '../workspace/icons'
 import MarkdownPreview from '../workspace/MarkdownPreview'
+import ResizeHandle from '../workspace/ResizeHandle'
 import HelpHint from '../guide/HelpHint'
 import styles from './ClassmatesModal.module.css'
 
@@ -32,6 +33,7 @@ interface Props {
 
 /**
  * 同学的提交：左边是在这个作业文件夹里提交了改动的同学（GitHub 用户名），中间是他这个文件夹里的文件，右边只读预览。
+ * 同学列表、文件列表右边各有一条拖动条，拖动（或按左右方向键）调整宽度，记在本机。
  * 内容都直接从 GitHub 读取（同学自己的作业库，你的账号本来就能看到），不下载整个仓库，也不改动任何东西。父组件在需要时才渲染它
  */
 export default function ClassmatesModal(props: Props): React.JSX.Element {
@@ -229,7 +231,7 @@ export default function ClassmatesModal(props: Props): React.JSX.Element {
     if (info.total === 0) return empty('还没有同学 fork 这门课的课程库')
     return (
       <div className={styles.main}>
-        <aside className={styles.people} aria-label="已提交的同学">
+        <aside className={styles.people} style={{ flexBasis: v.widths.people }} aria-label="已提交的同学">
           <span className={styles.listTitle}>
             已提交 · {info.submitted.length}
             <HelpHint id="classmates" placement="right" />
@@ -250,12 +252,14 @@ export default function ClassmatesModal(props: Props): React.JSX.Element {
             )}
           </div>
         </aside>
+        <ResizeHandle label="拖动调整同学列表宽度" side="left" value={v.widths.people} {...CLASSMATE_COLUMNS.people} onChange={(w) => v.setWidth('people', w)} />
         {v.login ? (
           <>
-            <section className={styles.files} aria-label={`${v.login} 的文件`}>
+            <section className={styles.files} style={{ flexBasis: v.widths.files }} aria-label={`${v.login} 的文件`}>
               <span className={styles.listTitle}>{v.login} 的文件</span>
               {files()}
             </section>
+            <ResizeHandle label="拖动调整文件列表宽度" side="left" value={v.widths.files} {...CLASSMATE_COLUMNS.files} onChange={(w) => v.setWidth('files', w)} />
             <section className={styles.preview} aria-label="文件内容">
               {preview()}
             </section>

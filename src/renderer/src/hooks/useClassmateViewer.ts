@@ -64,6 +64,30 @@ function loadMaximized(): boolean {
   }
 }
 
+/** 同学列表、文件列表两栏的宽度（拖两栏右边的拖动条调整，记在本机）：默认、最窄、最宽（像素） */
+export const CLASSMATE_COLUMNS = {
+  people: { initial: 210, min: 150, max: 340 },
+  files: { initial: 250, min: 180, max: 460 }
+} as const
+export type ClassmateColumn = keyof typeof CLASSMATE_COLUMNS
+const WIDTH_KEY = 'ss.classmates.widths'
+
+/** 拖到的宽度：取整、限在这一栏的最窄和最宽之间；不是数时用默认 */
+export function clampColumn(col: ClassmateColumn, w: unknown): number {
+  const { initial, min, max } = CLASSMATE_COLUMNS[col]
+  return typeof w === 'number' && Number.isFinite(w) ? Math.max(min, Math.min(max, Math.round(w))) : initial
+}
+
+function loadWidths(): Record<ClassmateColumn, number> {
+  let saved: Partial<Record<ClassmateColumn, unknown>> = {}
+  try {
+    saved = JSON.parse(localStorage.getItem(WIDTH_KEY) ?? '{}') ?? {}
+  } catch {
+    // 读不到、不是 JSON：用默认
+  }
+  return { people: clampColumn('people', saved.people), files: clampColumn('files', saved.files) }
+}
+
 /**
  * 只读查看同学的作业：选一位同学 → 读他这个作业文件夹下的文件列表 → 选一个文件预览。
  * target 为 null 表示弹窗关闭。文件内容都由主进程从 GitHub 读取，这里只拿到结果。
@@ -85,6 +109,8 @@ export function useClassmateViewer(target: { courseId: string; dir: string } | n
   const [fileAttempt, setFileAttempt] = useState(0)
   // 放大查看（记在本机，下次打开还是这样）
   const [maximized, setMaximized] = useState(loadMaximized)
+  // 两栏的宽度（记在本机）
+  const [widths, setWidths] = useState(loadWidths)
 
   // 关掉弹窗再打开时从同学列表开始
   useEffect(() => {
@@ -177,6 +203,19 @@ export function useClassmateViewer(target: { courseId: string; dir: string } | n
         localStorage.setItem(MAX_KEY, maximized ? '0' : '1')
       } catch {
         // 存不了就算了，只影响下次打开时的大小
+      }
+    },
+    /** 同学列表、文件列表的宽度（像素） */
+    widths,
+    /** 拖动条拖到的宽度（限在最窄和最宽之间），记下来 */
+    setWidth: (col: ClassmateColumn, w: number): void => {
+      const next = { ...widths, [col]: clampColumn(col, w) }
+      if (next[col] === widths[col]) return
+      setWidths(next)
+      try {
+        localStorage.setItem(WIDTH_KEY, JSON.stringify(next))
+      } catch {
+        // 存不了就算了，只影响下次打开时的宽度
       }
     },
     /** 图片 / PDF 的预览地址 */

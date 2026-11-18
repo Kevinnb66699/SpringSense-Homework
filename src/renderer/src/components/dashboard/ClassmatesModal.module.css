@@ -107,6 +107,7 @@
 
 /* ---- 同学 / 文件列表 ---- */
 
+/* 宽度（flex-basis）由拖动条调整，写在元素的 style 上；两栏中间的分隔线是拖动条（components/workspace/ResizeHandle）画的 */
 .people,
 .files {
   box-sizing: border-box;
@@ -115,14 +116,11 @@
   gap: 4px;
   padding: 14px 10px;
   overflow: auto;
-  border-right: 1px solid var(--ss-divider);
+  flex: 0 0 auto;
+  min-width: 0;
 }
 .people {
-  flex: 0 0 210px;
   background: var(--ss-paper);
-}
-.files {
-  flex: 0 0 250px;
 }
 .listTitle {
   padding: 0 6px 6px;
