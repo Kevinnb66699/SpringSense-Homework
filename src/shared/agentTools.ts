@@ -2,8 +2,9 @@
 // 应用只做这张表里的（allowlist），参数先按同一份 schema 检查（validateArgs），各操作再查自己的（路径在不在作业文件夹里等）。
 import { AgentError } from './agent'
 
+// 每个参数只有一种类型（不写 ["string", "null"]：有的 AI 工具的客户端认不了，会当成只能是文字），「清掉」用空字符串
 export type JsonSchema = {
-  type?: 'object' | 'string' | 'boolean' | 'integer' | 'array' | ('string' | 'null')[]
+  type?: 'object' | 'string' | 'boolean' | 'integer' | 'array'
   description?: string
   properties?: Record<string, JsonSchema>
   required?: string[]
@@ -48,9 +49,10 @@ const course: JsonSchema = { type: 'string', minLength: 1, maxLength: 200, descr
 const memoId: JsonSchema = { type: 'string', minLength: 4, maxLength: 100, description: 'Memo id from list_memos (a unique prefix of at least 4 characters also works).' }
 const manualId: JsonSchema = { type: 'string', minLength: 4, maxLength: 100, description: 'Id from list_manual_assignments (a unique prefix of at least 4 characters also works).' }
 const remindAt: JsonSchema = {
-  type: ['string', 'null'],
+  type: 'string',
   maxLength: 64,
-  description: 'When to show a reminder notification: ISO 8601 date-time (with a time zone, e.g. "2026-11-20T20:00:00+08:00"; without one it is the computer\'s local time). null = no reminder.'
+  description:
+    'When to show a reminder notification: ISO 8601 date-time (with a time zone, e.g. "2026-11-20T20:00:00+08:00"; without one it is the computer\'s local time). Empty string "" = no reminder.'
 }
 const deadline: JsonSchema = {
   type: 'string',
@@ -103,7 +105,7 @@ export const AGENT_TOOLS: AgentTool[] = [
   {
     name: 'get_assignment',
     description:
-      'Show one assignment: the description (作业说明, the README the teacher wrote in the course repository), summary, requirements, deadline, submission state and the local folder.',
+      'Show one assignment: the description (作业说明, the README the teacher wrote in the course repository), summary, requirements, deadline, submission state and the local folder. readme is cut at 12000 characters (readmeTruncated: true); read_file with readmePath (relative to the assignment folder) returns the whole file.',
     inputSchema: object({ assignment }, ['assignment']),
     annotations: { title: 'Show an assignment', ...READ }
   },
@@ -150,7 +152,7 @@ export const AGENT_TOOLS: AgentTool[] = [
   {
     name: 'submit_assignment',
     description:
-      'Submit an assignment: commit every changed file in its folder (plus the repository\'s root .gitignore if it changed) and PUSH TO THE STUDENT\'S GITHUB HOMEWORK REPOSITORY (作业库) IMMEDIATELY, exactly like the 「提交并推送」 button. There is no confirmation dialog and the teacher can see the result, so only call this after the student explicitly asked you to submit. message is the commit message (default like 「提交 assignment-06：新增 1 个文件」). Refused while a file of this assignment has unsaved changes in the app\'s editor.',
+      'Submit an assignment: commit every changed file in its folder (plus the repository\'s root .gitignore if it changed) and PUSH TO THE STUDENT\'S GITHUB HOMEWORK REPOSITORY (作业库) IMMEDIATELY, exactly like the 「提交并推送」 button. There is no confirmation dialog and the teacher can see the result, so only call this after the student explicitly asked you to submit. message is the commit message (default like 「提交 assignment-06：新增 1 个文件」). Refused while a file of this assignment has unsaved changes in the app\'s editor. If the result has pushed: false, the commit was made on this computer but did NOT reach GitHub (the teacher cannot see it yet): tell the student why (pushError / conflict), and call submit_assignment again for the same assignment to retry the push (retriedPush: true).',
     inputSchema: object({ assignment, message: { type: 'string', maxLength: 2000, description: 'Commit message. Default: generated from the changed files.' } }, ['assignment']),
     annotations: { title: 'Submit (commit and push) an assignment', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
   },
@@ -175,7 +177,7 @@ export const AGENT_TOOLS: AgentTool[] = [
   },
   {
     name: 'update_memo',
-    description: 'Change a memo: only the given fields change. remind_at null removes the reminder.',
+    description: 'Change a memo: only the given fields change. remind_at "" (empty string) removes the reminder.',
     inputSchema: object(
       {
         id: memoId,
@@ -195,7 +197,7 @@ export const AGENT_TOOLS: AgentTool[] = [
   },
   {
     name: 'delete_memo',
-    description: 'Delete a memo (with its images).',
+    description: 'Delete a memo (with its images). The student can undo it from the notice in the app for a short while; after that it is gone.',
     inputSchema: object({ id: memoId }, ['id']),
     annotations: { title: 'Delete a memo', readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false }
   },
@@ -227,13 +229,13 @@ export const AGENT_TOOLS: AgentTool[] = [
   {
     name: 'update_manual_assignment',
     description:
-      'Change an assignment added by hand: only the given fields change. To change the schedule give deadline, or weekdays + time. course null detaches it from its course. Changing the schedule starts counting periods from now (old completions are kept).',
+      'Change an assignment added by hand: only the given fields change. To change the schedule give deadline, or weekdays + time. course "" (empty string) detaches it from its course. Changing the schedule starts counting periods from now (old completions are kept).',
     inputSchema: object(
       {
         id: manualId,
         title: { type: 'string', minLength: 1, maxLength: 200, description: 'New name.' },
         note: { type: 'string', maxLength: 2000, description: 'New description.' },
-        course: { type: ['string', 'null'], maxLength: 200, description: 'Course code, or null for no course.' },
+        course: { type: 'string', maxLength: 200, description: 'Course code from list_courses, or "" (empty string) for no course.' },
         deadline,
         weekdays,
         time,
@@ -259,7 +261,8 @@ export const AGENT_TOOLS: AgentTool[] = [
   },
   {
     name: 'delete_manual_assignment',
-    description: 'Delete an assignment added by hand. Its folder in the course repository (if any) is kept.',
+    description:
+      'PERMANENTLY delete an assignment added by hand, with all its periods and completion records; it cannot be undone (the app asks the student to confirm this, you do not). Only call it when the student explicitly asked to delete it. Its folder in the course repository (if any) is kept.',
     inputSchema: object({ id: manualId }, ['id']),
     annotations: { title: 'Delete a hand-added assignment', readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false }
   }
@@ -271,7 +274,7 @@ export const AGENT_TOOL_MAP: ReadonlyMap<string, AgentTool> = new Map(AGENT_TOOL
 /** 只用来回答「应用在不在、是哪个版本」，不在 MCP 的工具里 */
 export const AGENT_PING = 'ping'
 
-const typeName: Record<string, string> = { string: '文字', boolean: 'true / false', integer: '整数', array: '列表', object: '对象', null: 'null' }
+const typeName: Record<string, string> = { string: '文字', boolean: 'true / false', integer: '整数', array: '列表', object: '对象' }
 
 function typeOf(v: unknown): string {
   if (v === null) return 'null'
@@ -282,9 +285,9 @@ function typeOf(v: unknown): string {
 
 /** 按 schema 检查一个值（只认 AGENT_TOOLS 里用到的这些写法）；不对时抛 invalid_args，name 是参数名 */
 function check(schema: JsonSchema, v: unknown, name: string): void {
-  const types = schema.type === undefined ? null : Array.isArray(schema.type) ? schema.type : [schema.type]
   const t = typeOf(v)
-  if (types && !types.includes(t as never)) throw new AgentError('invalid_args', `参数「${name}」应该是${types.map((x) => typeName[x] ?? x).join('或')}`)
+  if (schema.type && schema.type !== t)
+    throw new AgentError('invalid_args', `参数「${name}」应该是${typeName[schema.type] ?? schema.type}${t === 'null' && schema.type === 'string' ? '（要清掉写 ""）' : ''}`)
   if (typeof v === 'string') {
     if (schema.minLength !== undefined && v.length < schema.minLength) throw new AgentError('invalid_args', schema.minLength <= 1 ? `参数「${name}」不能是空的` : `参数「${name}」至少 ${schema.minLength} 个字`)
     if (schema.maxLength !== undefined && v.length > schema.maxLength) throw new AgentError('invalid_args', `参数「${name}」最多 ${schema.maxLength} 个字`)

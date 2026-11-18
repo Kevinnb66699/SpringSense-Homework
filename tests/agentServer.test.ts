@@ -1,12 +1,12 @@
 // AI 工具接入的本机服务（main/core/agentServer.ts）：一行一个 JSON、按顺序回复、出错的种类、过长的请求、redact；
 // socket 的位置和权限（文件夹 0700、socket 0600）、上次崩溃留下的 socket 文件、别的东西占着那个位置
-import { spawn } from 'node:child_process'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AGENT_MAX_LINE, AgentError } from '@shared/agent'
-import { agentSocketPath, appBundleOf, installHelper, shimText } from '../src/main/core/agentInstall'
+import { agentSocketPath, appBundleOf, installedByPackagedApp, installHelper, shimText } from '../src/main/core/agentInstall'
 import { canConnect, createAgentServer, type AgentServer } from '../src/main/core/agentServer'
 import { removeDir } from './helpers/fixtures'
 
@@ -140,7 +140,7 @@ describe('socket 的位置和权限', () => {
     expect(statSync(sock).isFile()).toBe(true)
   })
 
-  it('路径：SPRINGSENSE_AGENT_SOCKET 优先；太长的换到 /tmp/springsense-<uid>/；Windows 是命名管道', () => {
+  it('路径：SPRINGSENSE_AGENT_SOCKET 优先；太长的换到 /tmp/springsense-<uid>/；Windows 是每次随机起名的命名管道（别的账号猜不到、抢不了）', () => {
     expect(agentSocketPath('/u', { SPRINGSENSE_AGENT_SOCKET: '/x/s.sock' }, 'darwin')).toBe('/x/s.sock')
     expect(agentSocketPath('/Users/me/Library/Application Support/SpringSense Homework', {}, 'darwin')).toBe('/Users/me/Library/Application Support/SpringSense Homework/agent/s.sock')
     const long = `/Users/${'x'.repeat(80)}/Library/Application Support/SpringSense Homework`
@@ -148,7 +148,10 @@ describe('socket 的位置和权限', () => {
     expect(p).toMatch(new RegExp(`^/tmp/springsense-${process.getuid!()}/[0-9a-f]{16}\\.sock$`))
     expect(Buffer.byteLength(p)).toBeLessThan(104)
     expect(agentSocketPath(long, {}, 'darwin')).toBe(p)
-    expect(agentSocketPath('C:\\Users\\me\\AppData\\Roaming\\SpringSense Homework', {}, 'win32')).toMatch(/^\\\\\.\\pipe\\springsense-[0-9a-f]{16}$/)
+    const ud = 'C:\\Users\\me\\AppData\\Roaming\\SpringSense Homework'
+    const pipe = agentSocketPath(ud, {}, 'win32')
+    expect(pipe).toMatch(/^\\\\\.\\pipe\\springsense-[0-9a-f]{32}$/)
+    expect(agentSocketPath(ud, {}, 'win32')).not.toBe(pipe)
   })
 })
 
@@ -156,7 +159,8 @@ describe('命令行工具的文件', () => {
   it('小脚本用应用的可执行文件当 Node 跑 agent.cjs：路径里的空格、引号都转义好', () => {
     const t = shimText("/Applications/Spring Sense's.app/Contents/MacOS/SpringSense Homework", '/Users/me/Library/Application Support/SpringSense Homework/agent/agent.cjs', 'darwin')
     expect(t.split('\n')[0]).toBe('#!/bin/sh')
-    expect(t).toContain(`ELECTRON_RUN_AS_NODE=1 exec '/Applications/Spring Sense'\\''s.app/Contents/MacOS/SpringSense Homework' '/Users/me/Library/Application Support/SpringSense Homework/agent/agent.cjs' "$@"`)
+    expect(t).toContain(`EXE='/Applications/Spring Sense'\\''s.app/Contents/MacOS/SpringSense Homework'\n`)
+    expect(t).toContain(`ELECTRON_RUN_AS_NODE=1 exec "$EXE" '/Users/me/Library/Application Support/SpringSense Homework/agent/agent.cjs' "$@"`)
     expect(shimText('C:\\App\\SpringSense Homework.exe', 'C:\\d\\agent.cjs', 'win32')).toContain('set ELECTRON_RUN_AS_NODE=1\r\n"C:\\App\\SpringSense Homework.exe" "C:\\d\\agent.cjs" %*')
   })
 
@@ -174,6 +178,36 @@ describe('命令行工具的文件', () => {
     installHelper({ userData: other, source: join(root, 'missing.cjs'), execPath: '/e', socket: '/s', version: '1', appBundle: null, exec: null, platform: 'darwin' })
     expect(existsSync(join(other, 'agent', 'agent.json'))).toBe(true)
     expect(existsSync(join(other, 'agent', 'springsense'))).toBe(false)
+  })
+
+  it('小脚本真的跑得起来：参数原样传过去、设好 ELECTRON_RUN_AS_NODE；可执行文件不在了（应用挪了位置）：说清楚，退出码 1', () => {
+    const dir = join(root, 'with space')
+    mkdirSync(dir)
+    const script = join(dir, "it's.cjs")
+    writeFileSync(script, 'process.stdout.write(JSON.stringify({ args: process.argv.slice(2), node: process.env.ELECTRON_RUN_AS_NODE }))')
+    const shim = join(dir, 'springsense')
+    writeFileSync(shim, shimText(process.execPath, script, 'darwin'))
+    chmodSync(shim, 0o755)
+    const ok = spawnSync(shim, ['show', 'CSF/a b', "it's"], { encoding: 'utf8' })
+    expect(ok.status).toBe(0)
+    expect(JSON.parse(ok.stdout)).toEqual({ args: ['show', 'CSF/a b', "it's"], node: '1' })
+    writeFileSync(shim, shimText(join(root, 'Moved.app/Contents/MacOS/SpringSense Homework'), script, 'darwin'))
+    const gone = spawnSync(shim, ['courses'], { encoding: 'utf8' })
+    expect(gone.status).toBe(1)
+    expect(gone.stderr).toContain('找不到 SpringSense Homework')
+    expect(gone.stderr).toContain('请打开一次应用')
+  })
+
+  it('agent.json 是装好的应用写的（有 app / exec）：开发运行时不换掉它', () => {
+    const ud = join(root, 'ud3')
+    expect(installedByPackagedApp(ud)).toBe(false)
+    const base = { userData: ud, source: join(root, 'missing.cjs'), execPath: '/e', socket: '/s', version: '1', exec: null, platform: 'darwin' as const }
+    installHelper({ ...base, appBundle: null })
+    expect(installedByPackagedApp(ud)).toBe(false)
+    installHelper({ ...base, appBundle: '/Applications/S.app' })
+    expect(installedByPackagedApp(ud)).toBe(true)
+    writeFileSync(join(ud, 'agent', 'agent.json'), 'not json')
+    expect(installedByPackagedApp(ud)).toBe(false)
   })
 
   it('appBundleOf：打包好的 macOS 应用的 .app', () => {

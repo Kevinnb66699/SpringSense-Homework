@@ -764,6 +764,14 @@ export type AppEvent =
   | { type: 'terminal-exit'; id: string; code: number | null }
   /**
    * AI 工具（MCP / 命令行 springsense）改了东西：界面上提示一下（不挡操作）。text 如「AI 工具提交了 assignment-08（3 个文件）」；
-   * warning = 只做成了一部分（如提交了但没推送上去）；open：提示里「打开」这个作业
+   * warning = 只做成了一部分（如提交了但没推送上去）；open：提示里「打开」这个作业；
+   * important = 提交、删除、只做成一部分的：提示各自一条、不被后面的换掉（窗口看不到时主进程还发了系统通知）；undoMemo：删掉的备忘，提示里可以「撤销」
    */
-  | { type: 'agent-activity'; text: string; tone: 'success' | 'warning'; open?: { courseId: string; dir: string } }
+  | {
+      type: 'agent-activity'
+      text: string
+      tone: 'success' | 'warning'
+      open?: { courseId: string; dir: string }
+      important?: boolean
+      undoMemo?: string
+    }

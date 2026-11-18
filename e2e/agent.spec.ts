@@ -1,6 +1,6 @@
 // AI 工具接入（离线）：用 ELECTRON_RUN_AS_NODE 跑构建出来的命令行工具 out/main/agent.cjs（和学生电脑上一样，用应用的可执行文件当 Node），连这个测试应用的 socket：
 // 查看课程 / 作业 / 作业说明 / 文件、写文件（文件栏里马上出现，⌘Z 撤销）、改打开着的文件（编辑器跟着变）、编辑器里没保存的不改也不提交、
-// 提交（推到本地的裸仓库，应用里提示、历史里看得到）、刷新（老师的新作业）、备忘和手动作业、MCP（stdio）；
+// 提交（推到本地的裸仓库，应用里提示、历史里看得到；窗口看不到时发系统通知）、刷新（老师的新作业）、备忘（删掉的能在提示里撤销）和手动作业、MCP（stdio）；
 // 设置页「AI 工具接入」：假的 HOME、假的登录 PATH、假的 claude，放进 PATH、添加到 Claude Code / Cursor / Codex、移除；浅色 / 深色截图；减少动态效果时过渡是 0。
 // 不碰真的 GitHub、真的 ~/.cursor、~/.codex、~/.claude.json 和 PATH 里的文件夹；删掉的不进真的废纸篓
 import { spawn } from 'node:child_process'
@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import type { Course } from '@shared/types'
 import { cloneFixtureCourse, createCourseFixture, git, makeTempDir, removeDir, testContext, type CourseFixture } from '../tests/helpers/fixtures'
-import { launchApp, nav, type LaunchedApp } from './app'
+import { launchApp, nav, notifications, type LaunchedApp } from './app'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -185,17 +185,30 @@ test('编辑器里有没保存的修改：AI 工具不改它、也不提交，�
   expect(submit.err).toContain('没有提交')
   await page.keyboard.press('Meta+KeyS')
   await expect.poll(() => read('笔记.md')).toContain('原来的，我加的')
-  await expect.poll(async () => (await helper(['write', NAME, 'second.md'], 'ok\n')).code).toBe(0)
+  await expect(page.locator(`[data-tab-path="${A}/笔记.md"]`).getByRole('img', { name: '未保存' })).toHaveCount(0)
+  // 保存了：同一个文件现在就能改（编辑器报的没保存的文件跟着清掉了），只试一次
+  const again = await helper(['write', NAME, '笔记.md'], '# 笔记\n\n保存后 AI 改的\n')
+  expect(again.err).toBe('')
+  expect(again.code).toBe(0)
+  expect(read('笔记.md')).toBe('# 笔记\n\n保存后 AI 改的\n')
+  await expect(editor('笔记.md')).toContainText('保存后 AI 改的')
 })
 
-test('提交：推到作业库（本地的裸仓库），应用里提示、提交历史里看得到', async () => {
+test('提交：推到作业库（本地的裸仓库），应用里提示、提交历史里看得到；窗口看不到时还发系统通知', async () => {
   const r = await helper(['submit', NAME, '-m', 'AI 提交的作业'])
   expect(r.err).toBe('')
   expect(r.code).toBe(0)
-  expect(r.out).toContain(`已提交并推送 ${NAME}（2 个文件）：AI 提交的作业`)
+  expect(r.out).toContain(`已提交并推送 ${NAME}（1 个文件）：AI 提交的作业`)
   expect((await git(fixture.originBare, ['log', '-1', '--format=%s', 'main'])).trim()).toBe('AI 提交的作业')
-  expect(await git(fixture.originBare, ['show', '--name-only', '--format=', 'main'])).toContain(`${A}/second.md`)
-  await expect(toast('AI 工具提交了 assignment-01（2 个文件）')).toBeVisible()
+  expect(await git(fixture.originBare, ['show', '--name-only', '--format=', 'main'])).toContain(`${A}/笔记.md`)
+  await expect(toast('AI 工具提交了 assignment-01（1 个文件）')).toBeVisible()
+  // 测试里窗口不显示（SPRINGSENSE_HIDE_WINDOW）：和窗口关掉了一样，提交还发一条系统通知，点了打开这个作业
+  expect(await notifications(launched.app)).toContainEqual({
+    title: 'AI 工具',
+    body: 'AI 工具提交了 assignment-01（1 个文件）',
+    open: { courseId: course.id, dir: A },
+    openMemo: null
+  })
   await page.getByRole('tab', { name: '历史' }).click()
   await expect(page.getByText('AI 提交的作业').first()).toBeVisible()
   const after = JSON.parse((await helper(['assignments', '--all', '--json'])).out)
@@ -221,8 +234,18 @@ test('备忘和手动添加的作业：AI 工具加的、改的、删的，应�
   await expect(page.getByText('交实验报告（改）').first()).toBeVisible()
   expect((await helper(['memos', 'done', memo.id])).code).toBe(0)
   expect(JSON.parse((await helper(['memos', '--json'])).out)[0]).toMatchObject({ done: true })
+  // 完成了的收在「已完成」里（提示里也有备忘的名字，不用 getByText 找）
+  const doneGroup = page.getByRole('button', { name: '已完成（1）', exact: true })
+  await expect(doneGroup).toBeVisible()
   expect((await helper(['memos', 'delete', memo.id])).code).toBe(0)
-  await expect(page.getByText('交实验报告（改）')).toHaveCount(0)
+  await expect(doneGroup).toHaveCount(0)
+  // 和在备忘录里删一样：提示里可以撤销
+  await toast('AI 工具删除了备忘「交实验报告（改）」').getByRole('button', { name: '撤销' }).click()
+  await expect(doneGroup).toBeVisible()
+  await expect(toast('已恢复备忘「交实验报告（改）」')).toBeVisible()
+  expect(JSON.parse((await helper(['memos', '--json'])).out).map((m: { id: string }) => m.id)).toEqual([memo.id])
+  expect((await helper(['memos', 'delete', memo.id])).code).toBe(0)
+  await expect(doneGroup).toHaveCount(0)
 
   const manual = JSON.parse((await helper(['manual', 'add', '读书笔记', '--deadline', '2099-01-05 21:00', '--note', '第一章', '--json'])).out)
   expect(manual).toMatchObject({ title: '读书笔记', schedule: { kind: 'once' } })
@@ -340,4 +363,10 @@ test('设置「AI 工具接入」：放进 PATH、添加到 Claude Code / Cursor
   await expect(claude.getByLabel('添加到 Claude Code 的命令', { exact: true })).toHaveText(`claude mcp add --scope user springsense -- '${shim}' mcp`)
   await expect(claude.getByRole('button', { name: '添加', exact: true })).toHaveCount(0)
   await shoot('no-claude')
+  // 没有 claude 命令，但已经在终端里添加过了：给移除的那行命令（不是还让它添加）
+  writeFileSync(join(home, '.claude.json'), JSON.stringify({ mcpServers: { springsense: { type: 'stdio', command: shim, args: ['mcp'] } } }))
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(claude.getByText('已添加', { exact: true })).toBeVisible()
+  await expect(claude).toContainText('要移除的话在终端里运行下面这行')
+  await expect(claude.getByLabel('从 Claude Code 移除的命令', { exact: true })).toHaveText('claude mcp remove --scope user springsense')
 })

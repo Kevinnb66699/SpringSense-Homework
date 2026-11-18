@@ -17,7 +17,7 @@ import {
 export interface CliIo {
   stdout(text: string): void
   stderr(text: string): void
-  /** 管道传进来的内容（write 没给 --file 时）；stdin 是终端时为 null */
+  /** 管道传进来的内容（write 没给 --file 时）；stdin 是终端时为 null，是 /dev/null、关着的时候是空的 */
   readStdin(): Promise<Buffer | null>
   readFile(path: string): Buffer
   now(): Date
@@ -42,7 +42,7 @@ export const HELP = `springsense —— 在终端里（或让 AI 工具）使用
 
 修改作业文件（只能在这个作业的文件夹里；在应用的文件栏里按 ⌘Z 可以撤销）
   write <作业> <路径> [--file 本地文件]
-                                   写文件（内容来自 --file，或者从管道传入）
+                                   写文件（内容来自 --file，或者从管道传入；要写空文件用 --file /dev/null）
   delete <作业> <路径>             删除文件或文件夹
 
 刷新和提交
@@ -114,7 +114,7 @@ function parse(cmd: string, args: string[]): Parsed {
       continue
     }
     const name = m[1]
-    if (!(name in known)) throw new UsageError(`「${cmd}」不认识选项 ${a}`)
+    if (!Object.hasOwn(known, name)) throw new UsageError(`「${cmd}」不认识选项 ${a}`)
     if (!known[name]) {
       if (m[2] !== undefined) throw new UsageError(`选项 --${name} 不带值`)
       out.flags[name] = true
@@ -153,15 +153,16 @@ export function parseWeekdays(s: string): number[] {
   return [...new Set(days)].sort((a, b) => a - b)
 }
 
-/** 手动作业的选项 → 操作的参数 */
-function manualArgs(p: Parsed): Record<string, unknown> {
+/** 手动作业的选项 → 操作的参数；修改时 --course none 是不属于任何课（""） */
+function manualArgs(p: Parsed, edit: boolean): Record<string, unknown> {
   const a: Record<string, unknown> = {}
   const title = flag(p, 'title')
   if (title !== undefined) a.title = title
   const note = flag(p, 'note')
   if (note !== undefined) a.note = note
   const course = flag(p, 'course')
-  if (course !== undefined) a.course = course === 'none' || course === '' ? null : course
+  const none = course === 'none' || course === ''
+  if (course !== undefined && (edit || !none)) a.course = none ? '' : course
   const deadline = flag(p, 'deadline')
   if (deadline !== undefined) a.deadline = deadline
   const weekly = flag(p, 'weekly')
@@ -306,7 +307,9 @@ const COMMANDS: Record<string, Command> = {
       content = utf8(buf, file)
     } else {
       const buf = await io.readStdin()
-      if (!buf) throw new UsageError('要写的内容：用 --file 指定一个文件，或者从管道传进来（如 cat answer.md | springsense write …）')
+      // 什么都没传进来（stdin 是 /dev/null、关着：AI 工具忘了接管道）不当成「写成空文件」，不然会把学生的文件清空
+      if (!buf?.length)
+        throw new UsageError('要写的内容：用 --file 指定一个文件，或者从管道传进来（如 cat answer.md | springsense write …）；要写空文件用 --file /dev/null')
       content = utf8(buf, '传进来的内容')
     }
     const r = (await call('write_file', { assignment, path, content })) as AgentWriteResult
@@ -333,12 +336,18 @@ const COMMANDS: Record<string, Command> = {
     const [assignment] = positional(p, ['作业'], 'submit <作业> [-m 提交说明]')
     const message = flag(p, 'message')
     const r = (await call('submit_assignment', { assignment, ...(message !== undefined ? { message } : {}) })) as AgentSubmitResult
-    const head = `${r.assignment}（${r.files.length} 个文件）：${r.message}`
-    const text = r.pushed
+    const head = r.retriedPush ? `${r.assignment} 上次没推送上去的提交` : `${r.assignment}（${r.files.length} 个文件）：${r.message}`
+    const text = r.retriedPush
+      ? r.pushed
+        ? `已推送 ${head}`
+        : r.conflict
+          ? `${head}还是没推送上去：合并作业库时有冲突，请在应用里解决后再推送`
+          : `${head}还是没推送上去：${r.pushError ?? '推送失败'}。可以稍后再运行一次 submit`
+      : r.pushed
       ? `已提交并推送 ${head}`
       : r.conflict
         ? `已提交 ${head}，但推送前合并作业库时有冲突：请在应用里解决后再推送`
-        : `已提交 ${head}，但还没推送上去：${r.pushError ?? '推送失败'}。可以在应用里重试推送`
+        : `已提交 ${head}，但还没推送上去：${r.pushError ?? '推送失败'}。再运行一次 submit（或者在应用里）重试推送`
     return { result: r, done: { text: r.notice ? `${text}\n${r.notice}` : text, partial: !r.pushed } }
   },
 
@@ -369,7 +378,7 @@ const MEMOS: Record<string, Command> = {
     if (flag(p, 'title') !== undefined) args.title = flag(p, 'title')
     if (flag(p, 'content') !== undefined) args.content = flag(p, 'content')
     if (p.flags['no-remind'] && flag(p, 'remind') !== undefined) throw new UsageError('--remind 和 --no-remind 只能选一个')
-    if (p.flags['no-remind']) args.remind_at = null
+    if (p.flags['no-remind']) args.remind_at = ''
     else if (flag(p, 'remind') !== undefined) args.remind_at = flag(p, 'remind')
     if (Object.keys(args).length === 1) throw new UsageError('要改什么：--title、--content、--remind 或 --no-remind')
     const m = (await call('update_memo', args)) as AgentMemo
@@ -396,12 +405,12 @@ const MANUAL: Record<string, Command> = {
   async add(p, call) {
     const [title] = positional(p, ['名称'], 'manual add <名称> (--deadline 时间 | --weekly 1,3 --time 21:00) [--note 说明] [--course CSF] [--folder 文件夹]')
     if (flag(p, 'title') !== undefined) throw new UsageError('名称直接写在 add 后面')
-    const m = (await call('add_manual_assignment', { ...manualArgs(p), title })) as AgentManual
+    const m = (await call('add_manual_assignment', { ...manualArgs(p, false), title })) as AgentManual
     return { result: m, done: { text: `已添加作业「${m.title}」（${m.scheduleText}）(id ${m.id.slice(0, 10)})` } }
   },
   async edit(p, call) {
     const [id] = positional(p, ['id'], 'manual edit <id> [--title …] [--note …] [--course CSF|none] [--deadline … | --weekly … --time …] [--folder …]')
-    const args = manualArgs(p)
+    const args = manualArgs(p, true)
     if (!Object.keys(args).length) throw new UsageError('要改什么：--title、--note、--course、--deadline、--weekly + --time 或 --folder')
     const m = (await call('update_manual_assignment', { ...args, id })) as AgentManual
     return { result: m, done: { text: `已修改作业「${m.title}」（${m.scheduleText}）` } }
@@ -421,8 +430,11 @@ const MANUAL: Record<string, Command> = {
 /** 运行一个命令，返回退出码 */
 export async function runCli(argv: string[], call: Call, io: CliIo): Promise<number> {
   const json = argv.includes('--json')
-  const [cmd, ...rest] = argv
-  if (!cmd || cmd === '--json') {
+  // --json 写在命令前面也行（springsense --json courses）
+  let lead = 0
+  while (argv[lead] === '--json') lead++
+  const [cmd, ...rest] = argv.slice(lead)
+  if (!cmd) {
     io.stderr(HELP)
     return 2
   }
@@ -431,19 +443,21 @@ export async function runCli(argv: string[], call: Call, io: CliIo): Promise<num
     return 0
   }
   try {
-    let command: Command | undefined = COMMANDS[cmd]
+    // 只认自己写的命令（不是 constructor、toString 这些对象原型上的名字）
+    let command: Command | undefined = Object.hasOwn(COMMANDS, cmd) ? COMMANDS[cmd] : undefined
     let key = cmd
     let args = rest
     if (cmd === 'memos' || cmd === 'manual') {
       const group = cmd === 'memos' ? MEMOS : MANUAL
       const sub = rest[0] && !rest[0].startsWith('-') ? rest[0] : 'list'
-      command = group[sub]
+      command = Object.hasOwn(group, sub) ? group[sub] : undefined
       if (!command) throw new UsageError(`「${cmd}」没有「${sub}」，能用的是：${Object.keys(group).join('、')}`)
       key = `${cmd} ${sub}`
       args = rest[0] === sub ? rest.slice(1) : rest
     }
     if (!command) throw new UsageError(`不认识的命令「${cmd}」（springsense help 看能用的命令）`)
     const p = parse(key, args)
+    if (lead) p.json = true
     const { result, done } = await command(p, call, io)
     if (p.json) io.stdout(JSON.stringify(result, null, 2) + '\n')
     else if (done.text) io.stdout(cmd === 'read' ? done.text : done.text + '\n')

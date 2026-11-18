@@ -651,8 +651,9 @@
 
 /* ---- AI 工具接入 ---- */
 
-/* 读好状态后的内容（淡入，见 agentSwap），间距同分区卡片 */
+/* 读好状态后的内容（淡入，见 agentSwap），间距同分区卡片。--agent-gap：展开的那一格（agentFit）所在那一列的间距（.field 是 6px） */
 .agentBody {
+  --agent-gap: 6px;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -667,9 +668,10 @@
   overflow: hidden;
 }
 .agentTool {
+  --agent-gap: 8px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--agent-gap);
   padding: 10px 12px;
 }
 .agentTool + .agentTool {
@@ -700,6 +702,11 @@
   line-height: 16px;
   color: var(--ss-text-3);
 }
+/* 配置读不懂的原因：整句换行显示（里面说了怎么修） */
+.agentToolDetailWrap {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .agentToolBtns {
   flex: none;
   display: flex;
@@ -720,13 +727,16 @@
   word-break: normal;
   overflow-x: auto;
 }
-/* 展开的那一格不跟着里面不换行的配置变宽（不然撑出卡片），配置在里面横向滚动 */
+/*
+ * 展开的那一格（总在那一列的最后）：不跟着里面不换行的配置变宽（不然撑出卡片），配置在里面横向滚动。
+ * 它自己不占那一列的间距（负的 margin 抵掉 gap），间距在 Reveal 里面（agentFitGap）跟着内容一起展开、收起，不会一下子跳一格
+ */
 .agentFit {
   min-width: 0;
+  margin-top: calc(-1 * var(--agent-gap));
 }
-/* 收起了（Reveal 里什么都没有）：不占一格间距 */
-.agentFit:empty {
-  display: none;
+.agentFitGap {
+  padding-top: var(--agent-gap);
 }
 .agentFit > [data-reveal] {
   grid-template-columns: minmax(0, 1fr);

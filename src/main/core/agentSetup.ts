@@ -2,7 +2,22 @@
 // 只在学生点了按钮时才改别的工具的配置文件：改之前备份（<文件>.springsense-backup）、写临时文件再改名，读不懂的（JSON / TOML 写坏了）一律不动、说明原因；
 // 配置里只有命令的路径，没有 Token、Key。Claude Code 用它自己的命令行（claude mcp add），不直接改 ~/.claude.json（只读出来看状态）
 import { execFile } from 'node:child_process'
-import { accessSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, renameSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import {
+  accessSync,
+  constants,
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync
+} from 'node:fs'
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
 import { parse as parseToml, TomlError } from 'smol-toml'
 import type { AgentSetupState, AgentToolId, AgentToolState } from '@shared/agent'
@@ -70,6 +85,8 @@ const shQuote = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`
 
 /** 在终端里添加到 Claude Code 的命令（找不到 claude 时界面上给它） */
 export const claudeCommand = (shim: string): string => `claude mcp add --scope user ${MCP_NAME} -- ${shQuote(shim)} mcp`
+/** 在终端里从 Claude Code 移除的命令 */
+export const claudeRemoveCommand = `claude mcp remove --scope user ${MCP_NAME}`
 
 const sameArgs = (v: unknown): boolean => Array.isArray(v) && v.length === 1 && v[0] === 'mcp'
 
@@ -80,12 +97,32 @@ function entryStatus(entry: unknown, shim: string, file: string): AgentToolState
   return { status: e.command === shim && sameArgs(e.args) ? 'added' : 'outdated', detail: file }
 }
 
-/** 写临时文件再改名：权限照原来的（没有原来的就只有自己能读写，里面可能有别的工具的 Key） */
+/** 配置文件是符号链接（放在 dotfiles 仓库里、用 stow / chezmoi 链过来的）时它指着的那个文件；不是链接就是它自己 */
+function targetOf(file: string): string {
+  try {
+    if (!lstatSync(file).isSymbolicLink()) return file
+  } catch {
+    return file
+  }
+  try {
+    return realpathSync(file)
+  } catch {
+    // 指着的文件还没有
+    return resolve(dirname(file), readlinkSync(file))
+  }
+}
+
+/**
+ * 写临时文件再改名：权限照原来的（没有原来的就只有自己能读写，里面可能有别的工具的 Key）。
+ * 是符号链接时写到它指着的文件里、链接留着（不然链接变成一个普通文件，dotfiles 里的那份不再跟着变）
+ */
 function writeAtomic(file: string, text: string): void {
-  const mode = existsSync(file) ? statSync(file).mode & 0o777 : 0o600
-  const tmp = `${file}.tmp-${process.pid}`
+  const target = targetOf(file)
+  const mode = existsSync(target) ? statSync(target).mode & 0o777 : 0o600
+  mkdirSync(dirname(target), { recursive: true })
+  const tmp = `${target}.tmp-${process.pid}`
   writeFileSync(tmp, text, { mode })
-  renameSync(tmp, file)
+  renameSync(tmp, target)
 }
 
 /** 改之前留一份（只留最近的一份） */
@@ -252,7 +289,6 @@ export function addCursor(home: string, shim: string): void {
   const { data, text } = readCursor(file, home)
   const servers = { ...((data.mcpServers as JsonObject | undefined) ?? {}), [MCP_NAME]: { type: 'stdio', command: shim, args: ['mcp'] } }
   backup(file)
-  if (text === null) mkdirSync(dirname(file), { recursive: true })
   writeAtomic(file, JSON.stringify({ ...data, mcpServers: servers }, null, indentOf(text)) + '\n')
 }
 
@@ -304,23 +340,35 @@ function multiAfter(state: '"""' | "'''" | null, line: string): '"""' | "'''" | 
   return s
 }
 
-/** 拿掉 [mcp_servers.springsense]（和它的子表、前面那行注释）；found = 找到了这样写的表头 */
+/**
+ * 拿掉 [mcp_servers.springsense]（和它的子表、前面那行注释）；found = 找到了这样写的表头。
+ * 表里的键写完之后的空行、注释算后面的（学生自己在后面加的「# Context7」这种）：从那里起不再拿掉。
+ * 要是后面又有这张表的键（不是应用写的样子），改完再解析时会看出来、不改（见 editCodex）
+ */
 function stripCodex(text: string): { text: string; found: boolean } {
   const eol = text.includes('\r\n') ? '\r\n' : '\n'
   const out: string[] = []
   let skipping = false
+  /** 这张表里已经有过键了 */
+  let keys = false
   let found = false
   let multi: '"""' | "'''" | null = null
   for (const line of text.split(/\r?\n/)) {
-    if (!multi && ANY_TABLE.test(line)) {
+    const inMulti = multi
+    multi = multiAfter(multi, line)
+    if (!inMulti && ANY_TABLE.test(line)) {
       skipping = OUR_TABLE.test(line)
+      keys = false
       if (skipping) {
         found = true
         if (out.length && out[out.length - 1].trim() === CODEX_MARK) out.pop()
       }
-    }
+    } else if (skipping && !inMulti && keys && /^\s*(#|$)/.test(line)) {
+      skipping = false
+      // 拿掉的那一段前后都有空行：只留一个
+      if (!line.trim() && out.length && !out[out.length - 1].trim()) continue
+    } else if (skipping && !inMulti && /^\s*[^#\s]/.test(line)) keys = true
     if (!skipping) out.push(line)
-    multi = multiAfter(multi, line)
   }
   return { text: out.join(eol), found }
 }
@@ -390,7 +438,6 @@ function editCodex(home: string, shim: string, add: boolean): void {
   const right = add ? JSON.stringify(ours) === JSON.stringify(ourCodexEntry(shim)) : ours === undefined
   if (withoutOurs(after) !== withoutOurs(before) || !right) throw new UserError(manual)
   backup(file)
-  if (old === null) mkdirSync(dirname(file), { recursive: true })
   writeAtomic(file, next)
 }
 
@@ -458,7 +505,7 @@ export async function addClaude(se: SetupEnv): Promise<void> {
 
 export async function removeClaude(se: SetupEnv): Promise<void> {
   const claude = await findClaude(se)
-  if (!claude) throw new UserError(`没找到 Claude Code 的命令行（claude）：请在终端里运行 claude mcp remove --scope user ${MCP_NAME}`)
+  if (!claude) throw new UserError(`没找到 Claude Code 的命令行（claude）：请在终端里运行 ${claudeRemoveCommand}`)
   const r = await runClaude(se, claude, ['mcp', 'remove', '--scope', 'user', MCP_NAME])
   if (r.code !== 0 && !/not found|no .*server/i.test(r.stderr + r.stdout)) throw claudeFailed(r)
 }
@@ -474,6 +521,7 @@ export async function setupState(se: SetupEnv): Promise<AgentSetupState> {
     tools: { claude: claudeStatus(se.home, se.shim), cursor: cursorStatus(se.home, se.shim), codex: codexStatus(se.home, se.shim) },
     claudeCli,
     claudeCommand: claudeCommand(se.shim),
+    claudeRemoveCommand,
     mcpJson: mcpJson(se.shim)
   }
 }

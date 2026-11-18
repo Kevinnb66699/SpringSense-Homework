@@ -793,8 +793,21 @@ describe('AI 工具接入', () => {
     await loadMain()
     const sock = join(userData, 'agent', 's.sock')
     const { AgentClient } = await import('../src/agent/client')
-    await vi.waitFor(async () => expect(await new AgentClient({ socket: sock, launch: null }).call('ping')).toMatchObject({ app: 'SpringSense Homework', protocol: 1 }))
+    await vi.waitFor(async () => expect(await new AgentClient(() => ({ socket: sock, launch: null })).call('ping')).toMatchObject({ app: 'SpringSense Homework', protocol: 1 }))
     expect(JSON.parse(readFileSync(join(userData, 'agent', 'agent.json'), 'utf8'))).toMatchObject({ socket: sock, app: null, exec: null })
+  })
+
+  it('开发运行（和装好的应用共用数据目录）：装好的应用放好的 agent.json 和小脚本不换成开发用的；socket 照样开着', async () => {
+    const dir = join(userData, 'agent')
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    const packaged = JSON.stringify({ v: 1, socket: join(dir, 's.sock'), app: '/Applications/SpringSense Homework.app', exec: null, version: '0.2.40' })
+    writeFileSync(join(dir, 'agent.json'), packaged)
+    writeFileSync(join(dir, 'springsense'), '#!/bin/sh\n# packaged\n')
+    await loadMain()
+    const { AgentClient } = await import('../src/agent/client')
+    await vi.waitFor(async () => expect(await new AgentClient(() => ({ socket: join(dir, 's.sock'), launch: null })).call('ping')).toMatchObject({ protocol: 1 }))
+    expect(readFileSync(join(dir, 'agent.json'), 'utf8')).toBe(packaged)
+    expect(readFileSync(join(dir, 'springsense'), 'utf8')).toBe('#!/bin/sh\n# packaged\n')
   })
 
   it('命令行工具在后台打开的（--ss-background）：第一个窗口先不显示；点 Dock 图标（activate）再显示', async () => {
@@ -807,6 +820,21 @@ describe('AI 工具接入', () => {
       e.app.emit('activate')
       expect(win.show).toHaveBeenCalledTimes(1)
       expect(e.windows).toHaveLength(1)
+      // 只显示这一次（之后的 activate 照常）
+      e.app.emit('did-become-active')
+      expect(win.show).toHaveBeenCalledTimes(1)
+    } finally {
+      process.argv.splice(process.argv.indexOf('--ss-background'), 1)
+    }
+    // ⌘Tab 切过来（应用变成当前的应用）：也显示
+    process.argv.push('--ss-background')
+    try {
+      const e = await loadMain()
+      const win = e.windows[0]
+      win.emit('ready-to-show')
+      expect(win.show).not.toHaveBeenCalled()
+      e.app.emit('did-become-active')
+      expect(win.show).toHaveBeenCalledTimes(1)
     } finally {
       process.argv.splice(process.argv.indexOf('--ss-background'), 1)
     }

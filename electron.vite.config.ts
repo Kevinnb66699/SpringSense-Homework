@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { defineConfig } from 'electron-vite'
 import { rolldown } from 'rolldown'
@@ -25,8 +25,13 @@ function shellJson(): Plugin {
  * 所以不能和 index.js 共用拆出来的 chunk（放进 rollupOptions.input 会拆）。只用 Node 自带的模块，跟着热更新包走
  */
 function agentBundle(): Plugin {
+  const dir = resolve(__dirname, 'src/agent')
   return {
     name: 'agent-bundle',
+    // src/agent 里的文件不在 index.js 的模块图里：开发时（electron-vite dev）改了它们也要重新打包（src/shared 里的 agent*.ts 主进程本来就用着）
+    buildStart() {
+      for (const f of readdirSync(dir)) this.addWatchFile(resolve(dir, f))
+    },
     async generateBundle() {
       const bundle = await rolldown({ input: resolve(__dirname, 'src/agent/index.ts'), platform: 'node', resolve: { alias: { '@shared': shared } }, logLevel: 'warn' })
       try {

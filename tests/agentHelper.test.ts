@@ -1,7 +1,7 @@
 // 命令行工具 springsense（src/agent）：命令和退出码（0 成功 / 1 出错 / 2 用法不对）、--json、写文件的内容从哪来；
 // 连应用（client.ts）：没在运行时在后台打开它（假的启动器）、等它准备好、打开的命令（open -g -a … --ss-background）；
 // MCP（mcp.ts）：用官方 SDK 的 Client 连上（initialize、tools/list、tools/call、出错的结果），以及 stdio 上一行一个消息
-import { mkdtempSync, rmSync } from 'node:fs'
+import { chmodSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
 import { createServer, type Server } from 'node:net'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
@@ -11,7 +11,7 @@ import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AGENT_BACKGROUND_ARG, AgentError } from '@shared/agent'
 import { AGENT_TOOLS } from '@shared/agentTools'
-import { AgentClient, launcherFor, socketOf } from '../src/agent/client'
+import { AgentClient, launcherFor, socketOf, type ClientTarget } from '../src/agent/client'
 import { HELP, parseWeekdays, runCli, when, type Call, type CliIo } from '../src/agent/cli'
 import { createMcpServer, MCP_VERSIONS, runMcp } from '../src/agent/mcp'
 import { createAgentServer, type AgentServer } from '../src/main/core/agentServer'
@@ -69,12 +69,37 @@ describe('命令行：用法和退出码', () => {
   })
 
   it('不认识的命令、选项，参数个数不对：退出码 2，不连应用', async () => {
-    for (const argv of [['nope'], ['assignments', '--bogus'], ['show'], ['show', 'a', 'b'], ['read', 'a'], ['memos', 'xyz'], ['submit', 'a', '-m'], ['manual', 'add', 'x', '--weekly', '一,八']]) {
+    for (const argv of [
+      ['nope'],
+      ['assignments', '--bogus'],
+      ['show'],
+      ['show', 'a', 'b'],
+      ['read', 'a'],
+      ['memos', 'xyz'],
+      ['submit', 'a', '-m'],
+      ['manual', 'add', 'x', '--weekly', '一,八'],
+      // 对象原型上的名字不是命令、不是选项
+      ['constructor'],
+      ['toString'],
+      ['__proto__'],
+      ['memos', 'hasOwnProperty'],
+      ['manual', 'constructor'],
+      ['courses', '--constructor'],
+      ['memos', 'add', 'x', '--toString', 'y']
+    ]) {
       const r = await cli(argv)
       expect(r.code, argv.join(' ')).toBe(2)
       expect(r.calls).toEqual([])
       expect(r.err).toMatch(/^springsense：/)
     }
+  })
+
+  it('--json 写在命令前面也行', async () => {
+    const r = await cli(['--json', 'courses'], () => [{ code: 'CSF' }])
+    expect(r).toMatchObject({ code: 0, err: '' })
+    expect(JSON.parse(r.out)).toEqual([{ code: 'CSF' }])
+    expect(r.calls).toEqual([['list_courses', {}]])
+    expect((await cli(['--json'])).code).toBe(2)
   })
 
   it('应用说参数不对（invalid_args）：退出码 2；别的错误（找不到、没在运行）：1', async () => {
@@ -107,6 +132,14 @@ describe('命令行：用法和退出码', () => {
     const w2 = await cli(['write', 'CSF/assignment-6', 'a.md'], () => written, { readStdin: async () => Buffer.from('﻿管道') })
     expect(w2.calls[0][1].content).toBe('管道')
     expect((await cli(['write', 'CSF/assignment-6', 'a.md'])).code).toBe(2)
+    // stdin 是 /dev/null、关着的（AI 工具忘了接管道）：什么都没传进来，不是「写成空文件」——用法不对，不连应用
+    const empty = await cli(['write', 'CSF/assignment-6', 'a.md'], () => written, { readStdin: async () => Buffer.alloc(0) })
+    expect(empty).toMatchObject({ code: 2, calls: [] })
+    expect(empty.err).toContain('--file /dev/null')
+    // 要写空文件：--file /dev/null
+    const blank = await cli(['write', 'CSF/assignment-6', 'a.md', '--file', '/dev/null'], () => written, { readFile: () => Buffer.alloc(0) })
+    expect(blank.code).toBe(0)
+    expect(blank.calls).toEqual([['write_file', { assignment: 'CSF/assignment-6', path: 'a.md', content: '' }]])
     expect((await cli(['write', 'a', 'b', '--file', 'x'], () => written, { readFile: () => Buffer.from([0xff, 0xfe, 0x00]) })).code).toBe(2)
     expect((await cli(['write', 'a', 'b', '--file', '/nope'])).code).toBe(2)
   })
@@ -119,6 +152,12 @@ describe('命令行：用法和退出码', () => {
     const bad = await cli(['submit', 'x', '--message=说明'], () => ({ ...ok, pushed: false, pushError: '网络连接失败' }))
     expect(bad.code).toBe(1)
     expect(bad.out).toContain('还没推送上去：网络连接失败')
+    expect(bad.out).toContain('再运行一次 submit')
+    // 再运行一次：重试推送上次的提交
+    const retry = { assignment: 'CSF/assignment-6', retriedPush: true, files: [], message: '', committed: false, commit: null, pushed: true, conflict: false }
+    expect(await cli(['submit', 'CSF/assignment-6'], () => retry)).toMatchObject({ code: 0, out: '已推送 CSF/assignment-6 上次没推送上去的提交\n' })
+    const still = await cli(['submit', 'CSF/assignment-6'], () => ({ ...retry, pushed: false, pushError: '网络连接失败' }))
+    expect(still).toMatchObject({ code: 1, out: 'CSF/assignment-6 上次没推送上去的提交还是没推送上去：网络连接失败。可以稍后再运行一次 submit\n' })
   })
 
   it('memos / manual 的子命令变成对应的操作和参数', async () => {
@@ -127,11 +166,13 @@ describe('命令行：用法和退出码', () => {
     const cases: [string[], string, Record<string, unknown>][] = [
       [['memos'], 'list_memos', {}],
       [['memos', 'add', '交报告', '--content', '第三章', '--remind', '2026-11-20 20:00'], 'add_memo', { title: '交报告', content: '第三章', remind_at: '2026-11-20 20:00' }],
-      [['memos', 'edit', '1234', '--no-remind'], 'update_memo', { id: '1234', remind_at: null }],
+      [['memos', 'edit', '1234', '--no-remind'], 'update_memo', { id: '1234', remind_at: '' }],
       [['memos', 'done', '1234', '--undo'], 'set_memo_done', { id: '1234', done: false }],
       [['memos', 'delete', '1234'], 'delete_memo', { id: '1234' }],
       [['manual', 'add', '周练', '--weekly', '周一、三', '--time', '21:00', '--course', 'CSF'], 'add_manual_assignment', { title: '周练', weekdays: [1, 3], time: '21:00', course: 'CSF' }],
-      [['manual', 'edit', 'm-12', '--course', 'none', '--deadline', '2026-11-20 21:00'], 'update_manual_assignment', { id: 'm-12', course: null, deadline: '2026-11-20 21:00' }],
+      [['manual', 'edit', 'm-12', '--course', 'none', '--deadline', '2026-11-20 21:00'], 'update_manual_assignment', { id: 'm-12', course: '', deadline: '2026-11-20 21:00' }],
+      // 添加时 --course none 就是不写
+      [['manual', 'add', '读书', '--deadline', '2026-11-20 21:00', '--course', 'none'], 'add_manual_assignment', { title: '读书', deadline: '2026-11-20 21:00' }],
       [['manual', 'done', 'm-12', '--cycle', '2026-11-20T21:00'], 'set_manual_assignment_done', { id: 'm-12', done: true, cycle: '2026-11-20T21:00' }],
       [['manual', 'delete', 'm-12'], 'delete_manual_assignment', { id: 'm-12' }]
     ]
@@ -147,6 +188,10 @@ describe('命令行：用法和退出码', () => {
 })
 
 // ---------------- 连应用 ----------------
+
+const fixed =
+  (socket: string, launch: ClientTarget['launch'] = null): (() => ClientTarget) =>
+  () => ({ socket, launch })
 
 describe('连应用、没在运行时在后台打开', () => {
   let dir: string
@@ -165,29 +210,83 @@ describe('连应用、没在运行时在后台打开', () => {
   it('应用在运行：直接连上，回结果；应用说出错：AgentError（code、中文说明）', async () => {
     server = createAgentServer({ path: sock, handle: async (op) => (op === 'bad' ? Promise.reject(new AgentError('not_found', '找不到')) : { op }), redact: (t) => t })
     await server.listen()
-    const c = new AgentClient({ socket: sock, launch: null })
+    const c = new AgentClient(fixed(sock))
     expect(await c.call('ping')).toEqual({ op: 'ping' })
     await expect(c.call('bad')).rejects.toMatchObject({ code: 'not_found', message: '找不到' })
   })
 
   it('没在运行、不能打开（开发运行、测试）：not_running', async () => {
-    await expect(new AgentClient({ socket: sock, launch: null }).call('ping')).rejects.toMatchObject({ code: 'not_running', message: expect.stringContaining('没有在运行') })
+    await expect(new AgentClient(fixed(sock)).call('ping')).rejects.toMatchObject({ code: 'not_running', message: expect.stringContaining('没有在运行') })
   })
 
-  it('没在运行：调一次启动器（只一次），等 socket 准备好再做；一直没好：超时说明', async () => {
+  it('没在运行：同时几个调用只打开一次、一起等 socket 准备好再做（打开时说一声）；一直没好：超时说明，下一次再打开', async () => {
     const launch = vi.fn(() => {
       setTimeout(() => {
         server = createAgentServer({ path: sock, handle: async (op) => ({ op, ok: true }), redact: (t) => t })
         void server.listen()
       }, 400)
     })
-    const c = new AgentClient({ socket: sock, launch, startTimeoutMs: 10_000 })
-    expect(await c.call('list_courses')).toEqual({ op: 'list_courses', ok: true })
+    const onLaunch = vi.fn()
+    const c = new AgentClient(fixed(sock, launch), { startTimeoutMs: 10_000, onLaunch })
+    expect(await Promise.all([c.call('list_courses'), c.call('ping')])).toEqual([
+      { op: 'list_courses', ok: true },
+      { op: 'ping', ok: true }
+    ])
     expect(await c.call('ping')).toEqual({ op: 'ping', ok: true })
     expect(launch).toHaveBeenCalledTimes(1)
+    expect(onLaunch).toHaveBeenCalledTimes(1)
     const never = vi.fn()
-    await expect(new AgentClient({ socket: join(dir, 'never.sock'), launch: never, startTimeoutMs: 700 }).call('ping')).rejects.toMatchObject({ code: 'not_running', message: expect.stringContaining('没准备好') })
-    expect(never).toHaveBeenCalledTimes(1)
+    const n = new AgentClient(fixed(join(dir, 'never.sock'), never), { startTimeoutMs: 700 })
+    await expect(n.call('ping')).rejects.toMatchObject({ code: 'not_running', message: expect.stringMatching(/没准备好.*完全退出（⌘Q）/) })
+    await expect(n.call('ping')).rejects.toMatchObject({ code: 'not_running' })
+    expect(never).toHaveBeenCalledTimes(2)
+  })
+
+  it('MCP 服务一直开着：在后台打开过的应用之后退出了，下一次调用再打开它（不是干等 60 秒）', async () => {
+    const launch = vi.fn(() => {
+      setTimeout(() => {
+        server = createAgentServer({ path: sock, handle: async (op) => ({ op }), redact: (t) => t })
+        void server.listen()
+      }, 200)
+    })
+    const c = new AgentClient(fixed(sock, launch), { startTimeoutMs: 5_000 })
+    expect(await c.call('list_courses')).toEqual({ op: 'list_courses' })
+    // 学生 ⌘Q 退出了应用
+    await server!.close()
+    server = null
+    expect(await c.call('ping')).toEqual({ op: 'ping' })
+    expect(launch).toHaveBeenCalledTimes(2)
+  })
+
+  it('每次连之前重新问 socket 在哪（应用重启后 agent.json 里的可能换了）', async () => {
+    server = createAgentServer({ path: sock, handle: async () => 'first', redact: (t) => t })
+    await server.listen()
+    let where = sock
+    const c = new AgentClient(() => ({ socket: where, launch: null }))
+    expect(await c.call('ping')).toBe('first')
+    const other = createAgentServer({ path: join(dir, 'run2', 's.sock'), handle: async () => 'second', redact: (t) => t })
+    await other.listen()
+    try {
+      where = join(dir, 'run2', 's.sock')
+      expect(await c.call('ping')).toBe('second')
+    } finally {
+      await other.close()
+    }
+  })
+
+  it('socket 所在的文件夹别人也能进、或者是符号链接（/tmp 下可能被别的账号先建好了）：不连，说清楚；不在后台打开应用', async () => {
+    server = createAgentServer({ path: sock, handle: async () => 'ok', redact: (t) => t })
+    await server.listen()
+    const launch = vi.fn()
+    chmodSync(join(dir, 'run'), 0o777)
+    await expect(new AgentClient(fixed(sock, launch)).call('ping')).rejects.toMatchObject({ code: 'not_running', message: expect.stringContaining('不是只有你自己能进的文件夹') })
+    chmodSync(join(dir, 'run'), 0o700)
+    expect(await new AgentClient(fixed(sock, launch)).call('ping')).toBe('ok')
+    symlinkSync(join(dir, 'run'), join(dir, 'link'))
+    await expect(new AgentClient(fixed(join(dir, 'link', 's.sock'), launch)).call('ping')).rejects.toMatchObject({ message: expect.stringContaining('为了安全没有连它') })
+    // 文件夹还没有（应用还没开过）：照常当没在运行
+    await expect(new AgentClient(fixed(join(dir, 'nothing', 's.sock'))).call('ping')).rejects.toMatchObject({ message: expect.stringContaining('没有在运行') })
+    expect(launch).not.toHaveBeenCalled()
   })
 
   it('崩溃后留下的 socket 文件（没人在听）也算没在运行', async () => {
@@ -195,7 +294,7 @@ describe('连应用、没在运行时在后台打开', () => {
     await new Promise<void>((r) => s.listen(join(dir, 'stale.sock'), r))
     // 不让 Node 删掉 socket 文件：直接关掉听的 fd（模拟崩溃）
     ;(s as unknown as { _handle: { close(): void } })._handle.close()
-    await expect(new AgentClient({ socket: join(dir, 'stale.sock'), launch: null }).call('ping')).rejects.toMatchObject({ code: 'not_running' })
+    await expect(new AgentClient(fixed(join(dir, 'stale.sock'))).call('ping')).rejects.toMatchObject({ code: 'not_running' })
   })
 
   it('怎么打开：macOS 上 open -g -a <.app> --args --ss-background（去掉 ELECTRON_RUN_AS_NODE）；别的系统直接启动；开发运行 / NO_LAUNCH 不打开', () => {
@@ -309,5 +408,39 @@ describe('MCP（用官方 SDK 的 Client 连）', () => {
     expect(byId(4).error.code).toBe(-32601)
     expect(byId(5).result).toEqual({})
     expect(out).toHaveLength(6)
+  })
+
+  it('一批（JSON-RPC batch，2025-03-26 及以前的协议版本）：每条照常做，回一个数组（通知不回）；都是通知时不回；空的一批是 Invalid Request', async () => {
+    const out: unknown[] = []
+    const handle = createMcpServer({ call: async (op) => ({ op }), version: '1', write: (line) => out.push(JSON.parse(line)) })
+    await handle(
+      JSON.stringify([
+        { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_courses', arguments: {} } },
+        { jsonrpc: '2.0', method: 'notifications/initialized' },
+        { jsonrpc: '2.0', id: 2, method: 'ping' },
+        { nope: true }
+      ])
+    )
+    expect(out).toEqual([
+      [
+        { jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: '{"op":"list_courses"}' }], isError: false } },
+        { jsonrpc: '2.0', id: 2, result: {} },
+        { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } }
+      ]
+    ])
+    out.length = 0
+    await handle(JSON.stringify([{ jsonrpc: '2.0', method: 'notifications/initialized' }]))
+    expect(out).toEqual([])
+    await handle('[]')
+    expect(out).toEqual([{ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } }])
+  })
+
+  it('每个参数只有一种 JSON 类型（有的客户端认不了 ["string", "null"]）', () => {
+    const walk = (schema: Record<string, unknown>, where: string): void => {
+      expect(Array.isArray(schema.type), where).toBe(false)
+      for (const [k, v] of Object.entries((schema.properties as Record<string, Record<string, unknown>>) ?? {})) walk(v, `${where}.${k}`)
+      if (schema.items) walk(schema.items as Record<string, unknown>, `${where}[]`)
+    }
+    for (const t of AGENT_TOOLS) walk(t.inputSchema as unknown as Record<string, unknown>, t.name)
   })
 })

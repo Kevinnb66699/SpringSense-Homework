@@ -32,8 +32,6 @@ if (!existsSync(EXE)) {
   process.exit(2)
 }
 const WORK = mkdtempSync(join(tmpdir(), 'ss-hot-check-'))
-/** AI 工具接入的 socket（macOS 上路径不能超过 104 字节，临时文件夹可能很长：放在 /tmp 下） */
-const AGENT_SOCKET = join(mkdtempSync('/tmp/ss-agent-'), 's.sock')
 /** latest.json 里的版本号 */
 const versionOf = (latest) => JSON.parse(latest.manifest).version
 /** 更新服务现在发的目录（本地实测时先发线上那份，再换成这次的） */
@@ -80,6 +78,8 @@ function envFor(userData, base, extraEnv = {}) {
     ...extraEnv
   }
   delete env.ELECTRON_RUN_AS_NODE
+  // socket 用应用自己算的位置（写在 agent.json 里，agentCheck 跑的命令行工具从那里找）
+  delete env.SPRINGSENSE_AGENT_SOCKET
   delete env.SPRINGSENSE_TERMINAL_SHELL
   delete env.SPRINGSENSE_AI_RELAY_URL
   for (const k of ['LANG', 'LC_ALL', 'LC_CTYPE']) delete env[k]
@@ -219,29 +219,37 @@ const pdfLoaded = (app) =>
     )
   )
 /**
- * AI 工具接入（MCP / 命令行 springsense）：热更新上来的应用启动时把命令行工具放到 userData/agent/；用安装包的可执行文件当 Node 跑它
- * （ELECTRON_RUN_AS_NODE，和学生电脑上的小脚本一样），连这个应用的 socket：列出作业里有 assignment-01，MCP 的 initialize + tools/list 握手得上
+ * AI 工具接入（MCP / 命令行 springsense）：热更新上来的应用启动时把命令行工具放到 userData/agent/。和学生电脑上一样跑那里的小脚本
+ * （它用安装包的可执行文件当 Node 跑 agent.cjs），不指定 socket：命令行工具从应用写的 agent.json 里找到它。
+ * 列出作业里有 assignment-01；MCP 的 initialize + tools/list 握手得上，tools/call（list_courses）连得到应用
  */
 function agentCheck(userData) {
-  const script = join(userData, 'agent', 'agent.cjs')
-  if (!existsSync(script) || !existsSync(join(userData, 'agent', 'springsense'))) throw new Error('应用没放好命令行工具：' + script)
-  const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', SPRINGSENSE_AGENT_SOCKET: AGENT_SOCKET, SPRINGSENSE_AGENT_NO_LAUNCH: '1' }
-  const list = spawnSync(EXE, [script, 'assignments', '--all', '--json'], { env, encoding: 'utf8', timeout: 30_000 })
+  const shim = join(userData, 'agent', 'springsense')
+  if (!existsSync(join(userData, 'agent', 'agent.cjs')) || !existsSync(shim) || !existsSync(join(userData, 'agent', 'agent.json')))
+    throw new Error('应用没放好命令行工具：' + shim)
+  if (!readFileSync(shim, 'utf8').includes(EXE)) throw new Error('小脚本跑的不是这个应用的可执行文件：' + readFileSync(shim, 'utf8'))
+  const env = { ...process.env, SPRINGSENSE_AGENT_NO_LAUNCH: '1' }
+  delete env.ELECTRON_RUN_AS_NODE
+  delete env.SPRINGSENSE_AGENT_SOCKET
+  const list = spawnSync(shim, ['assignments', '--all', '--json'], { env, encoding: 'utf8', timeout: 30_000 })
   if (list.status !== 0) throw new Error('springsense assignments 失败：' + (list.stderr || list.error))
   const names = JSON.parse(list.stdout).map((x) => x.name)
   if (!names.some((n) => n.endsWith('/assignment-01'))) throw new Error('springsense assignments 里没有 assignment-01：' + names.join('、'))
   const lines = [
     { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'release-check', version: '1' } } },
     { jsonrpc: '2.0', method: 'notifications/initialized' },
-    { jsonrpc: '2.0', id: 2, method: 'tools/list' }
+    { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+    { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'list_courses', arguments: {} } }
   ]
-  const mcp = spawnSync(EXE, [script, 'mcp'], { env, input: lines.map((l) => JSON.stringify(l)).join('\n') + '\n', encoding: 'utf8', timeout: 30_000 })
+  const mcp = spawnSync(shim, ['mcp'], { env, input: lines.map((l) => JSON.stringify(l)).join('\n') + '\n', encoding: 'utf8', timeout: 30_000 })
   const msgs = (mcp.stdout || '').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l))
   const init = msgs.find((m) => m.id === 1)
   const tools = msgs.find((m) => m.id === 2)
-  if (mcp.status !== 0 || !init?.result?.protocolVersion || !tools?.result?.tools?.some((t) => t.name === 'submit_assignment'))
-    throw new Error('MCP 握手不对：' + (mcp.stdout || '').slice(0, 300) + (mcp.stderr || ''))
-  return { assignments: names.length, protocol: init.result.protocolVersion, tools: tools.result.tools.length }
+  const call = msgs.find((m) => m.id === 3)
+  const courses = call?.result && !call.result.isError ? JSON.parse(call.result.content[0].text) : null
+  if (mcp.status !== 0 || !init?.result?.protocolVersion || !tools?.result?.tools?.some((t) => t.name === 'submit_assignment') || !courses?.length)
+    throw new Error('MCP 不对：' + (mcp.stdout || '').slice(0, 300) + (mcp.stderr || ''))
+  return { assignments: names.length, protocol: init.result.protocolVersion, tools: tools.result.tools.length, courses: courses.length }
 }
 
 const trayTitle = (app) => app.evaluate(() => (globalThis.__ssTray ? { tray: globalThis.__ssTray.tray, title: globalThis.__ssTray.title, badge: globalThis.__ssTray.badge } : null))
@@ -433,7 +441,7 @@ async function typeRightOfFormula(page, fx) {
   const userData = mkdtempSync(join(WORK, 'ud-'))
   const fxDir = mkdtempSync(join(WORK, 'fx-'))
   const fx = fixtures(fxDir)
-  const fxEnv = { GIT_CONFIG_GLOBAL: fx.gitconfig, SPRINGSENSE_GITHUB_API_BASE: 'http://127.0.0.1:9', SPRINGSENSE_AGENT_SOCKET: AGENT_SOCKET }
+  const fxEnv = { GIT_CONFIG_GLOBAL: fx.gitconfig, SPRINGSENSE_GITHUB_API_BASE: 'http://127.0.0.1:9' }
   const base = up ? up.base : null
   const hotState = () => JSON.parse(readFileSync(join(userData, 'hot', 'state.json'), 'utf8'))
   const iso = (ms) => new Date(Date.now() + ms).toISOString()

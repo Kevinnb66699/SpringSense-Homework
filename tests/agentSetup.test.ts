@@ -11,6 +11,7 @@ import {
   addCursor,
   adminScript,
   claudeCommand,
+  claudeRemoveCommand,
   codexFile,
   codexStatus,
   cursorFile,
@@ -141,6 +142,27 @@ describe('Cursor：~/.cursor/mcp.json', () => {
     expect(() => addCursor(home, shim)).toThrow(/mcpServers 应该是一个对象/)
     expect(existsSync(cursorFile(home) + '.springsense-backup')).toBe(false)
   })
+
+  it('mcp.json 是指到 dotfiles 里的符号链接：改的是它指着的文件，链接还是链接', () => {
+    const dotfiles = join(root, 'dotfiles', 'cursor')
+    mkdirSync(dotfiles, { recursive: true })
+    const real = join(dotfiles, 'mcp.json')
+    writeFileSync(real, JSON.stringify({ mcpServers: { other: { command: 'x' } } }))
+    chmodSync(real, 0o640)
+    mkdirSync(join(home, '.cursor'))
+    symlinkSync(real, cursorFile(home))
+    addCursor(home, shim)
+    expect(lstatSync(cursorFile(home)).isSymbolicLink()).toBe(true)
+    expect(JSON.parse(read(real)).mcpServers).toEqual({ other: { command: 'x' }, springsense: { type: 'stdio', command: shim, args: ['mcp'] } })
+    expect(lstatSync(real).mode & 0o777).toBe(0o640)
+    expect(cursorStatus(home, shim).status).toBe('added')
+    removeCursor(home)
+    expect(lstatSync(cursorFile(home)).isSymbolicLink()).toBe(true)
+    expect(JSON.parse(read(real))).toEqual({ mcpServers: { other: { command: 'x' } } })
+    // 备份放在链接旁边（不往 dotfiles 仓库里放东西）
+    expect(existsSync(cursorFile(home) + '.springsense-backup')).toBe(true)
+    expect(existsSync(real + '.springsense-backup')).toBe(false)
+  })
 })
 
 describe('Codex：~/.codex/config.toml', () => {
@@ -187,6 +209,40 @@ note = """
     removeCodex(home, shim)
     expect(read(codexFile(home))).toBe(existing)
     expect(codexStatus(home, shim).status).toBe('missing')
+  })
+
+  it('拿掉时只拿掉自己那几行：后面学生自己加的注释、空行、别的服务器一个字不动', () => {
+    mkdirSync(join(home, '.codex'))
+    writeFileSync(codexFile(home), existing)
+    addCodex(home, shim)
+    const withOurs = read(codexFile(home))
+    const after = `${withOurs}\n# Context7 文档服务器\n\n[mcp_servers.context7]\ncommand = "npx"\n`
+    writeFileSync(codexFile(home), after)
+    removeCodex(home, shim)
+    expect(read(codexFile(home))).toBe(`${existing}\n# Context7 文档服务器\n\n[mcp_servers.context7]\ncommand = "npx"\n`)
+    expect(codexStatus(home, shim).status).toBe('missing')
+    // 再添加：加在末尾，前面的原样
+    addCodex(home, shim)
+    expect(read(codexFile(home)).startsWith(`${existing}\n# Context7 文档服务器\n\n[mcp_servers.context7]\ncommand = "npx"\n\n# SpringSense Homework`)).toBe(true)
+    // 自己的表后面空了一行又写了这张表的键（不是应用写的样子）：不改，说明原因
+    const odd = `${read(codexFile(home))}\n`.replace('tool_timeout_sec = 600\n', 'tool_timeout_sec = 600\n\nenabled = true\n')
+    writeFileSync(codexFile(home), odd)
+    expect(() => removeCodex(home, shim)).toThrow(/没能安全地修改/)
+    expect(read(codexFile(home))).toBe(odd)
+  })
+
+  it('config.toml 是符号链接：改的是它指着的文件，链接留着', () => {
+    const real = join(root, 'dotfiles', 'config.toml')
+    mkdirSync(join(root, 'dotfiles'), { recursive: true })
+    writeFileSync(real, existing)
+    mkdirSync(join(home, '.codex'))
+    symlinkSync(real, codexFile(home))
+    addCodex(home, shim)
+    expect(lstatSync(codexFile(home)).isSymbolicLink()).toBe(true)
+    expect(read(real)).toContain('[mcp_servers.springsense]')
+    removeCodex(home, shim)
+    expect(lstatSync(codexFile(home)).isSymbolicLink()).toBe(true)
+    expect(read(real)).toBe(existing)
   })
 
   it('写坏了的 TOML、springsense 写成一行的 / 写在 mcp_servers 里的：不动，说明原因', () => {
@@ -246,6 +302,8 @@ if [ "$2" = remove ]; then printf '{"mcpServers":{}}' > "$HOME/.claude.json"; fi
     const st = await setupState(se)
     expect(st.claudeCli).toBeNull()
     expect(st.claudeCommand).toBe(`claude mcp add --scope user springsense -- '${shim}' mcp`)
+    expect(st.claudeRemoveCommand).toBe('claude mcp remove --scope user springsense')
+    expect(claudeRemoveCommand).toBe(st.claudeRemoveCommand)
     expect(JSON.parse(st.mcpJson)).toEqual({ mcpServers: { springsense: { command: shim, args: ['mcp'] } } })
     expect(mcpJson(shim)).toBe(st.mcpJson)
     expect(claudeCommand("/a'b")).toBe(`claude mcp add --scope user springsense -- '/a'\\''b' mcp`)

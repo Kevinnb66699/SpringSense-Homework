@@ -2,20 +2,25 @@
 // 应用每次启动时复制到 userData/agent/ 下，由那里的小脚本用应用自己的可执行文件当 Node 运行（ELECTRON_RUN_AS_NODE=1），学生不用装 Node。
 // 它只和应用的本机 socket 说话（client.ts），自己不读写作业库、不碰 Token
 import { readFileSync } from 'node:fs'
-import { AgentClient, launcherFor, readEndpoint, socketOf } from './client'
+import { AgentClient, launcherFor, readEndpoint, socketOf, type ClientTarget } from './client'
 import { runCli, type Call } from './cli'
 import { runMcp } from './mcp'
 
-const endpoint = readEndpoint(__dirname)
+/** 每次连之前重新读 agent.json：MCP 服务一开就是几个小时，之间应用可能重启了（Windows 上命名管道换了名字）、挪了位置又打开过 */
+const target = (): ClientTarget => {
+  const endpoint = readEndpoint(__dirname)
+  return { socket: socketOf(process.env, endpoint), launch: launcherFor(endpoint, process.env, process.platform) }
+}
 
 let client: AgentClient | null = null
 /** 用到时才连（help 不用连应用） */
 const call: Call = (op, args) => {
-  client ??= new AgentClient({ socket: socketOf(process.env, endpoint), launch: launcherFor(endpoint, process.env, process.platform) })
+  // 在后台打开应用要等一会儿（第一次打开、刚热更新完更久）：在 stderr 说一声（MCP 时 stdout 只能有 MCP 的消息）
+  client ??= new AgentClient(target, { onLaunch: () => process.stderr.write('SpringSense Homework 没有在运行，正在后台打开它…\n') })
   return client.call(op, args)
 }
 
-/** 管道传进来的内容；stdin 是终端、或者开着却 3 秒都没传东西（AI 工具没接 stdin）时为 null，不一直等 */
+/** 管道传进来的内容；stdin 是终端、或者开着却 3 秒都没传东西（AI 工具没接 stdin）时为 null，不一直等。马上就结束了的（/dev/null、关着的）是空的 Buffer */
 function readStdin(): Promise<Buffer | null> {
   if (process.stdin.isTTY) return Promise.resolve(null)
   return new Promise((resolve, reject) => {
@@ -47,7 +52,7 @@ async function main(): Promise<void> {
     await runMcp(process.stdin, {
       call,
       write: (line) => process.stdout.write(line + '\n'),
-      version: endpoint?.version ?? 'dev',
+      version: readEndpoint(__dirname)?.version ?? 'dev',
       log: (m) => process.stderr.write(m + '\n')
     })
     return exit(0)

@@ -27,11 +27,13 @@ export interface McpServerOptions {
   log?(message: string): void
 }
 
-/** 一条消息进来，按需回一条（通知不回） */
+type Reply = Record<string, unknown>
+
+/** 一行进来（一条消息，或者一批），按需回一行（通知不回） */
 export function createMcpServer(opts: McpServerOptions): (line: string) => Promise<void> {
   const send = (msg: unknown): void => opts.write(JSON.stringify(msg))
-  const result = (id: Id, r: unknown): void => send({ jsonrpc: '2.0', id, result: r })
-  const error = (id: Id, code: number, message: string): void => send({ jsonrpc: '2.0', id, error: { code, message } })
+  const result = (id: Id, r: unknown): Reply => ({ jsonrpc: '2.0', id, result: r })
+  const error = (id: Id, code: number, message: string): Reply => ({ jsonrpc: '2.0', id, error: { code, message } })
 
   const callTool = async (params: Record<string, unknown>): Promise<unknown> => {
     const name = params.name
@@ -50,16 +52,11 @@ export function createMcpServer(opts: McpServerOptions): (line: string) => Promi
     }
   }
 
-  return async (line) => {
-    let msg: Message
-    try {
-      msg = JSON.parse(line) as Message
-    } catch {
-      return error(null, -32700, 'Parse error')
-    }
+  /** 一条消息：要回的返回回复；回复（我们不发请求）、通知（notifications/initialized、cancelled…）返回 undefined */
+  const answer = async (raw: unknown): Promise<Reply | undefined> => {
+    const msg = raw as Message
     if (!msg || typeof msg !== 'object' || Array.isArray(msg) || msg.jsonrpc !== '2.0') return error(null, -32600, 'Invalid Request')
     const hasId = typeof msg.id === 'string' || typeof msg.id === 'number'
-    // 回复（我们不发请求）、通知（notifications/initialized、cancelled…）都不用回
     if (typeof msg.method !== 'string') return
     if (!hasId) return
     const id = msg.id as string | number
@@ -90,6 +87,24 @@ export function createMcpServer(opts: McpServerOptions): (line: string) => Promi
       const rpc = (err as { rpc?: number }).rpc
       return error(id, rpc ?? -32603, (err as Error).message)
     }
+  }
+
+  return async (line) => {
+    let msg: unknown
+    try {
+      msg = JSON.parse(line)
+    } catch {
+      return send(error(null, -32700, 'Parse error'))
+    }
+    // 一批（JSON-RPC 的 batch：2025-03-26 及以前的协议版本里客户端可以这样发）：每条照常做，回一个数组；都是通知时什么都不回
+    if (Array.isArray(msg)) {
+      if (!msg.length) return send(error(null, -32600, 'Invalid Request'))
+      const replies = (await Promise.all(msg.map(answer))).filter((r): r is Reply => !!r)
+      if (replies.length) send(replies)
+      return
+    }
+    const reply = await answer(msg)
+    if (reply) send(reply)
   }
 }
 

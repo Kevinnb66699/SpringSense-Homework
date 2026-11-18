@@ -16,7 +16,7 @@ interface Props {
   state: AgentSetupState | null
   /** 读状态失败的原因 */
   error: string | null
-  /** 正在做的那个按钮（cli / claude / cursor / codex） */
+  /** 正在做的那个按钮（cli，或者 claude:add、cursor:remove 这样的） */
   busy: string | null
   onInstallCli(): void
   onInstallCliAdmin(): void
@@ -40,6 +40,17 @@ const STATUS: Record<AgentToolStatus, { text: string; tone: BadgeTone }> = {
   outdated: { text: '需要更新', tone: 'warn' },
   missing: { text: '未添加', tone: 'neutral' },
   error: { text: '配置读不懂', tone: 'bad' }
+}
+
+/**
+ * 没找到 claude 命令时 Claude Code 那一行：照着现在的状态说要在终端里运行哪一行（添加 / 移除 / 先移除再添加）；
+ * 配置读不懂时不给（说原因）
+ */
+function claudeHint(status: AgentToolStatus, state: AgentSetupState): { text: string; command: string } | null {
+  if (status === 'missing') return { text: '没找到 claude 命令：在终端里运行下面这行来添加', command: state.claudeCommand }
+  if (status === 'added') return { text: '没找到 claude 命令：要移除的话在终端里运行下面这行', command: state.claudeRemoveCommand }
+  if (status === 'outdated') return { text: '没找到 claude 命令：在终端里运行下面这行来更新', command: `${state.claudeRemoveCommand} && ${state.claudeCommand}` }
+  return null
 }
 
 /** sh 里的单引号字符串（路径里有空格：Application Support） */
@@ -138,13 +149,15 @@ export default function AgentSection({ state, error, busy, onInstallCli, onInsta
                 const t = state.tools[tool]
                 const badge = STATUS[t.status]
                 const noCli = tool === 'claude' && !state.claudeCli
+                const hint = noCli ? claudeHint(t.status, state) : null
                 return (
                   <div key={tool} className={styles.agentTool} role="group" aria-label={AGENT_TOOL_NAMES[tool]}>
                     <div className={styles.agentToolHead}>
                       <div className={styles.agentToolText}>
                         <span className={styles.agentToolName}>{AGENT_TOOL_NAMES[tool]}</span>
-                        <span className={styles.agentToolDetail} title={t.detail}>
-                          {noCli ? '没找到 claude 命令：在终端里运行下面这行' : t.detail}
+                        {/* 配置读不懂：原因（怎么修）整句都要看得到，换行显示 */}
+                        <span className={cx(styles.agentToolDetail, !hint && t.status === 'error' && styles.agentToolDetailWrap)} title={t.detail}>
+                          {hint ? hint.text : t.detail}
                         </span>
                       </div>
                       <span key={`badge-${t.status}`} className={cx(styles.badge, TONE[badge.tone], styles.agentSwap)}>
@@ -153,12 +166,18 @@ export default function AgentSection({ state, error, busy, onInstallCli, onInsta
                       {!noCli && t.status !== 'error' && (
                         <span key={`btns-${t.status}`} className={cx(styles.agentToolBtns, styles.agentSwap)}>
                           {t.status !== 'added' && (
-                            <Btn size="sm" variant={t.status === 'missing' ? 'primary' : 'default'} disabled={!!busy || !state.ready} loading={busy === tool} onClick={() => onAdd(tool)}>
+                            <Btn
+                              size="sm"
+                              variant={t.status === 'missing' ? 'primary' : 'default'}
+                              disabled={!!busy || !state.ready}
+                              loading={busy === `${tool}:add`}
+                              onClick={() => onAdd(tool)}
+                            >
                               {t.status === 'outdated' ? '重新添加' : '添加'}
                             </Btn>
                           )}
                           {t.status !== 'missing' && (
-                            <Btn size="sm" disabled={!!busy} loading={busy === tool && t.status === 'added'} onClick={() => onRemove(tool)}>
+                            <Btn size="sm" disabled={!!busy} loading={busy === `${tool}:remove`} onClick={() => onRemove(tool)}>
                               移除
                             </Btn>
                           )}
@@ -166,8 +185,11 @@ export default function AgentSection({ state, error, busy, onInstallCli, onInsta
                       )}
                     </div>
                     <div className={styles.agentFit}>
-                      <Reveal open={noCli && t.status !== 'added'}>
-                        <CopyBox text={state.claudeCommand} label="添加到 Claude Code 的命令" />
+                      <Reveal open={!!hint} innerClassName={styles.agentFitGap}>
+                        {/* 状态变了（在终端里添加了、移除了）：换上来的命令淡入；收起的时候还是原来那一行 */}
+                        <div key={t.status} className={styles.agentSwap}>
+                          <CopyBox text={hint?.command ?? state.claudeCommand} label={t.status === 'added' ? '从 Claude Code 移除的命令' : '添加到 Claude Code 的命令'} />
+                        </div>
                       </Reveal>
                     </div>
                   </div>
@@ -182,14 +204,14 @@ export default function AgentSection({ state, error, busy, onInstallCli, onInsta
               其他支持 MCP 的工具（通用配置）
             </Btn>
             <div className={styles.agentFit}>
-              <Reveal open={showJson}>
+              <Reveal open={showJson} innerClassName={styles.agentFitGap}>
                 <CopyBox text={state.mcpJson} label="MCP 配置" block />
               </Reveal>
             </div>
           </div>
 
           <span className={styles.small}>
-            「提交」会马上推送到你的 GitHub 作业库，AI 工具调用时不会再问你；它做了什么会在窗口里提示，改的文件在文件栏里按 ⌘Z 能撤销。应用没打开时，AI 工具用到它会在后台打开它。
+            「提交」会马上推送到你的 GitHub 作业库，AI 工具调用时不会再问你；它做了什么会在窗口里提示（窗口没开着时，提交、删除会发系统通知），改的文件在文件栏里按 ⌘Z 能撤销。应用没打开时，AI 工具用到它会在后台打开它。
           </span>
         </div>
       )}

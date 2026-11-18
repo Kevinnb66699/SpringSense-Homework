@@ -9,7 +9,7 @@ const TOAST_KEY = 'ss-agent-setup'
 
 /**
  * 设置页「AI 工具接入」的逻辑（样子在 components/settings/AgentSection.tsx）：读状态、放进 PATH / 拿掉、添加到各个 AI 工具 / 移除。
- * 同一时间只做一件事（busy 是正在做的那个按钮）；窗口回到前台时重新读一次（可能在终端里自己运行了 claude mcp add）
+ * 同一时间只做一件事（busy 是正在做的那个按钮：cli，或者 claude:add、cursor:remove 这样的）；窗口回到前台时重新读一次（可能在终端里自己运行了 claude mcp add）
  */
 export function useAgentSetup() {
   const fb = useFeedback()
@@ -58,7 +58,7 @@ export function useAgentSetup() {
     installCli: () => run('cli', () => api.agent.installCli(), '已安装命令行工具：在终端里输入 springsense 就能用（已经开着的终端要重新打开）'),
     installCliAdmin: () => run('cli', () => api.agent.installCliAdmin(), `已安装命令行工具到 /usr/local/bin`),
     uninstallCli: () => run('cli', () => api.agent.uninstallCli(), '已卸载命令行工具'),
-    addTool: (tool: AgentToolId) => run(tool, () => api.agent.addTool(tool), `已添加到 ${AGENT_TOOL_NAMES[tool]}：重新打开 ${AGENT_TOOL_NAMES[tool]} 后就能用`),
-    removeTool: (tool: AgentToolId) => run(tool, () => api.agent.removeTool(tool), `已从 ${AGENT_TOOL_NAMES[tool]} 移除`)
+    addTool: (tool: AgentToolId) => run(`${tool}:add`, () => api.agent.addTool(tool), `已添加到 ${AGENT_TOOL_NAMES[tool]}：重新打开 ${AGENT_TOOL_NAMES[tool]} 后就能用`),
+    removeTool: (tool: AgentToolId) => run(`${tool}:remove`, () => api.agent.removeTool(tool), `已从 ${AGENT_TOOL_NAMES[tool]} 移除`)
   }
 }

@@ -24,7 +24,7 @@ import { AGENT_PING, AGENT_READ_MAX, AGENT_TOOL_MAP, AGENT_WRITE_MAX, validateAr
 import { buildCommitMessage } from '@shared/commitMessage'
 import { manualCards, scheduleLabel, scheduleZone, type ManualAssignment, type ManualSchedule } from '@shared/manualAssignments'
 import type { AssignmentInfo, Course, FileNode, Memo } from '@shared/types'
-import { findScanned, listAssignments, listManualFolders } from './assignments'
+import { compareAssignments, findScanned, listAssignments, listManualFolders, README_MAX_CHARS } from './assignments'
 import { getGithubToken, type AppContext } from './context'
 import { listCourseStatuses } from './courses'
 import { GitError, UserError } from './errors'
@@ -33,11 +33,13 @@ import { requireRepoCourse, resolveInRepo, tree } from './files'
 import { createManualAssignment, deleteManualAssignment, listManualAssignments, setManualDone, updateManualAssignment } from './manualAssignments'
 import { createMemo, deleteMemo, listMemos, updateMemo } from './memos'
 import { refreshAll } from './refresh'
-import { listChanges, submit } from './submit'
+import { listChanges, push, submit } from './submit'
 
 export interface AgentDeps {
   /** 应用的编辑器里有没保存的修改的文件（这门课的仓库内路径；渲染进程报上来的，见 main/index.ts） */
   unsavedFiles(courseId: string): string[]
+  /** 应用的窗口现在看得到（没关掉、不是在后台打开还没显示、没最小化）：看不到时提交、删除这些还发一条系统通知 */
+  windowShown(): boolean
   /** 应用代码的版本（ping 时回给命令行工具） */
   version: string
 }
@@ -56,7 +58,20 @@ export function courseCode(courseId: string): string {
   return repo.replace(/^\d{4}-/, '')
 }
 
-const assignmentName = (a: Pick<AssignmentInfo, 'courseId' | 'dir'>): string => `${courseCode(a.courseId)}/${a.dir}`
+/**
+ * 说这门课用的名字（作业的名字「CSF/assignment-6」的前一半）：一般是课程代号；两门课的代号一样（2025-CSF 和 2026-CSF）时用作业库名，
+ * 作业库名也一样（不同的人的同一个库）时用 id——每个作业的名字都只指一个作业
+ */
+function courseRef(ctx: AppContext, courseId: string): string {
+  const courses = ctx.config.get().courses
+  const code = courseCode(courseId)
+  if (courses.filter((c) => courseCode(c.id) === code).length <= 1) return code
+  const repo = ctx.config.course(courseId)?.repo
+  if (repo && courses.filter((c) => c.repo.toLowerCase() === repo.toLowerCase()).length <= 1) return repo
+  return courseId
+}
+
+const assignmentName = (ctx: AppContext, a: Pick<AssignmentInfo, 'courseId' | 'dir'>): string => `${courseRef(ctx, a.courseId)}/${a.dir}`
 
 /** 这门课能不能叫 ref：id、课程代号、作业库名、显示名（不分大小写） */
 function courseMatches(ctx: AppContext, courseId: string, ref: string): boolean {
@@ -68,25 +83,25 @@ function courseMatches(ctx: AppContext, courseId: string, ref: string): boolean 
 function resolveCourse(ctx: AppContext, ref: string): Course {
   const courses = ctx.config.get().courses
   const hit = courses.filter((c) => courseMatches(ctx, c.id, ref))
-  const names = courses.map((c) => `${courseCode(c.id)}（${c.name}）`).join('、')
+  const names = courses.map((c) => `${courseRef(ctx, c.id)}（${c.name}）`).join('、')
   if (hit.length === 1) return hit[0]
   if (hit.length > 1) throw new AgentError('ambiguous', `「${ref}」说的不止一门课：${hit.map((c) => c.id).join('、')}，请用课程的 id`)
   throw new AgentError('not_found', courses.length ? `找不到课程「${ref}」。现在的课程有：${names}` : '还没有添加任何课程：请先在 SpringSense Homework 的「课程管理」里添加')
 }
 
-/** 看板上的作业 + 建好了文件夹的手动作业（和应用里一样能打开、编辑、提交） */
+/** 看板上的作业 + 建好了文件夹的手动作业（和应用里一样能打开、编辑、提交），一起按截止时间排（同看板） */
 async function allAssignments(ctx: AppContext): Promise<AssignmentInfo[]> {
   const [list, manual] = await Promise.all([listAssignments(ctx), listManualFolders(ctx)])
-  return [...list, ...manual]
+  return [...list, ...manual].sort(compareAssignments)
 }
 
 /** 「CSF/assignment-6」、id、唯一的文件夹名或标题 → 作业；找不到、不止一个时说能用的名字 */
 async function resolveAssignment(ctx: AppContext, ref: string): Promise<AssignmentInfo> {
   const all = await allAssignments(ctx)
   const r = ref.trim()
-  const exact = all.find((a) => a.key === r)
-  if (exact) return exact
   const lower = r.toLowerCase()
+  const exact = all.find((a) => a.key === r) ?? all.find((a) => assignmentName(ctx, a).toLowerCase() === lower)
+  if (exact) return exact
   const slash = r.indexOf('/')
   let hit: AssignmentInfo[]
   if (slash > 0) {
@@ -97,21 +112,22 @@ async function resolveAssignment(ctx: AppContext, ref: string): Promise<Assignme
     if (!hit.length) hit = all.filter((a) => a.title.trim().toLowerCase() === lower)
   }
   if (hit.length === 1) return hit[0]
-  if (hit.length > 1) throw new AgentError('ambiguous', `「${ref}」说的不止一个作业：${hit.map(assignmentName).join('、')}。请写成「课程代号/文件夹」`)
-  const shown = all.filter((a) => !a.hidden).sort((a, b) => (a.category === b.category ? 0 : a.category === 'ongoing' ? -1 : 1))
-  const names = shown.slice(0, SUGGEST_MAX).map(assignmentName).join('、')
+  if (hit.length > 1)
+    throw new AgentError('ambiguous', `「${ref}」说的不止一个作业：${hit.map((a) => `${assignmentName(ctx, a)}（id ${a.key}）`).join('、')}。请用上面的名字或者 id`)
+  const shown = all.filter((a) => !a.hidden)
+  const names = shown.slice(0, SUGGEST_MAX).map((a) => assignmentName(ctx, a)).join('、')
   throw new AgentError(
     'not_found',
     shown.length ? `找不到作业「${ref}」。可以用的有：${names}${shown.length > SUGGEST_MAX ? ` 等 ${shown.length} 个（用 list_assignments 看全部）` : ''}` : `找不到作业「${ref}」：还没有作业，可以先刷新一下`
   )
 }
 
-function agentAssignment(a: AssignmentInfo): AgentAssignment {
+function agentAssignment(ctx: AppContext, a: AssignmentInfo): AgentAssignment {
   const source = a.deadlineSource === 'ai' || a.deadlineSource === 'regex' ? 'readme' : a.deadlineSource
   return {
-    name: assignmentName(a),
+    name: assignmentName(ctx, a),
     id: a.key,
-    course: courseCode(a.courseId),
+    course: courseRef(ctx, a.courseId),
     courseName: a.courseName,
     folder: a.dir,
     title: a.title,
@@ -192,10 +208,10 @@ function agentManual(ctx: AppContext, m: ManualAssignment, now: Date): AgentManu
     id: m.id,
     title: m.title,
     note: m.note,
-    course: m.courseId ? courseCode(m.courseId) : null,
+    course: m.courseId ? courseRef(ctx, m.courseId) : null,
     schedule: s.kind === 'once' ? { kind: 'once', deadline: s.deadline } : { kind: 'weekly', weekdays: s.weekdays, time: s.time, timeZone: scheduleZone(s) },
     scheduleText: s.kind === 'once' ? `一次性，截止 ${new Date(s.deadline).toLocaleString('zh-CN', { hour12: false })}` : scheduleLabel(s, now),
-    folder: m.folder?.created && ctx.config.course(m.folder.courseId) ? `${courseCode(m.folder.courseId)}/${m.folder.dir}` : null,
+    folder: m.folder?.created && ctx.config.course(m.folder.courseId) ? assignmentName(ctx, m.folder) : null,
     cycles: [...ongoing, ...history].map((c) => ({ cycle: c.cycle, deadline: c.deadline, state: c.state }))
   }
 }
@@ -214,13 +230,36 @@ function scheduleOf(a: Args, required: boolean): ManualSchedule | null {
   return null
 }
 
+/** 比较路径时不分大小写、不分 Unicode 的写法（macOS 的磁盘默认不分大小写：Answer.md 和 answer.md 是同一个文件） */
+const samePathKey = (p: string): string => p.normalize('NFC').toLowerCase()
+
+interface Notice {
+  tone?: 'success' | 'warning'
+  /** 提示里「打开」这个作业（系统通知点了也打开它） */
+  open?: { courseId: string; dir: string }
+  /** 提交、删除：提示不被后面的换掉，窗口看不到时还发系统通知（只做成一部分的 warning 也是） */
+  important?: boolean
+  /** 删掉的备忘：提示里可以「撤销」 */
+  undoMemo?: string
+}
+
 export function createAgentHandler(ctx: AppContext, deps: AgentDeps): (op: string, args: unknown) => Promise<unknown> {
-  const notify = (text: string, tone: 'success' | 'warning' = 'success', open?: { courseId: string; dir: string }): void =>
-    ctx.emit({ type: 'agent-activity', text, tone, ...(open ? { open } : {}) })
+  const notify = (text: string, n: Notice = {}): void => {
+    const tone = n.tone ?? 'success'
+    const important = !!n.important || tone === 'warning'
+    const extra = { ...(n.open ? { open: n.open } : {}), ...(important ? { important } : {}), ...(n.undoMemo ? { undoMemo: n.undoMemo } : {}) }
+    ctx.emit({ type: 'agent-activity', text, tone, ...extra })
+    // 窗口关掉了（macOS 上关了窗口应用还在）、在后台打开了还没显示：窗口里的提示没人看得到，提交、删除这些发系统通知
+    if (important && !deps.windowShown()) ctx.shell.notify({ title: 'AI 工具', body: text, ...(n.open ? { open: n.open } : {}) })
+  }
 
   /** repoPath（文件或文件夹）或它里面的文件在编辑器里有没保存的修改：不动它 */
   const refuseUnsaved = (courseId: string, repoPath: string, what: string): void => {
-    const dirty = deps.unsavedFiles(courseId).filter((p) => p === repoPath || p.startsWith(`${repoPath}/`))
+    const key = samePathKey(repoPath)
+    const dirty = deps.unsavedFiles(courseId).filter((p) => {
+      const k = samePathKey(p)
+      return k === key || k.startsWith(`${key}/`)
+    })
     if (!dirty.length) return
     const names = dirty.map((p) => `「${posix.basename(p)}」`).join('、')
     throw new AgentError('unsaved', `${names}在 SpringSense Homework 的编辑器里还有没保存的修改，${what}。请先在应用里保存（⌘S）或者撤销这些修改，再试一次`)
@@ -231,7 +270,7 @@ export function createAgentHandler(ctx: AppContext, deps: AgentDeps): (op: strin
       return (await listCourseStatuses(ctx)).map((s) => {
         const st = s.state
         return {
-          code: courseCode(s.course.id),
+          code: courseRef(ctx, s.course.id),
           id: s.course.id,
           name: s.course.name,
           repo: `${s.course.owner}/${s.course.repo}`,
@@ -248,19 +287,23 @@ export function createAgentHandler(ctx: AppContext, deps: AgentDeps): (op: strin
       const course = str(a.course) ? resolveCourse(ctx, a.course as string) : null
       return (await allAssignments(ctx))
         .filter((x) => !x.hidden && (a.include_history === true || x.category === 'ongoing') && (!course || x.courseId === course.id))
-        .map(agentAssignment)
+        .map((x) => agentAssignment(ctx, x))
     },
 
     async get_assignment(a): Promise<AgentAssignmentDetail> {
       const info = await resolveAssignment(ctx, a.assignment as string)
       const found = await findScanned(ctx, info.key)
       const course = requireRepoCourse(ctx, info.courseId)
+      const readme = info.manualId ? info.summary : (found?.input.readme ?? null)
+      const readmePath = found?.readmePath?.startsWith(`${info.dir}/`) ? relOf(info.dir, found.readmePath) : null
       return {
-        ...agentAssignment(info),
+        ...agentAssignment(ctx, info),
         summary: info.summary,
         requirements: info.requirements,
-        readme: info.manualId ? info.summary : (found?.input.readme ?? null),
-        readmePath: found?.readmePath ?? null,
+        readme,
+        // 作业说明最多给 README_MAX_CHARS 个字（见 assignments.ts）：正好这么长的就是截掉了
+        readmeTruncated: !info.manualId && !!readme && readme.length >= README_MAX_CHARS,
+        readmePath,
         localFolder: join(course.localPath, info.dir)
       }
     },
@@ -281,7 +324,7 @@ export function createAgentHandler(ctx: AppContext, deps: AgentDeps): (op: strin
         }
       }
       walk(root)
-      return { assignment: assignmentName(info), files: out, truncated }
+      return { assignment: assignmentName(ctx, info), files: out, truncated }
     },
 
     async read_file(a): Promise<AgentFileContent> {
@@ -300,7 +343,7 @@ export function createAgentHandler(ctx: AppContext, deps: AgentDeps): (op: strin
       if (!isInside(realpathSync(join(course.localPath, info.dir)), real)) throw new AgentError('failed', `「${path}」是指到作业文件夹外面的符号链接，没有读它`)
       const st = await fsp.stat(real)
       if (st.isDirectory()) throw new AgentError('failed', `「${path}」是文件夹：用 list_files 看里面的文件`)
-      const name = assignmentName(info)
+      const name = assignmentName(ctx, info)
       const fh = await fsp.open(real, 'r')
       let buf: Buffer
       try {
@@ -325,10 +368,12 @@ export function createAgentHandler(ctx: AppContext, deps: AgentDeps): (op: strin
       const info = await resolveAssignment(ctx, a.assignment as string)
       const path = a.path as string
       const repoPath = inFolder(info.dir, path)
-      refuseUnsaved(info.courseId, repoPath, '没有改它')
-      const { created } = await writeTracked(ctx, info.courseId, info.dir, repoPath, content)
-      notify(`AI 工具${created ? '新建' : '修改'}了「${posix.basename(repoPath)}」（${info.dir}），在文件栏里按 ⌘Z 可以撤销`, 'success', { courseId: info.courseId, dir: info.dir })
-      return { assignment: assignmentName(info), path: relOf(info.dir, repoPath), created, bytes }
+      const guard = (): void => refuseUnsaved(info.courseId, repoPath, '没有改它')
+      guard()
+      // 拿到工作区锁之后再查一次：等锁（刷新、同步）的时候学生可能开始在编辑器里改它了
+      const { created } = await writeTracked(ctx, info.courseId, info.dir, repoPath, content, guard)
+      notify(`AI 工具${created ? '新建' : '修改'}了「${posix.basename(repoPath)}」（${info.dir}），在文件栏里按 ⌘Z 可以撤销`, { open: { courseId: info.courseId, dir: info.dir } })
+      return { assignment: assignmentName(ctx, info), path: relOf(info.dir, repoPath), created, bytes }
     },
 
     async delete_file(a): Promise<AgentDeleteResult> {
@@ -337,25 +382,25 @@ export function createAgentHandler(ctx: AppContext, deps: AgentDeps): (op: strin
       const repoPath = inFolder(info.dir, path)
       const course = requireRepoCourse(ctx, info.courseId)
       if (!(await fsp.lstat(join(course.localPath, repoPath)).catch(() => null))) throw new AgentError('not_found', `「${info.dir}」里没有「${path}」`)
-      refuseUnsaved(info.courseId, repoPath, '没有删它')
-      const r = await removeTracked(ctx, info.courseId, { dir: info.dir, paths: [repoPath] })
+      const guard = (): void => refuseUnsaved(info.courseId, repoPath, '没有删它')
+      guard()
+      const r = await removeTracked(ctx, info.courseId, { dir: info.dir, paths: [repoPath] }, guard)
       if (!r.removed.length) throw new AgentError('failed', r.failed[0]?.error ?? `没能删除「${path}」`)
-      notify(`AI 工具删除了「${posix.basename(repoPath)}」（${info.dir}），在文件栏里按 ⌘Z 可以撤销`, 'success', { courseId: info.courseId, dir: info.dir })
-      return { assignment: assignmentName(info), path: relOf(info.dir, repoPath) }
+      notify(`AI 工具删除了「${posix.basename(repoPath)}」（${info.dir}），在文件栏里按 ⌘Z 可以撤销`, { open: { courseId: info.courseId, dir: info.dir }, important: true })
+      return { assignment: assignmentName(ctx, info), path: relOf(info.dir, repoPath) }
     },
 
     async refresh_courses(): Promise<AgentRefreshResult> {
       const before = new Set((await allAssignments(ctx)).map((x) => x.key))
       const results = await refreshAll(ctx)
-      const fresh = (await allAssignments(ctx)).filter((x) => !before.has(x.key) && !x.hidden).map(assignmentName)
+      const fresh = (await allAssignments(ctx)).filter((x) => !before.has(x.key) && !x.hidden).map((x) => assignmentName(ctx, x))
       const failed = results.filter((r) => !r.ok && !r.conflict).length
-      notify(
-        `AI 工具刷新了课程${fresh.length ? `，发现 ${fresh.length} 个新作业` : ''}${failed ? `，${failed} 门课同步失败` : ''}`,
-        failed || results.some((r) => r.conflict) ? 'warning' : 'success'
-      )
+      notify(`AI 工具刷新了课程${fresh.length ? `，发现 ${fresh.length} 个新作业` : ''}${failed ? `，${failed} 门课同步失败` : ''}`, {
+        tone: failed || results.some((r) => r.conflict) ? 'warning' : 'success'
+      })
       return {
         courses: results.map((r) => ({
-          course: courseCode(r.courseId),
+          course: courseRef(ctx, r.courseId),
           ok: r.ok,
           newCommits: r.newCommits,
           conflict: !!r.conflict,
@@ -372,17 +417,35 @@ export function createAgentHandler(ctx: AppContext, deps: AgentDeps): (op: strin
       refuseUnsaved(info.courseId, info.dir, '没有提交')
       // 和提交面板默认勾选的一样：作业文件夹里的改动 + 根目录有改动的 .gitignore（重命名的连原路径一起）
       const picked = (await listChanges(ctx, course, info.dir)).filter((f) => f.inAssignment || f.ignoreRules)
-      if (!picked.filter((f) => !f.ignoreRules).length) throw new AgentError('failed', `「${assignmentName(info)}」里没有要提交的改动`)
+      const open = { courseId: info.courseId, dir: info.dir }
+      if (!picked.filter((f) => !f.ignoreRules).length) {
+        // 没有新的改动，但上次提交了没推送上去（网络、远端拒绝）：和提交面板的「重试推送」一样再推一次，老师才看得到
+        if (info.status !== 'unpushed') throw new AgentError('failed', `「${assignmentName(ctx, info)}」里没有要提交的改动`)
+        const r = await push(ctx, info.courseId)
+        if (r.pushed) notify(`AI 工具推送了 ${info.dir} 上次没推送上去的提交`, { open, important: true })
+        else notify(`AI 工具重试推送 ${info.dir}，还是没推送上去：${r.conflict ? '合并作业库时有冲突，请在应用里解决' : (r.pushError ?? '推送失败')}`, { tone: 'warning', open })
+        return {
+          assignment: assignmentName(ctx, info),
+          retriedPush: true,
+          files: [],
+          message: '',
+          committed: false,
+          commit: null,
+          pushed: r.pushed,
+          ...(r.pushError ? { pushError: r.pushError } : {}),
+          conflict: !!r.conflict,
+          ...(r.notice ? { notice: r.notice } : {})
+        }
+      }
       const paths = picked.flatMap((f) => (f.oldPath ? [f.path, f.oldPath] : [f.path]))
       const message = str(a.message)?.trim() || buildCommitMessage(info.dir, picked)
       const r = await submit(ctx, info.courseId, { paths, message })
       const n = picked.length
-      const open = { courseId: info.courseId, dir: info.dir }
-      if (r.pushed) notify(`AI 工具提交了 ${info.dir}（${n} 个文件）`, 'success', open)
-      else if (r.conflict) notify(`AI 工具提交了 ${info.dir}（${n} 个文件），但推送前合并作业库时有冲突，请在应用里解决`, 'warning', open)
-      else notify(`AI 工具提交了 ${info.dir}（${n} 个文件），但还没推送上去：${r.pushError ?? '推送失败'}`, 'warning', open)
+      if (r.pushed) notify(`AI 工具提交了 ${info.dir}（${n} 个文件）`, { open, important: true })
+      else if (r.conflict) notify(`AI 工具提交了 ${info.dir}（${n} 个文件），但推送前合并作业库时有冲突，请在应用里解决`, { tone: 'warning', open })
+      else notify(`AI 工具提交了 ${info.dir}（${n} 个文件），但还没推送上去：${r.pushError ?? '推送失败'}`, { tone: 'warning', open })
       return {
-        assignment: assignmentName(info),
+        assignment: assignmentName(ctx, info),
         files: picked.map((f) => f.path),
         message,
         committed: r.committed,
@@ -399,7 +462,7 @@ export function createAgentHandler(ctx: AppContext, deps: AgentDeps): (op: strin
     },
 
     async add_memo(a): Promise<AgentMemo> {
-      const remind = a.remind_at === undefined || a.remind_at === null ? null : agentTime(a.remind_at as string, '提醒时间')
+      const remind = !a.remind_at ? null : agentTime(a.remind_at as string, '提醒时间')
       const memo = await createMemo(ctx, { title: a.title as string, content: str(a.content) ?? '', remindAt: remind })
       notify(`AI 工具添加了备忘「${memo.title}」`)
       return agentMemo(memo)
@@ -410,7 +473,8 @@ export function createAgentHandler(ctx: AppContext, deps: AgentDeps): (op: strin
       const patch: Parameters<typeof updateMemo>[2] = {}
       if (a.title !== undefined) patch.title = a.title as string
       if (a.content !== undefined) patch.content = a.content as string
-      if (a.remind_at !== undefined) patch.remindAt = a.remind_at === null ? null : agentTime(a.remind_at as string, '提醒时间')
+      // "" = 不提醒了
+      if (a.remind_at !== undefined) patch.remindAt = a.remind_at === '' ? null : agentTime(a.remind_at as string, '提醒时间')
       const memo = await updateMemo(ctx, cur.id, patch)
       notify(`AI 工具修改了备忘「${memo.title}」`)
       return agentMemo(memo)
@@ -427,7 +491,8 @@ export function createAgentHandler(ctx: AppContext, deps: AgentDeps): (op: strin
     async delete_memo(a): Promise<{ id: string; deleted: true }> {
       const cur = byId(await listMemos(ctx), a.id as string, '备忘')
       await deleteMemo(ctx, cur.id)
-      notify(`AI 工具删除了备忘「${cur.title}」`)
+      // 和在备忘录里删一样：一会儿之内可以撤销（restoreMemo）
+      notify(`AI 工具删除了备忘「${cur.title}」`, { important: true, undoMemo: cur.id })
       return { id: cur.id, deleted: true }
     },
 
@@ -446,7 +511,8 @@ export function createAgentHandler(ctx: AppContext, deps: AgentDeps): (op: strin
 
     async update_manual_assignment(a): Promise<AgentManual> {
       const cur = byId(listManualAssignments(ctx), a.id as string, '手动添加的作业')
-      const courseId = a.course === undefined ? cur.courseId : a.course === null ? null : resolveCourse(ctx, a.course as string).id
+      // "" = 不属于任何课
+      const courseId = a.course === undefined ? cur.courseId : a.course === '' ? null : resolveCourse(ctx, a.course as string).id
       const m = updateManualAssignment(ctx, cur.id, {
         title: str(a.title) ?? cur.title,
         note: str(a.note) ?? cur.note,
@@ -479,7 +545,7 @@ export function createAgentHandler(ctx: AppContext, deps: AgentDeps): (op: strin
     async delete_manual_assignment(a): Promise<{ id: string; deleted: true }> {
       const cur = byId(listManualAssignments(ctx), a.id as string, '手动添加的作业')
       deleteManualAssignment(ctx, cur.id)
-      notify(`AI 工具删除了作业「${cur.title}」`)
+      notify(`AI 工具删除了作业「${cur.title}」`, { important: true })
       return { id: cur.id, deleted: true }
     }
   }

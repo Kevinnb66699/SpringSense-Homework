@@ -3,7 +3,7 @@
 //   ELECTRON_RUN_AS_NODE=1 exec "<这个应用的可执行文件>" "<userData>/agent/agent.cjs" "$@"
 // 这样 AI 工具的配置里写的命令一直不变（热更新、把应用挪了位置之后打开一次应用就好），学生的电脑上也不用装 Node。
 // agent.json 记下 socket 在哪、应用没在运行时怎么在后台打开它（见 shared/agent.ts 的 AgentEndpoint）
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { AGENT_PROTOCOL, type AgentEndpoint } from '@shared/agent'
@@ -25,12 +25,13 @@ const SUN_PATH_MAX = 103
 const hashOf = (s: string): string => createHash('sha256').update(s).digest('hex').slice(0, 16)
 
 /**
- * socket 放在哪：SPRINGSENSE_AGENT_SOCKET（测试用，E2E 的临时文件夹路径很长）；Windows 上是按数据目录起名的命名管道；
+ * socket 放在哪：SPRINGSENSE_AGENT_SOCKET（测试用，E2E 的临时文件夹路径很长）；Windows 上是每次启动随机起名的命名管道
+ * （命名管道不分账号：名字猜得到的话，这台电脑上别的账号可以抢先开一个同名的，冒充应用。名字记在只有自己能读的 agent.json 里）；
  * 别的系统上是 userData/agent/s.sock，路径太长时换成 /tmp/springsense-<uid>/<数据目录的 hash>.sock（文件夹 0700，见 ensurePrivateDir）
  */
 export function agentSocketPath(userData: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
   if (env.SPRINGSENSE_AGENT_SOCKET) return env.SPRINGSENSE_AGENT_SOCKET
-  if (platform === 'win32') return `\\\\.\\pipe\\springsense-${hashOf(userData.toLowerCase())}`
+  if (platform === 'win32') return `\\\\.\\pipe\\springsense-${randomBytes(16).toString('hex')}`
   const p = join(agentDir(userData), 's.sock')
   if (Buffer.byteLength(p) <= SUN_PATH_MAX) return p
   const uid = typeof process.getuid === 'function' ? process.getuid() : 0
@@ -40,11 +41,24 @@ export function agentSocketPath(userData: string, env: NodeJS.ProcessEnv = proce
 /** sh 里的单引号字符串（里面的 ' 写成 '\''） */
 const shQuote = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`
 
-/** 小脚本的内容：用应用自己的可执行文件当 Node 运行 agent.cjs */
+/**
+ * 小脚本的内容：用应用自己的可执行文件当 Node 运行 agent.cjs。应用挪了位置（或者上次是从安装包的磁盘映像里打开的、已经推出了）
+ * 还没再打开过时，那个可执行文件不在了：说清楚要做什么，不是 sh 的一句 not found
+ */
 export function shimText(execPath: string, script: string, platform: NodeJS.Platform): string {
   if (platform === 'win32')
     return ['@echo off', 'rem SpringSense Homework 的命令行工具（应用每次启动时重写这个文件）', 'set ELECTRON_RUN_AS_NODE=1', `"${execPath}" "${script}" %*`, ''].join('\r\n')
-  return ['#!/bin/sh', '# SpringSense Homework 的命令行工具（应用每次启动时重写这个文件）', `ELECTRON_RUN_AS_NODE=1 exec ${shQuote(execPath)} ${shQuote(script)} "$@"`, ''].join('\n')
+  return [
+    '#!/bin/sh',
+    '# SpringSense Homework 的命令行工具（应用每次启动时重写这个文件）',
+    `EXE=${shQuote(execPath)}`,
+    'if [ ! -x "$EXE" ]; then',
+    '  echo "springsense：找不到 SpringSense Homework（$EXE），可能挪了位置或者删掉了。请打开一次应用（会重新放好命令行工具），再试一次" >&2',
+    '  exit 1',
+    'fi',
+    `ELECTRON_RUN_AS_NODE=1 exec "$EXE" ${shQuote(script)} "$@"`,
+    ''
+  ].join('\n')
 }
 
 /** 内容不一样才写（写临时文件再改名，正在运行的命令行工具不会读到一半的文件） */
@@ -95,6 +109,19 @@ export function installHelper(o: InstallHelperOptions): { shim: string; script: 
   const endpoint: AgentEndpoint = { v: AGENT_PROTOCOL, socket: o.socket, app: o.appBundle, exec: o.exec, version: o.version }
   writeIfChanged(join(dir, AGENT_ENDPOINT), JSON.stringify(endpoint, null, 2) + '\n', 0o600)
   return { shim, script }
+}
+
+/**
+ * agent.json 是装好的应用写的（里面有怎么在后台打开它：app / exec）。开发运行（npm run dev，和装好的应用共用数据目录）时
+ * 看到这样的就不换成开发用的：不然 AI 工具的配置都指到开发用的 Electron，删掉那份代码后就用不了了
+ */
+export function installedByPackagedApp(userData: string): boolean {
+  try {
+    const e = JSON.parse(readFileSync(join(agentDir(userData), AGENT_ENDPOINT), 'utf8')) as Partial<AgentEndpoint> | null
+    return !!(e && (e.app || e.exec))
+  } catch {
+    return false
+  }
 }
 
 /** 打包好的 macOS 应用的 .app（可执行文件在 <x>.app/Contents/MacOS/ 下） */

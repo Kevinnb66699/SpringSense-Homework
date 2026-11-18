@@ -57,7 +57,7 @@ export const AGENT_BACKGROUND_ARG = '--ss-background'
 // ---------------- 结果的格式 ----------------
 
 export interface AgentCourse {
-  /** 课程代号（作业库名去掉年份，如 CSF）：说作业时用「CSF/assignment-6」 */
+  /** 课程代号（作业库名去掉年份，如 CSF；两门课代号一样时是作业库名，如 2026-CSF）：说作业时用「CSF/assignment-6」 */
   code: string
   id: string
   name: string
@@ -103,9 +103,11 @@ export interface AgentAssignment {
 export interface AgentAssignmentDetail extends AgentAssignment {
   summary: string | null
   requirements: string[]
-  /** 作业说明：课程库里老师写的 README（最多 12000 字）；手动添加的作业是它的说明；没有为 null */
+  /** 作业说明：课程库里老师写的 README（最多 12000 字，多的截掉、readmeTruncated）；手动添加的作业是它的说明；没有为 null */
   readme: string | null
-  /** README 在仓库里的路径 */
+  /** readme 截掉了后面的：用 read_file 读 readmePath 看全文 */
+  readmeTruncated: boolean
+  /** README 相对作业文件夹的路径（read_file 用它） */
   readmePath: string | null
   localFolder: string
 }
@@ -150,6 +152,8 @@ export interface AgentRefreshResult {
 
 export interface AgentSubmitResult {
   assignment: string
+  /** 文件夹里没有新的改动、只是把上次没推送上去的提交再推一次（files 是空的） */
+  retriedPush?: boolean
   /** 提交了的文件（仓库内路径） */
   files: string[]
   message: string
@@ -229,6 +233,8 @@ export interface AgentSetupState {
   claudeCli: string | null
   /** 在终端里添加到 Claude Code 的命令 */
   claudeCommand: string
+  /** 在终端里从 Claude Code 移除的命令 */
+  claudeRemoveCommand: string
   /** 别的支持 MCP 的工具用的通用配置（JSON） */
   mcpJson: string
 }

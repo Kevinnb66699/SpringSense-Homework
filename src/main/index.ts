@@ -18,7 +18,7 @@ import { createApi } from './api'
 import { appMenuTemplate } from './appMenu'
 import { createCustomCssApi, type CssFileDialogs } from './api/customCss'
 import { AGENT_BACKGROUND_ARG } from '@shared/agent'
-import { AGENT_SCRIPT, agentSocketPath, appBundleOf, installHelper } from './core/agentInstall'
+import { AGENT_SCRIPT, agentSocketPath, appBundleOf, installedByPackagedApp, installHelper } from './core/agentInstall'
 import { agentRedactor, createAgentHandler } from './core/agentOps'
 import { createAgentServer } from './core/agentServer'
 import { aiRelayFromEnv } from './core/aiProvider'
@@ -56,7 +56,7 @@ const unsavedContents = new Set<number>()
 const unsavedFiles = new Map<number, { courseId: string; path: string }[]>()
 /**
  * AI 工具调用时应用没在运行，命令行工具在后台打开了它（带 --ss-background）：第一个窗口先不显示、不抢焦点，
- * 点 Dock 图标（activate）时再显示
+ * 点 Dock 图标（activate）、⌘Tab 切过来（did-become-active）时再显示
  */
 let startHidden = process.argv.includes(AGENT_BACKGROUND_ARG)
 let hiddenWindow: BrowserWindow | null = null
@@ -533,21 +533,27 @@ function startAgent(ctx: AppContext, version: string): void {
   const userData = app.getPath('userData')
   const socket = agentSocketPath(userData)
   const exec = process.execPath
+  // 开发运行（npm run dev，没指定 SPRINGSENSE_USER_DATA：和装好的应用共用数据目录）：装好的应用已经放好了命令行工具时不动它，
+  // 不然 Claude Code、Cursor 这些的配置都会跑开发用的 Electron、不能在后台打开应用（socket 的位置一样，开着时照样连得上）
+  const keepInstalled = !app.isPackaged && !process.env.SPRINGSENSE_USER_DATA && installedByPackagedApp(userData)
   try {
-    installHelper({
-      userData,
-      source: join(__dirname, AGENT_SCRIPT),
-      execPath: exec,
-      socket,
-      version,
-      appBundle: app.isPackaged && process.platform === 'darwin' ? appBundleOf(exec) : null,
-      exec: app.isPackaged && process.platform !== 'darwin' ? exec : null
-    })
+    if (!keepInstalled)
+      installHelper({
+        userData,
+        source: join(__dirname, AGENT_SCRIPT),
+        execPath: exec,
+        socket,
+        version,
+        appBundle: app.isPackaged && process.platform === 'darwin' ? appBundleOf(exec) : null,
+        exec: app.isPackaged && process.platform !== 'darwin' ? exec : null
+      })
   } catch (err) {
     console.error('[agent] 命令行工具没放好:', err)
   }
   const dirty = (courseId: string): string[] => [...unsavedFiles.values()].flat().filter((f) => f.courseId === courseId).map((f) => f.path)
-  const server = createAgentServer({ path: socket, handle: createAgentHandler(ctx, { unsavedFiles: dirty, version }), redact: agentRedactor(ctx) })
+  // 窗口看得到：关掉了（macOS 上应用还开着）、在后台打开还没显示、最小化了都算看不到
+  const windowShown = (): boolean => !!mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized()
+  const server = createAgentServer({ path: socket, handle: createAgentHandler(ctx, { unsavedFiles: dirty, windowShown, version }), redact: agentRedactor(ctx) })
   server.listen().catch((err) => console.error('[agent] 本机服务没能启动:', err))
   app.on('will-quit', () => void server.close())
 }
@@ -684,12 +690,16 @@ async function start(): Promise<void> {
       await Promise.all([reminders!.check(), memoReminders!.check()])
     }
 
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) return createWindow(api)
-    // 在后台打开、还没显示过的窗口：点 Dock 图标时显示
+  /** 在后台打开、还没显示过的窗口：点 Dock 图标、⌘Tab 切过来时显示（open -g 打开时应用不会变成当前的应用，不会自己显示出来） */
+  const showHidden = (): void => {
     if (hiddenWindow && !hiddenWindow.isDestroyed()) hiddenWindow.show()
     hiddenWindow = null
+  }
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) return createWindow(api)
+    showHidden()
   })
+  app.on('did-become-active', showHidden)
   // 再次启动应用时，聚焦已有的窗口（没有窗口就新建一个）
   app.on('second-instance', () => {
     // 那个实例的启动器在申请锁之前就改了热更新状态：这个版本已经正常显示过的话再确认一次（见 updater.reconfirm）

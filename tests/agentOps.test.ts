@@ -8,7 +8,10 @@ import { AGENT_TOOLS } from '@shared/agentTools'
 import type { Course } from '@shared/types'
 import { agentRedactor, agentTime, createAgentHandler, courseCode } from '../src/main/core/agentOps'
 import { createAgentServer } from '../src/main/core/agentServer'
+import { withWorktreeLock } from '../src/main/core/context'
 import { peek, redo, undo } from '../src/main/core/fileHistory'
+import { openManualFolder } from '../src/main/core/manualAssignments'
+import { restoreMemo } from '../src/main/core/memos'
 import { AgentClient } from '../src/agent/client'
 import { cloneFixtureCourse, createCourseFixture, git, makeTempDir, removeDir, testContext, type CourseFixture, type TestContext } from './helpers/fixtures'
 import { mkdtempSync } from 'node:fs'
@@ -19,6 +22,8 @@ let fx: CourseFixture
 let ctx: TestContext
 let course: Course
 let dirty: string[]
+/** 应用的窗口看不看得到 */
+let shown: boolean
 let handle: (op: string, args?: unknown) => Promise<unknown>
 
 beforeEach(async () => {
@@ -27,7 +32,8 @@ beforeEach(async () => {
   ctx = testContext(root)
   course = await cloneFixtureCourse(ctx, fx)
   dirty = []
-  const h = createAgentHandler(ctx, { unsavedFiles: (id) => (id === course.id ? dirty : []), version: '0.0.0-test' })
+  shown = true
+  const h = createAgentHandler(ctx, { unsavedFiles: (id) => (id === course.id ? dirty : []), windowShown: () => shown, version: '0.0.0-test' })
   handle = (op, args = {}) => h(op, args)
 })
 afterEach(() => removeDir(root))
@@ -78,7 +84,10 @@ describe('查看', () => {
 
     const show = (await handle('get_assignment', { assignment: 'TEST/assignment-01' })) as AgentAssignmentDetail
     expect(show.readme).toContain('截止时间：2026 年 9 月 29 日')
-    expect(show.readmePath).toBe(`${A}/README.md`)
+    // 相对作业文件夹（read_file 直接能用）
+    expect(show.readmePath).toBe('README.md')
+    expect(show.readmeTruncated).toBe(false)
+    expect(((await handle('read_file', { assignment: A, path: show.readmePath! })) as { content: string }).content).toContain('截止时间')
     expect(show.deadline).toBe('2026-09-29T21:00:00+08:00')
     expect(show.deadlineSource).toBe('readme')
     expect(show.localFolder).toBe(join(course.localPath, A))
@@ -105,12 +114,45 @@ describe('查看', () => {
     expect(msg).toMatch(/找不到作业「assignment-99」。可以用的有：.*TEST\/assignment-01/)
   })
 
-  it('两门课有同名的文件夹：只写文件夹名时说不止一个', async () => {
+  it('两门课有同名的文件夹：只写文件夹名时说不止一个（连 id 一起列出来）', async () => {
     const fx2 = await createCourseFixture(join(root, 'second'))
     await cloneFixtureCourse(ctx, fx2, 'student__2026-OTHER')
     expect(await codeOf(handle('get_assignment', { assignment: A }))).toBe('ambiguous')
-    expect(await messageOf(handle('get_assignment', { assignment: A }))).toContain('OTHER/assignment-01')
+    expect(await messageOf(handle('get_assignment', { assignment: A }))).toContain(`OTHER/assignment-01（id student__2026-OTHER/${A}）`)
     expect(((await handle('get_assignment', { assignment: `OTHER/${A}` })) as AgentAssignment).id).toBe(`student__2026-OTHER/${A}`)
+  })
+
+  it('两门课的代号一样（2025-TEST 和 2026-TEST）：作业的名字用作业库名区分，每个名字都只指一个、都能用', async () => {
+    const fx2 = await createCourseFixture(join(root, 'second'))
+    await cloneFixtureCourse(ctx, fx2, 'student__2025-TEST')
+    ctx.config.update((c) => {
+      c.courses.find((x) => x.id === 'student__2025-TEST')!.repo = '2025-TEST'
+    })
+    const names = ((await handle('list_assignments')) as AgentAssignment[]).map((a) => a.name)
+    expect(names).toEqual(expect.arrayContaining([`2026-TEST/${A}`, `2025-TEST/${A}`]))
+    expect(new Set(names).size).toBe(names.length)
+    expect(((await handle('list_courses')) as { code: string }[]).map((c) => c.code).sort()).toEqual(['2025-TEST', '2026-TEST'])
+    for (const name of names) expect(((await handle('get_assignment', { assignment: name })) as AgentAssignment).name).toBe(name)
+    // 只写代号：两门都是，说不止一个，给 id
+    expect(await messageOf(handle('get_assignment', { assignment: `TEST/${A}` }))).toMatch(/不止一个作业.*id student__2025-TEST\/assignment-01/)
+  })
+
+  it('作业按截止时间排：建好了文件夹的手动作业也排在对的位置（不是都在最后）', async () => {
+    const m = (await handle('add_manual_assignment', { title: '早交的', course: 'TEST', deadline: '2026-01-01T21:00:00+08:00' })) as AgentManual
+    await openManualFolder(ctx, m.id)
+    const list = (await handle('list_assignments', { include_history: true })) as AgentAssignment[]
+    expect(list[0]).toMatchObject({ folder: '早交的', manual: true })
+    const ongoing = list.filter((a) => a.category === 'ongoing' && a.deadline).map((a) => Date.parse(a.deadline!))
+    expect(ongoing).toEqual([...ongoing].sort((a, b) => a - b))
+  })
+
+  it('作业说明太长：截到 12000 个字、readmeTruncated，用 read_file 读 readmePath 是全文', async () => {
+    await fx.teacherCommit({ 'assignment-03/README.md': `# 作业 3\n\n${'很长的说明。'.repeat(3000)}\n最后：交到 answer.md\n` }, '发布作业 3')
+    await handle('refresh_courses')
+    const show = (await handle('get_assignment', { assignment: 'TEST/assignment-03' })) as AgentAssignmentDetail
+    expect(show).toMatchObject({ readmeTruncated: true, readmePath: 'README.md' })
+    expect(show.readme).not.toContain('交到 answer.md')
+    expect(((await handle('read_file', { assignment: 'TEST/assignment-03', path: show.readmePath! })) as { content: string }).content).toContain('交到 answer.md')
   })
 
   it('读：大文件截到 1 MB（不截半个字）、二进制只给大小', async () => {
@@ -201,6 +243,43 @@ describe('写文件、删除：记进文件栏的撤销历史', () => {
     expect(await codeOf(handle('write_file', { assignment: A, path: 'other.md', content: 'ok' }))).toBe('ok')
   })
 
+  it('没保存的文件：路径不分大小写、不分 Unicode 写法（macOS 的磁盘上 Answer.md 就是 answer.md）', async () => {
+    writeFileSync(local('answer.md'), 'disk\n')
+    dirty = [`${A}/answer.md`]
+    expect(await codeOf(handle('write_file', { assignment: A, path: 'Answer.md', content: 'ai\n' }))).toBe('unsaved')
+    expect(await codeOf(handle('delete_file', { assignment: A, path: 'ANSWER.md' }))).toBe('unsaved')
+    expect(readFileSync(local('answer.md'), 'utf8')).toBe('disk\n')
+    // é：编辑器报上来的是分开写的（e + ◌́），AI 给的是一个字
+    writeFileSync(local('caf\u00e9.md'), 'disk\n')
+    dirty = [`${A}/cafe\u0301.md`]
+    expect(await codeOf(handle('write_file', { assignment: A, path: 'caf\u00e9.md', content: 'ai\n' }))).toBe('unsaved')
+  })
+
+  it('等工作区锁（刷新、同步）的时候学生开始改这个文件了：拿到锁后再查一次，不写、不删', async () => {
+    writeFileSync(local('答案.md'), 'disk\n')
+    // 数一数查了几次：两个操作开头那次都查过了（那时还没有没保存的）再让学生开始改
+    let checks = 0
+    const h = createAgentHandler(ctx, {
+      unsavedFiles: () => {
+        checks++
+        return dirty
+      },
+      windowShown: () => true,
+      version: 't'
+    })
+    let release!: () => void
+    const busy = withWorktreeLock(ctx, course.id, () => new Promise<void>((r) => (release = r)))
+    const write = codeOf(h('write_file', { assignment: A, path: '答案.md', content: 'ai\n' }))
+    const del = codeOf(h('delete_file', { assignment: A, path: '答案.md' }))
+    await expect.poll(() => checks, { timeout: 10_000 }).toBe(2)
+    dirty = [`${A}/答案.md`]
+    release()
+    await busy
+    expect(await write).toBe('unsaved')
+    expect(await del).toBe('unsaved')
+    expect(readFileSync(local('答案.md'), 'utf8')).toBe('disk\n')
+  })
+
   it('删除：先放着，⌘Z 放回来；没有的说找不到', async () => {
     writeFileSync(local('草稿.md'), 'draft')
     expect(await handle('delete_file', { assignment: A, path: '草稿.md' })).toEqual({ assignment: 'TEST/assignment-01', path: '草稿.md' })
@@ -231,6 +310,41 @@ describe('提交、刷新', () => {
     expect(((await handle('list_assignments', { include_history: true })) as AgentAssignment[]).find((a) => a.folder === A)).toMatchObject({ status: 'submitted', submitted: true, category: 'history' })
     expect(await codeOf(handle('submit_assignment', { assignment: A }))).toBe('failed')
     expect(await messageOf(handle('submit_assignment', { assignment: A }))).toContain('没有要提交的改动')
+    // 窗口看得到：不发系统通知
+    expect(ctx.notifications).toEqual([])
+  })
+
+  it('提交了没推送上去：再提交一次就是重试推送（和「重试推送」一样），推上去了老师才看得到', async () => {
+    writeFileSync(local('a.md'), 'a')
+    await git(course.localPath, ['remote', 'set-url', 'origin', join(root, 'gone.git')])
+    const failed = (await handle('submit_assignment', { assignment: A })) as AgentSubmitResult
+    expect(failed).toMatchObject({ committed: true, pushed: false, pushError: expect.any(String) })
+    expect(ctx.events).toContainEqual(expect.objectContaining({ type: 'agent-activity', tone: 'warning', important: true }))
+    expect(((await handle('list_assignments', { include_history: true })) as AgentAssignment[]).find((a) => a.folder === A)?.status).toBe('unpushed')
+    await git(course.localPath, ['remote', 'set-url', 'origin', fx.originBare])
+    const retried = (await handle('submit_assignment', { assignment: A })) as AgentSubmitResult
+    expect(retried).toMatchObject({ retriedPush: true, files: [], committed: false, pushed: true })
+    expect((await git(fx.originBare, ['log', '-1', '--format=%s', 'main'])).trim()).toBe(failed.message)
+    expect(ctx.events).toContainEqual(expect.objectContaining({ text: 'AI 工具推送了 assignment-01 上次没推送上去的提交', important: true }))
+    // 都推上去了：再提交就是没有改动
+    expect(await messageOf(handle('submit_assignment', { assignment: A }))).toContain('没有要提交的改动')
+  })
+
+  it('窗口看不到（关掉了、在后台打开还没显示）：提交、删除还发系统通知（点了打开那个作业）；写文件这种不发', async () => {
+    shown = false
+    await handle('write_file', { assignment: A, path: 'a.md', content: 'a' })
+    expect(ctx.notifications).toEqual([])
+    await handle('submit_assignment', { assignment: A })
+    expect(ctx.notifications).toEqual([{ title: 'AI 工具', body: 'AI 工具提交了 assignment-01（1 个文件）', open: { courseId: course.id, dir: A } }])
+    expect(ctx.events).toContainEqual({
+      type: 'agent-activity',
+      text: 'AI 工具提交了 assignment-01（1 个文件）',
+      tone: 'success',
+      open: { courseId: course.id, dir: A },
+      important: true
+    })
+    await handle('delete_file', { assignment: A, path: 'a.md' })
+    expect(ctx.notifications.map((n) => n.body)).toEqual(['AI 工具提交了 assignment-01（1 个文件）', 'AI 工具删除了「a.md」（assignment-01），在文件栏里按 ⌘Z 可以撤销'])
   })
 
   it('提交：自己写的提交说明；有没保存的文件时不提交', async () => {
@@ -256,12 +370,18 @@ describe('备忘和手动作业', () => {
     const m = (await handle('add_memo', { title: '交实验报告', content: '第 3 章', remind_at: '2099-01-02 08:30' })) as AgentMemo
     expect(m).toMatchObject({ title: '交实验报告', content: '第 3 章', done: false, remindAt: new Date(2099, 0, 2, 8, 30).toISOString() })
     expect(((await handle('list_memos')) as AgentMemo[]).map((x) => x.id)).toEqual([m.id])
-    expect(await handle('update_memo', { id: m.id.slice(0, 6), title: '交报告', remind_at: null })).toMatchObject({ title: '交报告', remindAt: null })
+    // remind_at ""：不提醒了（null 不收：参数只有一种类型）
+    expect(await messageOf(handle('update_memo', { id: m.id, remind_at: null }))).toContain('要清掉写 ""')
+    expect(await handle('update_memo', { id: m.id.slice(0, 6), title: '交报告', remind_at: '' })).toMatchObject({ title: '交报告', remindAt: null })
     expect(await handle('set_memo_done', { id: m.id })).toMatchObject({ done: true })
     expect(await handle('set_memo_done', { id: m.id, done: false })).toMatchObject({ done: false })
     await handle('delete_memo', { id: m.id })
     expect(await handle('list_memos')).toEqual([])
     expect(await codeOf(handle('delete_memo', { id: m.id }))).toBe('not_found')
+    // 删掉的备忘：提示里带着它，可以撤销（和在备忘录里删一样）
+    expect(ctx.events).toContainEqual({ type: 'agent-activity', text: 'AI 工具删除了备忘「交报告」', tone: 'success', important: true, undoMemo: m.id })
+    await restoreMemo(ctx, m.id)
+    expect(((await handle('list_memos')) as AgentMemo[]).map((x) => x.title)).toEqual(['交报告'])
     expect(await codeOf(handle('add_memo', { title: 'x', remind_at: '明天' }))).toBe('invalid_args')
     expect(ctx.events.filter((e) => e.type === 'agent-activity').map((e) => (e as { text: string }).text)).toEqual([
       'AI 工具添加了备忘「交实验报告」',
@@ -281,7 +401,7 @@ describe('备忘和手动作业', () => {
     const weekly = (await handle('add_manual_assignment', { title: '周练', weekdays: [1, 3], time: '21:00' })) as AgentManual
     expect(weekly).toMatchObject({ course: null, schedule: { kind: 'weekly', weekdays: [1, 3], time: '21:00', timeZone: null }, scheduleText: '每周一、周三 21:00' })
     expect(await handle('update_manual_assignment', { id: weekly.id, title: '周练 2', course: 'TEST' })).toMatchObject({ title: '周练 2', course: 'TEST', scheduleText: '每周一、周三 21:00' })
-    expect(await handle('update_manual_assignment', { id: weekly.id, course: null, deadline: '2099-02-01 08:00' })).toMatchObject({ course: null, schedule: { kind: 'once' } })
+    expect(await handle('update_manual_assignment', { id: weekly.id, course: '', deadline: '2099-02-01 08:00' })).toMatchObject({ course: null, schedule: { kind: 'once' } })
     expect(await codeOf(handle('add_manual_assignment', { title: 'x' }))).toBe('invalid_args')
     expect(await codeOf(handle('add_manual_assignment', { title: 'x', deadline: '2099-01-01 08:00', weekdays: [1], time: '08:00' }))).toBe('invalid_args')
     expect(await codeOf(handle('add_manual_assignment', { title: 'x', weekdays: [1] }))).toBe('invalid_args')
@@ -304,9 +424,10 @@ describe('不把 Token、Key 交出去', () => {
     writeFileSync(local('leak.md'), `token: ${token}\nkey: ${key}\n`)
     const sockRoot = mkdtempSync('/tmp/ssa-')
     const sock = join(sockRoot, 's.sock')
-    const server = createAgentServer({ path: sock, handle: createAgentHandler(ctx, { unsavedFiles: () => [], version: 't' }), redact: agentRedactor(ctx), log: () => {} })
+    const h = createAgentHandler(ctx, { unsavedFiles: () => [], windowShown: () => true, version: 't' })
+    const server = createAgentServer({ path: sock, handle: h, redact: agentRedactor(ctx), log: () => {} })
     await server.listen()
-    const client = new AgentClient({ socket: sock, launch: null })
+    const client = new AgentClient(() => ({ socket: sock, launch: null }))
     const outputs: string[] = []
     const record = async (op: string, args: Record<string, unknown> = {}): Promise<void> => {
       try {

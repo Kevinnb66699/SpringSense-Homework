@@ -359,14 +359,23 @@ export function importTracker(ctx: AppContext, courseId: string, dir: unknown, d
  * AI 工具写文件（见 agentOps.ts 的 write_file）：只能写在作业文件夹 dir 里，路径的每一级都不能是符号链接，文件本身也不能是。
  * 没有这个文件：建好（缺的上级文件夹一起建），记一步「新建」（撤销 = 拿走放着，和文件栏里新建一样）。
  * 已经有了：新的内容先写在这一步的暂存文件夹里，原来的那个放进去、新的放到原处（权限照原来的），记一步「修改」——
- * 文件栏里 ⌘Z 换回原来的那个，⇧⌘Z 再换成新的（之后在编辑器里又改过的照样跟着这个文件走）。返回是不是新建的
+ * 文件栏里 ⌘Z 换回原来的那个，⇧⌘Z 再换成新的（之后在编辑器里又改过的照样跟着这个文件走）。返回是不是新建的。
+ * guard：拿到工作区锁之后、动文件之前再查一次（等锁的时候学生可能在编辑器里改了这个文件），抛错就不写
  */
-export async function writeTracked(ctx: AppContext, courseId: string, dir: unknown, path: unknown, content: string): Promise<{ created: boolean }> {
+export async function writeTracked(
+  ctx: AppContext,
+  courseId: string,
+  dir: unknown,
+  path: unknown,
+  content: string,
+  guard?: () => void
+): Promise<{ created: boolean }> {
   const d = checkDir(dir)
   const p = inDir(path, d, '只能写这份作业文件夹里的文件')
   if (typeof content !== 'string') throw new UserError('参数不对')
   const name = posix.basename(p)
   const result = await withWorktreeLock(ctx, courseId, async () => {
+    guard?.()
     const entry = newEntry(ctx, courseId, d, 'create')
     const w = whereOf(ctx, courseId, d, entry.held)
     checkPath(w, p)
@@ -414,9 +423,10 @@ export async function writeTracked(ctx: AppContext, courseId: string, dir: unkno
 
 /**
  * 文件栏里删除（见 Api['files']['remove']）：不问，一项一项放到这一步的暂存文件夹里（撤销时放回来，不再记着时才移到废纸篓）；
- * 选了文件夹又选了它里面的只删文件夹；删不了的说原因，别的照常删。一次删几项算一步
+ * 选了文件夹又选了它里面的只删文件夹；删不了的说原因，别的照常删。一次删几项算一步。
+ * guard：拿到工作区锁之后、动文件之前调用（AI 工具删除时再查一次编辑器里有没保存的），抛错就什么都不删
  */
-export async function remove(ctx: AppContext, courseId: string, input: unknown): Promise<RemoveResult> {
+export async function remove(ctx: AppContext, courseId: string, input: unknown, guard?: () => void): Promise<RemoveResult> {
   const i = input as { dir?: unknown; paths?: unknown } | null
   if (!i || typeof i !== 'object' || !Array.isArray(i.paths)) throw new UserError('参数不对')
   const dir = checkDir(i.dir)
@@ -424,6 +434,7 @@ export async function remove(ctx: AppContext, courseId: string, input: unknown):
   const all = [...new Set(i.paths.map((p: unknown) => inDir(p, dir, '只能删除这份作业文件夹里的文件和文件夹')))]
   const top = all.filter((p) => !all.some((q) => q !== p && inside(p, q)))
   const result = await withWorktreeLock(ctx, courseId, async () => {
+    guard?.()
     const entry = newEntry(ctx, courseId, dir, 'delete')
     const w = whereOf(ctx, courseId, dir, entry.held)
     const out: RemoveResult = { removed: [], failed: [], undoId: null }
