@@ -122,13 +122,21 @@ export interface AgentFile {
 
 export interface AgentFileList {
   assignment: string
+  /** 这一页（从 offset 开始最多 limit 个） */
   files: AgentFile[]
-  /** 文件太多，只列了前面的 */
+  /** 一共多少个文件 */
+  total: number
+  /** 后面还有：从 nextOffset 接着列 */
   truncated: boolean
+  nextOffset?: number
 }
 
+/**
+ * 文本文件的一段：从第 offset 个字节开始（不在一个字的中间），size 是整个文件的字节数；
+ * truncated = 后面还有，从 nextOffset 接着读
+ */
 export type AgentFileContent =
-  | { assignment: string; path: string; kind: 'text'; content: string; size: number; truncated: boolean }
+  | { assignment: string; path: string; kind: 'text'; content: string; size: number; offset: number; truncated: boolean; nextOffset?: number }
   | { assignment: string; path: string; kind: 'binary'; size: number }
 
 export interface AgentWriteResult {
@@ -145,9 +153,12 @@ export interface AgentDeleteResult {
 }
 
 export interface AgentRefreshResult {
-  courses: { course: string; ok: boolean; newCommits: number; conflict: boolean; error?: string; notice?: string }[]
+  /** heldBack：老师的更新下载了、还没合并（编辑器里有没保存的修改等） */
+  courses: { course: string; ok: boolean; newCommits: number; conflict: boolean; heldBack?: boolean; error?: string; notice?: string }[]
   /** 这次刷新后新出现的作业（name） */
   newAssignments: string[]
+  /** 有 heldBack 的课程时说为什么、学生要做什么 */
+  note?: string
 }
 
 export interface AgentSubmitResult {

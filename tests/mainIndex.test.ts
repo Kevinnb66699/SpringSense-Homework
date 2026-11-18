@@ -538,6 +538,8 @@ describe('截止提醒的通知', () => {
     expect((await loadMain()).app.setAppUserModelId).not.toHaveBeenCalled()
     const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
     Object.defineProperty(process, 'platform', { value: 'win32' })
+    // 假装是 Windows 时 socket 是 \\.\pipe\… 的命名管道：在 macOS 上会在当前文件夹（仓库根目录）里建一个这样名字的 socket 文件，换到临时文件夹
+    vi.stubEnv('SPRINGSENSE_AGENT_SOCKET', join(root, 'pipe.sock'))
     try {
       const e = await loadMain()
       const appId = /^appId: (\S+)$/m.exec(readFileSync(join(__dirname, '..', 'electron-builder.yml'), 'utf8'))?.[1]

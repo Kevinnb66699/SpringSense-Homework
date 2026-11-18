@@ -20,13 +20,13 @@ import {
   type AgentSubmitResult,
   type AgentWriteResult
 } from '@shared/agent'
-import { AGENT_PING, AGENT_READ_MAX, AGENT_TOOL_MAP, AGENT_WRITE_MAX, validateArgs } from '@shared/agentTools'
+import { AGENT_LIST_DEFAULT, AGENT_PING, AGENT_READ_DEFAULT, AGENT_TOOL_MAP, AGENT_WRITE_MAX, validateArgs } from '@shared/agentTools'
 import { buildCommitMessage } from '@shared/commitMessage'
 import { manualCards, scheduleLabel, scheduleZone, type ManualAssignment, type ManualSchedule } from '@shared/manualAssignments'
 import type { AssignmentInfo, Course, FileNode, Memo } from '@shared/types'
 import { compareAssignments, findScanned, listAssignments, listManualFolders, README_MAX_CHARS } from './assignments'
 import { getGithubToken, type AppContext } from './context'
-import { listCourseStatuses } from './courses'
+import { getCourseStatus, listCourseStatuses } from './courses'
 import { GitError, UserError } from './errors'
 import { remove as removeTracked, writeTracked } from './fileHistory'
 import { requireRepoCourse, resolveInRepo, tree } from './files'
@@ -44,8 +44,6 @@ export interface AgentDeps {
   version: string
 }
 
-/** list_files 最多列这么多个文件 */
-const FILES_MAX = 2000
 /** 找不到作业时列出这么多个能用的名字 */
 const SUGGEST_MAX = 20
 
@@ -230,6 +228,18 @@ function scheduleOf(a: Args, required: boolean): ManualSchedule | null {
   return null
 }
 
+/** buf 最后一个字没读完整（截在一个字的中间）时，那半个字有几个字节 */
+function partialTail(buf: Buffer): number {
+  for (let i = 1; i <= Math.min(4, buf.length); i++) {
+    const b = buf[buf.length - i]
+    // 10xxxxxx 是一个字后面的字节，接着往前找这个字的第一个字节
+    if ((b & 0xc0) === 0x80) continue
+    const need = b >= 0xf0 ? 4 : b >= 0xe0 ? 3 : b >= 0xc0 ? 2 : 1
+    return need > i ? i : 0
+  }
+  return 0
+}
+
 /** 比较路径时不分大小写、不分 Unicode 的写法（macOS 的磁盘默认不分大小写：Answer.md 和 answer.md 是同一个文件） */
 const samePathKey = (p: string): string => p.normalize('NFC').toLowerCase()
 
@@ -311,20 +321,19 @@ export function createAgentHandler(ctx: AppContext, deps: AgentDeps): (op: strin
     async list_files(a): Promise<AgentFileList> {
       const info = await resolveAssignment(ctx, a.assignment as string)
       const root = await tree(ctx, info.courseId, info.dir)
-      const out: AgentFile[] = []
-      let truncated = false
+      const all: AgentFile[] = []
       const walk = (n: FileNode): void => {
         for (const c of n.children ?? []) {
-          if (out.length >= FILES_MAX) {
-            truncated = true
-            return
-          }
           if (c.type === 'dir') walk(c)
-          else out.push({ path: relOf(info.dir, c.path), size: c.size ?? null, ...(c.gitStatus ? { gitStatus: c.gitStatus } : {}) })
+          else all.push({ path: relOf(info.dir, c.path), size: c.size ?? null, ...(c.gitStatus ? { gitStatus: c.gitStatus } : {}) })
         }
       }
       walk(root)
-      return { assignment: assignmentName(ctx, info), files: out, truncated }
+      // 一次只给一页（AI 工具一次收不了太多），后面的从 nextOffset 接着列
+      const offset = (a.offset as number | undefined) ?? 0
+      const end = offset + ((a.limit as number | undefined) ?? AGENT_LIST_DEFAULT)
+      const more = end < all.length
+      return { assignment: assignmentName(ctx, info), files: all.slice(offset, end), total: all.length, truncated: more, ...(more ? { nextOffset: end } : {}) }
     },
 
     async read_file(a): Promise<AgentFileContent> {
@@ -344,21 +353,34 @@ export function createAgentHandler(ctx: AppContext, deps: AgentDeps): (op: strin
       const st = await fsp.stat(real)
       if (st.isDirectory()) throw new AgentError('failed', `「${path}」是文件夹：用 list_files 看里面的文件`)
       const name = assignmentName(ctx, info)
+      // 一次读一段（默认 40 KB，见 AGENT_READ_DEFAULT）：从 offset 开始，多读 3 个字节，offset 在一个字的中间时跳到下一个字
+      const offset = (a.offset as number | undefined) ?? 0
+      const max = (a.max_bytes as number | undefined) ?? AGENT_READ_DEFAULT
+      if (offset > st.size) throw new AgentError('invalid_args', `offset 超过了文件的大小（${st.size} 字节）`)
       const fh = await fsp.open(real, 'r')
       let buf: Buffer
+      let head: Buffer
       try {
-        const want = Math.min(st.size, AGENT_READ_MAX)
-        buf = Buffer.alloc(want)
-        const { bytesRead } = await fh.read(buf, 0, want, 0)
-        buf = buf.subarray(0, bytesRead)
+        const read = async (at: number, n: number): Promise<Buffer> => {
+          const b = Buffer.alloc(n)
+          return b.subarray(0, (await fh.read(b, 0, n, at)).bytesRead)
+        }
+        buf = await read(offset, Math.min(st.size - offset, max + 3))
+        // 是不是二进制看整个文件的开头（从中间读的这一段里没有 0 也一样）
+        head = offset === 0 ? buf : await read(0, Math.min(st.size, 8000))
       } finally {
         await fh.close()
       }
-      if (buf.subarray(0, 8000).includes(0)) return { assignment: name, path, kind: 'binary', size: st.size }
-      const truncated = st.size > buf.length
-      // 截在一个字的中间时去掉半个字
-      const content = truncated ? buf.toString('utf8').replace(/�+$/, '') : buf.toString('utf8')
-      return { assignment: name, path, kind: 'text', content, size: st.size, truncated }
+      if (head.subarray(0, 8000).includes(0)) return { assignment: name, path, kind: 'binary', size: st.size }
+      let skip = 0
+      while (skip < 3 && skip < buf.length && (buf[skip] & 0xc0) === 0x80) skip++
+      let part = buf.subarray(skip, skip + max)
+      const start = offset + skip
+      const truncated = start + part.length < st.size
+      // 截在一个字的中间时这次不要那半个字，下次从它开始（max_bytes 至少 1024，去掉半个字后还有内容）
+      if (truncated) part = part.subarray(0, part.length - partialTail(part))
+      const content = part.toString('utf8')
+      return { assignment: name, path, kind: 'text', content, size: st.size, offset: start, truncated, ...(truncated ? { nextOffset: start + part.length } : {}) }
     },
 
     async write_file(a): Promise<AgentWriteResult> {
@@ -392,22 +414,47 @@ export function createAgentHandler(ctx: AppContext, deps: AgentDeps): (op: strin
 
     async refresh_courses(): Promise<AgentRefreshResult> {
       const before = new Set((await allAssignments(ctx)).map((x) => x.key))
-      const results = await refreshAll(ctx)
+      // 编辑器里有没保存的修改：不像顶栏的「刷新」那样替学生保存、暂存后合并（学生没在看着，可能正打到一半），
+      // 和定时自动刷新一样谨慎合并、有没保存的就先不合并（只下载）；正在运行的谨慎的定时刷新也不会因为这次变成照常合并
+      const unsaved = (): boolean => ctx.config.get().courses.some((c) => deps.unsavedFiles(c.id).length > 0)
+      const careful = unsaved()
+      const results = await refreshAll(ctx, undefined, careful ? { cautiousMerge: true, deferMerge: unsaved } : {})
       const fresh = (await allAssignments(ctx)).filter((x) => !before.has(x.key) && !x.hidden).map((x) => assignmentName(ctx, x))
+      // 下载了、还没合并的（课程库 / 作业库上还有本地没有的提交）
+      const behind = async (courseId: string): Promise<boolean> => {
+        try {
+          const st = await getCourseStatus(ctx, courseId)
+          return st.behindUpstream + st.behindOrigin > 0
+        } catch {
+          return false
+        }
+      }
+      const held = new Set<string>()
+      for (const r of results) if (r.ok && !r.conflict && (await behind(r.courseId))) held.add(r.courseId)
       const failed = results.filter((r) => !r.ok && !r.conflict).length
-      notify(`AI 工具刷新了课程${fresh.length ? `，发现 ${fresh.length} 个新作业` : ''}${failed ? `，${failed} 门课同步失败` : ''}`, {
-        tone: failed || results.some((r) => r.conflict) ? 'warning' : 'success'
-      })
+      const why = careful ? '编辑器里有没保存的修改，' : ''
+      notify(
+        `AI 工具刷新了课程${fresh.length ? `，发现 ${fresh.length} 个新作业` : ''}${failed ? `，${failed} 门课同步失败` : ''}${held.size ? `；${why}${held.size} 门课的更新只下载了、还没合并` : ''}`,
+        { tone: failed || results.some((r) => r.conflict) ? 'warning' : 'success' }
+      )
       return {
         courses: results.map((r) => ({
           course: courseRef(ctx, r.courseId),
           ok: r.ok,
           newCommits: r.newCommits,
           conflict: !!r.conflict,
+          ...(held.has(r.courseId) ? { heldBack: true } : {}),
           ...(r.error ? { error: r.error } : {}),
           ...(r.notice ? { notice: r.notice } : {})
         })),
-        newAssignments: fresh
+        newAssignments: fresh,
+        ...(held.size
+          ? {
+              note: why
+                ? '编辑器里有没保存的修改：老师的更新这次只下载了、没有合并（heldBack 的课程），免得改动学生正在写的文件。请学生先在 SpringSense Homework 里保存（⌘S），再刷新一次'
+                : '老师的更新这次只下载了、没有合并（heldBack 的课程）：请学生在 SpringSense Homework 里看看这门课的卡片，或者再刷新一次'
+            }
+          : {})
       }
     },
 

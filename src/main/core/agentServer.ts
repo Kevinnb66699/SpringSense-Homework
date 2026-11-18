@@ -38,7 +38,7 @@ export function canConnect(path: string, timeoutMs = 1000): Promise<boolean> {
 }
 
 /**
- * socket 所在的文件夹：建好、只有自己能进（0700）。已经有了的要是自己的、不是符号链接（/tmp 下的备用位置可能被别人先建了）
+ * socket 所在的文件夹：建好、只有自己能进（0700）。已经有了的要是自己的、不是符号链接（临时文件夹是共用的 /tmp 时，备用位置可能被别人先建了）
  */
 export function ensurePrivateDir(dir: string): void {
   mkdirSync(dir, { recursive: true, mode: 0o700 })

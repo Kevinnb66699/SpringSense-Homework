@@ -51,7 +51,7 @@ export function launcherFor(endpoint: AgentEndpoint | null, env: NodeJS.ProcessE
 
 /**
  * 连之前看一眼 socket 所在的文件夹（macOS、Linux）：要是自己的、真的文件夹（不是符号链接）、别人进不去（0700）——
- * /tmp 下的备用位置可能被这台电脑上别的账号先建好了，在那里听着的就不是 SpringSense Homework（会把作业内容交给别人）。
+ * 临时文件夹是共用的 /tmp 时（Linux），备用位置可能被这台电脑上别的账号先建好了，在那里听着的就不是 SpringSense Homework（会把作业内容交给别人）。
  * 只有自己能进的文件夹里别人放不进 socket，所以不用再看 socket 本身。文件夹还没有（应用还没开过）时不管
  */
 export function checkSocketDir(socket: string, platform: NodeJS.Platform = process.platform): void {

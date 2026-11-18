@@ -5,6 +5,7 @@
 // agent.json 记下 socket 在哪、应用没在运行时怎么在后台打开它（见 shared/agent.ts 的 AgentEndpoint）
 import { createHash, randomBytes } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AGENT_PROTOCOL, type AgentEndpoint } from '@shared/agent'
 import { ensurePrivateDir } from './agentServer'
@@ -19,7 +20,7 @@ export const shimName = (platform: NodeJS.Platform): string => (platform === 'wi
 
 export const shimPath = (userData: string, platform: NodeJS.Platform = process.platform): string => join(agentDir(userData), shimName(platform))
 
-/** macOS 的 sun_path 最多 104 字节（含结尾的 0）：再长就放到 /tmp 下自己的文件夹里 */
+/** macOS 的 sun_path 最多 104 字节（含结尾的 0）：再长就放到临时文件夹下自己的文件夹里 */
 const SUN_PATH_MAX = 103
 
 const hashOf = (s: string): string => createHash('sha256').update(s).digest('hex').slice(0, 16)
@@ -27,7 +28,9 @@ const hashOf = (s: string): string => createHash('sha256').update(s).digest('hex
 /**
  * socket 放在哪：SPRINGSENSE_AGENT_SOCKET（测试用，E2E 的临时文件夹路径很长）；Windows 上是每次启动随机起名的命名管道
  * （命名管道不分账号：名字猜得到的话，这台电脑上别的账号可以抢先开一个同名的，冒充应用。名字记在只有自己能读的 agent.json 里）；
- * 别的系统上是 userData/agent/s.sock，路径太长时换成 /tmp/springsense-<uid>/<数据目录的 hash>.sock（文件夹 0700，见 ensurePrivateDir）
+ * 别的系统上是 userData/agent/s.sock，路径太长时换成 <临时文件夹>/ss-<uid>/<数据目录的 hash>.sock（文件夹 0700，见 ensurePrivateDir）。
+ * 临时文件夹用 os.tmpdir()：macOS 上是每个账号自己的 $TMPDIR（/var/folders/…/T，只有自己能进），不是大家共用的 /tmp——
+ * 那里名字猜得到的文件夹，这台电脑上别的账号可以抢先建好，应用就一直开不了这个服务。命令行工具不自己算这个路径，读 agent.json
  */
 export function agentSocketPath(userData: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
   if (env.SPRINGSENSE_AGENT_SOCKET) return env.SPRINGSENSE_AGENT_SOCKET
@@ -35,7 +38,7 @@ export function agentSocketPath(userData: string, env: NodeJS.ProcessEnv = proce
   const p = join(agentDir(userData), 's.sock')
   if (Buffer.byteLength(p) <= SUN_PATH_MAX) return p
   const uid = typeof process.getuid === 'function' ? process.getuid() : 0
-  return join('/tmp', `springsense-${uid}`, `${hashOf(userData)}.sock`)
+  return join(tmpdir(), `ss-${uid}`, `${hashOf(userData)}.sock`)
 }
 
 /** sh 里的单引号字符串（里面的 ' 写成 '\''） */

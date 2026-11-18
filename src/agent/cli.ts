@@ -13,6 +13,7 @@ import {
   type AgentSubmitResult,
   type AgentWriteResult
 } from '@shared/agent'
+import { AGENT_LIST_MAX, AGENT_READ_MAX } from '@shared/agentTools'
 
 export interface CliIo {
   stdout(text: string): void
@@ -65,8 +66,8 @@ export const HELP = `springsense —— 在终端里（或让 AI 工具）使用
 
 其他
   mcp                              启动 MCP 服务（给 Claude Code、Cursor、Codex 等 AI 工具用，stdio）
-  version                          应用的版本
-  help                             显示这段说明
+  version                          应用的版本（--version 也行）
+  help                             显示这段说明（<命令> --help 也是）
 
 <作业> 写成「课程代号/文件夹」，如 CSF/assignment-6（用 assignments 查看）；文件夹名只有一个时也可以只写文件夹名。
 <id> 可以只写开头几个字。时间不带时区时按这台电脑的时间。
@@ -114,7 +115,7 @@ function parse(cmd: string, args: string[]): Parsed {
       continue
     }
     const name = m[1]
-    if (!Object.hasOwn(known, name)) throw new UsageError(`「${cmd}」不认识选项 ${a}`)
+    if (!Object.hasOwn(known, name)) throw new UsageError(`「${cmd}」不认识选项 ${a}（springsense ${cmd.split(' ')[0]} --help 看用法）`)
     if (!known[name]) {
       if (m[2] !== undefined) throw new UsageError(`选项 --${name} 不带值`)
       out.flags[name] = true
@@ -275,15 +276,16 @@ const COMMANDS: Record<string, Command> = {
 
   async files(p, call) {
     const [assignment] = positional(p, ['作业'], 'files <作业>')
-    const r = (await call('list_files', { assignment })) as AgentFileList
+    const r = (await call('list_files', { assignment, limit: AGENT_LIST_MAX })) as AgentFileList
     const lines = r.files.map((f) => `${f.path}  ${size(f.size)}${f.gitStatus ? `  ${GIT[f.gitStatus] ?? f.gitStatus}` : ''}`)
-    if (r.truncated) lines.push(`……文件太多，只列了前 ${r.files.length} 个`)
+    if (r.truncated) lines.push(`……文件太多，只列了前 ${r.files.length} 个（一共 ${r.total} 个）`)
     return { result: r, done: { text: lines.join('\n') || `${r.assignment} 里还没有文件` } }
   },
 
   async read(p, call, io) {
     const [assignment, path] = positional(p, ['作业', '路径'], 'read <作业> <路径>')
-    const r = (await call('read_file', { assignment, path })) as AgentFileContent
+    // 一次读 1 MB（输出可以接 head、sed 看一部分；MCP 默认一次读得少，见 AGENT_READ_DEFAULT）
+    const r = (await call('read_file', { assignment, path, max_bytes: AGENT_READ_MAX })) as AgentFileContent
     if (r.kind === 'binary') {
       io.stderr(`「${r.path}」是二进制文件（${size(r.size)}），没有输出内容\n`)
       return { result: r, done: { text: '' } }
@@ -325,10 +327,13 @@ const COMMANDS: Record<string, Command> = {
   async refresh(p, call) {
     positional(p, [], 'refresh')
     const r = (await call('refresh_courses', {})) as AgentRefreshResult
+    const merged = (c: AgentRefreshResult['courses'][number]): string =>
+      c.heldBack ? (c.newCommits ? `合并了 ${c.newCommits} 个新提交，还有老师的更新没合并` : '只下载了老师的更新，还没合并') : c.newCommits ? `合并了 ${c.newCommits} 个新提交` : '没有新内容'
     const lines = r.courses.map(
-      (c) => `${c.course}  ${c.ok ? (c.newCommits ? `合并了 ${c.newCommits} 个新提交` : '没有新内容') : c.conflict ? '有冲突，请在应用里解决' : `失败：${c.error ?? '出错了'}`}${c.notice ? `（${c.notice}）` : ''}`
+      (c) => `${c.course}  ${c.ok ? merged(c) : c.conflict ? '有冲突，请在应用里解决' : `失败：${c.error ?? '出错了'}`}${c.notice ? `（${c.notice}）` : ''}`
     )
     lines.push(r.newAssignments.length ? `新作业：${r.newAssignments.join('、')}` : '没有新作业')
+    if (r.note) lines.push(r.note)
     return { result: r, done: { text: lines.join('\n'), partial: r.courses.some((c) => !c.ok) } }
   },
 
@@ -438,13 +443,16 @@ export async function runCli(argv: string[], call: Call, io: CliIo): Promise<num
     io.stderr(HELP)
     return 2
   }
-  if (cmd === 'help' || cmd === '--help' || cmd === '-h') {
+  // springsense <命令> --help / -h（AI 工具常这样查用法；-- 后面的是参数本身，不算）
+  const end = argv.indexOf('--')
+  if (cmd === 'help' || (end < 0 ? argv : argv.slice(0, end)).some((a) => a === '--help' || a === '-h')) {
     io.stdout(HELP)
     return 0
   }
   try {
     // 只认自己写的命令（不是 constructor、toString 这些对象原型上的名字）
-    let command: Command | undefined = Object.hasOwn(COMMANDS, cmd) ? COMMANDS[cmd] : undefined
+    // --version 就是 version
+    let command: Command | undefined = cmd === '--version' ? COMMANDS.version : Object.hasOwn(COMMANDS, cmd) ? COMMANDS[cmd] : undefined
     let key = cmd
     let args = rest
     if (cmd === 'memos' || cmd === 'manual') {

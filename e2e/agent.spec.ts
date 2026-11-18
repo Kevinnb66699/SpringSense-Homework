@@ -278,6 +278,35 @@ test('MCP（stdio）：initialize、tools/list、tools/call', async () => {
   expect(out).toHaveLength(4)
 })
 
+test('管道另一头先关了（MCP 客户端中途退出、… | head）：安静地结束，退出码 0、没有 EPIPE 的报错；<命令> --help 是用法', async () => {
+  const r = await new Promise<Ran>((resolve) => {
+    const child = spawn(ELECTRON, [AGENT, 'mcp'], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', SPRINGSENSE_AGENT_SOCKET: sock, SPRINGSENSE_AGENT_NO_LAUNCH: '1' } })
+    const ran: Ran = { code: null, out: '', err: '' }
+    child.stderr.on('data', (d: Buffer) => (ran.err += d.toString('utf8')))
+    child.stdin.on('error', () => {})
+    const req = (id: number): string => JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/list' }) + '\n'
+    // 收到第一条回复就关掉读的这头，接着再发几个请求：之后的回复都写不出去
+    child.stdout.once('data', () => {
+      child.stdout.destroy()
+      let id = 2
+      const timer = setInterval(() => {
+        child.stdin.write(req(id++))
+        if (id > 40) {
+          clearInterval(timer)
+          child.stdin.end()
+        }
+      }, 5)
+    })
+    child.stdin.write(req(1))
+    child.on('close', (code) => resolve({ ...ran, code }))
+  })
+  expect(r.err).not.toContain('EPIPE')
+  expect(r.code).toBe(0)
+  const help = await helper(['write', '--help'])
+  expect(help).toMatchObject({ code: 0, err: '' })
+  expect(help.out).toContain('write <作业> <路径>')
+})
+
 test('设置「AI 工具接入」：放进 PATH、添加到 Claude Code / Cursor / Codex、移除；状态跟着变；浅色 / 深色截图；减少动态效果时过渡是 0', async () => {
   await nav(page, '设置').click()
   await section().scrollIntoViewIfNeeded()

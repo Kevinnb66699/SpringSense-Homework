@@ -41,7 +41,15 @@ function readStdin(): Promise<Buffer | null> {
   })
 }
 
-/** 写完 stdout 再退出（管道另一头慢的时候 process.exit 会截掉输出） */
+// 管道另一头先关了（springsense read … | head、MCP 客户端中途退出）：要的输出已经拿到了，安静地结束——
+// 不然没人接的 EPIPE 会变成一大段报错、退出码 1。stderr 关了就不写了，别的照常做完
+process.stdout.on('error', (err: NodeJS.ErrnoException) => {
+  if (err.code !== 'EPIPE') throw err
+  process.exit(0)
+})
+process.stderr.on('error', () => {})
+
+/** 写完 stdout 再退出（管道另一头慢的时候 process.exit 会截掉输出；写出错时 stdout 的 error 已经处理了，这里照样退出） */
 const exit = (code: number): void => {
   process.stdout.write('', () => process.exit(code))
 }

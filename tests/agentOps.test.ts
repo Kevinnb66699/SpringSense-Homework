@@ -3,7 +3,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { AgentError, type AgentAssignment, type AgentAssignmentDetail, type AgentFileContent, type AgentFileList, type AgentManual, type AgentMemo, type AgentSubmitResult } from '@shared/agent'
+import { AgentError, type AgentAssignment, type AgentAssignmentDetail, type AgentFileContent, type AgentFileList, type AgentManual, type AgentMemo, type AgentRefreshResult, type AgentSubmitResult } from '@shared/agent'
 import { AGENT_TOOLS } from '@shared/agentTools'
 import type { Course } from '@shared/types'
 import { agentRedactor, agentTime, createAgentHandler, courseCode } from '../src/main/core/agentOps'
@@ -104,7 +104,7 @@ describe('查看', () => {
       ])
     )
     const read = (await handle('read_file', { assignment: A, path: '答案.md' })) as AgentFileContent
-    expect(read).toEqual({ assignment: 'TEST/assignment-01', path: '答案.md', kind: 'text', content: '# 答案\n', size: 9, truncated: false })
+    expect(read).toEqual({ assignment: 'TEST/assignment-01', path: '答案.md', kind: 'text', content: '# 答案\n', size: 9, offset: 0, truncated: false })
   })
 
   it('作业怎么叫：课程代号/文件夹、id、作业库名/文件夹、唯一的文件夹名或标题；找不到时列出能用的', async () => {
@@ -146,23 +146,83 @@ describe('查看', () => {
     expect(ongoing).toEqual([...ongoing].sort((a, b) => a - b))
   })
 
-  it('作业说明太长：截到 12000 个字、readmeTruncated，用 read_file 读 readmePath 是全文', async () => {
+  it('文件多：list_files 一次列 300 个（AI 工具一次收不了太多），total 是一共多少个，offset = nextOffset 接着列；limit 最多 2000', async () => {
+    mkdirSync(local('data'))
+    for (let i = 0; i < 400; i++) writeFileSync(local(`data/${String(i).padStart(3, '0')}.csv`), 'x')
+    const first = (await handle('list_files', { assignment: A })) as AgentFileList
+    expect(first.files).toHaveLength(300)
+    expect(first).toMatchObject({ total: 401, truncated: true, nextOffset: 300 })
+    const rest = (await handle('list_files', { assignment: A, offset: first.nextOffset })) as AgentFileList
+    expect(rest).toMatchObject({ total: 401, truncated: false })
+    expect(rest.nextOffset).toBeUndefined()
+    expect(new Set([...first.files, ...rest.files].map((f) => f.path)).size).toBe(401)
+    expect(((await handle('list_files', { assignment: A, limit: 2000 })) as AgentFileList).files).toHaveLength(401)
+    expect(await codeOf(handle('list_files', { assignment: A, limit: 2001 }))).toBe('invalid_args')
+    expect(await codeOf(handle('list_files', { assignment: A, limit: 0 }))).toBe('invalid_args')
+  })
+
+  it('作业说明太长：截到 12000 个字、readmeTruncated，用 read_file 读 readmePath（分两次）是全文', async () => {
     await fx.teacherCommit({ 'assignment-03/README.md': `# 作业 3\n\n${'很长的说明。'.repeat(3000)}\n最后：交到 answer.md\n` }, '发布作业 3')
     await handle('refresh_courses')
     const show = (await handle('get_assignment', { assignment: 'TEST/assignment-03' })) as AgentAssignmentDetail
     expect(show).toMatchObject({ readmeTruncated: true, readmePath: 'README.md' })
     expect(show.readme).not.toContain('交到 answer.md')
-    expect(((await handle('read_file', { assignment: 'TEST/assignment-03', path: show.readmePath! })) as { content: string }).content).toContain('交到 answer.md')
+    type Text = Extract<AgentFileContent, { kind: 'text' }>
+    const p1 = (await handle('read_file', { assignment: 'TEST/assignment-03', path: show.readmePath! })) as Text
+    const p2 = (await handle('read_file', { assignment: 'TEST/assignment-03', path: show.readmePath!, offset: p1.nextOffset })) as Text
+    expect(p2.truncated).toBe(false)
+    expect(p1.content + p2.content).toContain('交到 answer.md')
   })
 
-  it('读：大文件截到 1 MB（不截半个字）、二进制只给大小', async () => {
-    writeFileSync(local('big.txt'), '字'.repeat(400_000))
-    const big = (await handle('read_file', { assignment: A, path: 'big.txt' })) as Extract<AgentFileContent, { kind: 'text' }>
-    expect(big.truncated).toBe(true)
-    expect(Buffer.byteLength(big.content)).toBeLessThanOrEqual(1024 * 1024)
-    expect(big.content).not.toContain('\uFFFD')
+  it('读：长文件分几次读（默认一次 40 KB，AI 工具一次收不了太多），offset = nextOffset 接着读；不截半个字；max_bytes 最多 1 MB；二进制只给大小', async () => {
+    const text = `${'字'.repeat(400_000)}a😀${'b'.repeat(100)}`
+    writeFileSync(local('big.txt'), text)
+    type Text = Extract<AgentFileContent, { kind: 'text' }>
+    const first = (await handle('read_file', { assignment: A, path: 'big.txt' })) as Text
+    expect(first).toMatchObject({ offset: 0, truncated: true, size: Buffer.byteLength(text) })
+    expect(Buffer.byteLength(first.content)).toBeLessThanOrEqual(40 * 1024)
+    expect(Buffer.byteLength(first.content)).toBeGreaterThan(40 * 1024 - 4)
+    expect(first.content).not.toContain('\uFFFD')
+    expect(first.nextOffset).toBe(Buffer.byteLength(first.content))
+    // 一直读到最后：拼起来就是整个文件
+    let all = first.content
+    let next = first.nextOffset
+    let parts = 1
+    while (next !== undefined) {
+      const part = (await handle('read_file', { assignment: A, path: 'big.txt', offset: next, max_bytes: 300_000 })) as Text
+      expect(part.offset).toBe(next)
+      expect(part.content).not.toContain('\uFFFD')
+      all += part.content
+      next = part.nextOffset
+      parts++
+    }
+    expect(all).toBe(text)
+    expect(parts).toBe(5)
+    // 一次最多 1 MB（命令行用这个）
+    const max = (await handle('read_file', { assignment: A, path: 'big.txt', max_bytes: 1024 * 1024 })) as Text
+    expect(Buffer.byteLength(max.content)).toBeGreaterThan(1024 * 1024 - 4)
+    expect(max.truncated).toBe(true)
+    expect(await codeOf(handle('read_file', { assignment: A, path: 'big.txt', max_bytes: 1024 * 1024 + 1 }))).toBe('invalid_args')
+    expect(await codeOf(handle('read_file', { assignment: A, path: 'big.txt', offset: -1 }))).toBe('invalid_args')
+    expect(await codeOf(handle('read_file', { assignment: A, path: 'big.txt', offset: 1.5 }))).toBe('invalid_args')
+    // offset 在一个字的中间（AI 自己算错了）：从下一个字开始，offset 说从哪开始的
+    const mid = (await handle('read_file', { assignment: A, path: 'big.txt', offset: 1 })) as Text
+    expect(mid).toMatchObject({ offset: 3 })
+    expect(mid.content.startsWith('字')).toBe(true)
+    // 最后：没有了；超过文件大小：说文件多大
+    expect(await handle('read_file', { assignment: A, path: 'big.txt', offset: first.size })).toMatchObject({ content: '', offset: first.size, truncated: false })
+    expect(await messageOf(handle('read_file', { assignment: A, path: 'big.txt', offset: first.size + 1 }))).toContain(`${first.size} 字节`)
+    // 截在一个 4 字节的字（😀）中间：这次不要它，下次从它开始
+    writeFileSync(local('emoji.txt'), `${'a'.repeat(1022)}😀b`)
+    const e1 = (await handle('read_file', { assignment: A, path: 'emoji.txt', max_bytes: 1024 })) as Text
+    expect(e1).toMatchObject({ content: 'a'.repeat(1022), truncated: true, nextOffset: 1022 })
+    expect(await handle('read_file', { assignment: A, path: 'emoji.txt', offset: 1022, max_bytes: 1024 })).toMatchObject({ content: '😀b', truncated: false })
+    expect(await codeOf(handle('read_file', { assignment: A, path: 'emoji.txt', max_bytes: 100 }))).toBe('invalid_args')
     writeFileSync(local('a.png'), Buffer.from([0x89, 0x50, 0, 0, 1]))
     expect(await handle('read_file', { assignment: A, path: 'a.png' })).toEqual({ assignment: 'TEST/assignment-01', path: 'a.png', kind: 'binary', size: 5 })
+    // 是不是二进制按整个文件的开头看：从中间读（那一段里没有 0）也是二进制
+    writeFileSync(local('b.pdf'), Buffer.concat([Buffer.from([0x25, 0x50, 0, 0]), Buffer.alloc(2000, 0x41)]))
+    expect(await handle('read_file', { assignment: A, path: 'b.pdf', offset: 100 })).toEqual({ assignment: 'TEST/assignment-01', path: 'b.pdf', kind: 'binary', size: 2004 })
     expect(await codeOf(handle('read_file', { assignment: A, path: 'none.md' }))).toBe('not_found')
   })
 })
@@ -362,6 +422,27 @@ describe('提交、刷新', () => {
     expect(r).toEqual({ courses: [{ course: 'TEST', ok: true, newCommits: 1, conflict: false }], newAssignments: ['TEST/assignment-03'] })
     expect(existsSync(join(course.localPath, 'assignment-03/README.md'))).toBe(true)
     expect(ctx.events).toContainEqual(expect.objectContaining({ type: 'agent-activity', text: 'AI 工具刷新了课程，发现 1 个新作业' }))
+  })
+
+  it('刷新：编辑器里有没保存的修改时不替学生保存、不暂存、不合并，只下载老师的更新（heldBack，说为什么）；保存了再刷新照常合并', async () => {
+    let saves = 0
+    ctx.shell.saveEdits = async () => {
+      saves++
+      return true
+    }
+    await fx.teacherCommit({ 'assignment-03/README.md': '# 作业 3\n\n截止时间：2099 年 1 月 1 日 21:00\n' }, '发布作业 3')
+    writeFileSync(local('a.md'), '磁盘上的')
+    dirty = [`${A}/a.md`]
+    const held = (await handle('refresh_courses')) as AgentRefreshResult
+    // 看板上的作业按课程库读：下载了就看得到新作业，只是文件夹还没合并进来
+    expect(held).toEqual({ courses: [{ course: 'TEST', ok: true, newCommits: 0, conflict: false, heldBack: true }], newAssignments: ['TEST/assignment-03'], note: expect.stringContaining('没保存') })
+    expect(saves).toBe(0)
+    expect(existsSync(join(course.localPath, 'assignment-03'))).toBe(false)
+    expect(readFileSync(local('a.md'), 'utf8')).toBe('磁盘上的')
+    expect(ctx.events).toContainEqual(expect.objectContaining({ type: 'agent-activity', text: 'AI 工具刷新了课程，发现 1 个新作业；编辑器里有没保存的修改，1 门课的更新只下载了、还没合并' }))
+    dirty = []
+    expect(await handle('refresh_courses')).toEqual({ courses: [{ course: 'TEST', ok: true, newCommits: 1, conflict: false }], newAssignments: [] })
+    expect(existsSync(join(course.localPath, 'assignment-03/README.md'))).toBe(true)
   })
 })
 

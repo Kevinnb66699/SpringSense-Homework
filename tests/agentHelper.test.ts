@@ -68,6 +68,16 @@ describe('命令行：用法和退出码', () => {
     expect(await cli([])).toMatchObject({ code: 2, err: HELP })
   })
 
+  it('<命令> --help / -h（AI 工具常这样查用法）：说明写到 stdout、退出码 0、不连应用；--version 就是 version；写在 -- 后面的不算', async () => {
+    for (const argv of [['--help'], ['-h'], ['write', '--help'], ['write', 'CSF/assignment-6', 'a.md', '-h'], ['memos', 'add', '--help'], ['manual', '--help'], ['nope', '--help'], ['--json', 'submit', '-h']])
+      expect(await cli(argv), argv.join(' ')).toMatchObject({ code: 0, out: HELP, err: '', calls: [] })
+    expect(await cli(['--version'], () => ({ app: 'SpringSense Homework', version: '0.2.42', protocol: 1 }))).toMatchObject({ code: 0, out: 'SpringSense Homework 0.2.42\n', calls: [['ping', {}]] })
+    const literal = await cli(['memos', 'add', '--', '--help'], () => ({ id: 'abcdefgh1', title: '--help' }))
+    expect(literal.calls).toEqual([['add_memo', { title: '--help' }]])
+    // 不认识的选项：说怎么看用法
+    expect((await cli(['write', 'a', 'b', '--bogus'])).err).toContain('springsense write --help')
+  })
+
   it('不认识的命令、选项，参数个数不对：退出码 2，不连应用', async () => {
     for (const argv of [
       ['nope'],
@@ -123,8 +133,10 @@ describe('命令行：用法和退出码', () => {
   })
 
   it('read 原样输出内容（不加换行）；write 的内容来自 --file 或者管道，不是 UTF-8 的不收', async () => {
-    const r = await cli(['read', 'CSF/assignment-6', 'a.md'], () => ({ kind: 'text', path: 'a.md', content: 'x\ny', size: 3, truncated: false, assignment: 'CSF/assignment-6' }))
+    const r = await cli(['read', 'CSF/assignment-6', 'a.md'], () => ({ kind: 'text', path: 'a.md', content: 'x\ny', size: 3, offset: 0, truncated: false, assignment: 'CSF/assignment-6' }))
     expect(r).toMatchObject({ code: 0, out: 'x\ny' })
+    // 命令行一次读 1 MB（输出可以接 head、sed；MCP 默认一次 40 KB）
+    expect(r.calls).toEqual([['read_file', { assignment: 'CSF/assignment-6', path: 'a.md', max_bytes: 1024 * 1024 }]])
     const written = { assignment: 'CSF/assignment-6', path: 'a.md', created: true, bytes: 5 }
     const w1 = await cli(['write', 'CSF/assignment-6', 'a.md', '--file', '/tmp/x.md'], () => written, { readFile: () => Buffer.from('hello') })
     expect(w1.calls).toEqual([['write_file', { assignment: 'CSF/assignment-6', path: 'a.md', content: 'hello' }]])
@@ -142,6 +154,14 @@ describe('命令行：用法和退出码', () => {
     expect(blank.calls).toEqual([['write_file', { assignment: 'CSF/assignment-6', path: 'a.md', content: '' }]])
     expect((await cli(['write', 'a', 'b', '--file', 'x'], () => written, { readFile: () => Buffer.from([0xff, 0xfe, 0x00]) })).code).toBe(2)
     expect((await cli(['write', 'a', 'b', '--file', '/nope'])).code).toBe(2)
+  })
+
+  it('files 一次列 2000 个（多了说一共多少个）；refresh：只下载了没合并的课程说出来', async () => {
+    const f = await cli(['files', 'CSF/assignment-6'], () => ({ assignment: 'CSF/assignment-6', files: [{ path: 'a.md', size: 3 }], total: 2500, truncated: true, nextOffset: 1 }))
+    expect(f.calls).toEqual([['list_files', { assignment: 'CSF/assignment-6', limit: 2000 }]])
+    expect(f.out).toBe('a.md  3 B\n……文件太多，只列了前 1 个（一共 2500 个）\n')
+    const held = { courses: [{ course: 'CSF', ok: true, newCommits: 0, conflict: false, heldBack: true }], newAssignments: [], note: '编辑器里有没保存的修改' }
+    expect(await cli(['refresh'], () => held)).toMatchObject({ code: 0, out: 'CSF  只下载了老师的更新，还没合并\n没有新作业\n编辑器里有没保存的修改\n' })
   })
 
   it('submit：-m 写提交说明；推送上去了 0，没推送上去 1（说原因）', async () => {

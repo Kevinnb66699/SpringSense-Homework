@@ -30,8 +30,16 @@ export interface AgentTool {
 
 /** 写文件最多这么多（UTF-8 字节；schema 里按字数先挡一下） */
 export const AGENT_WRITE_MAX = 2 * 1024 * 1024
-/** 读文件最多返回这么多（UTF-8 字节），多的截掉 */
+/** 读文件一次最多返回这么多（UTF-8 字节，命令行用这个），多的下次从 nextOffset 接着读 */
 export const AGENT_READ_MAX = 1024 * 1024
+/**
+ * 读文件默认一次返回这么多：AI 工具一次收的工具结果有上限（Claude Code 默认 25000 个 token，多的不给模型看），
+ * 中文一个字 3 个字节、差不多 1 个 token 多，40 KB 留够余量
+ */
+export const AGENT_READ_DEFAULT = 40 * 1024
+/** list_files 一次最多列这么多个文件；默认 AGENT_LIST_DEFAULT 个（理由同上） */
+export const AGENT_LIST_MAX = 2000
+export const AGENT_LIST_DEFAULT = 300
 
 const assignment: JsonSchema = {
   type: 'string',
@@ -105,20 +113,35 @@ export const AGENT_TOOLS: AgentTool[] = [
   {
     name: 'get_assignment',
     description:
-      'Show one assignment: the description (作业说明, the README the teacher wrote in the course repository), summary, requirements, deadline, submission state and the local folder. readme is cut at 12000 characters (readmeTruncated: true); read_file with readmePath (relative to the assignment folder) returns the whole file.',
+      'Show one assignment: the description (作业说明, the README the teacher wrote in the course repository), summary, requirements, deadline, submission state and the local folder. readme is cut at 12000 characters (readmeTruncated: true); read_file with readmePath (relative to the assignment folder) returns the whole file (long files come in parts, see read_file).',
     inputSchema: object({ assignment }, ['assignment']),
     annotations: { title: 'Show an assignment', ...READ }
   },
   {
     name: 'list_files',
-    description: 'List the files in an assignment folder: paths relative to the folder, size, and git status for files with changes (modified / added / untracked / deleted / renamed / conflicted).',
-    inputSchema: object({ assignment }, ['assignment']),
+    description: `List the files in an assignment folder: paths relative to the folder, size, and git status for files with changes (modified / added / untracked / deleted / renamed / conflicted). At most limit files per call (default ${AGENT_LIST_DEFAULT}); total is how many files there are, and when truncated is true call again with offset = nextOffset for the next ones.`,
+    inputSchema: object(
+      {
+        assignment,
+        offset: { type: 'integer', minimum: 0, description: 'Skip this many files (default 0): the nextOffset of the previous call.' },
+        limit: { type: 'integer', minimum: 1, maximum: AGENT_LIST_MAX, description: `At most this many files (default ${AGENT_LIST_DEFAULT}, at most ${AGENT_LIST_MAX}).` }
+      },
+      ['assignment']
+    ),
     annotations: { title: 'List assignment files', ...READ }
   },
   {
     name: 'read_file',
-    description: 'Read a text file in an assignment folder (UTF-8). Content over 1 MB is cut (truncated: true). Binary files (images, PDF …) only return their size.',
-    inputSchema: object({ assignment, path }, ['assignment', 'path']),
+    description: `Read a text file in an assignment folder (UTF-8). Long files come in parts: each call returns at most max_bytes bytes (default ${AGENT_READ_DEFAULT / 1024} KB) starting at byte offset, never cutting a character in half; size is the whole file in bytes. When truncated is true, call again with offset = nextOffset for the next part. Binary files (images, PDF …) only return their size.`,
+    inputSchema: object(
+      {
+        assignment,
+        path,
+        offset: { type: 'integer', minimum: 0, description: 'Byte offset to start at (default 0): the nextOffset of the previous call.' },
+        max_bytes: { type: 'integer', minimum: 1024, maximum: AGENT_READ_MAX, description: `At most this many bytes (default ${AGENT_READ_DEFAULT}, at most ${AGENT_READ_MAX}).` }
+      },
+      ['assignment', 'path']
+    ),
     annotations: { title: 'Read a file', ...READ }
   },
   {
@@ -145,7 +168,7 @@ export const AGENT_TOOLS: AgentTool[] = [
   {
     name: 'refresh_courses',
     description:
-      'Refresh like the 「刷新」 button in the app header: fetch the teachers\' updates (new assignments) from GitHub and merge them into every course, then read the new assignments. Can take a minute. Returns the result per course and the newly found assignments.',
+      'Refresh like the 「刷新」 button in the app header: fetch the teachers\' updates (new assignments) from GitHub and merge them into every course, then read the new assignments. Can take a minute. Returns the result per course and the newly found assignments. While a file has unsaved changes in the app\'s editor, the updates are only downloaded, not merged (heldBack: true, see note): ask the student to save in the app (⌘S), then refresh again.',
     inputSchema: object({}),
     annotations: { title: 'Refresh courses', readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }
   },
@@ -295,7 +318,7 @@ function check(schema: JsonSchema, v: unknown, name: string): void {
   }
   if (typeof v === 'number') {
     if ((schema.minimum !== undefined && v < schema.minimum) || (schema.maximum !== undefined && v > schema.maximum))
-      throw new AgentError('invalid_args', `参数「${name}」应该在 ${schema.minimum} 到 ${schema.maximum} 之间`)
+      throw new AgentError('invalid_args', schema.maximum === undefined ? `参数「${name}」不能小于 ${schema.minimum}` : `参数「${name}」应该在 ${schema.minimum} 到 ${schema.maximum} 之间`)
   }
   if (Array.isArray(v)) {
     if (schema.minItems !== undefined && v.length < schema.minItems) throw new AgentError('invalid_args', `参数「${name}」至少要有 ${schema.minItems} 项`)

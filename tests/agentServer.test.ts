@@ -3,7 +3,8 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'
-import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AGENT_MAX_LINE, AgentError } from '@shared/agent'
 import { agentSocketPath, appBundleOf, installedByPackagedApp, installHelper, shimText } from '../src/main/core/agentInstall'
@@ -140,12 +141,15 @@ describe('socket 的位置和权限', () => {
     expect(statSync(sock).isFile()).toBe(true)
   })
 
-  it('路径：SPRINGSENSE_AGENT_SOCKET 优先；太长的换到 /tmp/springsense-<uid>/；Windows 是每次随机起名的命名管道（别的账号猜不到、抢不了）', () => {
+  it('路径：SPRINGSENSE_AGENT_SOCKET 优先；太长的换到临时文件夹（macOS 上是每个账号自己的 $TMPDIR，不是共用的 /tmp）下的 ss-<uid>/；Windows 是每次随机起名的命名管道（别的账号猜不到、抢不了）', () => {
     expect(agentSocketPath('/u', { SPRINGSENSE_AGENT_SOCKET: '/x/s.sock' }, 'darwin')).toBe('/x/s.sock')
     expect(agentSocketPath('/Users/me/Library/Application Support/SpringSense Homework', {}, 'darwin')).toBe('/Users/me/Library/Application Support/SpringSense Homework/agent/s.sock')
     const long = `/Users/${'x'.repeat(80)}/Library/Application Support/SpringSense Homework`
     const p = agentSocketPath(long, {}, 'darwin')
-    expect(p).toMatch(new RegExp(`^/tmp/springsense-${process.getuid!()}/[0-9a-f]{16}\\.sock$`))
+    // 共用的 /tmp 下名字猜得到的文件夹，别的账号可以抢先建好（应用就开不了服务）
+    expect(dirname(dirname(p))).toBe(tmpdir())
+    expect(p).toMatch(new RegExp(`/ss-${process.getuid!()}/[0-9a-f]{16}\\.sock$`))
+    if (process.platform === 'darwin') expect(p.startsWith('/tmp/')).toBe(false)
     expect(Buffer.byteLength(p)).toBeLessThan(104)
     expect(agentSocketPath(long, {}, 'darwin')).toBe(p)
     const ud = 'C:\\Users\\me\\AppData\\Roaming\\SpringSense Homework'
