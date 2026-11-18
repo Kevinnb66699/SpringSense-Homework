@@ -1470,3 +1470,25 @@ UI 接入时各区域 agent 报告的四个小遗留，每项都有单元测试�
 - **内容**（main 1123c2a）：上一条。安装包兼容指纹没变（b039f553ede75315），更新包 14 个文件、2712 KB；扫过没有私钥、Token、Key。
 - **本地实测**：0.2.0 → 0.2.40（线上）→ 0.2.41 全部通过。**发布**：`--no-build`，manifest 只有 publishedAt 不同，更新包逐字节相同（`bundles/0.2.41.ssb` sha256 c49536fc…，服务器上下载回来也一样）。
 - **线上复核**：0.2.0 → 0.2.41（线上）全部通过。发版仓库的 CHANGELOG 补上了 0.2.41（scratchpad 里旧的克隆只剩一个空的 .git，换了个新目录重新克隆）。
+
+---
+
+## 2026-11-17 · AI 工具接入：MCP 服务器 + `springsense` 命令行
+
+- **用户要求**：「给我们这个项目添加一个 cli 或 mcp 接口，方便别人使用 AI 工具来一键进行调用」。用户的决定：MCP 和命令行**两个都做**（同一套功能）；功能 = 查看（课程、作业、截止时间、作业说明、文件、备忘录）+ 改作业文件 + 刷新和提交 + 备忘录和手动作业；**提交并推送直接执行**（不弹确认）；应用没开时**自动在后台打开**。
+- **先验证的关键点**：安装包里的应用可执行文件能用 `ELECTRON_RUN_AS_NODE=1` 当 Node 跑脚本（0.2.0 基准安装包、0.2.33 安装包、/Applications 里的都行，node 24.22；runAsNode fuse 没关）——所以整个功能**能用热更新发**，不用新安装包、学生电脑上不用装 Node。
+- **结构**：
+  - 正在运行的应用在一个 **Unix socket** 上听（`userData/agent/s.sock`，文件夹 0700、socket 0600；路径超过 macOS 104 字节时退到 `os.tmpdir()` 下按用户隔离的私有目录，检查属主和权限；Windows 是带随机名字的命名管道）。**不开 TCP 端口**，浏览器和别的账号连不上。崩溃留下的旧 socket 会清掉，活着的、不是 socket 的文件不动。
+  - 只执行**白名单**里的 19 个操作（`src/shared/agentTools.ts` 一份目录：MCP 工具名 = socket 操作名，JSON Schema 同时用来在主进程里校验参数），调用和界面上同样的 core 函数（撤销历史、事件、保存都一致）。回复只挑字段，最后再过一遍脱敏（GitHub Token、AI Key、免费 AI 的设备号都打码）。
+  - 改文件只能在那个作业文件夹里（不许 ..、绝对路径、反斜杠、.git、父目录里的链接、realpath 出界；有大小限制）；新建 / 改写 / 删除都进文件栏的撤销历史（新增撤销类型 `edit`「修改」：原文件放一边、新文件换上，⌘Z 换回来），打开着的编辑器跟着刷新。**编辑器里有没保存的修改时拒绝写这个文件、拒绝提交这个作业**（渲染进程通过新的 `unsaved-files` 消息报告哪些没保存；检查在 worktree 锁里做）。AI 触发的刷新在有没保存的修改时用谨慎合并。
+  - 每次 AI 改了什么，窗口里出一条不挡操作的提示（「AI 工具新建了「…」，在文件栏里按 ⌘Z 可以撤销」「AI 工具提交了 assignment-01（2 个文件）」）；窗口关着 / 还藏着时攒着，打开窗口时补上。
+  - 辅助脚本 `src/agent`（命令行 + MCP stdio 服务器）由 rolldown 单独打成 `out/main/agent.cjs`（约 50 KB，只用 Node 自带模块），在热更新包里（包里多了 agent.cjs 和 smol-toml 的许可证，16 个文件）。应用每次启动把它复制到 `userData/agent/`，重写 shim `springsense`（`ELECTRON_RUN_AS_NODE=1 exec <应用可执行文件> agent.cjs`）和 `agent.json`（socket 路径、怎么启动应用）——热更新、挪了应用位置后打开一次就对上；开发版不覆盖安装版的 shim。
+  - 应用没开：`/usr/bin/open -g -a <应用> --args --ss-background` 在后台打开（窗口先藏着，点 Dock 图标或 ⌘Tab 切过来才显示），最多等 60 秒；每次调用都重新读 agent.json。
+- **MCP**：手写（不打包 SDK，热更新包小）；`@modelcontextprotocol/sdk` 1.32.2 只作为 devDependency 用在单元测试里，拿它的 Client 测互通。支持协议版本 2025-11-25 / 2025-06-18 / 2025-03-26（含 JSON-RPC 批量）/ 2024-11-05；工具带 annotations（只读、会发到外网等）；未知工具是 -32602 协议错误，应用拒绝的操作返回 `isError: true` 和中文原因。read_file 默认一次 40 KB（可分页：offset / max_bytes），list_files 一次 300 个——在 Claude Code 的 MCP 输出上限以内。stdout 只有 JSON-RPC；读的一方关了管道（EPIPE）时安静退出。
+- **命令行**：`springsense help / courses / assignments / show / files / read / write / delete / refresh / submit / memos … / manual … / mcp`，默认中文可读输出、`--json` 给程序，退出码 0 / 1 / 2，`--help` / `-h` 在任何命令后都给用法。作业名用「课程代号/文件夹」（也认 id、仓库名/文件夹、唯一的文件夹名或标题），对不上时列出可用的名字。
+- **一键接入**（设置 →「AI 工具接入」，逻辑在 `useAgentSetup`、样子在 `AgentSection`）：「安装命令行工具」把 `springsense` 链接进登录 shell 的 PATH 里第一个可写的目录（~/.local/bin、~/bin、/opt/homebrew/bin、/usr/local/bin），都不可写时可以用管理员权限装到 /usr/local/bin，不覆盖不是自己装的同名文件，可以卸载；「添加到 Claude Code」用 `claude mcp add --scope user springsense -- <shim> mcp`（找不到 claude 命令时给出命令让你复制），「添加到 Cursor」合并进 ~/.cursor/mcp.json（保留别的、保留缩进、先备份、坏了的 JSON 不碰），「添加到 Codex」在 ~/.codex/config.toml 里加 `[mcp_servers.springsense]`（`tool_timeout_sec = 600`，只动这一块、写之前用 smol-toml 重新解析比对；smol-toml 1.9.1 是 devDependency、打进主进程，third-party 里有许可证）；每个都有状态（已添加 / 需要更新 / 未添加 / 配置读不懂）和移除；另有通用 MCP JSON 可复制。符号链接的配置文件照样写回原文件。
+- **审查**：四个角度（安全、正确性和兼容、体验和决定、打包和热更新）第一轮 34 条，29 条是真的、都修了（5 条是重复）；修完安全和正确性再看一遍又 5 条，都修了。值得记的：MCP 进程每次调用都可能重新启动应用（以前只启动一次，之后都等 60 秒失败）；Windows 命名管道名字随机；/tmp 下的备用目录别的账号能抢先建；dev 运行会覆盖安装版的 shim。
+- **测试环境变量**（只给测试用）：`SPRINGSENSE_AGENT_SOCKET`、`_NO_LAUNCH`、`_HOME`、`_LOGIN_PATH`、`_CLAUDE`；`e2e/app.ts` 的 launchApp 和检查脚本默认都设好，任何测试都不读你真的 ~/.cursor、~/.codex、~/.claude.json，不跑你的登录 shell。CODEX_HOME、CLAUDE_CONFIG_DIR 故意不认（免得测试环境指到真的配置）。
+- **检查脚本**（release:check）新加 agentCheck：用打包好的可执行文件跑复制过去的辅助脚本 `assignments --json`，再走一遍 MCP initialize + tools/list + 一次调用。
+- **测试**：单元 1903、E2E 529（合并后连跑两遍全过）；指纹不变（b039f553ede75315），package.json 只多了 devDependencies（@modelcontextprotocol/sdk、smol-toml，rolldown 写明版本）——合并后要在 main 上 `npm install` 一次。
+- **没测到的**：真的打包版里自动在后台打开应用（只有单元测试）；Windows；fish shell 下找 PATH；两个命令行同时启动应用时第二个可能把窗口带到前面。
