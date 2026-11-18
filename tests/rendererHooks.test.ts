@@ -188,6 +188,7 @@ beforeEach(() => {
     api,
     ApiError: FakeApiError,
     setUnsaved,
+    setUnsavedFiles: vi.fn(),
     importFiles,
     // 测试里的「File」带着 path 字段时算有本地路径（Finder 里的文件），和 preload 的 webUtils.getPathForFile 一样
     pathForFile: (f: { path?: string }) => f.path ?? '',

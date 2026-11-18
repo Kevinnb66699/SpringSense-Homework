@@ -214,10 +214,13 @@ async function transfer(w: Where, from: Place, to: Place, id: string | null): Pr
 }
 
 /** 放着的放不回去时说的是哪一个（不和那里已经有的那个混在一起） */
-const HELD_WHAT: Record<FileActionKind, string> = { delete: '删掉的那个', move: '被替换掉的那个', create: '新建的那个', import: '复制进来的那个', rename: '放着的那个' }
+const HELD_WHAT: Record<FileActionKind, string> = { delete: '删掉的那个', move: '被替换掉的那个', create: '新建的那个', import: '复制进来的那个', rename: '放着的那个', edit: '放着的那一版' }
 
-/** 这一步的名字（提示「删除 2 项」用）：每一项原来的名字；移动只算移动了的，不算替换掉的 */
-const namesOf = (kind: FileActionKind, steps: Step[]): string[] => steps.filter((s) => kind !== 'move' || (isPath(s.a) && isPath(s.b))).map((s) => nameOf(s.a))
+/** 这一步的名字（提示「删除 2 项」用）：每一项原来的名字；移动只算移动了的，不算替换掉的；修改是同一个文件的两版，算一项 */
+const namesOf = (kind: FileActionKind, steps: Step[]): string[] => {
+  const names = steps.filter((s) => kind !== 'move' || (isPath(s.a) && isPath(s.b))).map((s) => nameOf(s.a))
+  return kind === 'edit' ? [...new Set(names)] : names
+}
 
 /**
  * 撤销（back）/ 重做这一步：倒着（重做时顺着）一项一项挪回去 / 再挪一次。做不成的说原因、不再记着它（放着的放不回去就移到废纸篓，不会丢），
@@ -353,10 +356,77 @@ export function importTracker(ctx: AppContext, courseId: string, dir: unknown, d
 }
 
 /**
- * 文件栏里删除（见 Api['files']['remove']）：不问，一项一项放到这一步的暂存文件夹里（撤销时放回来，不再记着时才移到废纸篓）；
- * 选了文件夹又选了它里面的只删文件夹；删不了的说原因，别的照常删。一次删几项算一步
+ * AI 工具写文件（见 agentOps.ts 的 write_file）：只能写在作业文件夹 dir 里，路径的每一级都不能是符号链接，文件本身也不能是。
+ * 没有这个文件：建好（缺的上级文件夹一起建），记一步「新建」（撤销 = 拿走放着，和文件栏里新建一样）。
+ * 已经有了：新的内容先写在这一步的暂存文件夹里，原来的那个放进去、新的放到原处（权限照原来的），记一步「修改」——
+ * 文件栏里 ⌘Z 换回原来的那个，⇧⌘Z 再换成新的（之后在编辑器里又改过的照样跟着这个文件走）。返回是不是新建的。
+ * guard：拿到工作区锁之后、动文件之前再查一次（等锁的时候学生可能在编辑器里改了这个文件），抛错就不写
  */
-export async function remove(ctx: AppContext, courseId: string, input: unknown): Promise<RemoveResult> {
+export async function writeTracked(
+  ctx: AppContext,
+  courseId: string,
+  dir: unknown,
+  path: unknown,
+  content: string,
+  guard?: () => void
+): Promise<{ created: boolean }> {
+  const d = checkDir(dir)
+  const p = inDir(path, d, '只能写这份作业文件夹里的文件')
+  if (typeof content !== 'string') throw new UserError('参数不对')
+  const name = posix.basename(p)
+  const result = await withWorktreeLock(ctx, courseId, async () => {
+    guard?.()
+    const entry = newEntry(ctx, courseId, d, 'create')
+    const w = whereOf(ctx, courseId, d, entry.held)
+    checkPath(w, p)
+    const abs = join(w.root, p)
+    const st = await fsp.lstat(abs).catch(() => null)
+    if (st?.isSymbolicLink()) throw new UserError(`「${name}」是符号链接（替身），不能通过它写文件`)
+    if (st && !st.isFile()) throw new UserError(`「${name}」是一个文件夹，不是文件`)
+    if (!st) {
+      await fsp.mkdir(dirname(abs), { recursive: true })
+      await fsp.writeFile(abs, content, { flag: 'wx' })
+      entry.names.push(name)
+      entry.steps.push({ a: { slot: 0, name }, b: { path: p }, id: await idOf(abs) })
+      await record(ctx, entry)
+      return { created: true }
+    }
+    entry.kind = 'edit'
+    const fresh = slotPath(entry, { slot: 1, name })
+    await fsp.mkdir(dirname(fresh), { recursive: true })
+    await fsp.writeFile(fresh, content, { flag: 'wx' })
+    await fsp.chmod(fresh, st.mode & 0o777)
+    const old: Step = { a: { path: p }, b: { slot: 0, name }, id: null }
+    const next: Step = { a: { slot: 1, name }, b: { path: p }, id: null }
+    try {
+      old.id = await transfer(w, old.a, old.b, null)
+      try {
+        next.id = await transfer(w, next.a, next.b, null)
+      } catch (err) {
+        // 新的放不过去：原来的放回去，什么都没改
+        await transfer(w, old.b, old.a, old.id).catch(() => {})
+        throw err
+      }
+    } catch (err) {
+      await fsp.rm(fresh, { force: true }).catch(() => {})
+      await prune(ctx, entry.held)
+      throw err
+    }
+    entry.names.push(name)
+    entry.steps.push(old, next)
+    await record(ctx, entry)
+    return { created: false }
+  })
+  scheduleNotify(ctx, courseId)
+  return result
+}
+
+/**
+ * 文件栏里删除（见 Api['files']['remove']）：不问，一项一项放到这一步的暂存文件夹里（撤销时放回来，不再记着时才移到废纸篓）；
+ * 选了文件夹又选了它里面的只删文件夹；删不了的说原因，别的照常删。一次删几项算一步。
+ * guard：拿到工作区锁之后、动文件之前调用（AI 工具删除时再查一次编辑器里有没保存的），抛错就什么都不删
+ */
+export async function remove(ctx: AppContext, courseId: string, input: unknown, guard?: () => void): Promise<RemoveResult> {
   const i = input as { dir?: unknown; paths?: unknown } | null
   if (!i || typeof i !== 'object' || !Array.isArray(i.paths)) throw new UserError('参数不对')
   const dir = checkDir(i.dir)
@@ -364,6 +434,7 @@ export async function remove(ctx: AppContext, courseId: string, input: unknown):
   const all = [...new Set(i.paths.map((p: unknown) => inDir(p, dir, '只能删除这份作业文件夹里的文件和文件夹')))]
   const top = all.filter((p) => !all.some((q) => q !== p && inside(p, q)))
   const result = await withWorktreeLock(ctx, courseId, async () => {
+    guard?.()
     const entry = newEntry(ctx, courseId, dir, 'delete')
     const w = whereOf(ctx, courseId, dir, entry.held)
     const out: RemoveResult = { removed: [], failed: [], undoId: null }

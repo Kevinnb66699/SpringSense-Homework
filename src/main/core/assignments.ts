@@ -16,7 +16,7 @@ import { isOsJunk } from './localFolder'
 import { isRepo, ownEntries, resolvedMerges, revParse, statusEntries } from './repo'
 
 export const README_NAME = /^readme(\.(md|markdown|txt))?$/i
-const README_MAX_CHARS = 12000
+export const README_MAX_CHARS = 12000
 const FILES_MAX = 60
 const LOG_HEADER = /^[0-9a-f]{40,64}\t(\S+)\t(.*)$/
 const BATCH_HEADER = /^([0-9a-f]{40,64}) (\w+) (\d+)$/
@@ -411,7 +411,7 @@ export async function scanCourseAssignments(ctx: AppContext, course: Course): Pr
 }
 
 /** ongoing 按截止时间升序（无截止时间排最后），history 按截止时间降序 */
-function compareAssignments(a: AssignmentInfo, b: AssignmentInfo): number {
+export function compareAssignments(a: AssignmentInfo, b: AssignmentInfo): number {
   if (a.category !== b.category) return a.category === 'ongoing' ? -1 : 1
   const ta = a.deadline ? Date.parse(a.deadline) : null
   const tb = b.deadline ? Date.parse(b.deadline) : null

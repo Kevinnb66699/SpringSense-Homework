@@ -1,7 +1,7 @@
 // 发布热更新前后的实测（打包好的应用、隐藏窗口、临时数据目录，不碰你自己的应用数据）：
 // 用 release/mac-arm64 里的 0.2.0 安装包，按真的更新流程一路更新上去，再检查更新本身和各版的功能：
 // 第一次打开新版本时的引导（盖住整个窗口：放得出来、「跳过」后拿掉并记下）、
-// 编辑器（任务列表、⇧↵、$$、#39 公式块、表格里的 |、⌘B 整个词、代码块开头退格、表格工具条）、文件栏拖动 / ⌘Z / 删除撤销、头像、多启动、PDF、加粗、MathJax、Mermaid 图、源码 + 预览、菜单栏图标（测试状态）；之后「已是最新」。
+// 编辑器（任务列表、⇧↵、$$、#39 公式块、表格里的 |、⌘B 整个词、代码块开头退格、表格工具条）、文件栏拖动 / ⌘Z / 删除撤销、头像、多启动、PDF、加粗、MathJax、Mermaid 图、源码 + 预览、菜单栏图标（测试状态）、AI 工具接入（安装包的可执行文件跑命令行工具、MCP 握手）；之后「已是最新」。
 //
 // 用法（见 docs/DEVLOG.md 里的发布步骤）：
 //   npm run release:hot -- --version x.y.z --dry-run --out /tmp/hot-x.y.z --notes "…"   先只生成更新包
@@ -63,8 +63,23 @@ async function updateServer() {
 }
 function envFor(userData, base, extraEnv = {}) {
   // SPRINGSENSE_NO_TOUR：第一次打开时的引导不自动放，不然它盖住检查要点的按钮（旧版本不认识它，没影响）；tourCheck 那一次传 '' 打开
-  const env = { ...process.env, SPRINGSENSE_USER_DATA: userData, SPRINGSENSE_PLAIN_SECRETS: '1', SPRINGSENSE_HIDE_WINDOW: '1', SPRINGSENSE_NO_AUTO_REFRESH: '1', SPRINGSENSE_FAKE_NOTIFICATIONS: '1', SPRINGSENSE_NO_TOUR: '1', ...extraEnv }
+  // SPRINGSENSE_AGENT_*：设置页「AI 工具接入」不读你自己的 ~/.cursor、~/.codex、~/.claude.json，不跑登录 shell、不找 claude（旧版本不认识，没影响）
+  const env = {
+    ...process.env,
+    SPRINGSENSE_USER_DATA: userData,
+    SPRINGSENSE_PLAIN_SECRETS: '1',
+    SPRINGSENSE_HIDE_WINDOW: '1',
+    SPRINGSENSE_NO_AUTO_REFRESH: '1',
+    SPRINGSENSE_FAKE_NOTIFICATIONS: '1',
+    SPRINGSENSE_NO_TOUR: '1',
+    SPRINGSENSE_AGENT_HOME: join(userData, 'agent-home'),
+    SPRINGSENSE_AGENT_LOGIN_PATH: '/usr/bin:/bin',
+    SPRINGSENSE_AGENT_CLAUDE: 'none',
+    ...extraEnv
+  }
   delete env.ELECTRON_RUN_AS_NODE
+  // socket 用应用自己算的位置（写在 agent.json 里，agentCheck 跑的命令行工具从那里找）
+  delete env.SPRINGSENSE_AGENT_SOCKET
   delete env.SPRINGSENSE_TERMINAL_SHELL
   delete env.SPRINGSENSE_AI_RELAY_URL
   for (const k of ['LANG', 'LC_ALL', 'LC_CTYPE']) delete env[k]
@@ -203,6 +218,40 @@ const pdfLoaded = (app) =>
       (f) => !!f.parent?.url.startsWith('chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/') && f.url.startsWith('hwfile:')
     )
   )
+/**
+ * AI 工具接入（MCP / 命令行 springsense）：热更新上来的应用启动时把命令行工具放到 userData/agent/。和学生电脑上一样跑那里的小脚本
+ * （它用安装包的可执行文件当 Node 跑 agent.cjs），不指定 socket：命令行工具从应用写的 agent.json 里找到它。
+ * 列出作业里有 assignment-01；MCP 的 initialize + tools/list 握手得上，tools/call（list_courses）连得到应用
+ */
+function agentCheck(userData) {
+  const shim = join(userData, 'agent', 'springsense')
+  if (!existsSync(join(userData, 'agent', 'agent.cjs')) || !existsSync(shim) || !existsSync(join(userData, 'agent', 'agent.json')))
+    throw new Error('应用没放好命令行工具：' + shim)
+  if (!readFileSync(shim, 'utf8').includes(EXE)) throw new Error('小脚本跑的不是这个应用的可执行文件：' + readFileSync(shim, 'utf8'))
+  const env = { ...process.env, SPRINGSENSE_AGENT_NO_LAUNCH: '1' }
+  delete env.ELECTRON_RUN_AS_NODE
+  delete env.SPRINGSENSE_AGENT_SOCKET
+  const list = spawnSync(shim, ['assignments', '--all', '--json'], { env, encoding: 'utf8', timeout: 30_000 })
+  if (list.status !== 0) throw new Error('springsense assignments 失败：' + (list.stderr || list.error))
+  const names = JSON.parse(list.stdout).map((x) => x.name)
+  if (!names.some((n) => n.endsWith('/assignment-01'))) throw new Error('springsense assignments 里没有 assignment-01：' + names.join('、'))
+  const lines = [
+    { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'release-check', version: '1' } } },
+    { jsonrpc: '2.0', method: 'notifications/initialized' },
+    { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+    { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'list_courses', arguments: {} } }
+  ]
+  const mcp = spawnSync(shim, ['mcp'], { env, input: lines.map((l) => JSON.stringify(l)).join('\n') + '\n', encoding: 'utf8', timeout: 30_000 })
+  const msgs = (mcp.stdout || '').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l))
+  const init = msgs.find((m) => m.id === 1)
+  const tools = msgs.find((m) => m.id === 2)
+  const call = msgs.find((m) => m.id === 3)
+  const courses = call?.result && !call.result.isError ? JSON.parse(call.result.content[0].text) : null
+  if (mcp.status !== 0 || !init?.result?.protocolVersion || !tools?.result?.tools?.some((t) => t.name === 'submit_assignment') || !courses?.length)
+    throw new Error('MCP 不对：' + (mcp.stdout || '').slice(0, 300) + (mcp.stderr || ''))
+  return { assignments: names.length, protocol: init.result.protocolVersion, tools: tools.result.tools.length, courses: courses.length }
+}
+
 const trayTitle = (app) => app.evaluate(() => (globalThis.__ssTray ? { tray: globalThis.__ssTray.tray, title: globalThis.__ssTray.title, badge: globalThis.__ssTray.badge } : null))
 const row = (page, name) => page.getByRole('tree').getByText(name, { exact: true })
 const toastOf = (page, text) => page.locator('.ss-toast').filter({ hasText: text })
@@ -452,6 +501,7 @@ async function typeRightOfFormula(page, fx) {
       const t = await trayTitle(a.app)
       return t && t.title === '1' ? t : null
     }, 20_000, '菜单栏图标的数字')
+    out.agent = agentCheck(userData)
 
     await openAssignment(page)
     out.probe = await probe(a.app, page)

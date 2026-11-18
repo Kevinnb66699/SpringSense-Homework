@@ -648,3 +648,105 @@
 .providerDropdown :global(.ant-select-item) { color: var(--ss-text) !important; }
 .providerDropdown :global(.ant-select-item-option-active) { background: var(--ss-hover-soft) !important; }
 .providerDropdown :global(.ant-select-item-option-selected) { background: var(--ss-primary-tint) !important; color: var(--ss-primary-text) !important; }
+
+/* ---- AI 工具接入 ---- */
+
+/* 读好状态后的内容（淡入，见 agentSwap），间距同分区卡片。--agent-gap：展开的那一格（agentFit）所在那一列的间距（.field 是 6px） */
+.agentBody {
+  --agent-gap: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.agentTools {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--ss-divider);
+  border-radius: var(--ss-radius-control);
+  overflow: hidden;
+}
+.agentTool {
+  --agent-gap: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--agent-gap);
+  padding: 10px 12px;
+}
+.agentTool + .agentTool {
+  border-top: 1px solid var(--ss-divider);
+}
+.agentToolHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.agentToolText {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.agentToolName {
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+}
+.agentToolDetail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--ss-text-3);
+}
+/* 配置读不懂的原因：整句换行显示（里面说了怎么修） */
+.agentToolDetailWrap {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.agentToolBtns {
+  flex: none;
+  display: flex;
+  gap: 6px;
+}
+/* 状态变了（已添加 ↔ 未添加）：换上来的状态和按钮淡入，不是一下子换掉 */
+.agentSwap {
+  animation: agentSwap var(--ss-motion) var(--ss-ease);
+}
+@keyframes agentSwap {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+}
+.agentCode {
+  white-space: pre;
+  word-break: normal;
+  overflow-x: auto;
+}
+/*
+ * 展开的那一格（总在那一列的最后）：不跟着里面不换行的配置变宽（不然撑出卡片），配置在里面横向滚动。
+ * 它自己不占那一列的间距（负的 margin 抵掉 gap），间距在 Reveal 里面（agentFitGap）跟着内容一起展开、收起，不会一下子跳一格
+ */
+.agentFit {
+  min-width: 0;
+  margin-top: calc(-1 * var(--agent-gap));
+}
+.agentFitGap {
+  padding-top: var(--agent-gap);
+}
+.agentFit > [data-reveal] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.agentToggle {
+  align-self: flex-start;
+}
+.agentChevron {
+  transition: transform var(--ss-motion-fast) var(--ss-ease);
+}
+.agentChevronOpen {
+  transform: rotate(90deg);
+}

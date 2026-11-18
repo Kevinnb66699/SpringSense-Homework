@@ -534,11 +534,12 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
     setTabs((ts) => ts.map(apply))
   }
 
-  // 关闭窗口/退出前由主进程询问并请求全部保存；重载页面时拦截
+  // 关闭窗口/退出前由主进程询问并请求全部保存；重载页面时拦截。没保存的是哪些文件也报上去（AI 工具不改、不提交它们）
   useUnsavedGuard(
     tabs.some(isDirty),
     () => tabsRef.current.some(dirtyNow),
-    async () => (await saveAll()).ok
+    async () => (await saveAll()).ok,
+    { courseId, paths: tabs.filter(isDirty).map((t) => t.path) }
   )
 
   return {

@@ -33,6 +33,10 @@ export async function launchApp(opts: { userData?: string; env?: Record<string, 
       SPRINGSENSE_NO_TOUR: '1',
       // 不查启动时按没按住 ⌥（跑测试时正好按着 ⌥ 打字，自定义 CSS 就不加载了）；测这个的用例传 SPRINGSENSE_SAFE_CSS: '1'
       SPRINGSENSE_SAFE_CSS: '0',
+      // 设置页「AI 工具接入」：不读你自己的 ~/.cursor、~/.codex、~/.claude.json，不跑登录 shell、不找真的 claude（agent.spec.ts 自己指定假的）
+      SPRINGSENSE_AGENT_HOME: join(userData, 'agent-home'),
+      SPRINGSENSE_AGENT_LOGIN_PATH: '/usr/bin:/bin',
+      SPRINGSENSE_AGENT_CLAUDE: 'none',
       ...opts.env
     } as Record<string, string>
   })

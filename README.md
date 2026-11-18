@@ -6,6 +6,24 @@
 
 技术栈：Electron + React + TypeScript（electron-vite、antd、zustand、Vditor），内置 git（dugite），也可切换为系统 git。
 
+## AI 工具接入（MCP / 命令行） · Using it from AI tools
+
+应用自带一个 MCP 服务和命令行工具 `springsense`，Claude Code、Cursor、Codex 等 AI 工具可以用它查看课程、作业和截止时间，读作业说明和文件，改作业文件夹里的文件（在应用的文件栏里按 ⌘Z 能撤销），刷新、提交（马上推送到自己的作业库），管理备忘录和手动添加的作业。在应用的「设置 → AI 工具接入」里一键添加到 Claude Code / Cursor / Codex，或者把 `springsense` 放进 PATH；别的 MCP 客户端用那里的通用 JSON 配置。应用没打开时会在后台打开它。
+
+The app ships an MCP server (stdio) and a CLI, `springsense`, that let AI tools such as Claude Code, Cursor and Codex list courses and assignments with deadlines, read assignment descriptions and files, edit files inside an assignment folder (undoable with ⌘Z in the app's file panel), refresh, submit (commit and push to the student's own repository right away), and manage memos and hand-added assignments. Set it up in the app under 设置 → AI 工具接入 (one click for Claude Code / Cursor / Codex, or put `springsense` on your PATH); other MCP clients can use the generic JSON shown there. If the app isn't running it is started in the background.
+
+```bash
+springsense help                               # 所有命令 / all commands
+springsense assignments                        # 进行中的作业 / ongoing assignments
+springsense show CSF/assignment-6              # 作业说明 / assignment description
+cat answer.md | springsense write CSF/assignment-6 answer.md
+springsense submit CSF/assignment-6 -m "完成第一题"
+springsense mcp                                # MCP 服务（stdio）/ the MCP server
+claude mcp add --scope user springsense -- "$HOME/Library/Application Support/SpringSense Homework/agent/springsense" mcp
+```
+
+它只通过本机的 Unix socket（只有自己的账号能连）和正在运行的应用说话，只能做上面这些事，拿不到 GitHub Token 和 AI Key。`--json` 输出给程序读；退出码 0 = 成功、1 = 出错、2 = 用法不对。It only talks to the running app over a local Unix socket that only your user account can open, can do only the operations above, and never sees your GitHub token or AI keys. Use `--json` for machine-readable output; exit codes are 0 ok, 1 error, 2 bad usage.
+
 ## 开发
 
 需要 Node.js 20。
@@ -75,6 +93,7 @@ npm run release:hot -- --version 0.2.1 --dry-run              # 只生成到 rel
 ## 项目结构
 
 - `src/main/`：主进程（`core/` 是不依赖 Electron 的业务逻辑，可直接在 vitest 中测试）
+- `src/agent/`：命令行工具 `springsense` 和 MCP 服务（单独打包成 `out/main/agent.cjs`，应用启动时复制到 `userData/agent/`，用应用自己的可执行文件以 `ELECTRON_RUN_AS_NODE=1` 运行）
 - `src/preload/`：暴露给页面的 `window.bridge`
 - `src/renderer/`：界面（React）
 - `src/shared/`：主进程与界面共用的类型和接口契约

@@ -27,6 +27,7 @@ const bridge: Bridge = {
   importFiles: (courseId, destDir, files, dir) =>
     ipcRenderer.invoke('import-files', courseId, destDir, Array.from(files, (f) => webUtils.getPathForFile(f)).filter(Boolean), dir),
   setUnsaved: (unsaved) => ipcRenderer.send('unsaved-state', unsaved === true),
+  setUnsavedFiles: (files) => ipcRenderer.send('unsaved-files', Array.isArray(files) ? files : []),
   onSaveAllRequest(handler) {
     saveAllHandlers.add(handler)
     return () => {

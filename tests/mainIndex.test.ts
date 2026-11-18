@@ -538,6 +538,8 @@ describe('截止提醒的通知', () => {
     expect((await loadMain()).app.setAppUserModelId).not.toHaveBeenCalled()
     const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
     Object.defineProperty(process, 'platform', { value: 'win32' })
+    // 假装是 Windows 时 socket 是 \\.\pipe\… 的命名管道：在 macOS 上会在当前文件夹（仓库根目录）里建一个这样名字的 socket 文件，换到临时文件夹
+    vi.stubEnv('SPRINGSENSE_AGENT_SOCKET', join(root, 'pipe.sock'))
     try {
       const e = await loadMain()
       const appId = /^appId: (\S+)$/m.exec(readFileSync(join(__dirname, '..', 'electron-builder.yml'), 'utf8'))?.[1]
@@ -785,5 +787,61 @@ describe('未保存修改', () => {
     const later = fakeEvent()
     wc.emit('will-prevent-unload', later)
     expect(later.defaultPrevented).toBe(false)
+  })
+})
+
+describe('AI 工具接入', () => {
+  it('启动时开好本机的 socket（userData/agent），命令行工具连得上；agent.json 记下 socket（开发运行：不在后台打开应用）', async () => {
+    await loadMain()
+    const sock = join(userData, 'agent', 's.sock')
+    const { AgentClient } = await import('../src/agent/client')
+    await vi.waitFor(async () => expect(await new AgentClient(() => ({ socket: sock, launch: null })).call('ping')).toMatchObject({ app: 'SpringSense Homework', protocol: 1 }))
+    expect(JSON.parse(readFileSync(join(userData, 'agent', 'agent.json'), 'utf8'))).toMatchObject({ socket: sock, app: null, exec: null })
+  })
+
+  it('开发运行（和装好的应用共用数据目录）：装好的应用放好的 agent.json 和小脚本不换成开发用的；socket 照样开着', async () => {
+    const dir = join(userData, 'agent')
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    const packaged = JSON.stringify({ v: 1, socket: join(dir, 's.sock'), app: '/Applications/SpringSense Homework.app', exec: null, version: '0.2.40' })
+    writeFileSync(join(dir, 'agent.json'), packaged)
+    writeFileSync(join(dir, 'springsense'), '#!/bin/sh\n# packaged\n')
+    await loadMain()
+    const { AgentClient } = await import('../src/agent/client')
+    await vi.waitFor(async () => expect(await new AgentClient(() => ({ socket: join(dir, 's.sock'), launch: null })).call('ping')).toMatchObject({ protocol: 1 }))
+    expect(readFileSync(join(dir, 'agent.json'), 'utf8')).toBe(packaged)
+    expect(readFileSync(join(dir, 'springsense'), 'utf8')).toBe('#!/bin/sh\n# packaged\n')
+  })
+
+  it('命令行工具在后台打开的（--ss-background）：第一个窗口先不显示；点 Dock 图标（activate）再显示', async () => {
+    process.argv.push('--ss-background')
+    try {
+      const e = await loadMain()
+      const win = e.windows[0]
+      win.emit('ready-to-show')
+      expect(win.show).not.toHaveBeenCalled()
+      e.app.emit('activate')
+      expect(win.show).toHaveBeenCalledTimes(1)
+      expect(e.windows).toHaveLength(1)
+      // 只显示这一次（之后的 activate 照常）
+      e.app.emit('did-become-active')
+      expect(win.show).toHaveBeenCalledTimes(1)
+    } finally {
+      process.argv.splice(process.argv.indexOf('--ss-background'), 1)
+    }
+    // ⌘Tab 切过来（应用变成当前的应用）：也显示
+    process.argv.push('--ss-background')
+    try {
+      const e = await loadMain()
+      const win = e.windows[0]
+      win.emit('ready-to-show')
+      expect(win.show).not.toHaveBeenCalled()
+      e.app.emit('did-become-active')
+      expect(win.show).toHaveBeenCalledTimes(1)
+    } finally {
+      process.argv.splice(process.argv.indexOf('--ss-background'), 1)
+    }
+    const e = await loadMain()
+    e.windows[0].emit('ready-to-show')
+    expect(e.windows[0].show).toHaveBeenCalledTimes(1)
   })
 })

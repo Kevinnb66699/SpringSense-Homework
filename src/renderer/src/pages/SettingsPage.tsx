@@ -5,6 +5,7 @@ import { Alert, Button, Spin } from 'antd'
 import type { SettingsView, SshKeyInfo } from '@shared/types'
 import Btn from '../components/courses/Btn'
 import { IconInfo } from '../components/courses/icons'
+import AgentSection from '../components/settings/AgentSection'
 import AutoRefreshSection from '../components/settings/AutoRefreshSection'
 import DeepseekSection from '../components/settings/DeepseekSection'
 import GitSection from '../components/settings/GitSection'
@@ -14,6 +15,7 @@ import ReminderSection from '../components/settings/ReminderSection'
 import SshSection from '../components/settings/SshSection'
 import StorageSection from '../components/settings/StorageSection'
 import UpdateSection from '../components/settings/UpdateSection'
+import { useAgentSetup } from '../hooks/useAgentSetup'
 import { api } from '../lib/api'
 import { useFeedback } from '../lib/feedback'
 import { useCourses } from '../store/courses'
@@ -46,6 +48,7 @@ export default function SettingsPage(): React.JSX.Element {
   const nextRefreshAt = useRefresh((s) => s.auto?.nextAt ?? null)
   const refreshWaiting = useRefresh((s) => s.auto?.waiting)
   const [keys, setKeys] = useState<SshKeyInfo[]>([])
+  const agent = useAgentSetup()
   // 进入页面时还没连接 GitHub：连接成功后提示去添加课程
   const firstRun = useRef<boolean | null>(null)
   if (view && firstRun.current === null) firstRun.current = !githubConnection(view).via
@@ -172,6 +175,16 @@ export default function SettingsPage(): React.JSX.Element {
             menuBar={IS_MAC ? view.menuBar : undefined}
             onMenuBarChange={(patch) => apply(() => api.settings.setMenuBar(patch), '已保存')}
             onTest={() => check(() => api.settings.testReminder())}
+          />
+          <AgentSection
+            state={agent.state}
+            error={agent.error}
+            busy={agent.busy}
+            onInstallCli={() => void agent.installCli()}
+            onInstallCliAdmin={() => void agent.installCliAdmin()}
+            onUninstallCli={() => void agent.uninstallCli()}
+            onAdd={(tool) => void agent.addTool(tool)}
+            onRemove={(tool) => void agent.removeTool(tool)}
           />
         </div>
         <div className={styles.col}>

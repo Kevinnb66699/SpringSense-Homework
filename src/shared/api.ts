@@ -1,5 +1,6 @@
 // 渲染进程可调用的全部主进程接口。IPC 通道名 = `${namespace}.${method}`。
 // 主进程中每个 namespace 由 src/main/api/<namespace>.ts 实现。
+import type { AgentSetupState, AgentToolId } from './agent'
 import type { BackdropRect } from './backdrop'
 import type { AIProviderUpdate } from './aiProvider'
 import type { CustomCssState } from './customCss'
@@ -421,6 +422,20 @@ export interface Api {
     /** 丢弃未提交改动（已跟踪文件恢复到 HEAD，未跟踪文件移到废纸篓） */
     discard(courseId: string, paths: string[]): Promise<void>
   }
+  /**
+   * 设置页「AI 工具接入」（见 main/core/agentSetup.ts）：命令行工具 springsense 放进 PATH、一键添加到 Claude Code / Cursor / Codex。
+   * 只在点了按钮时才改别的工具的配置文件（先备份）；做完都返回最新的状态
+   */
+  agent: {
+    state(): Promise<AgentSetupState>
+    /** 放进 PATH 里第一个自己能写的文件夹（~/.local/bin、Homebrew 的 bin…） */
+    installCli(): Promise<AgentSetupState>
+    /** 没有能直接写的：用管理员权限放到 /usr/local/bin（macOS 弹出系统的密码框） */
+    installCliAdmin(): Promise<AgentSetupState>
+    uninstallCli(): Promise<AgentSetupState>
+    addTool(tool: AgentToolId): Promise<AgentSetupState>
+    removeTool(tool: AgentToolId): Promise<AgentSetupState>
+  }
   conflicts: {
     get(courseId: string): Promise<ConflictState | null>
     versions(courseId: string, path: string): Promise<{ mine: FileContent | null; incoming: FileContent | null; working: FileContent | null }>
@@ -449,6 +464,8 @@ export interface Bridge {
   importFiles(courseId: string, destDir: string, files: File[], dir: string): ReturnType<Bridge['invoke']>
   /** 告诉主进程当前是否有未保存的编辑（关闭窗口/退出时据此询问） */
   setUnsaved(unsaved: boolean): void
+  /** 编辑器里有没保存的修改的是哪些文件（AI 工具不改、不提交它们，见 main/core/agentOps.ts） */
+  setUnsavedFiles(files: { courseId: string; path: string }[]): void
   /** 主进程在关闭前请求"全部保存"；handler 返回是否全部保存成功 */
   onSaveAllRequest(handler: () => Promise<boolean>): () => void
 }

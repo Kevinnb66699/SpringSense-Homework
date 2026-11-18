@@ -18,3 +18,5 @@ These notices are included in the packaged application.
   - MPL-2.0 license: `out/main/wallpaper/mediabunny.LICENSE`. The inlined code is unmodified.
 - Lute (the Markdown engine bundled with Vditor 3.11.3): https://github.com/88250/lute
   - Mulan PSL v2 license: `out/renderer/lute/LICENSE` (copied from `lute.LICENSE`). `out/renderer/lute/lute.min.js` is a modified copy built by `scripts/lute-cjk.mjs`: emphasis next to CJK punctuation is relaxed (one expression in `scanDelims`).
+- smol-toml 1.9.1: https://github.com/squirrelchat/smol-toml
+  - Bundled into `out/main/index.js` to check `~/.codex/config.toml` before and after adding SpringSense Homework to Codex (设置 → AI 工具接入). BSD-3-Clause license: `smol-toml.LICENSE` (also in `out/main/third-party/`).
