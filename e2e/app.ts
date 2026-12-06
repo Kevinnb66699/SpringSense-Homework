@@ -9,6 +9,12 @@ export interface LaunchedApp {
   userData: string
 }
 
+/**
+ * macOS 的「显示滚动条」默认是「根据鼠标或触控板自动」：连着鼠标时滚动条一直显示、占 15px，正文跟着窄 15px，排版测试（表格放不放得下）的结果就跟着变。
+ * 测试时固定用只有触控板时的浮动滚动条（不占地方）。这是 macOS 认的命令行参数，只对这个进程有效，不改系统设置
+ */
+const OVERLAY_SCROLLBARS = ['-AppleShowScrollBars', 'WhenScrolling']
+
 /** 用独立的临时数据目录启动构建好的应用（先 npm run build） */
 export async function launchApp(opts: { userData?: string; env?: Record<string, string> } = {}): Promise<LaunchedApp> {
   const userData = opts.userData ?? mkdtempSync(join(tmpdir(), 'ssh-e2e-'))
@@ -16,7 +22,9 @@ export async function launchApp(opts: { userData?: string; env?: Record<string, 
   const executablePath = process.env.E2E_EXECUTABLE
   const app = await electron.launch({
     // E2E_MAIN 指向另一份构建产物的 main/index.js（并行开发时各自 build 到自己的 outDir）
-    ...(executablePath ? { executablePath, args: [] } : { args: [process.env.E2E_MAIN ?? join(__dirname, '..', 'out', 'main', 'index.js')] }),
+    ...(executablePath
+      ? { executablePath, args: OVERLAY_SCROLLBARS }
+      : { args: [process.env.E2E_MAIN ?? join(__dirname, '..', 'out', 'main', 'index.js'), ...OVERLAY_SCROLLBARS] }),
     env: {
       ...process.env,
       SPRINGSENSE_USER_DATA: userData,
