@@ -24,7 +24,8 @@ import {
   type SourceEdit,
   type SourceSel
 } from '../components/workspace/markdownSource'
-import { htmlMathSources, inInlineMath, mathText, OWN_COPY, ownCopy } from '../components/workspace/markdownPasteMath'
+import { htmlMathSources, inInlineMath, mathConvert, OWN_COPY, ownCopy } from '../components/workspace/markdownPasteMath'
+import { askPasteMath, pasteMathPref } from './usePasteMathPrompt'
 import { useFeedback } from '../lib/feedback'
 import { clampRatio, useMarkdownPrefs } from './useMarkdownPrefs'
 
@@ -80,7 +81,8 @@ function breakPlace(state: EditorState): BreakPlace {
 /**
  * 粘贴的纯文字里 AI 回答的公式（\( \)、\[ \]）换成 $ $$ 的（markdownPasteMath.ts，同一次复制的 HTML 里有公式原文时用原文）：
  * 光标在代码里、粘贴的是编辑器自己复制的（OWN_COPY）时照原样；在表格的一行里时写成行内的；在公式里（$$ 公式块、$…$）时只放公式原文；
- * 公式块接着光标前后的字时另起几行。换了返回 true
+ * 公式块接着光标前后的字时另起几行。要不要换照设置（usePasteMathPrompt.ts）：每次询问时先拦下，弹窗问完把选区放回去再粘贴（取消时只放回选区）。
+ * 这次粘贴由这里管（拦下）时返回 true，交给 CodeMirror 照原样粘贴时返回 false
  */
 function pasteMath(view: EditorView, data: DataTransfer): boolean {
   if (ownCopy(data)) return false
@@ -101,15 +103,24 @@ function pasteMath(view: EditorView, data: DataTransfer): boolean {
     end.number - 1 <= block.close &&
     (line.number - 1 > block.open || from - line.from >= block.start) &&
     (end.number - 1 < block.close || to - end.from <= block.end)
-  const text = mathText(data.getData('text/plain'), {
-    sources: htmlMathSources(html),
-    cell: !!tableRow(lines, line.number - 1),
-    math: inBlock ? 'block' : inInlineMath(before, after) ? 'inline' : undefined,
-    before,
-    after
+  const plain = data.getData('text/plain')
+  const math = inBlock ? 'block' : inInlineMath(before, after) ? 'inline' : undefined
+  const converted = mathConvert(plain, { sources: htmlMathSources(html), cell: !!tableRow(lines, line.number - 1), math, before, after })
+  const pref = pasteMathPref()
+  if (!converted || pref === 'keep') return false
+  const insert = (text: string): void => view.dispatch(view.state.replaceSelection(text), { scrollIntoView: true, userEvent: 'input.paste' })
+  if (pref === 'convert') {
+    insert(converted.text)
+    return true
+  }
+  const selection = state.selection
+  void askPasteMath(converted.count, !!math).then((choice) => {
+    if (!view.dom.isConnected) return
+    view.focus()
+    // 问的时候原文没变（弹窗挡着）：选区放回去；变了（外面改了文件）就粘贴在现在的地方
+    if (view.state.doc.eq(state.doc)) view.dispatch({ selection })
+    if (choice) insert(choice === 'convert' ? converted.text : toLf(plain))
   })
-  if (text === null) return false
-  view.dispatch(state.replaceSelection(text), { scrollIntoView: true, userEvent: 'input.paste' })
   return true
 }
 

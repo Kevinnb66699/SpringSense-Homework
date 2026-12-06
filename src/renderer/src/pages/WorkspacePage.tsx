@@ -12,6 +12,7 @@ import FileTree, { CollapsedFiles } from '../components/workspace/FileTree'
 import MoveConflictModal from '../components/workspace/MoveConflictModal'
 import NewFileModal from '../components/workspace/NewFileModal'
 import ResizeHandle from '../components/workspace/ResizeHandle'
+import PasteMathConfirm from '../components/workspace/PasteMathConfirm'
 import RevertConfirm from '../components/workspace/RevertConfirm'
 import SidePanel, { CollapsedSide, type SideTab } from '../components/workspace/SidePanel'
 import TerminalPanel from '../components/workspace/TerminalPanel'
@@ -19,6 +20,7 @@ import WorkspaceHeader, { ConflictBanner } from '../components/workspace/Workspa
 import { findNode } from '../hooks/fileKind'
 import { useAssignmentWeb } from '../hooks/useAssignmentWeb'
 import { useOpenMotion } from '../hooks/useOpenMotion'
+import { usePasteMathPrompt } from '../hooks/usePasteMathPrompt'
 import { terminalSupported, useTerminal } from '../hooks/useTerminal'
 import { useWorkspace } from '../hooks/useWorkspace'
 import { ApiError } from '../lib/api'
@@ -164,6 +166,8 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
     return () => window.removeEventListener('keydown', onKey, true)
   }, [canTerminal])
   const [revertTarget, setRevertTarget] = useState<CommitInfo | null>(null)
+  // 粘贴的 AI 回答里有公式时问要不要转换（两种编辑模式、表格格子里粘贴都用这一个弹窗）
+  const pasteMath = usePasteMathPrompt()
   // 提交中显示的文件（点「提交并推送」时的勾选）
   const [runningFiles, setRunningFiles] = useState<ChangedFile[] | null>(null)
   const back = (): void => void navigate('/')
@@ -578,6 +582,14 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
           }}
         />
       )}
+      <PasteMathConfirm
+        open={pasteMath.open}
+        request={pasteMath.request}
+        remember={pasteMath.remember}
+        onRemember={pasteMath.setRemember}
+        onChoose={pasteMath.choose}
+        onCancel={pasteMath.cancel}
+      />
       <RevertConfirm
         commit={revertTarget}
         onCancel={() => setRevertTarget(null)}

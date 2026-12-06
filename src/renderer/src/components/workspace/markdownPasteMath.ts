@@ -233,7 +233,10 @@ function loneDollars(text: string, skip: [number, number][]): Set<number> {
 }
 
 /** 纯文字（Markdown）里的公式换成 $…$、$$…$$（见文件开头和 MathTextOptions）。换行换成 \n。没有要换的返回 null */
-export function mathText(text: string, opts: MathTextOptions = {}): string | null {
+export const mathText = (text: string, opts: MathTextOptions = {}): string | null => mathConvert(text, opts)?.text ?? null
+
+/** 同 mathText，还给出换了几个公式（粘贴前弹窗问的时候说） */
+export function mathConvert(text: string, opts: MathTextOptions = {}): { text: string; count: number } | null {
   if (!/\\[([]/.test(text)) return null
   const src = text.replace(/\r\n?/g, '\n')
   const code = codeRanges(src)
@@ -254,7 +257,7 @@ export function mathText(text: string, opts: MathTextOptions = {}): string | nul
   const lone = !exact && !opts.math ? loneDollars(src, [...code, ...found.map((f): [number, number] => [f.start, f.end])]) : new Set<number>()
   let out = ''
   let last = 0
-  let changed = false
+  let count = 0
   const copy = (to: number): string => {
     let s = ''
     for (let i = last; i < to; i++) s += lone.has(i) ? `\\${src[i]}` : src[i]
@@ -263,7 +266,7 @@ export function mathText(text: string, opts: MathTextOptions = {}): string | nul
   found.forEach((f, k) => {
     const tex = exact ? sources[k].tex : f.body
     if (!tex.trim()) return
-    changed = true
+    count++
     const head = copy(f.start)
     const row = tableRow(lines, src.slice(0, f.start).split('\n').length - 1) !== null
     // 表格里的：Markdown 表格这一行里写的 \| 是转义的 |；粘贴到格子里的公式里的 \| 是 ‖
@@ -294,8 +297,8 @@ export function mathText(text: string, opts: MathTextOptions = {}): string | nul
       last = after ? rest : f.end
     }
   })
-  if (!changed) return null
-  return out + copy(src.length)
+  if (!count) return null
+  return { text: out + copy(src.length), count }
 }
 
 /**
@@ -330,16 +333,16 @@ function mathElement(doc: Document, tex: string, display: boolean, at: Element |
 }
 
 /**
- * 剪贴板 HTML（body）里的公式换成 Lute 认的公式元素（见文件开头），直接改 body。cell：粘贴到表格格子里（公式都写成行内的）。有改动返回 true
+ * 剪贴板 HTML（body）里的公式换成 Lute 认的公式元素（见文件开头），直接改 body。cell：粘贴到表格格子里（公式都写成行内的）。返回换了几个公式
  */
-export function mathElements(body: HTMLElement, cell = false): boolean {
+export function mathElements(body: HTMLElement, cell = false): number {
   const doc = body.ownerDocument
-  let changed = false
+  let count = 0
   for (const el of Array.from(body.querySelectorAll('[data-math-source]'))) {
     const tex = el.getAttribute('data-math-source') ?? ''
     if (!el.isConnected || !plain(el) || !tex.trim()) continue
     el.replaceWith(mathElement(doc, tex, el.getAttribute('data-math-display') === 'true', el.parentElement, cell))
-    changed = true
+    count++
   }
   // 没有标记的：一段字里成对的 \(…\)、\[…\]（HTML 里的字就是原文，没有再转义）
   const texts: Text[] = []
@@ -357,7 +360,7 @@ export function mathElements(body: HTMLElement, cell = false): boolean {
     }
     if (last < t.data.length) parts.push(doc.createTextNode(t.data.slice(last)))
     t.replaceWith(...parts)
-    changed = true
+    count += found.length
   }
-  return changed
+  return count
 }

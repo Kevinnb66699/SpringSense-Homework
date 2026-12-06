@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import type { Course } from '@shared/types'
 import { cloneFixtureCourse, createCourseFixture, makeTempDir, removeDir, testContext, writeLocal } from '../tests/helpers/fixtures'
-import { launchApp, type LaunchedApp } from './app'
+import { launchApp, nav, type LaunchedApp } from './app'
 import { CHATGPT_HTML, CHATGPT_PLAIN } from './chatgptClipboard'
 
 test.describe.configure({ mode: 'serial' })
@@ -184,10 +184,21 @@ test.beforeAll(async () => {
   const fixture = await createCourseFixture(root, { 'assignment-01/README.md': '# 粘贴\n\n截止时间：2099 年 1 月 1 日 21:00\n' })
   course = await cloneFixtureCourse(ctx, fixture)
   writeLocal(course, Object.fromEntries([...names, 'undo.md', 'enter.md', 'nothing.md'].map((n) => [`assignment-01/${n}`, 'start\n'])))
-  writeLocal(course, { 'assignment-01/cell.md': '| a | b |\n| - | - |\n| x | y |\n', 'assignment-01/math.md': '$$\nE=\n$$\n', 'assignment-01/inline.md': '其中 $E=$ 是能量。\n' })
+  writeLocal(course, {
+    'assignment-01/cell.md': '| a | b |\n| - | - |\n| x | y |\n',
+    'assignment-01/math.md': '$$\nE=\n$$\n',
+    'assignment-01/inline.md': '其中 $E=$ 是能量。\n',
+    'assignment-01/ask.md': 'start\n',
+    'assignment-01/ask-drop.md': 'start\n',
+    'assignment-01/ask-inline.md': '其中 $E=$ 是能量。\n',
+    'assignment-01/ask-cell.md': '| a | b |\n| - | - |\n| x | y |\n'
+  })
   launched = await launchApp({ userData: ctx.paths.userData, env: { SPRINGSENSE_NO_AUTO_REFRESH: '1', SPRINGSENSE_GITHUB_API_BASE: 'http://127.0.0.1:9' } })
   page = launched.page
   page.on('pageerror', (e) => console.log('[pageerror]', e.message))
+  // 粘贴 AI 回答里的公式：先设成「自动转换」（默认是每次弹窗问，问的流程在后面单独测）。设置记在 localStorage，重新加载后读到
+  await page.evaluate(() => localStorage.setItem('ss.workspace.markdown', JSON.stringify({ pasteMath: 'convert' })))
+  await page.reload()
   await page.getByText('assignment-01').first().click()
 })
 
@@ -348,4 +359,103 @@ test('ChatGPT 的公式粘贴到行内公式的原文里：只放公式原文，
   await expect(editor().locator('.vditor-ir__preview .katex').first()).toContainText('mc')
   await page.keyboard.press('Meta+S')
   await expect.poll(() => file('inline.md')).toBe('其中 $E=mc^2$ 是能量。\n')
+})
+
+test('粘贴公式前先问（设置里改成「每次询问」）：Esc 这次不粘贴；保留原样；转换；勾「以后不再询问」后照这次的选择，设置里改回来；减少动态效果时弹窗没有动画', async () => {
+  const dialog = page.getByRole('dialog', { name: /^检测到 \d+ 个公式/ })
+  const prefSelect = (): Locator => page.locator('section').filter({ hasText: '粘贴 AI 回答里的公式' }).locator('.ant-select')
+  /** 设置 → 编辑器 里选 label，回到这个作业 */
+  const setPref = async (label: RegExp): Promise<void> => {
+    await nav(page, '设置').click()
+    await prefSelect().click()
+    await page.locator('.ant-select-dropdown:visible .ant-select-item-option').filter({ hasText: label }).click()
+    await nav(page, '作业看板').click()
+    await page.getByText('assignment-01').first().click()
+  }
+  await setPref(/每次询问/)
+  await openAtStart('ask.md')
+  await page.keyboard.press('Enter')
+  const plain = { 'text/plain': '其中 \\(x\\) 是位移，\\(t\\) 是时间。' }
+  // 先问：编辑区不变，默认焦点在「转换」；Esc 这次不粘贴，光标还在原来的地方
+  await paste(plain)
+  await expect(dialog).toHaveAccessibleName('检测到 2 个公式，要转换成 $ 写法吗？')
+  await expect(dialog.getByRole('button', { name: '转换', exact: true })).toBeFocused()
+  await expect(editor()).not.toContainText('位移')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(editor()).not.toContainText('位移')
+  await page.keyboard.type('a')
+  // 减少动态效果：弹窗出现、消失都没有动画
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  try {
+    await paste(plain)
+    await expect(dialog).toBeVisible()
+    // 第二次问：还是「转换」有焦点（弹窗关上时卸掉，下次打开再自动聚焦）
+    await expect(dialog.getByRole('button', { name: '转换', exact: true })).toBeFocused()
+    expect(await dialog.evaluate((el) => (el.closest('.ant-modal-root') ?? el).getAnimations({ subtree: true }).length)).toBe(0)
+    // 保留原样：照原样粘贴（\( 在 Markdown 里是转义的括号）
+    await dialog.getByRole('button', { name: '保留原样', exact: true }).click()
+    await expect(dialog).toHaveCount(0)
+  } finally {
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+  }
+  // 转换（先点一下弹窗里的字：编辑区的选区不动，粘贴还是放在原来的光标处）
+  await paste(plain)
+  await expect(dialog.getByRole('button', { name: '转换', exact: true })).toBeFocused()
+  await dialog.getByText('直接粘贴会显示成乱码').click()
+  await dialog.getByRole('button', { name: '转换', exact: true }).click()
+  await expect(editor().locator('.vditor-ir__preview .katex')).toHaveCount(2)
+  await page.keyboard.press('Meta+S')
+  await expect.poll(() => file('ask.md')).toBe('start\n\na其中 \\(x\\) 是位移，\\(t\\) 是时间。其中 $x$ 是位移，$t$ 是时间。\n')
+  // 勾「以后不再询问」+ 转换：之后不再问，直接转换；设置里显示「自动转换」，改回每次询问
+  await page.keyboard.press('Enter')
+  await paste({ 'text/plain': '再来 \\(y\\)' })
+  await dialog.getByRole('checkbox', { name: '以后不再询问' }).check()
+  await dialog.getByRole('button', { name: '转换', exact: true }).click()
+  await page.keyboard.press('Enter')
+  await paste({ 'text/plain': '不问了 \\(z\\)' })
+  await expect(editor().locator('.vditor-ir__preview .katex')).toHaveCount(4)
+  await expect(dialog).toHaveCount(0)
+  await page.keyboard.press('Meta+S')
+  await expect.poll(() => file('ask.md')).toContain('不问了 $z$')
+  await nav(page, '设置').click()
+  await expect(prefSelect()).toContainText('自动转换成 $ 写法')
+  await setPref(/每次询问/)
+
+  // 拖进来的也问
+  await openAtStart('ask-drop.md')
+  await paste({ 'text/html': CHATGPT_HTML, 'text/plain': CHATGPT_PLAIN }, { drop: true })
+  await dialog.getByRole('button', { name: '转换', exact: true }).click()
+  await page.keyboard.press('Meta+S')
+  await expect.poll(() => file('ask-drop.md')).toBe(CHATGPT_SAVED)
+
+  // 光标在行内公式里：问的是只放公式本身
+  await page.getByRole('tree').getByText('ask-inline.md', { exact: true }).click()
+  await expect(page.getByRole('tab', { name: 'ask-inline.md', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await editor().evaluate((el) => {
+    ;(el as HTMLElement).focus()
+    const t = el.querySelector('code[data-type="math-inline"]')!.firstChild!
+    const range = document.createRange()
+    range.setStart(t, (t.textContent ?? '').indexOf('E=') + 2)
+    getSelection()?.removeAllRanges()
+    getSelection()?.addRange(range)
+  })
+  await paste({ 'text/html': `<meta charset='utf-8'><span data-math-source="mc^2" data-math-display="false">\\(mc^2\\)</span>`, 'text/plain': '\\\\(mc^2\\\\)' })
+  await expect(dialog).toHaveAccessibleName('检测到 1 个公式，只放公式本身吗？')
+  await dialog.getByRole('button', { name: '转换', exact: true }).click()
+  await page.keyboard.press('Meta+S')
+  await expect.poll(() => file('ask-inline.md')).toBe('其中 $E=mc^2$ 是能量。\n')
+
+  // 几行字粘贴进表格格子
+  await page.getByRole('tree').getByText('ask-cell.md', { exact: true }).click()
+  await expect(page.getByRole('tab', { name: 'ask-cell.md', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await editor().locator('td').filter({ hasText: 'y' }).click()
+  await page.keyboard.press('End')
+  await paste({ 'text/html': `<div><span data-math-source="a|b" data-math-display="true">\\[\na|b\n\\]</span></div>`, 'text/plain': '\\\\[ a|b \\\\]' })
+  await dialog.getByRole('button', { name: '转换', exact: true }).click()
+  // 只问一次（格子里粘贴由表格那边管，原来同一次粘贴还会再问一遍、转换后放进去的没换）
+  await expect(dialog).toHaveCount(0)
+  await expect(editor().locator('td .vditor-ir__preview .katex')).toHaveCount(1)
+  await page.keyboard.press('Meta+S')
+  await expect.poll(() => file('ask-cell.md')).toBe('| a | b           |\n| - | ----------- |\n| x | y$a\\vert b$ |\n')
 })

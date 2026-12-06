@@ -8,6 +8,7 @@ import { IconInfo } from '../components/courses/icons'
 import AgentSection from '../components/settings/AgentSection'
 import AutoRefreshSection from '../components/settings/AutoRefreshSection'
 import DeepseekSection from '../components/settings/DeepseekSection'
+import EditorSection from '../components/settings/EditorSection'
 import GitSection from '../components/settings/GitSection'
 import GithubSection, { type Outcome } from '../components/settings/GithubSection'
 import IdentitySection from '../components/settings/IdentitySection'
@@ -16,6 +17,7 @@ import SshSection from '../components/settings/SshSection'
 import StorageSection from '../components/settings/StorageSection'
 import UpdateSection from '../components/settings/UpdateSection'
 import { useAgentSetup } from '../hooks/useAgentSetup'
+import { useMarkdownPrefs } from '../hooks/useMarkdownPrefs'
 import { api } from '../lib/api'
 import { useFeedback } from '../lib/feedback'
 import { useCourses } from '../store/courses'
@@ -38,6 +40,8 @@ const isInside = (path: string, root: string): boolean => {
 
 export default function SettingsPage(): React.JSX.Element {
   const fb = useFeedback()
+  // 编辑器的设置记在本机（useMarkdownPrefs），不经过主进程
+  const markdownPrefs = useMarkdownPrefs()
   const update = useUpdate((s) => s.state)
   const navigate = useNavigate()
   const { view, error, load, setView } = useSettings()
@@ -205,6 +209,13 @@ export default function SettingsPage(): React.JSX.Element {
             running={refreshing}
             now={new Date()}
             onChange={(minutes) => apply(() => api.settings.setAutoRefresh(minutes), '已保存')}
+          />
+          <EditorSection
+            pasteMath={markdownPrefs.pasteMath}
+            onPasteMath={(pasteMath) => {
+              markdownPrefs.set({ pasteMath })
+              fb.success('已保存')
+            }}
           />
           <StorageSection
             reposRoot={view.reposRoot}

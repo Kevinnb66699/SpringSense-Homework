@@ -14,7 +14,8 @@
  * 另外：光标在空的一段里（回车后）粘贴好几段时，Vditor 把它们插在这一段后面，留下一个空行，存出来多一个空行；粘贴完这一段还空着就去掉（watchPaste）
  */
 import { emphasisSpan, type LineCell } from './markdownEmphasis'
-import { htmlMathSources, mathElements, mathText, OWN_COPY, ownCopy } from './markdownPasteMath'
+import { askPasteMath, pasteMathPref } from '../../hooks/usePasteMathPrompt'
+import { htmlMathSources, mathConvert, mathElements, mathText, OWN_COPY, ownCopy } from './markdownPasteMath'
 
 type Kind = 'bold' | 'italic' | 'strike'
 
@@ -174,14 +175,14 @@ function notWholeCode(body: HTMLElement): void {
 }
 
 /** 剪贴板里的 HTML 理好给 Vditor（见文件开头）；cell：粘贴到表格格子里（公式都写成行内的）。不用改时返回 null */
-export function normalizePasteHtml(html: string, cell = false): string | null {
+export function normalizePasteHtml(html: string, cell = false, math = true): string | null {
   if (!html.trim()) return null
   const doc = new DOMParser().parseFromString(html, 'text/html')
   const body = doc.body
   if (!body || looksLikeCode(body, html)) return null
   const before = body.innerHTML
-  // 0. AI 回答里的公式换成 Lute 认的公式元素（markdownPasteMath.ts）
-  mathElements(body, cell)
+  // 0. AI 回答里的公式换成 Lute 认的公式元素（markdownPasteMath.ts；math 是 false：用户选了保留原样）
+  if (math) mathElements(body, cell)
   const each = (selector: string, fn: (el: HTMLElement) => void, reverse = false): void => {
     const list = Array.from(body.querySelectorAll<HTMLElement>(selector))
     for (const el of reverse ? list.reverse() : list) if (el.isConnected && !inCode(el)) fn(el)
@@ -275,32 +276,115 @@ function dropWhenPasted(root: HTMLElement, empty: HTMLElement): () => void {
 const DROP_EDITOR = 'application/editor'
 const elementOf = (t: EventTarget | null): Element | null => (t instanceof Element ? t : t instanceof Node ? t.parentElement : null)
 
-/**
- * HTML 要理时：拦下这次粘贴 / 拖放，换成理好的 HTML 再发一个同样的事件给 Vditor（别的内容、文件照原样）。
- * 没有 HTML 时 Vditor 粘贴的是纯文字：里面有公式（\( \)、\[ \]）时换成 $ $$ 的再发
- */
-function redispatch(e: ClipboardEvent | DragEvent, data: DataTransfer, at: Element, ours: WeakSet<Event>): void {
-  const html = data.getData('text/html')
-  const cell = Boolean(at.closest('td, th'))
-  const fixed = normalizePasteHtml(html, cell)
-  // 编辑器自己复制的（只有纯文字的 Markdown）照原样
-  const text = html.trim() || ownCopy(data) ? null : mathText(data.getData('text/plain'), { cell })
-  if (fixed === null && text === null) return
-  resend(e, data, at, ours, { 'text/html': fixed, 'text/plain': text })
+/** 剪贴板里的东西抄一份：粘贴事件过去后 DataTransfer 就读不到了，要等弹窗问完再粘贴 */
+interface Clip {
+  items: [string, string][]
+  files: File[]
 }
+const snapshot = (data: DataTransfer): Clip => ({
+  items: data.types.filter((t) => t !== 'Files').map((t): [string, string] => [t, data.getData(t)]),
+  files: Array.from(data.files)
+})
+const clipText = (clip: Clip, type: string): string => clip.items.find(([t]) => t === type)?.[1] ?? ''
 
-/** 拦下这次粘贴 / 拖放，换掉 replace 里给了的类型（null 的照原样）再发一个同样的事件给 Vditor，文件照原样 */
-function resend(e: ClipboardEvent | DragEvent, data: DataTransfer, at: Element, ours: WeakSet<Event>, replace: Record<string, string | null>): void {
-  e.preventDefault()
-  e.stopPropagation()
+/** 发一个同样的粘贴 / 拖放事件（e 是原来那次：取它的种类、位置）给 at：replace 里给了的类型换掉（null 的照原样），文件照原样 */
+function dispatchClip(e: ClipboardEvent | DragEvent, clip: Clip, at: Element, ours: WeakSet<Event>, replace: Record<string, string | null>): void {
   const dt = new DataTransfer()
-  for (const type of data.types) if (type !== 'Files') dt.setData(type, replace[type] ?? data.getData(type))
-  for (const f of Array.from(data.files)) dt.items.add(f)
+  for (const [type, value] of clip.items) dt.setData(type, replace[type] ?? value)
+  for (const f of clip.files) dt.items.add(f)
   const init = { bubbles: true, cancelable: true }
   const again =
     e instanceof DragEvent ? new DragEvent('drop', { ...init, dataTransfer: dt, clientX: e.clientX, clientY: e.clientY }) : new ClipboardEvent('paste', { ...init, clipboardData: dt })
   ours.add(again)
   at.dispatchEvent(again)
+}
+
+/** 拦下这次粘贴 / 拖放，换好再发给 Vditor（dispatchClip） */
+function resend(e: ClipboardEvent | DragEvent, clip: Clip, at: Element, ours: WeakSet<Event>, replace: Record<string, string | null>): void {
+  e.preventDefault()
+  e.stopPropagation()
+  dispatchClip(e, clip, at, ours, replace)
+}
+
+/**
+ * 粘贴的东西里有 count 个公式要换（markdownPasteMath.ts）：设置里记着选择（自动转换 / 保留原样）时马上 go(要不要换, false)；
+ * 每次询问时先拦下这次粘贴、记下光标，弹窗问（usePasteMathPrompt.ts），问完把焦点、光标放回 root 里再 go(…, true)；
+ * 取消（Esc）只放回焦点、光标，什么都不粘贴。inMath：光标在已有的公式里（转换 = 只放公式原文）
+ */
+export function decidePasteMath(e: Event, count: number, inMath: boolean, root: HTMLElement, go: (convert: boolean, later: boolean) => void): void {
+  const pref = pasteMathPref()
+  if (pref !== 'ask') return go(pref === 'convert', false)
+  e.preventDefault()
+  e.stopPropagation()
+  const sel = getSelection()
+  const range = sel?.rangeCount ? sel.getRangeAt(0).cloneRange() : null
+  void askPasteMath(count, inMath).then((choice) => {
+    if (!root.isConnected) return
+    root.focus({ preventScroll: true })
+    if (range) {
+      const now = getSelection()
+      now?.removeAllRanges()
+      now?.addRange(range)
+    }
+    if (choice) go(choice === 'convert', true)
+  })
+}
+
+/** 剪贴板 HTML 里要换的公式有几个（Vditor 当成代码粘贴的不算） */
+function htmlFormulaCount(html: string, cell: boolean): number {
+  if (!/\\[([]|data-math-source/.test(html)) return 0
+  const body = new DOMParser().parseFromString(html, 'text/html').body
+  return !body || looksLikeCode(body, html) ? 0 : mathElements(body, cell)
+}
+
+/**
+ * 拦下这次粘贴 / 拖放，把 HTML 理好（normalizePasteHtml）再发一个同样的事件给 Vditor（别的内容、文件照原样）。
+ * 没有 HTML 时 Vditor 粘贴的是纯文字：里面有公式（\( \)、\[ \]）时换成 $ $$ 的再发（编辑器自己复制的照原样；拖进来的只有纯文字时
+ * Vditor 不管、浏览器自己放进去，也不换）。有公式要换时先看设置、问用户（decidePasteMath）；问完再粘贴前先 before()（看空行，见 watchPaste）
+ */
+function redispatch(e: ClipboardEvent | DragEvent, data: DataTransfer, at: Element, root: HTMLElement, ours: WeakSet<Event>, before: () => void): void {
+  const clip = snapshot(data)
+  const html = clipText(clip, 'text/html')
+  const plain = clipText(clip, 'text/plain')
+  const cell = Boolean(at.closest('td, th'))
+  const plainMath = !html.trim() && !ownCopy(data) && e instanceof ClipboardEvent
+  const count = html.trim() ? htmlFormulaCount(html, cell) : plainMath ? (mathConvert(plain, { cell })?.count ?? 0) : 0
+  const go = (convert: boolean, later: boolean): void => {
+    const replace = { 'text/html': normalizePasteHtml(html, cell, convert), 'text/plain': convert && plainMath ? mathText(plain, { cell }) : null }
+    if (later) {
+      before()
+      dispatchClip(e, clip, at.isConnected ? at : root, ours, replace)
+    } else if (replace['text/html'] !== null || replace['text/plain'] !== null) resend(e, clip, at, ours, replace)
+  }
+  if (count) decidePasteMath(e, count, false, root, go)
+  else go(false, false)
+}
+
+/**
+ * 粘贴在代码里（行内代码、代码块）：Vditor 只放纯文字。公式的原文（也是 <code>）里：AI 回答里的公式只放原文，不带 \( \)、$
+ * （markdownPasteMath.ts，要不要换先看设置、问用户）。行内公式里 Vditor 自己粘贴会出错（找公式后面的预览，没有时报错：预览不更新、不记撤销），
+ * 像打字一样插进去（换行写成空格）
+ */
+function pasteInCode(e: ClipboardEvent, data: DataTransfer, at: Element, code: Element, root: HTMLElement, ours: WeakSet<Event>): void {
+  const kind = code.getAttribute('data-type')
+  if (kind !== 'math-block' && kind !== 'math-inline') return
+  const clip = snapshot(data)
+  const plain = clipText(clip, 'text/plain')
+  const opts = { sources: htmlMathSources(clipText(clip, 'text/html')), math: kind === 'math-block' ? 'block' : 'inline', cell: Boolean(code.closest('td, th')) } as const
+  const converted = ownCopy(data) ? null : mathConvert(plain, opts)
+  const go = (convert: boolean, later: boolean): void => {
+    const text = convert && converted ? converted.text : null
+    if (kind === 'math-inline') {
+      if (!later) {
+        e.preventDefault()
+        e.stopPropagation()
+      }
+      document.execCommand('insertText', false, (text ?? plain).replace(/\s*\n\s*/g, ' '))
+    } else if (later) dispatchClip(e, clip, at.isConnected ? at : root, ours, { 'text/plain': text })
+    else if (text !== null) resend(e, clip, at, ours, { 'text/plain': text })
+  }
+  if (converted) decidePasteMath(e, converted.count, true, root, go)
+  else go(false, false)
 }
 
 /**
@@ -314,30 +398,19 @@ export function watchPaste(el: HTMLElement, ctx: () => { root: HTMLElement } | n
     const c = ctx()
     const data = e.clipboardData
     const at = elementOf(e.target)
-    if (!c || !data || ours.has(e) || !at || !c.root.contains(at)) return
-    // 粘贴在代码里（行内代码、代码块）：Vditor 只放纯文字。编辑区本身是 <pre>，所以只看 <code>。
-    // 公式的原文（也是 <code>）里：AI 回答里的公式只放原文，不带 \( \)、$（markdownPasteMath.ts）
+    // 已经有人管了（表格格子里粘贴几行字、⌘K 选中的地址里粘贴，都在这之前听）：不再管，不然同一次粘贴问两遍
+    if (!c || !data || e.defaultPrevented || ours.has(e) || !at || !c.root.contains(at)) return
+    // 编辑区本身是 <pre>，所以只看 <code>
     const code = at.closest('code')
-    if (code) {
-      const kind = code.getAttribute('data-type')
-      if (kind !== 'math-block' && kind !== 'math-inline') return
-      const plain = data.getData('text/plain')
-      const opts = { sources: htmlMathSources(data.getData('text/html')), math: kind === 'math-block' ? 'block' : 'inline', cell: Boolean(code.closest('td, th')) } as const
-      const text = ownCopy(data) ? null : mathText(plain, opts)
-      if (kind === 'math-block') {
-        if (text !== null) resend(e, data, at, ours, { 'text/plain': text })
-        return
-      }
-      // 行内公式：Vditor 往行内公式的原文里粘贴时出错（找公式后面的预览，没有时报错：预览不更新、不记撤销），像打字一样插进去（换行写成空格）
-      e.preventDefault()
-      e.stopPropagation()
-      document.execCommand('insertText', false, (text ?? plain).replace(/\s*\n\s*/g, ' '))
-      return
+    if (code) return pasteInCode(e, data, at, code, c.root, ours)
+    // 光标在空的一段里：粘贴完它还空着就去掉（要等弹窗问完再粘贴时，粘贴之前再看一次）
+    const emptyCheck = (): void => {
+      const empty = emptyLine(c.root)
+      stopEmpty?.()
+      stopEmpty = empty ? dropWhenPasted(c.root, empty) : null
     }
-    const empty = emptyLine(c.root)
-    stopEmpty?.()
-    stopEmpty = empty ? dropWhenPasted(c.root, empty) : null
-    redispatch(e, data, at, ours)
+    emptyCheck()
+    redispatch(e, data, at, c.root, ours, emptyCheck)
   }
   const onDrop = (e: DragEvent): void => {
     const c = ctx()
@@ -345,7 +418,7 @@ export function watchPaste(el: HTMLElement, ctx: () => { root: HTMLElement } | n
     const at = elementOf(e.target)
     if (!c || !data || ours.has(e) || !at || !c.root.contains(at) || at.closest('code')) return
     if (data.types.includes('Files') || data.getData(DROP_EDITOR)) return
-    redispatch(e, data, at, ours)
+    redispatch(e, data, at, c.root, ours, () => {})
   }
   // 编辑器里复制、剪切：加上 OWN_COPY 标记（Vditor 接着放进纯文字的 Markdown，不清掉别的类型；它没拦下时浏览器照常复制，标记不进剪贴板）
   const onCopy = (e: ClipboardEvent): void => {

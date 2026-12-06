@@ -1,0 +1,51 @@
+.container {
+  padding: 22px 24px 20px !important;
+}
+.head {
+  display: flex;
+  gap: 14px;
+}
+.icon {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ss-primary-tint);
+  color: var(--ss-primary-text);
+}
+.main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.title {
+  margin: 6px 0 0;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+  color: var(--ss-text);
+}
+.text {
+  margin: 10px 0 0;
+  font-size: 13px;
+  line-height: 21px;
+  color: var(--ss-text-2);
+}
+.remember {
+  margin-top: 14px;
+  font-size: 13px;
+}
+.hint {
+  margin: 4px 0 0 24px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+}
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 22px;
+}

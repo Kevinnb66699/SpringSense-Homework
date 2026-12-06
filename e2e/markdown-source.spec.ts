@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import type { Course } from '@shared/types'
 import { cloneFixtureCourse, createCourseFixture, makeTempDir, removeDir, testContext, writeLocal } from '../tests/helpers/fixtures'
-import { launchApp, type LaunchedApp } from './app'
+import { launchApp, nav, type LaunchedApp } from './app'
 import { CHATGPT_HTML, CHATGPT_MARKDOWN, CHATGPT_PLAIN } from './chatgptClipboard'
 
 test.describe.configure({ mode: 'serial' })
@@ -63,6 +63,7 @@ const FILES: Record<string, string> = {
   'caret.md': LONG,
   'breaks.md': '# 标题\n\n| 甲 | 乙 |\n|---|---|\n| 丙 | 丁 |\n',
   'ir.md': '第一段\n\n第二段\n',
+  'ask.md': '# 问\n\n结尾\n',
   'math-paste.md': '# 公式\n\n~~~\ncode\n~~~\n\n| a | b |\n| - | - |\n| x | y |\n\n1. 答：\n\n$$\nE=\n$$\n'
 }
 
@@ -163,6 +164,9 @@ test.beforeAll(async () => {
   launched = await launchApp({ userData: ctx.paths.userData, env: { SPRINGSENSE_NO_AUTO_REFRESH: '1', SPRINGSENSE_GITHUB_API_BASE: 'http://127.0.0.1:9' } })
   page = launched.page
   page.on('pageerror', (e) => errors.push(e.message))
+  // 粘贴 AI 回答里的公式：先设成「自动转换」（默认是每次弹窗问，问的流程在后面单独测）。设置记在 localStorage，重新加载后读到
+  await page.evaluate(() => localStorage.setItem('ss.workspace.markdown', JSON.stringify({ pasteMath: 'convert' })))
+  await page.reload()
   await page.getByText('assignment-01').first().click()
 })
 
@@ -363,6 +367,40 @@ test('粘贴 ChatGPT 的回答：公式换成 $…$、$$…$$（用 HTML 里的�
   // ⌘Z：一下撤销这次粘贴（换过的公式整个是一步）
   await page.keyboard.press('Meta+Z')
   await save('math-paste.md', `${head}$$\nE=\n$$\n`)
+})
+
+test('源码模式里粘贴公式前也先问（设置里改成「每次询问」）：Esc 不粘贴、选区不变；转换后粘贴在原来的光标处', async () => {
+  const dialog = page.getByRole('dialog', { name: /^检测到 \d+ 个公式/ })
+  const setPref = async (label: RegExp): Promise<void> => {
+    await nav(page, '设置').click()
+    await page.locator('section').filter({ hasText: '粘贴 AI 回答里的公式' }).locator('.ant-select').click()
+    await page.locator('.ant-select-dropdown:visible .ant-select-item-option').filter({ hasText: label }).click()
+    await nav(page, '作业看板').click()
+    await page.getByText('assignment-01').first().click()
+  }
+  await setPref(/每次询问/)
+  await open('ask.md')
+  await expect(source()).toBeVisible()
+  const paste = (data: Record<string, string>): Promise<void> =>
+    source().evaluate((el, d) => {
+      const dt = new DataTransfer()
+      for (const [type, value] of Object.entries(d)) dt.setData(type, value)
+      el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
+    }, data)
+  await caret('# 问')
+  await page.keyboard.press('Enter')
+  const original = await sourceText()
+  const head = await sourceHead()
+  await paste({ 'text/plain': '其中 \\(x\\) 是位移' })
+  await expect(dialog).toHaveAccessibleName('检测到 1 个公式，要转换成 $ 写法吗？')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  expect(await sourceText()).toBe(original)
+  expect(await sourceHead()).toBe(head)
+  await paste({ 'text/plain': '其中 \\(x\\) 是位移' })
+  await dialog.getByRole('button', { name: '转换', exact: true }).click()
+  await save('ask.md', '# 问\n其中 $x$ 是位移\n\n结尾\n')
+  await setPref(/自动转换/)
 })
 
 test('两边按块一起滚：原文滚到第 80 段，预览里这一段也在顶上；反过来也一样', async () => {

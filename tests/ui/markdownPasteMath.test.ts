@@ -4,7 +4,7 @@
 // HTML 那一半（mathElements、htmlMathSources 要 DOM）在 e2e/markdown-paste.spec.ts、markdown-source.spec.ts 里测
 import { beforeAll, describe, expect, it } from 'vitest'
 import { mathOptions } from '../../src/renderer/src/components/workspace/markdownMath'
-import { cellTex, inInlineMath, mathText, type MathSource } from '../../src/renderer/src/components/workspace/markdownPasteMath'
+import { cellTex, inInlineMath, mathConvert, mathText, type MathSource } from '../../src/renderer/src/components/workspace/markdownPasteMath'
 
 interface LuteEngine {
   SetInlineMathAllowDigitAfterOpenMarker(allow: boolean): void
@@ -70,6 +70,11 @@ describe('mathText：原样的 \\( \\)、\\[ \\]', () => {
 
   it('\\\\ 后面紧跟的 \\]：\\\\ 是公式里的换行，\\] 是结尾', () => {
     expect(mathText('\\[a\\\\\\]')).toBe('$$\na\\\\\n$$')
+  })
+
+  it('mathConvert：还给出换了几个公式（粘贴前弹窗问的时候说）；空的、代码里的不算', () => {
+    expect(mathConvert('\\(a\\) 和 \\[b\\] 和 \\(\\) 和 `\\(c\\)`')).toEqual({ text: '$a$ 和\n$$\nb\n$$\n和 \\(\\) 和 `\\(c\\)`', count: 2 })
+    expect(mathConvert('没有公式')).toBeNull()
   })
 
   it('Windows 的换行换成 \\n', () => {
