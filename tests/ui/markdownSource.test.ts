@@ -16,6 +16,7 @@ import {
   LINK_ACROSS_TIP,
   linkEdit,
   listEdit,
+  mathBlockOf,
   mathEdit,
   pastesImages,
   replaceEdit,
@@ -267,6 +268,22 @@ describe('⇧↵（和即时渲染一样）', () => {
     expect(brk('$$\nx\n$$\n\n后面‸')).toBe('$$\nx\n$$\n\n后面  \n‸')
     expect(brk('$$E = mc^2$$\n\n后面‸')).toBe('$$E = mc^2$$\n\n后面  \n‸')
     expect(brk('```\n$$\n```\n\n段落‸')).toBe('```\n$$\n```\n\n段落  \n‸')
+  })
+})
+
+describe('mathBlockOf：第几行在哪个 $$ 公式块里（粘贴公式时看光标在不在公式里）', () => {
+  const doc = ['- $$', '  y', '  $$', '', '中间', '', '$$', 'E', '$$', '', '后面 $$a$$', '$$x$$', '> $$', '> z']
+  const lines = doc.map((_, i) => mathBlockOf(doc, i))
+
+  it('列表项、引用里写在标记后面的 $$ 也是开头（Lute 存列表项里的公式块就这样写）；后面的段落不受影响', () => {
+    expect(lines.map((b) => (b ? `${b.open}-${b.close}` : '·'))).toEqual(['0-2', '0-2', '0-2', '·', '·', '·', '6-8', '6-8', '6-8', '·', '·', '11-11', '12-13', '12-13'])
+  })
+
+  it('开头那一行 $$ 后面、结尾那一行 $$ 在第几个字；一行写完的 $$x$$；没有结尾的到最后一行', () => {
+    expect(lines[0]).toEqual({ open: 0, close: 2, start: 4, end: 2 })
+    expect(lines[6]).toEqual({ open: 6, close: 8, start: 2, end: 0 })
+    expect(lines[11]).toEqual({ open: 11, close: 11, start: 2, end: 3 })
+    expect(lines[12]).toEqual({ open: 12, close: 13, start: 4, end: Infinity })
   })
 })
 

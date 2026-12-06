@@ -7,13 +7,15 @@
  *   打的「|」又删掉（Backspace、Delete）、选中换成别的字时，Lute 画的 \| 只剩下「\」（dropLostEscapes）：一起去掉，不然格子里多出一个「\」，存进文件。
  * - Lute 转出的 Markdown 里表格前面总多一个空行（`段落\n\n\n| a |`，引用里多一行「>」）：keepCellPipes 换的转换里去掉（oneGapBeforeTables）。
  * - 粘贴多行的字：换行在原文里是表格的下一行，这一格断成两行、后面的格子挪到下一行；粘贴几段、网页上的表格时整块插到表格后面。
- *   格子里粘贴的字都当成纯文字（cellPasteText）：一行一行之间放 <br>（和格子里按回车一样，存成 <br />，GitHub 上格子里也换行），Tab 换成空格。
+ *   格子里粘贴的字都当成纯文字（cellPasteText）：一行一行之间放 <br>（和格子里按回车一样，存成 <br />，GitHub 上格子里也换行），Tab 换成空格，
+ *   AI 回答里的公式（\( \)、\[ \]）写成行内的 $…$（markdownPasteMath.ts）。
  *   粘贴图片、只有一行的字（网页上复制的一个链接、加粗的字）照旧交给 Vditor；Lute 读成块的一行（「1. 步骤」「- 项」「# 标题」「> 引用」「---」）
  *   Vditor 也整块插到表格后面，当成纯文字放进这一格（格子里的字只按行内的读，存成 `| - 项 |`）。
  * - Tab / ⇧Tab：Vditor 选中下一格 / 上一格里的字，接着打的字把它们换掉；改成光标放到那一格的字的最后（moveToCell）。
  * - 回车、⇧↵（照旧插入 <br>）：打开文件后第一次修改就是它、马上接着打字时，字跑到上一行、换的行没了（freshCaret）。
  * 依赖 Vditor 内部的 `vditor.vditor.lute`、`undo.recordFirstPosition` 和 IR 的 input 事件（vditor 固定在 3.11.3，升级时要重新核对）。
  */
+import { htmlMathSources, mathText, ownCopy } from './markdownPasteMath'
 
 /** 编辑器 Lute 里换掉的两个函数 */
 export interface CellLute {
@@ -171,7 +173,9 @@ function cellPasteText(data: DataTransfer, lute: PasteLute): string | null {
   const html = data.getData('text/html')
   const raw = data.getData('text/plain') || (html ? htmlText(html) : '')
   const text = raw.replace(/\r\n?/g, '\n').replace(/\t/g, ' ').trim()
-  return text.includes('\n') || BLOCK_HTML.test(html) || (text && !pastesInline(lute, raw)) ? text : null
+  if (!(text.includes('\n') || BLOCK_HTML.test(html) || (text && !pastesInline(lute, raw)))) return null
+  // AI 回答里的公式：写成行内的 $…$（markdownPasteMath.ts）；编辑器自己复制的照原样
+  return (!ownCopy(data) && mathText(text, { sources: htmlMathSources(html), cell: true })) || text
 }
 
 const elementOf = (n: Node): Element | null => (n instanceof Element ? n : n.parentElement)
@@ -267,6 +271,9 @@ export function watchTableCells(el: HTMLElement, editor: () => TableEditor | nul
     const ed = editor()
     // 选区跨了几格时照旧交给 Vditor
     if (!ed || e.defaultPrevented || !e.clipboardData || !selectedCell(ed.root, true)) return
+    // 格子里的行内公式的原文里：交给 markdownPaste.ts（只放公式原文，换行写成空格）
+    const sel = getSelection()
+    if (sel?.rangeCount && elementOf(sel.getRangeAt(0).startContainer)?.closest('code[data-type="math-inline"]')) return
     const text = cellPasteText(e.clipboardData, ed.lute)
     if (text === null) return
     e.preventDefault()

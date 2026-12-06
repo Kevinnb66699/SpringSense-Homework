@@ -12,16 +12,19 @@ import {
   imageMarkdown,
   linkEdit,
   listEdit,
+  mathBlockOf,
   mathEdit,
   pastesImages,
   replaceEdit,
   tableEdit,
+  tableRow,
   toLf,
   type BreakPlace,
   type ListKind,
   type SourceEdit,
   type SourceSel
 } from '../components/workspace/markdownSource'
+import { htmlMathSources, inInlineMath, mathText, OWN_COPY, ownCopy } from '../components/workspace/markdownPasteMath'
 import { useFeedback } from '../lib/feedback'
 import { clampRatio, useMarkdownPrefs } from './useMarkdownPrefs'
 
@@ -43,6 +46,8 @@ const RATIO_STEP = 0.05
 
 /** 这些地方的 ⇧↵ 是普通的换行（和即时渲染一样）：交给 CodeMirror */
 const PLAIN_BREAK = new Set(['FencedCode', 'CodeBlock', 'HTMLBlock'])
+/** 粘贴在这些地方照原样（不换公式的写法） */
+const RAW_PASTE = new Set([...PLAIN_BREAK, 'InlineCode'])
 const HEADING = /^(?:ATXHeading|SetextHeading)\d$/
 /** 「一段」：段落、标题（列表项、引用里的字也是段落） */
 const LINE_BLOCK = /^(?:Paragraph|ATXHeading\d|SetextHeading\d)$/
@@ -70,6 +75,42 @@ function breakPlace(state: EditorState): BreakPlace {
     heading: !!(up(head, -1, (n) => HEADING.test(n)) ?? up(head, 1, (n) => HEADING.test(n))),
     across: from !== to && block(from, 1) !== block(to, -1)
   }
+}
+
+/**
+ * 粘贴的纯文字里 AI 回答的公式（\( \)、\[ \]）换成 $ $$ 的（markdownPasteMath.ts，同一次复制的 HTML 里有公式原文时用原文）：
+ * 光标在代码里、粘贴的是编辑器自己复制的（OWN_COPY）时照原样；在表格的一行里时写成行内的；在公式里（$$ 公式块、$…$）时只放公式原文；
+ * 公式块接着光标前后的字时另起几行。换了返回 true
+ */
+function pasteMath(view: EditorView, data: DataTransfer): boolean {
+  if (ownCopy(data)) return false
+  const { state } = view
+  const { from, to } = state.selection.main
+  const tree = syntaxTree(state)
+  for (let n: ReturnType<typeof tree.resolveInner> | null = tree.resolveInner(from, -1); n; n = n.parent) if (RAW_PASTE.has(n.name)) return false
+  const html = data.getData('text/html')
+  const lines = state.doc.toString().split('\n')
+  const line = state.doc.lineAt(from)
+  const end = state.doc.lineAt(to)
+  const before = state.doc.sliceString(line.from, from)
+  const after = state.doc.sliceString(to, end.to)
+  // 在 $$ 公式块里：选区两头都在开头的 $$ 后面、结尾的 $$ 前面（光标紧跟在结尾的 $$ 后面不算）
+  const block = mathBlockOf(lines, line.number - 1)
+  const inBlock =
+    !!block &&
+    end.number - 1 <= block.close &&
+    (line.number - 1 > block.open || from - line.from >= block.start) &&
+    (end.number - 1 < block.close || to - end.from <= block.end)
+  const text = mathText(data.getData('text/plain'), {
+    sources: htmlMathSources(html),
+    cell: !!tableRow(lines, line.number - 1),
+    math: inBlock ? 'block' : inInlineMath(before, after) ? 'inline' : undefined,
+    before,
+    after
+  })
+  if (text === null) return false
+  view.dispatch(state.replaceSelection(text), { scrollIntoView: true, userEvent: 'input.paste' })
+  return true
 }
 
 /** ⇧↵（见 breakEdit）：普通的换行交给 CodeMirror，不换的给个提示 */
@@ -205,18 +246,31 @@ export function useMarkdownSource(opts: Options) {
       ViewPlugin.define((v) => {
         viewRef.current = v
         setView(v)
+        // 复制、剪切：CodeMirror 在 contentDOM 上换好剪贴板里的字（先清空）之后，在外层加上 OWN_COPY 标记（粘贴时照原样，见 pasteMath）
+        const mark = (e: ClipboardEvent): void => {
+          if (e.defaultPrevented) e.clipboardData?.setData(OWN_COPY, '1')
+        }
+        v.dom.addEventListener('copy', mark)
+        v.dom.addEventListener('cut', mark)
         return {
           destroy: () => {
+            v.dom.removeEventListener('copy', mark)
+            v.dom.removeEventListener('cut', mark)
             if (viewRef.current === v) viewRef.current = null
           }
         }
       }),
-      // 粘贴、拖进来的图片存到 assets/（CodeMirror 自己会把拖进来的文件当文字读进来）；粘贴的是文字时（Word 等复制的文字还带着截图，见 pastesImages）照常粘贴文字
+      // 粘贴、拖进来的图片存到 assets/（CodeMirror 自己会把拖进来的文件当文字读进来）；粘贴的是文字时（Word 等复制的文字还带着截图，见 pastesImages）照常粘贴文字，
+      // 里面 AI 回答的公式换成 $ $$ 的写法（pasteMath）
       EditorView.domEventHandlers({
-        paste(e) {
+        paste(e, v) {
           const data = e.clipboardData
           const files = Array.from(data?.files ?? [])
-          if (!pastesImages(files.map((f) => f.type), data?.getData('text/plain') ?? '', data?.getData('text/html') ?? '')) return false
+          if (!pastesImages(files.map((f) => f.type), data?.getData('text/plain') ?? '', data?.getData('text/html') ?? '')) {
+            if (!data || !pasteMath(v, data)) return false
+            e.preventDefault()
+            return true
+          }
           e.preventDefault()
           void insertRef.current(files)
           return true

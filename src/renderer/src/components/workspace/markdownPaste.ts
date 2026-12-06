@@ -7,9 +7,14 @@
  * - 包着几段（列表、表格）的加粗等拆进每一段里，紧挨着的两个加粗并成一个（不然是 `**a****b**`）
  * - 两头的空白挪到外面；中文标点照 ⌘B 的规则挪到外面（markdownEmphasis.ts 的 emphasisSpan）：`<strong>重点：</strong>说明` 存成 `**重点**：说明`，GitHub 上也是加粗
  * 代码（<pre>、<code>，VS Code 复制的等宽字体的一整块）不动，交给 Vditor 照原来的路子粘贴。
+ * Vditor 看到「只有一个元素、里面只有一个 <pre>」就当成从 IDE 复制的代码，用纯文字整个放进一个代码块：ChatGPT 网页复制的回答外面整个包着一层 <div>，
+ * 回答里正好有一个代码块时整个回答成了一个代码块。代码块外面还有字时在最后加一个空段落（notWholeCode），Lute 转出来没有它。
+ * ChatGPT 等 AI 的回答里 \( … \)、\[ … \] 包着的公式换成 Lute 认的公式（$…$、$$…$$），不然粘贴进来是乱码（markdownPasteMath.ts）；剪贴板里只有纯文字时也换；
+ * 粘贴到公式的原文里时只放公式原文。编辑器自己复制的（复制时加上 OWN_COPY 标记）照原样粘贴。
  * 另外：光标在空的一段里（回车后）粘贴好几段时，Vditor 把它们插在这一段后面，留下一个空行，存出来多一个空行；粘贴完这一段还空着就去掉（watchPaste）
  */
 import { emphasisSpan, type LineCell } from './markdownEmphasis'
+import { htmlMathSources, mathElements, mathText, OWN_COPY, ownCopy } from './markdownPasteMath'
 
 type Kind = 'bold' | 'italic' | 'strike'
 
@@ -131,7 +136,8 @@ function fitEdges(el: Element): void {
       if (n.tagName === 'BR') inner.push(null)
       else if (n.tagName === 'IMG') inner.push({ ch: '￼', fixed: true })
     } else if (n instanceof Text) {
-      const fixed = inCode(n)
+      // 代码、公式里的字不挪
+      const fixed = inCode(n) || Boolean(n.parentElement?.closest('.language-math'))
       for (const ch of n.data) inner.push({ ch, fixed })
     }
   }
@@ -157,13 +163,25 @@ function looksLikeCode(body: HTMLElement, html: string): boolean {
   return Boolean(only && (only.style.fontFamily.includes('monospace') || only.tagName === 'PRE')) || html.startsWith('\n<p class="p1">')
 }
 
-/** 剪贴板里的 HTML 理好给 Vditor（见文件开头）；不用改时返回 null */
-export function normalizePasteHtml(html: string): string | null {
+/**
+ * body 下面只有一个元素、里面只有一个 <pre>，代码块外面还有字（不是只复制了一段代码）时：最后加一个空的 <p>，
+ * Vditor 就不当成 IDE 复制的代码（它看 body 下面元素的个数、<pre> 的个数）。空的 <p> Lute 转出来什么都没有；外面那层（列表、表格）不动，编号还在
+ */
+function notWholeCode(body: HTMLElement): void {
+  const pres = body.querySelectorAll('pre')
+  if (body.childElementCount !== 1 || pres.length !== 1 || !(body.textContent ?? '').replace(pres[0].textContent ?? '', '').trim()) return
+  body.append(body.ownerDocument.createElement('p'))
+}
+
+/** 剪贴板里的 HTML 理好给 Vditor（见文件开头）；cell：粘贴到表格格子里（公式都写成行内的）。不用改时返回 null */
+export function normalizePasteHtml(html: string, cell = false): string | null {
   if (!html.trim()) return null
   const doc = new DOMParser().parseFromString(html, 'text/html')
   const body = doc.body
   if (!body || looksLikeCode(body, html)) return null
   const before = body.innerHTML
+  // 0. AI 回答里的公式换成 Lute 认的公式元素（markdownPasteMath.ts）
+  mathElements(body, cell)
   const each = (selector: string, fn: (el: HTMLElement) => void, reverse = false): void => {
     const list = Array.from(body.querySelectorAll<HTMLElement>(selector))
     for (const el of reverse ? list.reverse() : list) if (el.isConnected && !inCode(el)) fn(el)
@@ -206,6 +224,8 @@ export function normalizePasteHtml(html: string): string | null {
   })
   // 5. 两头的空白、标点
   each(EMPHASIS_SELECTOR, fitEdges)
+  // 6. 只有一个元素、里面只有一个代码块，代码块外面还有字（见文件开头）
+  notWholeCode(body)
   const after = body.innerHTML
   return after === before ? null : after
 }
@@ -255,14 +275,26 @@ function dropWhenPasted(root: HTMLElement, empty: HTMLElement): () => void {
 const DROP_EDITOR = 'application/editor'
 const elementOf = (t: EventTarget | null): Element | null => (t instanceof Element ? t : t instanceof Node ? t.parentElement : null)
 
-/** HTML 要理时：拦下这次粘贴 / 拖放，换成理好的 HTML 再发一个同样的事件给 Vditor（别的内容、文件照原样） */
+/**
+ * HTML 要理时：拦下这次粘贴 / 拖放，换成理好的 HTML 再发一个同样的事件给 Vditor（别的内容、文件照原样）。
+ * 没有 HTML 时 Vditor 粘贴的是纯文字：里面有公式（\( \)、\[ \]）时换成 $ $$ 的再发
+ */
 function redispatch(e: ClipboardEvent | DragEvent, data: DataTransfer, at: Element, ours: WeakSet<Event>): void {
-  const fixed = normalizePasteHtml(data.getData('text/html'))
-  if (fixed === null) return
+  const html = data.getData('text/html')
+  const cell = Boolean(at.closest('td, th'))
+  const fixed = normalizePasteHtml(html, cell)
+  // 编辑器自己复制的（只有纯文字的 Markdown）照原样
+  const text = html.trim() || ownCopy(data) ? null : mathText(data.getData('text/plain'), { cell })
+  if (fixed === null && text === null) return
+  resend(e, data, at, ours, { 'text/html': fixed, 'text/plain': text })
+}
+
+/** 拦下这次粘贴 / 拖放，换掉 replace 里给了的类型（null 的照原样）再发一个同样的事件给 Vditor，文件照原样 */
+function resend(e: ClipboardEvent | DragEvent, data: DataTransfer, at: Element, ours: WeakSet<Event>, replace: Record<string, string | null>): void {
   e.preventDefault()
   e.stopPropagation()
   const dt = new DataTransfer()
-  for (const type of data.types) if (type !== 'Files') dt.setData(type, type === 'text/html' ? fixed : data.getData(type))
+  for (const type of data.types) if (type !== 'Files') dt.setData(type, replace[type] ?? data.getData(type))
   for (const f of Array.from(data.files)) dt.items.add(f)
   const init = { bubbles: true, cancelable: true }
   const again =
@@ -281,9 +313,27 @@ export function watchPaste(el: HTMLElement, ctx: () => { root: HTMLElement } | n
   const onPaste = (e: ClipboardEvent): void => {
     const c = ctx()
     const data = e.clipboardData
-    // 粘贴在代码里（行内代码、代码块）：Vditor 只放纯文字。编辑区本身是 <pre>，所以只看 <code>
     const at = elementOf(e.target)
-    if (!c || !data || ours.has(e) || !at || !c.root.contains(at) || at.closest('code')) return
+    if (!c || !data || ours.has(e) || !at || !c.root.contains(at)) return
+    // 粘贴在代码里（行内代码、代码块）：Vditor 只放纯文字。编辑区本身是 <pre>，所以只看 <code>。
+    // 公式的原文（也是 <code>）里：AI 回答里的公式只放原文，不带 \( \)、$（markdownPasteMath.ts）
+    const code = at.closest('code')
+    if (code) {
+      const kind = code.getAttribute('data-type')
+      if (kind !== 'math-block' && kind !== 'math-inline') return
+      const plain = data.getData('text/plain')
+      const opts = { sources: htmlMathSources(data.getData('text/html')), math: kind === 'math-block' ? 'block' : 'inline', cell: Boolean(code.closest('td, th')) } as const
+      const text = ownCopy(data) ? null : mathText(plain, opts)
+      if (kind === 'math-block') {
+        if (text !== null) resend(e, data, at, ours, { 'text/plain': text })
+        return
+      }
+      // 行内公式：Vditor 往行内公式的原文里粘贴时出错（找公式后面的预览，没有时报错：预览不更新、不记撤销），像打字一样插进去（换行写成空格）
+      e.preventDefault()
+      e.stopPropagation()
+      document.execCommand('insertText', false, (text ?? plain).replace(/\s*\n\s*/g, ' '))
+      return
+    }
     const empty = emptyLine(c.root)
     stopEmpty?.()
     stopEmpty = empty ? dropWhenPasted(c.root, empty) : null
@@ -297,11 +347,21 @@ export function watchPaste(el: HTMLElement, ctx: () => { root: HTMLElement } | n
     if (data.types.includes('Files') || data.getData(DROP_EDITOR)) return
     redispatch(e, data, at, ours)
   }
+  // 编辑器里复制、剪切：加上 OWN_COPY 标记（Vditor 接着放进纯文字的 Markdown，不清掉别的类型；它没拦下时浏览器照常复制，标记不进剪贴板）
+  const onCopy = (e: ClipboardEvent): void => {
+    const c = ctx()
+    const at = elementOf(e.target)
+    if (c && at && c.root.contains(at)) e.clipboardData?.setData(OWN_COPY, '1')
+  }
   el.addEventListener('paste', onPaste, true)
   el.addEventListener('drop', onDrop, true)
+  el.addEventListener('copy', onCopy, true)
+  el.addEventListener('cut', onCopy, true)
   return () => {
     stopEmpty?.()
     el.removeEventListener('paste', onPaste, true)
     el.removeEventListener('drop', onDrop, true)
+    el.removeEventListener('copy', onCopy, true)
+    el.removeEventListener('cut', onCopy, true)
   }
 }

@@ -11,6 +11,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 import type { Course } from '@shared/types'
 import { cloneFixtureCourse, createCourseFixture, makeTempDir, removeDir, testContext, writeLocal } from '../tests/helpers/fixtures'
 import { launchApp, type LaunchedApp } from './app'
+import { CHATGPT_HTML, CHATGPT_MARKDOWN, CHATGPT_PLAIN } from './chatgptClipboard'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -61,7 +62,8 @@ const FILES: Record<string, string> = {
   'switch.md': LONG,
   'caret.md': LONG,
   'breaks.md': '# 标题\n\n| 甲 | 乙 |\n|---|---|\n| 丙 | 丁 |\n',
-  'ir.md': '第一段\n\n第二段\n'
+  'ir.md': '第一段\n\n第二段\n',
+  'math-paste.md': '# 公式\n\n~~~\ncode\n~~~\n\n| a | b |\n| - | - |\n| x | y |\n\n1. 答：\n\n$$\nE=\n$$\n'
 }
 
 /** CodeMirror 的 EditorView：测试里从 .cm-content 上取（el.cmTile.root.view） */
@@ -324,6 +326,43 @@ test('粘贴 Word 等复制的文字（带着 HTML 和这段字的截图）：�
     view.dispatch({ changes: { from: 0, to: view.state.doc.toString().length, insert: text } })
   }, original)
   await expect(dirtyDot('tools.md')).toHaveCount(0)
+})
+
+test('粘贴 ChatGPT 的回答：公式换成 $…$、$$…$$（用 HTML 里的原文）；代码块里照原样，表格的一行里写成行内的', async () => {
+  await open('math-paste.md')
+  const paste = (data: Record<string, string>): Promise<void> =>
+    source().evaluate((el, d) => {
+      const dt = new DataTransfer()
+      for (const [type, value] of Object.entries(d)) dt.setData(type, value)
+      el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
+    }, data)
+  await caret('# 公式')
+  await page.keyboard.press('Enter')
+  await paste({ 'text/html': CHATGPT_HTML, 'text/plain': CHATGPT_PLAIN })
+  await expect.poll(sourceText).toContain(`# 公式\n${CHATGPT_MARKDOWN}`)
+  await expect(preview().locator('.katex').first()).toBeVisible()
+  // 露出 \( 的只有代码块里的
+  await expect(preview().locator(':is(p, li, td, h2)').filter({ hasText: /\\[([]/ })).toHaveCount(0)
+  // 代码块里：照原样
+  await caret('code')
+  await paste({ 'text/plain': ' \\(x\\)' })
+  // 表格的一行里：公式块也写成行内的，| 写成 \vert
+  await caret('| x')
+  await paste({ 'text/plain': ' \\[a|b\\]' })
+  // 光标前面有字（列表项「答：」后面）：公式块另起几行，照这一项的缩进，后面的 $$ 公式块不受影响
+  await caret('1. 答：')
+  await paste({ 'text/html': `<div><span data-math-source="x^2" data-math-display="true">\\[\nx^2\n\\]</span></div>`, 'text/plain': '\\\\[ x^2 \\\\]' })
+  // 光标紧跟在刚粘贴的公式块结尾的 $$ 后面（不在公式里）：再粘贴一个公式块，另起几行
+  await paste({ 'text/plain': '\\[ y \\]' })
+  // $$ 公式块里：只放公式原文
+  await caret('E=')
+  await paste({ 'text/html': `<span data-math-source="mc^2" data-math-display="false">\\(mc^2\\)</span>`, 'text/plain': '\\\\(mc^2\\\\)' })
+  const head = `# 公式\n${CHATGPT_MARKDOWN}\n\n~~~\ncode \\(x\\)\n~~~\n\n| a | b |\n| - | - |\n| x $a\\vert b$ | y |\n\n1. 答：\n   $$\n   x^2\n   $$\n   $$\n   y\n   $$\n\n`
+  await save('math-paste.md', `${head}$$\nE=mc^2\n$$\n`)
+  await expect(preview().locator('.katex')).not.toHaveCount(0)
+  // ⌘Z：一下撤销这次粘贴（换过的公式整个是一步）
+  await page.keyboard.press('Meta+Z')
+  await save('math-paste.md', `${head}$$\nE=\n$$\n`)
 })
 
 test('两边按块一起滚：原文滚到第 80 段，预览里这一段也在顶上；反过来也一样', async () => {

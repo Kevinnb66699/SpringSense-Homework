@@ -16,6 +16,7 @@ const root = makeTempDir('clipboard-e2e-')
 let launched: LaunchedApp
 let app: ElectronApplication
 let page: Page
+let coursePath = ''
 
 /** 系统剪贴板只有一个，别处同时在跑的这个文件也在用：排队的锁是一个固定的文件夹，建得出来就拿到了 */
 const LOCK = join(tmpdir(), 'springsense-homework-e2e-clipboard.lock')
@@ -65,7 +66,8 @@ test.beforeAll(async () => {
   const ctx = testContext(root)
   const fixture = await createCourseFixture(root)
   const course = await cloneFixtureCourse(ctx, fixture)
-  writeLocal(course, { 'assignment-01/notes.md': '复制这一句\n' })
+  coursePath = course.localPath
+  writeLocal(course, { 'assignment-01/notes.md': '复制这一句\n', 'assignment-01/escaped.md': 'x\\(0\\) 和 \\(a\\)\n' })
   // 课程库没了：刷新时同步失败，有「查看详情」（错误详情弹窗，带 git 原始输出）
   rmSync(fixture.upstreamBare, { recursive: true, force: true })
   launched = await launchApp({ userData: ctx.paths.userData, env: { SPRINGSENSE_NO_AUTO_REFRESH: '1', SPRINGSENSE_GITHUB_API_BASE: 'http://127.0.0.1:9' } })
@@ -256,4 +258,63 @@ test('写不进剪贴板时显示「复制失败」，不再假装「已复制�
   expect(await readClip()).toBe('SENTINEL-DENIED')
   // 过一会儿回到「复制」
   await expect(region.getByRole('button', { name: '复制', exact: true })).toBeVisible()
+})
+
+test('编辑器里复制再粘贴：文件里的 \\( \\) 是转义的括号（老师的题目里有），照原样粘贴，不当成 AI 回答里的公式（即时渲染、源码模式）', async () => {
+  const line = 'x\\(0\\) 和 \\(a\\)'
+  const file = (): string => readFileSync(join(coursePath, 'assignment-01', 'escaped.md'), 'utf8')
+  await nav(page, '作业看板').click()
+  await page.getByText('assignment-01').first().click()
+  await page.getByRole('tree').getByText('escaped.md', { exact: true }).click()
+  const editor = page.locator('.vditor-ir .vditor-reset').filter({ visible: true }).first()
+  // 编辑区里的字连着 Lute 画的转义标记（不显示的 \）
+  await expect(editor.locator('p').first()).toHaveText(line)
+  await setClip('SENTINEL-ESCAPED')
+  written.add(line)
+  // 即时渲染：选中这一段 ⌘C（剪贴板里是 Markdown），回车 ⌘V
+  await editor.locator('p').first().evaluate((p) => {
+    ;(p.closest('.vditor-reset') as HTMLElement).focus()
+    const r = document.createRange()
+    r.selectNodeContents(p)
+    getSelection()?.removeAllRanges()
+    getSelection()?.addRange(r)
+  })
+  await page.keyboard.press('Meta+C')
+  await expect.poll(readClip).toBe(line)
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Meta+V')
+  await expect(editor.locator('p')).toHaveCount(2)
+  await expect(editor.locator('p').nth(1)).toHaveText(line)
+  await expect(editor.locator('.katex')).toHaveCount(0)
+  await page.keyboard.press('Meta+S')
+  await expect.poll(file).toBe(`${line}\n\n${line}\n`)
+  // 源码模式：选中第一行 ⌘C，放到最后 ⌘V（CodeMirror 的 EditorView 从 .cm-content 上取：el.cmTile.root.view）
+  const toolbar = page.getByRole('toolbar', { name: '格式' }).filter({ visible: true })
+  await toolbar.getByRole('button', { name: '源码 + 预览', exact: true }).click()
+  const source = page.locator('.cm-content').filter({ visible: true }).first()
+  type View = { state: { doc: { toString(): string; length: number } }; dispatch(spec: unknown): void; focus(): void }
+  /** 选中从 anchor 到 head（head 是 -1 时光标放到最后），焦点放进编辑器，返回原文 */
+  const cm = (anchor: number, head: number): Promise<string> =>
+    source.evaluate(
+      (el, [a, h]) => {
+        const v = (el as unknown as { cmTile: { root: { view: View } } }).cmTile.root.view
+        const end = v.state.doc.length
+        v.dispatch({ selection: { anchor: a < 0 ? end : a, head: h < 0 ? end : h } })
+        v.focus()
+        return v.state.doc.toString()
+      },
+      [anchor, head] as const
+    )
+  await cm(0, line.length)
+  await setClip('SENTINEL-ESCAPED')
+  await page.keyboard.press('Meta+C')
+  await expect.poll(readClip).toBe(line)
+  await cm(-1, -1)
+  await page.keyboard.press('Meta+V')
+  await expect.poll(() => cm(-1, -1)).toBe(`${line}\n\n${line}\n${line}`)
+  await page.keyboard.press('Meta+S')
+  await expect.poll(file).toBe(`${line}\n\n${line}\n${line}`)
+  await toolbar.getByRole('button', { name: '即时渲染', exact: true }).click()
 })

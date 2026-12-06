@@ -236,30 +236,52 @@ export const BREAK_ACROSS_TIP = '选中的文字跨了几段，⇧↵ 只能在�
 
 // 代码块的开头、结尾（``` / ~~~），$$ 公式块的开头、结尾（和 Lute 一样：结尾是以 $$ 结束的一行，中间可以有空行）
 const FENCE = /^[ \t>]*(`{3,}|~{3,})/
-const MATH_OPEN = /^[ \t>]*\$\$/
+// 开头的 $$ 前面可以有引用的 >、列表项的标记（「- $$」「1. $$」：Lute 存列表项里的公式块就这样写）
+const MATH_OPEN = /^(?:[ \t]*(?:>[ \t]?|(?:[-+*]|\d{1,9}[.)])[ \t]+))*[ \t]*\$\$/
 const MATH_CLOSE = /\$\$[ \t]*$/
 
-/** 第 i 行在不在 $$ 公式块里（含开头、结尾那两行）：CodeMirror 的 Markdown 语法树没有公式块，从头一行一行数，代码块里的 $$ 不算 */
-function inMath(lines: string[], i: number): boolean {
+/** 一个 $$ 公式块：开头、结尾是第几行；start：开头那一行 $$ 后面是第几个字，end：结尾那一行的 $$ 在第几个字（没有结尾的到最后一行，end 是 Infinity） */
+export interface MathBlock {
+  open: number
+  close: number
+  start: number
+  end: number
+}
+
+/**
+ * 第 i 行所在的 $$ 公式块（含开头、结尾那两行），不在公式块里返回 null：CodeMirror 的 Markdown 语法树没有公式块，从头一行一行数，代码块里的 $$ 不算。
+ * 一行里写完的 $$E = mc^2$$ 也算
+ */
+export function mathBlockOf(lines: string[], i: number): MathBlock | null {
   let fence = ''
-  let math = false
-  for (let k = 0; k <= i; k++) {
+  let open = -1
+  let start = 0
+  for (let k = 0; k < lines.length; k++) {
     const line = lines[k]
-    let inside = math
     if (fence) {
       if (line.trimStart().startsWith(fence)) fence = ''
-    } else if (math) math = !MATH_CLOSE.test(line)
-    else if (FENCE.test(line)) fence = FENCE.exec(line)![1]
+    } else if (open >= 0) {
+      const close = MATH_CLOSE.exec(line)
+      if (close) {
+        if (i <= k) return { open, close: k, start, end: close.index }
+        open = -1
+      }
+    } else if (FENCE.test(line)) fence = FENCE.exec(line)![1]
     else if (MATH_OPEN.test(line)) {
-      inside = true
-      // 一行里写完的 $$E = mc^2$$
-      const rest = line.replace(MATH_OPEN, '')
-      math = !(rest.trim().length > 2 && MATH_CLOSE.test(rest))
+      start = MATH_OPEN.exec(line)![0].length
+      const rest = line.slice(start)
+      const close = MATH_CLOSE.exec(rest)
+      if (rest.trim().length > 2 && close) {
+        if (k === i) return { open: k, close: k, start, end: start + close.index }
+      } else open = k
     }
-    if (k === i) return inside
+    if (k >= i && open < 0) return null
   }
-  return false
+  return open >= 0 && i >= open ? { open, close: lines.length - 1, start, end: Infinity } : null
 }
+
+/** 第 i 行在不在 $$ 公式块里（含开头、结尾那两行） */
+const inMath = (lines: string[], i: number): boolean => mathBlockOf(lines, i) !== null
 
 const blankRow = (line: string): boolean => !line.trim()
 /** 表格一行有几格（去掉两头的 |；\| 不算分隔） */
@@ -268,7 +290,7 @@ const cellCount = (line: string): number => line.trim().replace(/^\|/, '').repla
 const isDelimiter = (line: string): boolean => line.includes('|') && /^\|?(?:[ \t]*:?-+:?[ \t]*\|)*[ \t]*:?-+:?[ \t]*\|?$/.test(line.trim())
 
 /** 第 i 行是不是表格的一行（和 GitHub 一样：表头下面是格数一样的分隔行，之后到空行为止都是表格）：row 是表头、内容，delimiter 是分隔行 */
-function tableRow(lines: string[], i: number): 'row' | 'delimiter' | null {
+export function tableRow(lines: string[], i: number): 'row' | 'delimiter' | null {
   // 从下一行（第 i 行是表头时它是分隔行）往上找分隔行，碰到空行就不是
   for (let k = i + 1; k >= 1; k--) {
     if (k <= i && blankRow(lines[k])) return null

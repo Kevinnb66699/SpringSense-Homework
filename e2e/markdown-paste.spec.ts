@@ -7,6 +7,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 import type { Course } from '@shared/types'
 import { cloneFixtureCourse, createCourseFixture, makeTempDir, removeDir, testContext, writeLocal } from '../tests/helpers/fixtures'
 import { launchApp, type LaunchedApp } from './app'
+import { CHATGPT_HTML, CHATGPT_PLAIN } from './chatgptClipboard'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -34,6 +35,40 @@ const FEISHU =
   '<ol class="list-number1"><li class="ace-line ace-line old-record-id-E5" data-list="number"><div>步骤一</div></li></ol>' +
   '</div><span data-lark-record-data="{&quot;rootId&quot;:&quot;doxcnXyZ&quot;}" data-lark-record-format="docx/record" class="lark-record-clipboard"></span>'
 
+/** 粘贴 ChatGPT 的回答（chatgptClipboard.ts）存下来的：公式成了 $…$、$$…$$，表格里的 | 写成 \vert，代码块里的不动 */
+const CHATGPT_SAVED = String.raw`start
+
+牛顿第二定律的**矢量形式**：
+
+## **1. 矢量公式**
+
+$$
+\boxed{\sum \vec F=m\vec a}
+$$
+
+其中：
+
+* $\sum\vec F$：合外力，单位 N。
+* $\mathrm{m/s^2}$：加速度的单位。
+
+由于质量 $m$ 是正数，所以**加速度 $\vec a$ 与合外力同向。**
+
+| 符号                           | 含义     |
+| ------------------------------ | -------- |
+| $K=\frac12m\vert\vec v\vert^2$ | 动能     |
+| $\Vert\vec F\Vert$             | 力的大小 |
+
+$$
+\boxed{
+\begin{cases}
+\sum F_x=ma_x\\
+\sum F_y=ma_y
+\end{cases}
+}
+$$
+
+` + '```\n\\(这不是公式\\)\n```\n'
+
 interface Case {
   /** 剪贴板里的内容 */
   data: Record<string, string>
@@ -43,6 +78,8 @@ interface Case {
   drop?: boolean
   /** 存下来的文件 */
   saved: string
+  /** 编辑区里有渲染好的公式 */
+  math?: boolean
 }
 
 const CASES: Record<string, Case> = {
@@ -90,6 +127,41 @@ const CASES: Record<string, Case> = {
     data: { 'text/html': '<p>pic <b>bold</b></p>', 'text/plain': 'pic bold' },
     saved: 'start\n\npic **bold**\n'
   },
+  'ChatGPT 网页复制的回答：公式换成 $…$、$$…$$（列表、加粗、表格里的也是），代码里的不动': {
+    data: { 'text/html': CHATGPT_HTML, 'text/plain': CHATGPT_PLAIN },
+    math: true,
+    saved: CHATGPT_SAVED
+  },
+  '只有纯文字的 Markdown：\\( \\)、\\[ \\] 换成 $、$$，行内代码里的不动': {
+    data: { 'text/plain': '根据：\n\n\\[\nW=\\int_A^B\\vec F\\cdot d\\vec r\n\\]\n\n其中 \\(W\\) 是功，`\\(x\\)` 不变。\n' },
+    math: true,
+    saved: 'start\n\n根据：\n\n$$\nW=\\int_A^B\\vec F\\cdot d\\vec r\n$$\n\n其中 $W$ 是功，`\\(x\\)` 不变。\n'
+  },
+  'Windows 上的剪贴板（HTML 外面还有 <html><body> 和 StartFragment 注释）：和 macOS 一样': {
+    data: { 'text/html': `<html>\r\n<body>\r\n<!--StartFragment-->${CHATGPT_HTML.replace("<meta charset='utf-8'>", '')}<!--EndFragment-->\r\n</body>\r\n</html>`, 'text/plain': CHATGPT_PLAIN },
+    math: true,
+    saved: CHATGPT_SAVED
+  },
+  '只选了有序列表（里面一个代码块）：编号、代码块都在，不当成整个一段代码；HTML 里没标记的 \\( \\) 也换': {
+    data: {
+      'text/html': '<meta charset="utf-8"><ol start="3"><li>安装<pre><code>npm i</code></pre></li><li>运行 \\(x^2\\)</li></ol>',
+      'text/plain': '安装\nnpm i\n运行 \\(x^2\\)'
+    },
+    math: true,
+    saved: 'start\n\n3. 安装\n   ```\n   npm i\n   ```\n4. 运行 $x^2$\n'
+  },
+  '只有纯文字、用 \\( \\) 写公式：别处的 $ 是普通的字（$5），不和公式的 $ 配对': {
+    data: { 'text/plain': '价格 $5，数量 \\(q\\)，收入 \\(R=5q\\)。' },
+    math: true,
+    saved: 'start\n\n价格 \\$5，数量 $q$，收入 $R=5q$。\n'
+  },
+  '从 ChatGPT 拖进来：和粘贴一样': {
+    enter: false,
+    drop: true,
+    data: { 'text/html': CHATGPT_HTML, 'text/plain': CHATGPT_PLAIN },
+    math: true,
+    saved: CHATGPT_SAVED
+  },
   '从 Google 文档拖进来：和粘贴一样': {
     enter: false,
     drop: true,
@@ -112,6 +184,7 @@ test.beforeAll(async () => {
   const fixture = await createCourseFixture(root, { 'assignment-01/README.md': '# 粘贴\n\n截止时间：2099 年 1 月 1 日 21:00\n' })
   course = await cloneFixtureCourse(ctx, fixture)
   writeLocal(course, Object.fromEntries([...names, 'undo.md', 'enter.md', 'nothing.md'].map((n) => [`assignment-01/${n}`, 'start\n'])))
+  writeLocal(course, { 'assignment-01/cell.md': '| a | b |\n| - | - |\n| x | y |\n', 'assignment-01/math.md': '$$\nE=\n$$\n', 'assignment-01/inline.md': '其中 $E=$ 是能量。\n' })
   launched = await launchApp({ userData: ctx.paths.userData, env: { SPRINGSENSE_NO_AUTO_REFRESH: '1', SPRINGSENSE_GITHUB_API_BASE: 'http://127.0.0.1:9' } })
   page = launched.page
   page.on('pageerror', (e) => console.log('[pageerror]', e.message))
@@ -166,6 +239,11 @@ Object.entries(CASES).forEach(([title, c], i) => {
     await paste(c.data, { drop: c.drop })
     // 编辑区里没有落单的 **（原来结尾的 ** 单独一段）
     await expect(editor().locator(':scope > p').filter({ hasText: /^\*\*$/ })).toHaveCount(0)
+    // 公式渲染出来了，没有露出 \( \[
+    if (c.math) {
+      await expect(editor().locator('.vditor-ir__preview .katex').first()).toBeVisible()
+      await expect(editor().locator('.vditor-ir__preview').filter({ hasText: /\\[([]/ })).toHaveCount(0)
+    }
     await page.keyboard.press('Meta+S')
     await expect.poll(() => file(name)).toBe(c.saved)
   })
@@ -204,4 +282,70 @@ test('粘贴之后 ⌘Z：回到粘贴之前', async () => {
   await expect(editor().locator('h2')).toHaveCount(0)
   await page.keyboard.press('Meta+S')
   await expect.poll(() => file('undo.md')).toBe('start\n')
+})
+
+test('ChatGPT 的公式粘贴到表格格子里：写成行内的 $…$，| 写成 \\vert（格子不断开）', async () => {
+  await page.getByRole('tree').getByText('cell.md', { exact: true }).click()
+  await expect(page.getByRole('tab', { name: 'cell.md', exact: true })).toHaveAttribute('aria-selected', 'true')
+  /** 光标放到写着 text 的格子的最后 */
+  const inCell = async (text: string): Promise<void> => {
+    await editor().locator('td').filter({ hasText: text }).click()
+    await page.keyboard.press('End')
+  }
+  // 一个行内公式（Vditor 粘贴 HTML）
+  await inCell('x')
+  await paste({ 'text/html': `<meta charset='utf-8'><span data-math-source="|x|" data-math-display="false">\\(|x|\\)</span>`, 'text/plain': '\\\\(|x|\\\\)' })
+  // 一个公式块（块级的 HTML：当成纯文字放进格子，markdownTables.ts）
+  await inCell('y')
+  await paste({ 'text/html': `<div><span data-math-source="a|b" data-math-display="true">\\[\na|b\n\\]</span></div>`, 'text/plain': '\\\\[ a|b \\\\]' })
+  await expect(editor().locator('td .vditor-ir__preview .katex')).toHaveCount(2)
+  await expect(editor().locator('tr')).toHaveCount(2)
+  await page.keyboard.press('Meta+S')
+  await expect.poll(() => file('cell.md')).toBe('| a               | b           |\n| --------------- | ----------- |\n| x$\\vert x\\vert$ | y$a\\vert b$ |\n')
+})
+
+test('ChatGPT 的公式粘贴到公式块的原文里：只放公式原文，不带 \\( \\)、$', async () => {
+  await page.getByRole('tree').getByText('math.md', { exact: true }).click()
+  await expect(page.getByRole('tab', { name: 'math.md', exact: true })).toHaveAttribute('aria-selected', 'true')
+  // 光标放到公式块原文「E=」的后面
+  await editor().evaluate((el) => {
+    ;(el as HTMLElement).focus()
+    const code = el.querySelector('code[data-type="math-block"]')!
+    const walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT)
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const i = n.textContent?.indexOf('E=') ?? -1
+      if (i < 0) continue
+      const range = document.createRange()
+      range.setStart(n, i + 2)
+      getSelection()?.removeAllRanges()
+      getSelection()?.addRange(range)
+      return
+    }
+  })
+  await paste({ 'text/html': `<meta charset='utf-8'><span data-math-source="mc^2" data-math-display="false">\\(mc^2\\)</span>`, 'text/plain': '\\\\(mc^2\\\\)' })
+  await page.keyboard.press('Meta+S')
+  await expect.poll(() => file('math.md')).toBe('$$\nE=mc^2\n$$\n')
+})
+
+test('ChatGPT 的公式粘贴到行内公式的原文里：只放公式原文，预览跟着变（Vditor 自己往行内公式里粘贴会出错，不更新预览）', async () => {
+  await page.getByRole('tree').getByText('inline.md', { exact: true }).click()
+  await expect(page.getByRole('tab', { name: 'inline.md', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await editor().evaluate((el) => {
+    ;(el as HTMLElement).focus()
+    const code = el.querySelector('code[data-type="math-inline"]')!
+    const walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT)
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const i = n.textContent?.indexOf('E=') ?? -1
+      if (i < 0) continue
+      const range = document.createRange()
+      range.setStart(n, i + 2)
+      getSelection()?.removeAllRanges()
+      getSelection()?.addRange(range)
+      return
+    }
+  })
+  await paste({ 'text/html': `<meta charset='utf-8'><span data-math-source="mc^2" data-math-display="false">\\(mc^2\\)</span>`, 'text/plain': '\\\\(mc^2\\\\)' })
+  await expect(editor().locator('.vditor-ir__preview .katex').first()).toContainText('mc')
+  await page.keyboard.press('Meta+S')
+  await expect.poll(() => file('inline.md')).toBe('其中 $E=mc^2$ 是能量。\n')
 })
