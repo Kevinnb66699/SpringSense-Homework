@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { ConfigProvider } from 'antd'
 import { manualCards, MANUAL_NO_AI_CHECK, type ManualAssignment } from '@shared/manualAssignments'
 import AiCheckPanel from '../../src/renderer/src/components/workspace/AiCheckPanel'
+import { sendList } from '../../src/renderer/src/hooks/aiCheckFiles'
 import ManualAssignmentCard from '../../src/renderer/src/ui/ManualAssignmentCard'
 import { latestManualCards } from '../../src/renderer/src/store/teacherFeedback'
 import { lightTheme } from '../../src/renderer/src/theme'
@@ -95,6 +96,7 @@ describe('AiCheckPanel：不能 AI 检查', () => {
       <AiCheckPanel
         dir="每周物理练习"
         preview={null}
+        list={sendList(null, '每周物理练习')}
         previewLoading={false}
         previewError={null}
         running={false}
@@ -103,6 +105,8 @@ describe('AiCheckPanel：不能 AI 检查', () => {
         unavailable={MANUAL_NO_AI_CHECK}
         onStart={noop}
         onCancel={noop}
+        onFileChecked={noop}
+        onFolderChecked={noop}
         onOpenFile={noop}
         onConfigureAi={noop}
       />

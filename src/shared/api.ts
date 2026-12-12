@@ -209,6 +209,8 @@ export interface Api {
     addTime(key: string, ms: number): Promise<number>
     /** AI 检查会发送哪些内容、发给哪个供应商（只查看，不发送） */
     checkPreview(key: string): Promise<AiCheckPreview>
+    /** 记下 AI 检查（和一键订正）不发的文件和子文件夹（子文件夹以 / 结尾；整体替换，[] = 都发），返回新的「会发送的内容」 */
+    setCheckExclude(key: string, exclude: string[]): Promise<AiCheckPreview>
     /** AI 对照作业要求检查你改过、新建的文本文件；consent = 同意把它们发送给当前供应商（第一次、换了供应商时必须） */
     check(key: string, opts: { consent?: boolean }): Promise<AiCheckResult>
     /** 取消进行中的 AI 检查（check 会以「已取消」失败） */

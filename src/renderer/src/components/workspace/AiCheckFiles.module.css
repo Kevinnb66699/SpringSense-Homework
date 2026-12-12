@@ -1,0 +1,117 @@
+/* 「会发送的内容」里的列表：行的样子用面板的（AiCheckPanel.module.css 的 .sendRow / .sendPath / .sendTag），这里是勾选框、子文件夹、上面的说明和动画 */
+
+.row {
+  gap: 8px;
+  transition: color var(--ss-motion-fast) var(--ss-ease);
+}
+.off {
+  color: var(--ss-text-3);
+}
+/* 子文件夹里的文件：往里缩一格（和文件夹名对齐） */
+.nested {
+  padding-left: 34px;
+}
+/* README 那一行没有勾选框：空出勾选框的宽度，名字对齐 */
+.boxSpace {
+  flex: none;
+  width: 16px;
+}
+
+/* 子文件夹：每组下面一条分隔线（组里的最后一行没有）；最后一组没有 */
+.folder {
+  border-bottom: 1px solid var(--ss-divider-soft);
+}
+.folder:last-child {
+  border-bottom: 0;
+}
+
+.folderBtn {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.folderBtn:hover {
+  color: var(--ss-text);
+}
+.chevron {
+  flex: none;
+  color: var(--ss-text-3);
+  transition: transform var(--ss-motion-fast) var(--ss-ease);
+}
+.chevronOpen {
+  transform: rotate(90deg);
+}
+
+/* 勾上的文件有超出上限没发的：最上面一句 */
+.cutNote {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--ss-divider-soft);
+  background: var(--ss-warning-tint);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-warning-strong);
+}
+.cutIcon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--ss-warning-icon);
+}
+
+/* ---- 出现 / 消失：高度和透明度一起变（grid 的行从 0fr 到 1fr），时长和缓动只用 tokens.css 的（减少动态效果时为 0） ---- */
+.reveal {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition:
+    grid-template-rows var(--ss-motion) var(--ss-ease),
+    opacity var(--ss-motion) var(--ss-ease);
+}
+.revealIn {
+  animation: revealIn var(--ss-motion) var(--ss-ease);
+}
+/* 收起：放完才拿掉（useOpenMotion） */
+.revealOut {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
+}
+.revealInner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+@keyframes revealIn {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+
+/* 右边的小字：淡入 / 淡出 */
+.fade {
+  transition: opacity var(--ss-motion-fast) var(--ss-ease);
+}
+.fadeIn {
+  animation: fadeIn var(--ss-motion-fast) var(--ss-ease);
+}
+.fadeOut {
+  opacity: 0;
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+}

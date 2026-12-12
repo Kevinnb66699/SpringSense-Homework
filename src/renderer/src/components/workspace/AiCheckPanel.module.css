@@ -384,9 +384,6 @@
   font-size: 13px;
   line-height: 18px;
 }
-.sendSkipped .sendPath {
-  color: var(--ss-text-3);
-}
 .sendTag {
   flex: none;
   font-size: 11px;

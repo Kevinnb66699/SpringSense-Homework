@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { eolOf, FIX_CONTEXT_MAX, FIX_EDITS_MAX, lineContext, locateOnce, matchEol, overlaps, replaceOnce, sameText } from '@shared/aiFix'
 import type { AiFixCheck, Course } from '@shared/types'
-import { runAiCheck } from '../src/main/core/aiCheck'
+import { runAiCheck, setAiCheckExclude } from '../src/main/core/aiCheck'
 import { buildFixMessages, cancelAiFix, checkLines, editableTexts, normalizeFixEdits, runAiFix } from '../src/main/core/aiFix'
 import type { AppContext } from '../src/main/core/context'
 import { cloneFixtureCourse, createCourseFixture, makeTempDir, removeDir, testContext, writeLocal } from './helpers/fixtures'
@@ -372,6 +372,19 @@ describe('runAiFix', () => {
     expect(ai.calls[2].body.messages[1].content).toContain('    - 部分满足：计算同步卫星轨道半径（只有结果）')
     expect(ai.calls[2].body.messages[1].content).toContain('    - assignment-01/answer.md：第 2 题补上推导步骤。')
     expect(ctx.config.get().aiCheckConsent).toEqual(['official\nhttps://api.deepseek.com'])
+  })
+
+  it('和 AI 检查用同一份勾选：取消勾选的文件不发、不订正；都取消了时说清楚、不发请求', async () => {
+    const { ctx, course, ai } = await setup()
+    writeLocal(course, { 'assignment-01/answer.md': ANSWER, 'assignment-01/code/main.py': 'SECRET_CODE = 1\n' })
+    await setAiCheckExclude(ctx, KEY, ['assignment-01/code/'])
+    const r = await runAiFix(ctx, KEY, { consent: true })
+    expect(r.files).toEqual(['assignment-01/answer.md'])
+    expect(ai.calls[0].body.messages[1].content).not.toContain('SECRET_CODE')
+    expect(ai.calls[0].body.messages[1].content).toContain('assignment-01/code/main.py（学生选择不发送）')
+    await setAiCheckExclude(ctx, KEY, ['assignment-01/code/', 'assignment-01/answer.md'])
+    await expect(runAiFix(ctx, KEY)).rejects.toThrow('勾选的文件里没有可以订正的内容')
+    expect(ai.calls).toHaveLength(1)
   })
 
   it('没有可以订正的文件时说清楚，不发请求', async () => {

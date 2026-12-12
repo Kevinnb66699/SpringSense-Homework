@@ -15,9 +15,12 @@ import {
   PREVIEW_FILES_MAX,
   readCheckFiles,
   runAiCheck,
+  sendOrder,
+  setAiCheckExclude,
   TOTAL_MAX_CHARS
 } from '../src/main/core/aiCheck'
 import type { AppContext } from '../src/main/core/context'
+import { removeCourse } from '../src/main/core/courses'
 import { syncCourse } from '../src/main/core/sync'
 import { cloneFixtureCourse, createCourseFixture, git, makeTempDir, removeDir, testContext, writeLocal } from './helpers/fixtures'
 
@@ -193,11 +196,14 @@ describe('要发送的文件', () => {
     expect(a1.files.map((f) => f.path)).toEqual(['assignment-01/template.md'])
   })
 
-  it('读取：二进制不发；单个文件超过上限只发前面一部分；额度先给小的文件，总量超了后面的不发；已删除的、符号链接不读', async () => {
+  it('读取：根目录的文件先分额度、同一层按路径；二进制不发（看扩展名就知道的不读）；单个文件超过上限只发前面一部分；总量超了后面的不发；已删除的、符号链接不读', async () => {
     const { course } = await setup()
     const dir = join(course.localPath, 'assignment-01')
     mkdirSync(join(dir, 'assets'), { recursive: true })
     writeFileSync(join(dir, 'assets', 'pic.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 1]))
+    writeFileSync(join(dir, 'assets', 'raw.bin'), Buffer.from([1, 2, 0, 3]))
+    // 读不了的图片：看扩展名就知道不是文本，不去读它（读了会因为没有权限被跳过）
+    chmodSync(join(dir, 'assets', 'pic.png'), 0)
     writeFileSync(join(dir, 'a.md'), '\uFEFF短答案')
     writeFileSync(join(dir, 'b.md'), 'b'.repeat(FILE_MAX_CHARS + 10))
     writeFileSync(join(dir, 'c.md'), 'c'.repeat(FILE_MAX_CHARS))
@@ -206,9 +212,10 @@ describe('要发送的文件', () => {
     writeFileSync(join(dir, 'f.md'), 'f'.repeat(FILE_MAX_CHARS))
     writeFileSync(join(root, 'secret.txt'), 'SECRET')
     symlinkSync(join(root, 'secret.txt'), join(dir, 'link.txt'))
-    const files = await readCheckFiles(course, [
+    const files = await readCheckFiles(course, 'assignment-01', [
       'assignment-01/a.md',
       'assignment-01/assets/pic.png',
+      'assignment-01/assets/raw.bin',
       'assignment-01/b.md',
       'assignment-01/c.md',
       'assignment-01/d.md',
@@ -217,22 +224,59 @@ describe('要发送的文件', () => {
       'assignment-01/gone.md',
       'assignment-01/link.txt'
     ])
+    chmodSync(join(dir, 'assets', 'pic.png'), 0o644)
     const summary = files.map((f) => [f.path.slice('assignment-01/'.length), f.send, f.text?.length ?? null])
-    // 按大小分额度：a、e、c、d 先发完（40103 字），f 只剩 19897 字，最大的 b 一点都不剩
+    // 按路径分额度：a、b（只发前 2 万字）、c 发完还剩 19997 字，d 只发这么多，后面的 e、f 一点都不剩；子文件夹里的排在根目录的后面。
+    // 额度用完后不再读文件：看扩展名认不出的二进制文件也只能算超出上限
     expect(summary).toEqual([
       ['a.md', 'full', 3],
-      ['assets/pic.png', 'binary', null],
-      ['b.md', 'over', null],
+      ['b.md', 'truncated', FILE_MAX_CHARS],
       ['c.md', 'full', FILE_MAX_CHARS],
-      ['d.md', 'full', FILE_MAX_CHARS],
-      ['e.md', 'full', 100],
-      ['f.md', 'truncated', TOTAL_MAX_CHARS - FILE_MAX_CHARS * 2 - 103]
+      ['d.md', 'truncated', TOTAL_MAX_CHARS - FILE_MAX_CHARS * 2 - 3],
+      ['e.md', 'over', null],
+      ['f.md', 'over', null],
+      ['assets/pic.png', 'binary', null],
+      ['assets/raw.bin', 'over', null]
     ])
+    // 额度还有的时候照样读出来认
+    expect((await readCheckFiles(course, 'assignment-01', ['assignment-01/assets/raw.bin']))[0].send).toBe('binary')
     expect(files[0].text).toBe('短答案')
     expect(JSON.stringify(files)).not.toContain('SECRET')
   })
 
-  it('大的数据文件排在答案前面（按路径）也不会把答案挤出去：额度先给手写的文件，数据文件最后；额度用完后不再读文件', async () => {
+  it('分额度的先后：根目录的文件 → 子文件夹里的（越深越后）→ 隐藏的和数据文件；同一类里按原来的顺序', () => {
+    const paths = ['.gitignore', '.omo/state.md', 'Topic 1.md', 'Topic 2.md', 'code/a/b.js', 'code/index.html', 'data.csv', 'notes/x.md', '答案.md'].map((p) => `r/${p}`)
+    expect(sendOrder(paths, 'r').map((p) => p.slice(2))).toEqual([
+      'Topic 1.md',
+      'Topic 2.md',
+      '答案.md',
+      'code/index.html',
+      'notes/x.md',
+      'code/a/b.js',
+      '.gitignore',
+      'data.csv',
+      '.omo/state.md'
+    ])
+  })
+
+  it('期中报告：根目录的十几篇报告都发出去，子文件夹里一堆小的代码文件排在后面，超出上限的不发', async () => {
+    const { ctx, course } = await setup()
+    const topics = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`assignment-01/Topic ${i} 报告.md`, `# Topic ${i}\n${'光的偏振'.repeat(1000)}`]))
+    const code = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`assignment-01/visualizer/src/m${String(i).padStart(2, '0')}.js`, `export const x${i} = 1\n`]))
+    writeLocal(course, { ...topics, ...code, 'assignment-01/visualizer/.gitignore': 'node_modules\n', 'assignment-01/visualizer/index.html': '<div id="app"></div>' })
+    const preview = await aiCheckPreview(ctx, KEY)
+    const send = (p: string): string | undefined => preview.files.find((f) => f.path === `assignment-01/${p}`)?.send
+    for (let i = 0; i < 10; i++) expect(send(`Topic ${i} 报告.md`)).toBe('full')
+    // 10 篇报告约 4 万字，剩下的额度够子文件夹里的 index.html 和前面一些代码文件，到 40 个文件为止
+    expect(send('visualizer/index.html')).toBe('full')
+    expect(preview.files.filter((f) => f.send === 'full')).toHaveLength(40)
+    expect(send('visualizer/src/m28.js')).toBe('full')
+    expect(send('visualizer/src/m29.js')).toBe('count')
+    expect(send('visualizer/.gitignore')).toBe('count')
+    expect(preview.files.slice(0, 11).map((f) => f.path.slice('assignment-01/'.length))).toEqual([...Object.keys(topics).map((p) => p.slice('assignment-01/'.length)), 'visualizer/index.html'])
+  })
+
+  it('大的数据文件排在答案前面（按路径）也不会把答案挤出去：数据文件最后分额度；额度用完后不再读文件', async () => {
     const { course } = await setup()
     const dir = join(course.localPath, 'assignment-01')
     mkdirSync(join(dir, 'data'), { recursive: true })
@@ -241,37 +285,37 @@ describe('要发送的文件', () => {
     writeFileSync(join(dir, 'main.py'), 'p'.repeat(15000))
     writeFileSync(join(dir, 'report.md'), '我的实验报告：结论')
     // 读不了的文件：额度用完后看大小就知道发不了，不会去读它（读了会因为没有权限被跳过）
-    chmodSync(join(dir, 'data', 'extra.json'), 0)
+    chmodSync(join(dir, 'data', 'val.csv'), 0)
     try {
       const paths = ['data/extra.json', 'data/test.csv', 'data/train.csv', 'data/val.csv', 'main.py', 'report.md']
-      const files = await readCheckFiles(course, paths.map((p) => `assignment-01/${p}`))
+      const files = await readCheckFiles(course, 'assignment-01', paths.map((p) => `assignment-01/${p}`))
       expect(files.map((f) => [f.path.slice('assignment-01/'.length), f.send, f.text?.length ?? null])).toEqual([
-        ['data/extra.json', 'over', null],
-        ['data/test.csv', 'truncated', FILE_MAX_CHARS],
-        ['data/train.csv', 'truncated', FILE_MAX_CHARS],
-        ['data/val.csv', 'truncated', TOTAL_MAX_CHARS - FILE_MAX_CHARS * 2 - 15009],
         ['main.py', 'full', 15000],
-        ['report.md', 'full', 9]
+        ['report.md', 'full', 9],
+        ['data/extra.json', 'truncated', FILE_MAX_CHARS],
+        ['data/test.csv', 'truncated', FILE_MAX_CHARS],
+        ['data/train.csv', 'truncated', TOTAL_MAX_CHARS - FILE_MAX_CHARS * 2 - 15009],
+        ['data/val.csv', 'over', null]
       ])
     } finally {
-      chmodSync(join(dir, 'data', 'extra.json'), 0o644)
+      chmodSync(join(dir, 'data', 'val.csv'), 0o644)
     }
   })
 
-  it('文件个数超过上限：小的先发，其余的标成「超出文件数上限」（提示词里也这么写）', async () => {
+  it('文件个数超过上限：排在前面的先发，其余的标成「超出文件数上限」（提示词里也这么写）', async () => {
     const { course } = await setup()
     const dir = join(course.localPath, 'assignment-01')
     const names = Array.from({ length: FILES_MAX + 5 }, (_, i) => `q${String(i).padStart(2, '0')}.md`)
     names.forEach((n, i) => writeFileSync(join(dir, n), 'a'.repeat(i < 5 ? 500 : 10)))
-    const files = await readCheckFiles(course, names.map((n) => `assignment-01/${n}`))
+    const files = await readCheckFiles(course, 'assignment-01', names.map((n) => `assignment-01/${n}`))
     expect(files.filter((f) => f.send === 'full')).toHaveLength(FILES_MAX)
-    expect(files.filter((f) => f.send === 'count').map((f) => f.path)).toEqual(names.slice(0, 5).map((n) => `assignment-01/${n}`))
+    expect(files.filter((f) => f.send === 'count').map((f) => f.path)).toEqual(names.slice(FILES_MAX).map((n) => `assignment-01/${n}`))
     const skipped = files.filter((f) => f.send === 'count')
     const [, user] = buildCheckMessages({ courseName: 'c', dir: 'assignment-01', title: 't', requirements: [], readmePath: null, readme: null, files: [], skipped })
-    expect(user.content).toContain('assignment-01/q00.md（超出文件数上限）')
+    expect(user.content).toContain(`assignment-01/q${FILES_MAX}.md（超出文件数上限）`)
   })
 
-  it('会发送的内容：不发送的文件很多时只列前面一些，其余的给个数（会发送的都在里面）', async () => {
+  it('会发送的内容：按分额度的先后列出；不发送的文件很多时只列前面一些，其余的给个数（会发送的都在里面）', async () => {
     const { ctx, course } = await setup()
     const many = Object.fromEntries(Array.from({ length: 70 }, (_, i) => [`assignment-01/node_modules/m${String(i).padStart(2, '0')}.js`, 'x'.repeat(5000)]))
     writeLocal(course, { ...many, 'assignment-01/answer.md': '答案' })
@@ -279,10 +323,16 @@ describe('要发送的文件', () => {
     const sent = preview.files.filter((f) => f.send === 'full' || f.send === 'truncated')
     // answer.md + 11 个整个发送 + 1 个只发前面一部分，剩下的 58 个不发送
     expect(sent.map((f) => f.path)).toEqual(['assignment-01/answer.md', ...Object.keys(many).slice(0, 12)])
-    expect(preview.files).toHaveLength(PREVIEW_FILES_MAX)
-    expect(preview.moreFiles).toBe(71 - PREVIEW_FILES_MAX)
-    expect(preview.files.map((f) => f.path)).toEqual(['assignment-01/answer.md', ...Object.keys(many).slice(0, PREVIEW_FILES_MAX - 1)])
+    expect(preview.files.map((f) => f.path)).toEqual(['assignment-01/answer.md', ...Object.keys(many)])
+    expect(preview.moreFiles).toBe(0)
     expect(preview.totalChars).toBe(README.length + TOTAL_MAX_CHARS)
+
+    // 比 PREVIEW_FILES_MAX 还多：只列前面这么多个，其余的给个数
+    writeLocal(course, Object.fromEntries(Array.from({ length: PREVIEW_FILES_MAX }, (_, i) => [`assignment-01/node_modules/z/${i}.js`, 'z'])))
+    const big = await aiCheckPreview(ctx, KEY)
+    expect(big.files).toHaveLength(PREVIEW_FILES_MAX)
+    expect(big.moreFiles).toBe(71)
+    expect(big.files.filter((f) => f.send === 'full' || f.send === 'truncated').map((f) => f.path)).toEqual(sent.map((f) => f.path))
   })
 
   it('Jupyter 笔记本：只发单元格内容和文字输出，图片输出不发 base64；超过 2MB 的笔记本也读（图片多）', async () => {
@@ -321,7 +371,7 @@ describe('要发送的文件', () => {
     const dir = join(course.localPath, 'assignment-01')
     writeFileSync(join(dir, 'lab.ipynb'), JSON.stringify(nb))
     writeFileSync(join(dir, 'broken.ipynb'), 'print(1)')
-    const files = await readCheckFiles(course, ['assignment-01/broken.ipynb', 'assignment-01/lab.ipynb'])
+    const files = await readCheckFiles(course, 'assignment-01', ['assignment-01/broken.ipynb', 'assignment-01/lab.ipynb'])
     expect(files.map((f) => [f.path, f.send])).toEqual([
       ['assignment-01/broken.ipynb', 'full'],
       ['assignment-01/lab.ipynb', 'full']
@@ -349,6 +399,66 @@ describe('要发送的文件', () => {
     const [, user] = buildCheckMessages({ courseName: 'c', dir: 'assignment-01', title: 't', requirements: [], readmePath: null, readme: null, files: [], skipped })
     expect(user.content).toContain('assignment-01/node_modules/m19.js（超出长度上限）等共 500 个')
     expect(user.content).not.toContain('m20.js')
+  })
+})
+
+describe('取消勾选', () => {
+  it('按作业记着：取消的文件、子文件夹（以后新建的也算）不读不发，额度让给别的；只记这份作业里的路径；[] = 都发', async () => {
+    const { ctx, course } = await setup()
+    const topics = Object.fromEntries(Array.from({ length: 4 }, (_, i) => [`assignment-01/Topic ${i}.md`, 't'.repeat(FILE_MAX_CHARS)]))
+    writeLocal(course, { ...topics, 'assignment-01/code/a.js': 'A', 'assignment-01/code/b.js': 'B', 'assignment-01/pic.png': '\0' })
+    // 默认都发：第 4 篇报告超出了总量
+    const before = await aiCheckPreview(ctx, KEY)
+    expect(before.exclude).toEqual([])
+    expect(before.files.find((f) => f.path === 'assignment-01/Topic 3.md')?.send).toBe('over')
+
+    const after = await setAiCheckExclude(ctx, KEY, ['assignment-01/Topic 0.md', 'assignment-01/code/', 'assignment-02/answer.md', 'assignment-01/../x', 'assignment-01/', 7 as never])
+    expect(after.exclude).toEqual(['assignment-01/Topic 0.md', 'assignment-01/code/'])
+    expect(ctx.config.get().aiCheckExclude).toEqual({ [KEY]: ['assignment-01/Topic 0.md', 'assignment-01/code/'] })
+    expect(after.files.map((f) => [f.path.slice('assignment-01/'.length), f.send])).toEqual([
+      ['pic.png', 'binary'],
+      ['Topic 0.md', 'excluded'],
+      ['Topic 1.md', 'full'],
+      ['Topic 2.md', 'full'],
+      ['Topic 3.md', 'full'],
+      ['code/a.js', 'excluded'],
+      ['code/b.js', 'excluded']
+    ])
+    // 取消了的子文件夹里新建的文件也不发；读文件的时候也认
+    writeLocal(course, { 'assignment-01/code/c.js': 'C' })
+    expect((await aiCheckPreview(ctx, KEY)).files.find((f) => f.path === 'assignment-01/code/c.js')?.send).toBe('excluded')
+
+    expect((await setAiCheckExclude(ctx, KEY, [])).exclude).toEqual([])
+    expect(ctx.config.get()).not.toHaveProperty('aiCheckExclude')
+    await expect(setAiCheckExclude(ctx, `${ID}/a/b`, [])).rejects.toThrow('找不到该作业')
+    await expect(setAiCheckExclude(ctx, 'nope/assignment-01', [])).rejects.toThrow('找不到该作业')
+  })
+
+  it('检查时取消的不发，提示词里说是学生选择不发送；都取消了时说清楚、不发请求', async () => {
+    const { ctx, course, ai } = await setup()
+    setKey(ctx)
+    writeLocal(course, { 'assignment-01/answer.md': '我的答案', 'assignment-01/code/main.js': 'SECRET_CODE' })
+    await setAiCheckExclude(ctx, KEY, ['assignment-01/code/'])
+    const r = await runAiCheck(ctx, KEY, { consent: true })
+    expect(r.files).toEqual(['assignment-01/answer.md'])
+    const user = ai.calls[0].body.messages[1].content
+    expect(user).toContain('我的答案')
+    expect(user).not.toContain('SECRET_CODE')
+    expect(user).toContain('assignment-01/code/main.js（学生选择不发送）')
+
+    await setAiCheckExclude(ctx, KEY, ['assignment-01/code/', 'assignment-01/answer.md'])
+    await expect(runAiCheck(ctx, KEY)).rejects.toThrow('勾选的文件里没有可以检查的内容')
+    expect(ai.calls).toHaveLength(1)
+  })
+
+  it('移除课程时删掉这门课的勾选，别的课的留着', async () => {
+    const { ctx } = await setup()
+    await setAiCheckExclude(ctx, KEY, ['assignment-01/code/'])
+    ctx.config.update((c) => {
+      c.aiCheckExclude = { ...c.aiCheckExclude, 'other__course/hw': ['hw/x.md'] }
+    })
+    await removeCourse(ctx, ID, { deleteLocal: false })
+    expect(ctx.config.get().aiCheckExclude).toEqual({ 'other__course/hw': ['hw/x.md'] })
   })
 })
 
@@ -468,7 +578,8 @@ describe('runAiCheck', () => {
         { path: 'assignment-01/assets/pic.png', size: 4, send: 'binary' }
       ],
       moreFiles: 0,
-      totalChars: README.length + '开普勒第三定律：T²∝a³'.length
+      totalChars: README.length + '开普勒第三定律：T²∝a³'.length,
+      exclude: []
     })
     expect(JSON.stringify(preview)).not.toContain('sk-official')
 

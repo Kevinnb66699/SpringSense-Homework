@@ -211,12 +211,12 @@ export interface AssignmentTime {
 
 /**
  * AI 检查会发送的一个文件。full = 整个发送；truncated = 太长，只发送前面一部分；binary = 不是文本（图片等），不发送；
- * over = 文件太大或超出总字数上限，不发送；count = 超出文件个数上限，不发送
+ * over = 文件太大或超出总字数上限，不发送；count = 超出文件个数上限，不发送；excluded = 你取消了勾选，不发送
  */
 export interface AiCheckFile {
   path: string
   size: number
-  send: 'full' | 'truncated' | 'binary' | 'over' | 'count'
+  send: 'full' | 'truncated' | 'binary' | 'over' | 'count' | 'excluded'
 }
 
 /** AI 检查之前：会把哪些内容发给哪个 AI 供应商（不含 Key） */
@@ -227,10 +227,12 @@ export interface AiCheckPreview {
   needsConsent: boolean
   /** 作业要求：课程库里的 README（没有为 null） */
   readme: string | null
-  /** 会发送的文件都在里面；不发送的文件很多时只列前面一些 */
+  /** 按分额度的先后排（根目录的文件在前，见 aiCheck.ts 的 sendOrder）；会发送的都在里面，不发送的文件很多时只列前面一些 */
   files: AiCheckFile[]
   /** files 里没有列出的文件个数（都不发送） */
   moreFiles: number
+  /** 你取消勾选的文件和子文件夹（子文件夹以 / 结尾，见 shared/aiCheckSelect.ts），按作业记着；AI 一键订正也按它发 */
+  exclude: string[]
   /** 将发送的字数（作业要求 + 文件内容） */
   totalChars: number
 }

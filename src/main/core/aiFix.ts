@@ -1,11 +1,11 @@
-// AI 一键订正：发给 AI 的内容和 AI 检查一样（作业要求 + 你改过、新建的文本文件，同样的上限，同样要先同意发给这个供应商，同意过一次两边都不再问），
+// AI 一键订正：发给 AI 的内容和 AI 检查一样（作业要求 + 你改过、新建的文本文件，同样的上限和勾选，同样要先同意发给这个供应商，同意过一次两边都不再问），
 // 另外附上最近一次 AI 检查的结果，让 AI 订正它指出的问题。AI 只列出要改的地方：每处是文件里原样的一段（find）→ 改成什么（replace）+ 为什么；
 // 它不能直接改文件。这里校验、整理（文件得是发送过的、能改的；原文在文件里正好出现一次；不重叠；最多 FIX_EDITS_MAX 处），界面上逐条给你看，
 // 你点「应用」才改（应用时在当时的内容里重新找，见 shared/aiFix.ts）。Jupyter 笔记本（发的是转换后的文字）、不是 UTF-8 的文本（改了存回去会把字弄坏）只作参考，不订正
 import { lstat, readFile } from 'node:fs/promises'
 import { FIX_EDITS_MAX, lineContext, locateOnce, overlaps, sameText, type FixRange } from '@shared/aiFix'
 import type { AiCheckStatus, AiFixCheck, AiFixEdit, AiFixResult, Course } from '@shared/types'
-import { buildCheckMessages, CHECK_TIMEOUT_MS, collect, consentId, explainCheckError, hasConsent, matchFile, type CheckPromptInput } from './aiCheck'
+import { buildCheckMessages, CHECK_TIMEOUT_MS, collect, consentId, explainCheckError, hasConsent, matchFile, nothingToSend, type CheckPromptInput } from './aiCheck'
 import { activeAiProvider, decryptProviderKey } from './aiProvider'
 import type { AppContext } from './context'
 import { UserError } from './errors'
@@ -182,10 +182,7 @@ export async function runAiFix(ctx: AppContext, key: string, opts: { consent?: b
     const c = await collect(ctx, key)
     if (controller.signal.aborted) throw new UserError(AI_CANCELLED)
     const sent = c.files.filter((f): f is typeof f & { text: string } => f.text !== undefined)
-    if (!sent.length)
-      throw new UserError(
-        c.files.length ? '作业文件夹里改过、新建的都不是文本文件（或太大），没有可以订正的内容' : '作业文件夹里还没有你改过或新建的文件，写好答案再来订正吧'
-      )
+    if (!sent.length) throw new UserError(nothingToSend(c.files, '订正'))
     const { info } = c.scanned
     const texts = await editableTexts(requireRepoCourse(ctx, info.courseId), sent.map((f) => f.path))
     if (controller.signal.aborted) throw new UserError(AI_CANCELLED)

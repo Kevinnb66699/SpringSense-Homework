@@ -900,7 +900,7 @@ export async function scanFolders(ctx: AppContext, folders: string[]): Promise<F
   return { items: scanned.map((s) => s.item), teacherOwners: knownTeacherOwners(ctx) }
 }
 
-/** 从配置中移除课程及其手动设置、备忘、默认截止时间、运行状态；deleteLocal 时把本地副本移到废纸篓（复用的、你自己的仓库永远不删） */
+/** 从配置中移除课程及其手动设置、备忘、默认截止时间、AI 检查的勾选、运行状态；deleteLocal 时把本地副本移到废纸篓（复用的、你自己的仓库永远不删） */
 export async function removeCourse(ctx: AppContext, courseId: string, opts: { deleteLocal: boolean }): Promise<void> {
   requireCourse(ctx, courseId)
   await ctx.withCourseLock(courseId, async () => {
@@ -916,6 +916,10 @@ export async function removeCourse(ctx: AppContext, courseId: string, opts: { de
         if (c.courseDeadlines) {
           delete c.courseDeadlines[courseId]
           if (!Object.keys(c.courseDeadlines).length) delete c.courseDeadlines
+        }
+        if (c.aiCheckExclude) {
+          c.aiCheckExclude = Object.fromEntries(Object.entries(c.aiCheckExclude).filter(([key]) => !key.startsWith(`${courseId}/`)))
+          if (!Object.keys(c.aiCheckExclude).length) delete c.aiCheckExclude
         }
         delete c.courseState[courseId]
       })

@@ -18,6 +18,8 @@ interface AiCheckStore {
   /** key = `${courseId}/${dir}` */
   entries: Record<string, AiCheckEntry>
   loadPreview(key: string): Promise<AiCheckPreview | null>
+  /** 记下不发的文件和子文件夹（勾选框马上变，哪些发、多少字等主进程算好再换上）；出错时返回说明，重新读一遍 */
+  setExclude(key: string, exclude: string[]): Promise<string | null>
   start(key: string, consent: boolean): Promise<void>
   cancel(key: string): void
 }
@@ -44,6 +46,19 @@ export const useAiCheck = create<AiCheckStore>()((set, get) => {
       } catch (err) {
         if (previewSeq[key] === my) patch(key, { previewLoading: false, previewError: err instanceof Error ? err.message : String(err) })
         return null
+      }
+    },
+    async setExclude(key, exclude) {
+      const my = (previewSeq[key] = (previewSeq[key] ?? 0) + 1)
+      const preview = get().entries[key]?.preview
+      if (preview) patch(key, { preview: { ...preview, exclude } })
+      try {
+        const next = await api.assignments.setCheckExclude(key, exclude)
+        if (previewSeq[key] === my) patch(key, { preview: next, previewError: null })
+        return null
+      } catch (err) {
+        if (previewSeq[key] === my) void get().loadPreview(key)
+        return err instanceof Error ? err.message : String(err)
       }
     },
     async start(key, consent) {

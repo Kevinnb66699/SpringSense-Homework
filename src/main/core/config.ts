@@ -65,6 +65,11 @@ export interface AppConfig {
   memos?: Record<string, string>
   /** 同意过把作业文件发送给哪些 AI 供应商（AI 检查，见 aiCheck.ts 的 consentId）；旧版本不认识，原样保留 */
   aiCheckConsent?: string[]
+  /**
+   * AI 检查（和一键订正）里你取消勾选的文件和子文件夹：key = 作业 key，子文件夹以 / 结尾（见 shared/aiCheckSelect.ts）。
+   * 不放进 overrides（理由同备忘）；旧版本不认识，原样保留（热更新退回旧版本时只是都发）。移除课程时删掉那门课的
+   */
+  aiCheckExclude?: Record<string, string[]>
   /** 备忘录：打了勾的马上排到最下面（true）还是留在原处、离开页面后收进「已完成」（false）；没有 = 还没选过，第一次打勾时问。旧版本不认识，原样保留 */
   memoAutoSort?: boolean
   /** 菜单栏图标和 Dock 角标（macOS）；没有 = 都开（见 upcoming.ts）。旧版本不认识，原样保留 */

@@ -1,14 +1,18 @@
 import { Button } from 'antd'
-import type { AiCheckFile, AiCheckPreview, AiCheckResult, AiCheckStatus } from '@shared/types'
+import type { AiCheckPreview, AiCheckResult, AiCheckStatus } from '@shared/types'
+import type { SendList } from '../../hooks/aiCheckFiles'
 import { cx, formatShortTime, splitPath } from '../../ui/format'
 import { IconAlertTriangle, IconCheckCircle, IconFileText, IconSparkles, IconSpinner, IconXCircle } from '../../ui/icons'
 import HelpHint from '../guide/HelpHint'
+import AiCheckFiles from './AiCheckFiles'
 import styles from './AiCheckPanel.module.css'
 
 export interface AiCheckPanelProps {
   /** 作业文件夹名，用来把路径显示成相对路径 */
   dir: string
   preview: AiCheckPreview | null
+  /** 「会发送的内容」的列表（useAiCheck 的 list，见 hooks/aiCheckFiles.ts） */
+  list: SendList
   previewLoading: boolean
   previewError: string | null
   running: boolean
@@ -18,6 +22,10 @@ export interface AiCheckPanelProps {
   /** consent：同意把文件发送给 AI 供应商（第一次） */
   onStart(consent: boolean): void
   onCancel(): void
+  /** 勾上 / 取消勾选要发送的文件（AI 一键订正也按它发） */
+  onFileChecked(path: string, include: boolean): void
+  /** 勾上 / 取消整个子文件夹（prefix 以 / 结尾） */
+  onFolderChecked(prefix: string, include: boolean): void
   /** 点建议里的文件：在编辑区打开 */
   onOpenFile(path: string): void
   onConfigureAi(): void
@@ -37,26 +45,11 @@ const VERDICT: Record<AiCheckResult['verdict'], { title: string; tone: 'ok' | 'w
   incomplete: { title: '还有要求没有完成', tone: 'danger' }
 }
 const STATUS_LABEL: Record<AiCheckStatus, string> = { met: '已满足', partly: '部分满足', missing: '未满足', unknown: '无法确认' }
-const SEND_LABEL: Record<AiCheckFile['send'], string | null> = {
-  full: null,
-  truncated: '太长，只发送前面一部分',
-  binary: '不是文本，不发送',
-  over: '超出长度上限，不发送',
-  count: '超出文件数上限，不发送'
-}
-/** 「会发送的内容」最多列出这么多个文件（会发送的最多 40 个，排在前面，总能列出来） */
-const LIST_MAX = 50
 
-const sends = (f: AiCheckFile): boolean => f.send === 'full' || f.send === 'truncated'
-
-/** 作业工作区右栏「AI 检查」：说明会发送什么 → 第一次确认 → 检查中（可取消）→ 结论、逐条要求、修改建议 */
+/** 作业工作区右栏「AI 检查」：说明会发送什么（可以勾选）→ 第一次确认 → 检查中（可取消）→ 结论、逐条要求、修改建议 */
 export default function AiCheckPanel(p: AiCheckPanelProps): React.JSX.Element {
   const preview = p.preview
-  const sendable = preview?.files.filter(sends) ?? []
-  const skipped = preview?.files.filter((f) => !sends(f)) ?? []
-  const listed = [...sendable, ...skipped].slice(0, LIST_MAX)
-  const unlisted = sendable.length + skipped.length - listed.length + (preview?.moreFiles ?? 0)
-  const canStart = !!preview && preview.hasKey && sendable.length > 0 && !p.running && !p.busy
+  const canStart = !!preview && preview.hasKey && p.list.sent + p.list.pending > 0 && !p.running && !p.busy
   const rel = (path: string): string => {
     const sp = splitPath(path, p.dir)
     return sp.dir + sp.name
@@ -186,7 +179,7 @@ export default function AiCheckPanel(p: AiCheckPanelProps): React.JSX.Element {
               {preview ? `会发送给 ${preview.provider.name}（${preview.provider.host}）` : '会发送的内容'}
               <HelpHint id="aiCheckSent" placement="bottomRight" />
               <span className={styles.grow} />
-              {preview && sendable.length > 0 && <span className={styles.count}>约 {preview.totalChars.toLocaleString('zh-CN')} 字</span>}
+              {preview && p.list.sent > 0 && <span className={styles.count}>约 {preview.totalChars.toLocaleString('zh-CN')} 字</span>}
             </div>
             {p.previewError ? (
               <div className={styles.sendRow}>
@@ -198,23 +191,13 @@ export default function AiCheckPanel(p: AiCheckPanelProps): React.JSX.Element {
               </div>
             ) : (
               <>
-                <div className={styles.sendRow}>
-                  <span className={styles.sendPath}>{preview.readme ? rel(preview.readme) : '（没有 README）'}</span>
-                  <span className={styles.sendTag}>作业要求</span>
-                </div>
-                {listed.map((f) => (
-                  <div key={f.path} className={cx(styles.sendRow, !sends(f) && styles.sendSkipped)}>
-                    <span className={styles.sendPath} title={f.path}>
-                      {rel(f.path)}
-                    </span>
-                    {SEND_LABEL[f.send] && <span className={styles.sendTag}>{SEND_LABEL[f.send]}</span>}
-                  </div>
-                ))}
-                {unlisted > 0 && (
-                  <div className={styles.sendRow}>
-                    <span className={styles.sendMuted}>另外还有 {unlisted} 个文件，都不发送</span>
-                  </div>
-                )}
+                <AiCheckFiles
+                  readme={preview.readme ? rel(preview.readme) : null}
+                  list={p.list}
+                  moreFiles={preview.moreFiles}
+                  onFile={p.onFileChecked}
+                  onFolder={p.onFolderChecked}
+                />
                 {preview.files.length === 0 && (
                   <div className={styles.sendRow}>
                     <span className={styles.sendMuted}>作业文件夹里还没有你改过或新建的文件</span>

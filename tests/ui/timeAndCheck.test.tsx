@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { ConfigProvider } from 'antd'
 import type { AiCheckPreview, AiCheckResult } from '@shared/types'
 import AiCheckPanel, { type AiCheckPanelProps } from '../../src/renderer/src/components/workspace/AiCheckPanel'
+import { sendList } from '../../src/renderer/src/hooks/aiCheckFiles'
 import { ActiveTime, IDLE_MS } from '../../src/renderer/src/lib/activeTime'
 import { lightTheme } from '../../src/renderer/src/theme'
 import { formatDuration, formatSpent, timeSummary } from '../../src/renderer/src/ui/format'
@@ -116,7 +117,8 @@ const PREVIEW: AiCheckPreview = {
     { path: 'assignment-04/assets/pic.png', size: 3000, send: 'binary' }
   ],
   moreFiles: 0,
-  totalChars: 12345
+  totalChars: 12345,
+  exclude: []
 }
 
 const RESULT: AiCheckResult = {
@@ -137,6 +139,7 @@ const RESULT: AiCheckResult = {
 const props = (p: Partial<AiCheckPanelProps> = {}): AiCheckPanelProps => ({
   dir: 'assignment-04',
   preview: PREVIEW,
+  list: sendList(p.preview === undefined ? PREVIEW : p.preview, 'assignment-04'),
   previewLoading: false,
   previewError: null,
   running: false,
@@ -145,6 +148,8 @@ const props = (p: Partial<AiCheckPanelProps> = {}): AiCheckPanelProps => ({
   now: new Date('2026-10-16T11:00:00+08:00'),
   onStart: noop,
   onCancel: noop,
+  onFileChecked: noop,
+  onFolderChecked: noop,
   onOpenFile: noop,
   onConfigureAi: noop,
   ...p
@@ -176,19 +181,25 @@ describe('AiCheckPanel', () => {
     expect(noKey).not.toContain('同意并开始检查')
   })
 
-  it('文件很多时：会发送的排在前面，最多列 50 个，其余的说一句', () => {
-    const skipped = Array.from({ length: 60 }, (_, i) => ({ path: `assignment-04/node_modules/m${i}.js`, size: 1, send: 'over' as const }))
-    const out = html(<AiCheckPanel {...props({ preview: { ...PREVIEW, files: [...skipped, ...PREVIEW.files] } })} />)
-    expect(out.indexOf('answer.md')).toBeLessThan(out.indexOf('m0.js'))
-    expect(out).toContain('long.md')
-    expect(out).toContain('m47.js')
-    expect(out).not.toContain('m48.js')
-    expect(out).toContain('另外还有 13 个文件，都不发送')
-    // 主进程只列出前面一些，其余的给个数；超出文件数上限的说清楚
-    const files = [...PREVIEW.files, { path: 'assignment-04/z.md', size: 5, send: 'count' as const }]
-    const capped = html(<AiCheckPanel {...props({ preview: { ...PREVIEW, files, moreFiles: 4950 } })} />)
-    expect(capped).toContain('超出文件数上限，不发送')
-    expect(capped).toContain('另外还有 4950 个文件，都不发送')
+  it('每个文件、每个子文件夹都能勾选；子文件夹一组一行（收着）；勾上的有超出上限没发的，最上面说一句；主进程没列出的给个数', () => {
+    const many = Array.from({ length: 60 }, (_, i) => ({ path: `assignment-04/node_modules/m${i}.js`, size: 1, send: 'over' as const }))
+    const files = [...PREVIEW.files, { path: 'assignment-04/z.md', size: 5, send: 'count' as const }, ...many]
+    const out = html(<AiCheckPanel {...props({ preview: { ...PREVIEW, files, moreFiles: 4950 } })} />)
+    expect(out).toContain('aria-label="发送 answer.md"')
+    expect(out).toContain('aria-label="发送 node_modules/ 里的文件"')
+    expect(out.indexOf('z.md')).toBeLessThan(out.indexOf('node_modules/'))
+    expect(out).toContain('超出文件数上限，不发送')
+    expect(out).toContain('60 个文件，超出上限，不发送')
+    expect(out).toContain('1 个文件，不是文本，不发送')
+    expect(out).toContain('aria-expanded="false"')
+    expect(out).not.toContain('m0.js')
+    expect(out).toContain('勾选的文件里有 61 个超出了发送上限，没有发送')
+    expect(out).toContain('另外还有 4950 个文件，都不发送')
+    // 取消勾选的：不再算超出
+    const off = html(<AiCheckPanel {...props({ preview: { ...PREVIEW, files, exclude: ['assignment-04/node_modules/', 'assignment-04/z.md'] } })} />)
+    expect(off).toContain('60 个文件，不发送')
+    expect(off).not.toContain('超出了发送上限')
+    expect(off).not.toContain('超出文件数上限')
   })
 
   it('检查中：可以取消，不显示旧结果', () => {

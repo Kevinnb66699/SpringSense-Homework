@@ -359,6 +359,7 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
     <AiCheckPanel
       dir={dir}
       preview={check.preview}
+      list={check.list}
       previewLoading={check.previewLoading}
       previewError={check.previewError}
       running={check.running}
@@ -366,6 +367,8 @@ function Workspace({ courseId, dir, openPath }: { courseId: string; dir: string;
       error={checkError?.message ?? null}
       onStart={(consent) => void check.start(consent)}
       onCancel={check.cancel}
+      onFileChecked={(path, include) => void check.setFile(path, include)}
+      onFolderChecked={(prefix, include) => void check.setFolder(prefix, include)}
       onOpenFile={(path) => void tabs.open(path)}
       onConfigureAi={() => void navigate('/settings')}
       unavailable={noCheck ? MANUAL_NO_AI_CHECK : undefined}

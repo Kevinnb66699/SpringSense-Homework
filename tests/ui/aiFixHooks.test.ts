@@ -39,7 +39,7 @@ beforeEach(() => {
       cancelFix: vi.fn(async () => {})
     }
   }
-  vi.doMock('react', () => ({ useRef: (v: unknown) => ({ current: v }), useCallback: (fn: unknown) => fn }))
+  vi.doMock('react', () => ({ useRef: (v: unknown) => ({ current: v }), useCallback: (fn: unknown) => fn, useMemo: (fn: () => unknown) => fn() }))
   vi.doMock(R + 'lib/api', () => ({ api, ApiError: class extends Error {} }))
   vi.doMock(R + 'lib/feedback', () => ({ useFeedback: () => ({ error: vi.fn() }) }))
   // 真的 store，只是 hook 换成直接读它现在的状态（测试里的 React 没有 useSyncExternalStore）
