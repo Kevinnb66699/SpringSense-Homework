@@ -10,6 +10,7 @@
  * Vditor 看到「只有一个元素、里面只有一个 <pre>」就当成从 IDE 复制的代码，用纯文字整个放进一个代码块：ChatGPT 网页复制的回答外面整个包着一层 <div>，
  * 回答里正好有一个代码块时整个回答成了一个代码块。代码块外面还有字时在最后加一个空段落（notWholeCode），Lute 转出来没有它。
  * ChatGPT 等 AI 的回答里 \( … \)、\[ … \] 包着的公式换成 Lute 认的公式（$…$、$$…$$），不然粘贴进来是乱码（markdownPasteMath.ts）；剪贴板里只有纯文字时也换；
+ * 飞书消息里复制的（每一行一个写着 white-space: pre 的 <span>）：换行换成 <br>（preLines），不然几行连成一行；
  * 粘贴到公式的原文里时只放公式原文。编辑器自己复制的（复制时加上 OWN_COPY 标记）照原样粘贴。
  * 另外：光标在空的一段里（回车后）粘贴好几段时，Vditor 把它们插在这一段后面，留下一个空行，存出来多一个空行；粘贴完这一段还空着就去掉（watchPaste）
  */
@@ -174,6 +175,69 @@ function notWholeCode(body: HTMLElement): void {
   body.append(body.ownerDocument.createElement('p'))
 }
 
+/**
+ * 样式里写着保留换行（white-space: pre、pre-wrap、pre-line、break-spaces）的字里的换行换成 <br>：飞书消息复制出来的每一行是一个这样的 <span>，
+ * 行和行之间是只有一个换行的 <span>。Vditor 先删掉 style，Lute 再把这些换行当成空格，整段话连成一行（「…总功：\[…\]证明：…」）。
+ * 换成 <br> 后和原文一样：一个换行是同一段里换行，空一行是分段。代码、公式里的不动。
+ * 一段字开头的 Tab 换成空格：Lute 把挨着前面元素的那段字开头的 Tab 去掉，「\(x\)	力	矢量」这样一行换完公式成了「$x$力	矢量」。
+ * 只有 - 或 = 的一行紧接在有字的一行下面（通知里的分隔线「----------」、邮件签名「--」）：Lute 会把它当成上面那段的标题下划线，整段成了标题，
+ * 前面多空一行（多一个 <br>）：分隔线还是分隔线，上面的字还是正文
+ */
+function preLines(body: HTMLElement): void {
+  const doc = body.ownerDocument
+  const texts: Text[] = []
+  const walker = doc.createTreeWalker(body, NodeFilter.SHOW_TEXT)
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) if (/\n|^\t/.test((n as Text).data)) texts.push(n as Text)
+  const made: HTMLBRElement[] = []
+  for (const t of texts) {
+    const el = t.parentElement
+    if (!el || el.closest('pre, code, textarea, script, style, math, .katex, .language-math')) continue
+    // 最近一个写了 white-space 的（写着 normal 的就不算）
+    let ws = ''
+    for (let e: HTMLElement | null = el; e && e !== body && !ws; e = e.parentElement) ws = e.style.whiteSpace
+    if (!/^(pre|pre-wrap|pre-line|break-spaces)$/.test(ws)) continue
+    const nodes: Node[] = []
+    t.data
+      .replace(/^\t+/, ' ')
+      .split(/\r?\n/)
+      .forEach((line, i) => {
+        if (i) {
+          const br = doc.createElement('br')
+          made.push(br)
+          nodes.push(br)
+        }
+        if (line) nodes.push(doc.createTextNode(line))
+      })
+    t.replaceWith(...nodes)
+  }
+  // 分隔线紧接在字下面：前面多空一行（见上面）。一行可以跨好几个 <span>（飞书每一行一个），用 Range 取两个 <br> 之间的字
+  const brs = Array.from(body.querySelectorAll('br'))
+  const range = doc.createRange()
+  const blockOf = (n: Node): Element => (n instanceof Element ? n : n.parentElement)?.closest(LINE_BLOCK) ?? body
+  // 第 from 个、第 to 个 <br> 之间的字（不跨过 at 所在的块，块的开头、结尾也算边界）
+  const line = (from: number, to: number, at: HTMLBRElement): string => {
+    const a = brs[from]
+    const b = brs[to]
+    const block = blockOf(at)
+    if (a && blockOf(a) === block) range.setStartAfter(a)
+    else range.setStart(block, 0)
+    if (b && blockOf(b) === block) range.setEndBefore(b)
+    else range.setEnd(block, block.childNodes.length)
+    return range.toString()
+  }
+  for (const br of made) {
+    const i = brs.indexOf(br)
+    if (!/^ {0,3}(?:-+|=+)[ \t]*$/.test(line(i, i + 1, br)) || !line(i - 1, i, br).trim()) continue
+    // 只有换行的 <span>（飞书行和行之间的）里连着两个 <br>，Lute 只算一个换行：放到这个 <span> 外面
+    const host = br.parentElement
+    if (host && host !== blockOf(br) && !(host.textContent ?? '').trim()) host.after(doc.createElement('br'))
+    else br.after(doc.createElement('br'))
+  }
+}
+
+/** 算「一行」时的块：两个 <br> 之间的字不跨过它们 */
+const LINE_BLOCK = 'address, article, aside, blockquote, dd, div, dl, dt, figcaption, figure, footer, h1, h2, h3, h4, h5, h6, header, li, main, nav, p, section, td, th'
+
 /** 剪贴板里的 HTML 理好给 Vditor（见文件开头）；cell：粘贴到表格格子里（公式都写成行内的）。不用改时返回 null */
 export function normalizePasteHtml(html: string, cell = false, math = true): string | null {
   if (!html.trim()) return null
@@ -183,6 +247,8 @@ export function normalizePasteHtml(html: string, cell = false, math = true): str
   const before = body.innerHTML
   // 0. AI 回答里的公式换成 Lute 认的公式元素（markdownPasteMath.ts；math 是 false：用户选了保留原样）
   if (math) mathElements(body, cell)
+  // 0b. 写着保留换行的字（飞书消息）里的换行换成 <br>（见 preLines）
+  preLines(body)
   const each = (selector: string, fn: (el: HTMLElement) => void, reverse = false): void => {
     const list = Array.from(body.querySelectorAll<HTMLElement>(selector))
     for (const el of reverse ? list.reverse() : list) if (el.isConnected && !inCode(el)) fn(el)

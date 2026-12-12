@@ -344,23 +344,65 @@ export function mathElements(body: HTMLElement, cell = false): number {
     el.replaceWith(mathElement(doc, tex, el.getAttribute('data-math-display') === 'true', el.parentElement, cell))
     count++
   }
-  // 没有标记的：一段字里成对的 \(…\)、\[…\]（HTML 里的字就是原文，没有再转义）
-  const texts: Text[] = []
-  const walker = doc.createTreeWalker(body, NodeFilter.SHOW_TEXT)
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) if (/\\[([]/.test((n as Text).data) && plain(n)) texts.push(n as Text)
-  for (const t of texts) {
-    const found = scan(t.data, [], false).filter((f) => f.body.trim())
-    if (!found.length) continue
-    const parts: Node[] = []
-    let last = 0
-    for (const f of found) {
-      if (f.start > last) parts.push(doc.createTextNode(t.data.slice(last, f.start)))
-      parts.push(mathElement(doc, f.body, f.display, t.parentElement, cell))
-      last = f.end
+  // 没有标记的：一段里成对的 \(…\)、\[…\]（HTML 里的字就是原文，没有再转义）。一个公式可以跨好几个文字节点（飞书复制的每一行是一个 <span>，
+  // \[、公式、\] 各在一行里），所以把同一块里连着的字（<br> 算换行）接起来找，再用 Range 把开头到结尾整个换掉。从后往前换，前面的位置不变
+  for (const run of textRuns(body)) {
+    const full = run.map((p) => p.text).join('')
+    if (!/\\[([]/.test(full)) continue
+    const found = scan(full, [], false).filter((f) => f.body.trim())
+    const starts: number[] = []
+    let at = 0
+    for (const p of run) {
+      starts.push(at)
+      at += p.text.length
     }
-    if (last < t.data.length) parts.push(doc.createTextNode(t.data.slice(last)))
-    t.replaceWith(...parts)
-    count += found.length
+    // 第 i 个字在哪个文字节点的第几个（end：算结尾，落在一段字的最后时取这一段，不取下一段的开头）
+    const point = (i: number, end: boolean): { node: Text; offset: number } => {
+      let k = run.length - 1
+      while (k > 0 && (end ? starts[k] >= i : starts[k] > i)) k--
+      const node = run[k].node as Text
+      return { node, offset: i - starts[k] }
+    }
+    for (const f of [...found].reverse()) {
+      const a = point(f.start, false)
+      const b = point(f.end, true)
+      const range = doc.createRange()
+      range.setStart(a.node, a.offset)
+      range.setEnd(b.node, b.offset)
+      const el = mathElement(doc, f.body, f.display, a.node.parentElement, cell)
+      range.deleteContents()
+      range.insertNode(el)
+      count++
+    }
   }
   return count
+}
+
+/** 块（段落、列表项、表格的格子…）：公式不跨过它们的边界 */
+const BLOCK =
+  'address, article, aside, blockquote, dd, details, div, dl, dt, fieldset, figcaption, figure, footer, form, h1, h2, h3, h4, h5, h6, header, hr, li, main, nav, ol, p, section, summary, table, tbody, td, tfoot, th, thead, tr, ul'
+
+/**
+ * body 里按先后连着的几段字：同一块里、中间没有隔着别的块、代码、已经是公式的（plain），就算连着。node 是 null 的是 <br>（算一个换行），
+ * 公式的开头 \、结尾的 ) ] 都是字，不会落在 <br> 上
+ */
+function textRuns(body: HTMLElement): { node: Text | null; text: string }[][] {
+  const runs: { node: Text | null; text: string }[][] = []
+  let run: { node: Text | null; text: string }[] = []
+  let block: Element | null = null
+  const walker = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT)
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const isText = n instanceof Text
+    if (!isText && !(n instanceof HTMLBRElement)) continue
+    const here = (isText ? n.parentElement : (n as Element))?.closest(BLOCK) ?? null
+    if (here !== block || (isText && !plain(n))) {
+      if (run.length) runs.push(run)
+      run = []
+      block = here
+    }
+    if (isText && !plain(n)) continue
+    run.push(isText ? { node: n as Text, text: (n as Text).data } : { node: null, text: '\n' })
+  }
+  if (run.length) runs.push(run)
+  return runs
 }

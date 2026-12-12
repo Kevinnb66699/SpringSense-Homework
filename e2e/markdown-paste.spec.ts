@@ -69,6 +69,15 @@ $$
 
 ` + '```\n\\(这不是公式\\)\n```\n'
 
+/** 飞书消息里复制出来的样子（照真的剪贴板的结构写的）：每一行是一个写着 white-space: pre 的 <span>，行和行之间是只有一个换行的 <span>；公式块的 \[、公式、\] 各占一行 */
+const lark = (line: string): string => `<span class="text-only" style="white-space: pre;">${line}</span><span class="text-only" style="white-space: pre;">\n</span>`
+const FEISHU_MESSAGE =
+  "<meta charset='utf-8'><div dir=\"auto\" class=\"richTextContainer text-align-left\" data-lark-html-role=\"root\">" +
+  ['一、证明', '4. 梯度：理解 \\(\\nabla\\) 算子。', '\\(\\vec F\\)\t力\t矢量', '', '力做的总功：', '\\[', '\\boxed{W_{A\\to B}=K_B-K_A}', '\\]', '', '其中 \\(m\\) 是质量，', '\\[', 'd(\\vec v\\cdot\\vec v)', '=2\\vec v\\cdot d\\vec v', '\\]', '结束。']
+    .map(lark)
+    .join('') +
+  '</div>'
+
 interface Case {
   /** 剪贴板里的内容 */
   data: Record<string, string>
@@ -154,6 +163,22 @@ const CASES: Record<string, Case> = {
     data: { 'text/plain': '价格 $5，数量 \\(q\\)，收入 \\(R=5q\\)。' },
     math: true,
     saved: 'start\n\n价格 \\$5，数量 $q$，收入 $R=5q$。\n'
+  },
+  '飞书消息里复制的（每一行一个 <span>）：跨几行的公式块也换（原来只换了一行里的行内公式），几行字不连成一行': {
+    data: { 'text/html': FEISHU_MESSAGE, 'text/plain': '一、证明\n4. 梯度：理解 \\(\\nabla\\) 算子。' },
+    math: true,
+    saved:
+      'start\n\n一、证明\n4. 梯度：理解 $\\nabla$ 算子。\n$\\vec F$ 力\t矢量\n\n力做的总功：\n\n$$\n\\boxed{W_{A\\to B}=K_B-K_A}\n$$\n\n其中 $m$ 是质量，\n\n$$\nd(\\vec v\\cdot\\vec v)\n=2\\vec v\\cdot d\\vec v\n$$\n\n结束。\n'
+  },
+  '飞书消息里紧接在字下面的分隔线（只有 - 或 =）：上面的字不变成标题（Lute 会当成标题下划线），分隔线前面空一行': {
+    data: {
+      'text/html':
+        "<meta charset='utf-8'><div dir=\"auto\" class=\"richTextContainer text-align-left\" data-lark-html-role=\"root\">" +
+        ['通知', '明天上午 9 点交作业', '----------', '班长', '', 'Thanks,', 'Bob', '--', 'Sent from my iPhone'].map(lark).join('') +
+        '</div>',
+      'text/plain': '通知\n明天上午 9 点交作业\n----------\n班长'
+    },
+    saved: 'start\n\n通知\n明天上午 9 点交作业\n\n---\n\n班长\n\nThanks,\nBob\n\n--\nSent from my iPhone\n'
   },
   '从 ChatGPT 拖进来：和粘贴一样': {
     enter: false,
