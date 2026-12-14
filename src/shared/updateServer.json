@@ -1,0 +1,5 @@
+{
+  "bases": ["https://dl.s2i2.si/springsense-homework/", "https://homework.jiling.chat/updates/"],
+  "r2": { "bucket": "s2i2-hotupdate", "prefix": "springsense-homework/" },
+  "legacy": { "host": "ubuntu@124.221.78.13", "root": "/var/www/springsense-homework", "url": "https://homework.jiling.chat/" }
+}

@@ -32,7 +32,7 @@ import { createMemoReminderScheduler, type MemoReminderScheduler } from './core/
 import { cleanupMemoImages, ensureMemosMigrated, serveMemoImage } from './core/memos'
 import { createReminderScheduler, type ReminderScheduler } from './core/reminders'
 import { createTerminalManager, type TerminalManager } from './core/terminal'
-import { createUpdater, updateBaseFromEnv } from './core/updater'
+import { createUpdater, updateBasesFromEnv } from './core/updater'
 import { applyDockIcon } from './dockIcon'
 import { registerApi, registerFileImport } from './ipc'
 import { keepNotification } from './notifications'
@@ -631,7 +631,7 @@ async function start(): Promise<void> {
     shell: shellInfo,
     hotRoot: join(app.getPath('userData'), 'hot'),
     shellOut: process.env.SPRINGSENSE_SHELL_OUT ?? null,
-    base: updateBaseFromEnv(),
+    bases: updateBasesFromEnv(),
     fetch: (url, init) => net.fetch(url, init),
     relaunch() {
       relaunchOnQuit = true

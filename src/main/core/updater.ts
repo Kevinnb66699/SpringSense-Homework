@@ -1,5 +1,6 @@
 // 热更新（应用代码这一侧，本身也会被热更新）：检查 latest.json → 下载更新包 → 校验签名和哈希 → 解包到 userData/hot/<版本>
 // → 记为 pending，提示"重启以更新"；下次启动由启动器（src/boot）校验后加载。和安装包不兼容的版本只提示下载新安装包。
+// 更新服务地址只写在 src/shared/updateServer.json（发布脚本也读它）：按先后试，前面的连不上才用后面的（见 fetchLatest）
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
@@ -19,9 +20,14 @@ import {
   type BundleManifest,
   type ShellInfo
 } from '../../boot/hot'
+import updateServer from '@shared/updateServer.json'
 import type { AppContext } from './context'
 
-export const DEFAULT_UPDATE_BASE = 'https://homework.jiling.chat/updates/'
+/**
+ * 默认的更新服务地址，按先后试：新的下载站（Cloudflare R2），连不上时用原来的服务器。每个地址下面都是 latest.json 和 bundles/，
+ * 两边发布同样的文件（scripts/release-hot.mjs）。旧版本的应用只认原来的地址：靠原来的服务器发来的热更新换成这一份
+ */
+export const DEFAULT_UPDATE_BASES: readonly string[] = updateServer.bases
 const FIRST_CHECK_DELAY = 15_000
 const CHECK_INTERVAL = 6 * 3600e3
 
@@ -34,8 +40,8 @@ export interface UpdaterDeps {
   hotRoot: string
   /** 安装包自带代码的目录（out），从这里复制编辑器资源 */
   shellOut: string | null
-  /** 更新服务地址；null = 关闭 */
-  base: string | null
+  /** 更新服务地址，按先后试；空的 = 关闭 */
+  bases: readonly string[]
   publicKey?: string
   /** 检查和下载更新用的 fetch（默认 ctx.fetch）。应用里传 Electron 的 net.fetch：走系统代理设置，需要代理才能上网的网络也能更新 */
   fetch?: (url: string, init?: RequestInit) => Promise<Response>
@@ -58,11 +64,15 @@ export interface Updater {
   start(): () => void
 }
 
-/** 更新服务地址：默认 https；SPRINGSENSE_UPDATE_URL 可改（off = 关闭；http 只允许本机，供测试） */
-export function updateBaseFromEnv(env: NodeJS.ProcessEnv = process.env): string | null {
+/** 更新服务地址（按先后试）：默认 DEFAULT_UPDATE_BASES；SPRINGSENSE_UPDATE_URL 可换成一个地址（off = 关闭；http 只允许本机，供测试）。不合格的地址不用 */
+export function updateBasesFromEnv(env: NodeJS.ProcessEnv = process.env): string[] {
   const raw = env.SPRINGSENSE_UPDATE_URL
-  if (raw === 'off') return null
-  const url = raw || DEFAULT_UPDATE_BASE
+  if (raw === 'off') return []
+  return (raw ? [raw] : DEFAULT_UPDATE_BASES).map(normalizeBase).filter((b): b is string => b !== null)
+}
+
+/** 地址要是 https（http 只允许本机），末尾补上 /；不合格返回 null */
+function normalizeBase(url: string): string | null {
   let u: URL
   try {
     u = new URL(url)
@@ -90,7 +100,7 @@ export function updateErrorMessage(err: unknown): string {
 export function createUpdater(deps: UpdaterDeps): Updater {
   const { ctx, current, shell, hotRoot } = deps
   const fetchUpdate = deps.fetch ?? ((url: string, init?: RequestInit) => ctx.fetch(url, init))
-  let state: UpdateState = { status: shell && deps.base ? 'idle' : 'disabled', current, checkedAt: null }
+  let state: UpdateState = { status: shell && deps.bases.length ? 'idle' : 'disabled', current, checkedAt: null }
   let running: Promise<UpdateState> | null = null
   /** 这个进程的界面报告过就绪 */
   let ready = false
@@ -101,33 +111,71 @@ export function createUpdater(deps: UpdaterDeps): Updater {
     return state
   }
 
+  /**
+   * 按先后从各个地址取 latest.json：连不上、超时、服务返回错误、内容不是 JSON（比如网页拦截）时换下一个，都不行时报最后一个的错。
+   * 取到了就不再换（签名不对直接报错，不拿别的地址的来顶）
+   */
+  async function fetchLatest(): Promise<{ signed: unknown; base: string }> {
+    let failure: unknown = new Error('没有可用的更新服务地址')
+    for (const base of deps.bases) {
+      try {
+        const res = await fetchUpdate(`${base}latest.json`, { headers: { 'cache-control': 'no-cache' }, signal: AbortSignal.timeout(20_000) })
+        if (!res.ok) throw new Error(`更新服务返回 ${res.status}`)
+        return { signed: (await res.json()) as unknown, base }
+      } catch (err) {
+        failure = err
+      }
+    }
+    throw failure
+  }
+
+  /**
+   * 下载更新包：先从给出 latest.json 的地址下，不行（连不上、大小或哈希不对）再试别的地址——包的路径是相对地址，每个地址下面都有同样的包，
+   * 内容由签名过的 latest.json 里的大小和哈希把关，从哪下都一样
+   */
+  async function fetchBundle(m: BundleManifest, from: string, onProgress: (percent: number) => void): Promise<Buffer> {
+    let failure: unknown = null
+    for (const base of [from, ...deps.bases.filter((b) => b !== from)]) {
+      try {
+        const data = await download(`${base}${bundlePath(m)}`, m.bundle.size, onProgress)
+        if (data.length !== m.bundle.size || sha256(data) !== m.bundle.sha256) throw new Error('更新包校验失败（哈希不一致），已放弃')
+        return data
+      } catch (err) {
+        failure = err
+      }
+    }
+    throw failure
+  }
+
   async function doCheck(): Promise<UpdateState> {
-    if (!shell || !deps.base) return set({ status: 'disabled' })
+    if (!shell || !deps.bases.length) return set({ status: 'disabled' })
     const prev = state
     set({ status: 'checking', version: state.version, notes: state.notes })
     const checkedAt = ctx.now().toISOString()
     try {
-      const res = await fetchUpdate(`${deps.base}latest.json`, { headers: { 'cache-control': 'no-cache' }, signal: AbortSignal.timeout(20_000) })
-      if (!res.ok) throw new Error(`更新服务返回 ${res.status}`)
-      const signed = (await res.json()) as unknown
+      const { signed, base } = await fetchLatest()
       const m = verifySigned(signed, deps.publicKey)
       if (!m) throw new Error('更新信息的签名不对，已忽略')
+      const hot = readState(hotRoot)
+      // 已经下载好、等重启的版本比这份 latest.json 还新（两个地址一时不同步：发布时先传新的下载站，这次只有落后的那个地址答应了）：
+      // 照旧「重启以更新」，不被旧的顶掉、删掉，也不说「已是最新」
+      if (hot.pending && compareVersions(hot.pending, m.version) > 0 && compareVersions(hot.pending, current.code) > 0) {
+        const pending = verifyInstalled(versionDir(hotRoot, hot.pending), hot.pending, shell, deps.publicKey)
+        if (pending) return set({ status: 'ready', version: pending.version, notes: pending.notes, checkedAt })
+      }
       if (compareVersions(m.version, current.code) <= 0) return set({ status: 'up-to-date', checkedAt })
       if (m.shell !== shell.fingerprint) {
         const url = m.installer?.url && /^https:\/\//.test(m.installer.url) ? m.installer.url : null
         return set({ status: 'installer-required', version: m.version, notes: m.notes, installerUrl: url, checkedAt })
       }
       const dir = versionDir(hotRoot, m.version)
-      const hot = readState(hotRoot)
       // 在这台电脑上启动失败过的版本不再安装（否则会反复"重启以更新 → 失败 → 退回"），等下一个版本
       if (hot.bad.includes(m.version))
         return set({ status: 'error', message: `新版本 ${m.version} 在这台电脑上没能正常启动，已退回当前版本，等下一个版本再更新`, checkedAt })
       if (hot.pending === m.version && verifyInstalled(dir, m.version, shell, deps.publicKey))
         return set({ status: 'ready', version: m.version, notes: m.notes, checkedAt })
       set({ status: 'downloading', version: m.version, notes: m.notes, percent: 0, checkedAt })
-      const data = await download(`${deps.base}${bundlePath(m)}`, m.bundle.size, (percent) =>
-        set({ status: 'downloading', version: m.version, notes: m.notes, percent, checkedAt })
-      )
+      const data = await fetchBundle(m, base, (percent) => set({ status: 'downloading', version: m.version, notes: m.notes, percent, checkedAt }))
       install(m, signed as object, data)
       cleanup()
       return set({ status: 'ready', version: m.version, notes: m.notes, checkedAt })

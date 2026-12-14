@@ -1,4 +1,4 @@
-// 打包版的热更新：本地更新服务器 → 检查更新 → 下载并校验 → 重启后运行新版本（不访问 homework.jiling.chat）。
+// 打包版的热更新：本地更新服务器 → 检查更新 → 下载并校验 → 重启后运行新版本（不访问线上的更新服务）。
 // 运行（安装包版本是 package.json 的 version，热更新版本要比它大，用 ~/.springsense-homework 里的真实私钥签名）：
 //   npm run dist:mac
 //   node scripts/release-hot.mjs --version <比安装包大的版本，如 0.2.11> --dry-run --no-build --out .tmp/hot
@@ -18,7 +18,10 @@ test.skip(!process.env.E2E_EXECUTABLE || !HOT_DIR, '需要打包好的应用（E
 
 /** 安装包版本（npm run dist:mac 用的 package.json）和热更新包的版本 */
 const SHELL_VERSION = (JSON.parse(readFileSync(join(__dirname, '..', 'package.json'), 'utf8')) as { version: string }).version
-const HOT_VERSION = HOT_DIR ? (JSON.parse((JSON.parse(readFileSync(join(HOT_DIR, 'latest.json'), 'utf8')) as { manifest: string }).manifest) as { version: string }).version : ''
+const HOT_MANIFEST = HOT_DIR
+  ? (JSON.parse((JSON.parse(readFileSync(join(HOT_DIR, 'latest.json'), 'utf8')) as { manifest: string }).manifest) as { version: string; bundle: { path: string } })
+  : null
+const HOT_VERSION = HOT_MANIFEST?.version ?? ''
 const re = (v: string): string => v.replace(/\./g, '\\.')
 
 let server: Server
@@ -54,7 +57,8 @@ test('检查更新 → 下载好新版本 → 重启后运行新版本，内置 
   await expect(first.page.getByText(`新版本 ${HOT_VERSION} 已下载好`)).toBeVisible({ timeout: 60_000 })
   await expect(first.page.getByRole('button', { name: new RegExp(`新版本 ${re(HOT_VERSION)}.*重启以更新`) })).toBeVisible()
   expect(requests).toContain('latest.json')
-  expect(requests).toContain(`bundles/${HOT_VERSION}.ssb`)
+  // 更新包的路径照 latest.json 里写的（bundles/<版本>-<哈希>.ssb）
+  expect(requests).toContain(HOT_MANIFEST?.bundle.path)
   await first.page.screenshot({ path: 'test-results/hot-update-1-ready.png' })
   await first.app.close()
 

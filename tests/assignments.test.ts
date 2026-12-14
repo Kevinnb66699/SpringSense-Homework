@@ -31,7 +31,7 @@ import {
 /** 不带热更新的 app 接口（测试里没有启动器） */
 function appApi(ctx: AppContext): ReturnType<typeof createAppApi> {
   const current = { code: '0.0.0', shell: '0.0.0', source: 'dev' as const }
-  return createAppApi(ctx, createUpdater({ ctx, current, shell: null, hotRoot: join(ctx.paths.userData, 'hot'), shellOut: null, base: null, relaunch: () => {} }))
+  return createAppApi(ctx, createUpdater({ ctx, current, shell: null, hotRoot: join(ctx.paths.userData, 'hot'), shellOut: null, bases: [], relaunch: () => {} }))
 }
 
 const ID = 'student__2026-TEST'

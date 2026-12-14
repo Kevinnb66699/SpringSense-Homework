@@ -7,7 +7,9 @@
 //   npm run release:hot -- --version x.y.z --dry-run --out /tmp/hot-x.y.z --notes "…"   先只生成更新包
 //   npm run release:check -- /tmp/hot-x.y.z     本地：0.2.0 → 线上现在的版本（自动下载）→ 这个更新包（本机起一个更新服务）
 //   npm run release:hot -- --version x.y.z --no-build --notes "…"                       发布
-//   npm run release:check -- live               线上：0.2.0 按默认地址直接更新到线上最新
+//   npm run release:check -- live               线上：0.2.0 按默认地址（它自己带的，原来的服务器）直接更新到线上最新，之后用新版本的地址检查更新
+//   npm run release:check -- live https://dl.s2i2.si/springsense-homework/   同上，但 0.2.0 从给的地址更新（先验证新的下载站：旧版本的应用能不能从那里更新）
+// 输出里的 updateHosts：每一步更新程序请求了哪些地址（看得出是从哪个更新服务更新的）
 // 可选环境变量：CHECK_GITHUB_LOGIN（设置里账号卡片显示谁的头像，默认 Kevinnb66699）。
 // 要的东西：release/mac-arm64 里的 0.2.0 安装包（打包时故意留着做基准）、网络（线上更新包、GitHub 头像、免费 AI 的说明）。
 const { _electron: electron } = require('@playwright/test')
@@ -15,16 +17,19 @@ const { execFileSync, spawnSync } = require('node:child_process')
 const { mkdtempSync, mkdirSync, readFileSync, readdirSync, existsSync, writeFileSync } = require('node:fs')
 const { createServer } = require('node:http')
 const { tmpdir } = require('node:os')
-const { join, resolve } = require('node:path')
+const { dirname, join, resolve } = require('node:path')
 
 const ROOT = join(__dirname, '..')
 const EXE = join(ROOT, 'release/mac-arm64/SpringSense Homework.app/Contents/MacOS/SpringSense Homework')
-const PUBLIC = 'https://homework.jiling.chat/updates/'
+/** 更新服务地址（和应用、发布脚本同一份）：线上的版本从这里按先后取 */
+const UPDATE = JSON.parse(readFileSync(join(ROOT, 'src/shared/updateServer.json'), 'utf8'))
 const LOGIN = process.env.CHECK_GITHUB_LOGIN || 'Kevinnb66699'
 const arg = process.argv[2]
 const live = arg === 'live'
+/** live 后面给了地址：安装包自带的 0.2.0 不按自己的默认地址，改从这个地址更新（SPRINGSENSE_UPDATE_URL，旧版本的应用也认），比如先验证新的下载站 */
+const liveBase = live && process.argv[3] ? process.argv[3].replace(/\/?$/, '/') : null
 if (!arg) {
-  console.error('用法：npm run release:check -- <--dry-run 生成的更新目录> | live')
+  console.error('用法：npm run release:check -- <--dry-run 生成的更新目录> | live [更新服务地址]')
   process.exit(2)
 }
 if (!existsSync(EXE)) {
@@ -94,6 +99,18 @@ function extraLaunch(userData, base, extraEnv) {
 }
 async function launch(userData, base, extraEnv = {}) {
   const app = await electron.launch({ executablePath: EXE, args: [], env: envFor(userData, base, extraEnv), timeout: 60_000 })
+  // 记下更新程序请求了哪些地址（latest.json、更新包）：看得出这一步是从哪个更新服务更新的。应用里的更新程序用的是 Electron 的 net.fetch
+  await app
+    .evaluate(({ net }) => {
+      const orig = net.fetch.bind(net)
+      globalThis.__updateUrls = []
+      net.fetch = (input, init) => {
+        const url = typeof input === 'string' ? input : input.url
+        if (/\/latest\.json$|\.ssb$/.test(url)) globalThis.__updateUrls.push(url)
+        return orig(input, init)
+      }
+    })
+    .catch(() => {})
   // 隐藏窗口时关闭前的询问是系统对话框：「有未保存的修改」一律「不保存」
   await app.evaluate(({ dialog }) => {
     const show = dialog.showMessageBox.bind(dialog)
@@ -108,6 +125,15 @@ async function launch(userData, base, extraEnv = {}) {
   return { app, page }
 }
 const nav = (page, name) => page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name, exact: true })
+/** 这个应用的更新程序请求过的地址，写成「主机/路径最后一段」 */
+const updateUrls = (a) =>
+  a.app
+    .evaluate(() => globalThis.__updateUrls ?? [])
+    .then((urls) => urls.map((u) => `${new URL(u).host}/…/${u.split('/').pop()}`))
+    .catch(() => ['（没记下）'])
+
+/** 更新程序请求过的地址：每一步一组（out.updateHosts） */
+const hosts = {}
 
 async function updateTo(userData, base, from, to, fromLabel) {
   const a = await launch(userData, base)
@@ -116,9 +142,25 @@ async function updateTo(userData, base, from, to, fromLabel) {
     await a.page.getByText(`当前版本 ${from}（${fromLabel}）`).waitFor({ timeout: 15_000 })
     await a.page.getByRole('button', { name: '检查更新' }).click()
     await a.page.getByText(`新版本 ${to} 已下载好`).waitFor({ timeout: 90_000 })
+    hosts[`${from} → ${to}`] = await updateUrls(a)
   } finally {
     await a.app.close()
   }
+}
+
+/** 线上的 latest.json：按先后试各个更新服务地址（给了 liveBase 只用它），返回内容和答应的地址 */
+async function liveLatest() {
+  let failure = null
+  for (const base of liveBase ? [liveBase] : UPDATE.bases) {
+    try {
+      const res = await fetch(`${base}latest.json`, { headers: { 'cache-control': 'no-cache' }, signal: AbortSignal.timeout(20_000) })
+      if (!res.ok) throw new Error(`${base}latest.json 返回 ${res.status}`)
+      return { latest: await res.json(), base }
+    } catch (err) {
+      failure = err
+    }
+  }
+  throw failure
 }
 
 const PDF = `%PDF-1.4
@@ -420,18 +462,21 @@ async function typeRightOfFormula(page, fx) {
 ;(async () => {
   const out = {}
   if (live) {
-    TARGET = versionOf(await (await fetch(PUBLIC + 'latest.json')).json())
+    const { latest, base } = await liveLatest()
+    TARGET = versionOf(latest)
+    out.liveBase = base
   } else {
     const dir = resolve(arg)
     TARGET = versionOf(JSON.parse(readFileSync(join(dir, 'latest.json'), 'utf8')))
     // 线上现在的版本：下载到临时目录，先更新到它
     const prevDir = join(WORK, 'prev')
     mkdirSync(join(prevDir, 'bundles'), { recursive: true })
-    const latest = await (await fetch(PUBLIC + 'latest.json')).json()
+    const { latest, base: from } = await liveLatest()
     PREV = versionOf(latest)
     const bundlePath = JSON.parse(latest.manifest).bundle.path
+    mkdirSync(dirname(join(prevDir, bundlePath)), { recursive: true })
     writeFileSync(join(prevDir, 'latest.json'), JSON.stringify(latest))
-    writeFileSync(join(prevDir, bundlePath), Buffer.from(await (await fetch(PUBLIC + bundlePath)).arrayBuffer()))
+    writeFileSync(join(prevDir, bundlePath), Buffer.from(await (await fetch(from + bundlePath)).arrayBuffer()))
     if (PREV === TARGET) throw new Error(`线上已经是 ${TARGET} 了：本地实测要在发布之前跑`)
     root = prevDir
     out.nextRoot = dir
@@ -442,15 +487,16 @@ async function typeRightOfFormula(page, fx) {
   const fxDir = mkdtempSync(join(WORK, 'fx-'))
   const fx = fixtures(fxDir)
   const fxEnv = { GIT_CONFIG_GLOBAL: fx.gitconfig, SPRINGSENSE_GITHUB_API_BASE: 'http://127.0.0.1:9' }
-  const base = up ? up.base : null
+  // live：默认地址（null，应用自己的默认）或者命令行给的地址
+  const base = up ? up.base : liveBase
   const hotState = () => JSON.parse(readFileSync(join(userData, 'hot', 'state.json'), 'utf8'))
   const iso = (ms) => new Date(Date.now() + ms).toISOString()
   let a = null
   try {
     if (live) {
-      await updateTo(userData, null, '0.2.0', TARGET, '安装包自带')
-      out.path = `0.2.0 → ${TARGET}（线上）`
-      a = await launch(userData, null, fxEnv)
+      await updateTo(userData, base, '0.2.0', TARGET, '安装包自带')
+      out.path = `0.2.0 → ${TARGET}（线上${liveBase ? `，${liveBase}` : ''}）`
+      a = await launch(userData, base, fxEnv)
       await addCourse(a, fx)
     } else {
       await updateTo(userData, base, '0.2.0', PREV, '安装包自带')
@@ -570,6 +616,8 @@ async function typeRightOfFormula(page, fx) {
     await page.getByRole('button', { name: '检查更新' }).click()
     await page.getByText('已是最新版本').waitFor({ timeout: 30_000 })
     out.upToDate = true
+    hosts[`${TARGET}：检查更新`] = await updateUrls(a)
+    out.updateHosts = hosts
 
     // 作业广场（0.2.33 起）：最后再开一次，GitHub 接口用真的（上面为了离线指到了 127.0.0.1:9）。读得到真的仓库
     //（这里的 Token 是假的：401 后不带 Token 再读），不是「还没开放」、不是读不了。只读，不发东西

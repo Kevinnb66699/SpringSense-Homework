@@ -68,18 +68,24 @@ Windows 安装包的配置已写好（`electron-builder.yml`），但**必须在
 
 ## 发布更新（热更新）
 
-应用启动 15 秒后、之后每 6 小时检查 `https://homework.jiling.chat/updates/latest.json`，有新版本就在后台下载、校验签名和哈希，顶栏出现「新版本 x · 重启以更新」，重启后生效。新版本启动失败（加载时报错，或 90 秒内界面没显示出来）会自动退回上一个能用的版本，这个版本以后也不再安装。设置页的「关于与更新」可以看当前版本、手动检查更新。
+应用启动 15 秒后、之后每 6 小时检查更新：先问新的下载站 `https://dl.s2i2.si/springsense-homework/latest.json`，连不上时再问原来的服务器 `https://homework.jiling.chat/updates/latest.json`（地址只写在 `src/shared/updateServer.json`，应用和发布脚本都读它）。有新版本就在后台下载、校验签名和哈希，顶栏出现「新版本 x · 重启以更新」，重启后生效。新版本启动失败（加载时报错，或 90 秒内界面没显示出来）会自动退回上一个能用的版本，这个版本以后也不再安装。设置页的「关于与更新」可以看当前版本、手动检查更新。
 
 ```bash
 npm run release:keygen                                        # 只做一次：生成签名密钥
-npm run release:hot -- --version 0.2.1 --notes "修复了……"    # 构建 → 签名 → 上传，已安装的应用会收到更新
+npm run release:hot -- --version 0.2.1 --notes "修复了……"    # 构建 → 签名 → 先传新的下载站、再传原来的服务器
 npm run release:hot -- --version 0.2.1 --dry-run              # 只生成到 release/hot/，不上传
+npm run release:hot -- --version 0.2.1 --target r2            # 只传一边（r2 / legacy，默认两边都传）
+npm run release:check -- live https://dl.s2i2.si/springsense-homework/   # 安装包自带的 0.2.0（旧代码）从新的下载站更新
 ```
 
 - 签名私钥在 `~/.springsense-homework/update-signing.pem`，**只在这台电脑上，务必备份**（丢了就只能发新安装包换公钥）；公钥在 `src/boot/updateKey.ts`，随安装包发布。
 - 只有应用代码（主进程、界面）能热更新。Electron、内置 git、编辑器资源、运行时依赖或启动器（`src/boot/`）变了，安装包兼容指纹（`scripts/shell-fingerprint.mjs`）就会变：先把 `package.json` 的 version 改成新版本、`npm run dist:mac` 打新安装包，再 `npm run release:hot -- --version <新版本> --installer "release/SpringSense Homework-<新版本>-arm64.dmg"`，旧版本的应用会提示下载新安装包。
-- 热更新的版本号要比安装包版本大，每次发布都要比服务器上的大（`--force` 可以覆盖）。
-- 更新服务器：`ubuntu@124.221.78.13` 上的 nginx 站点 `springsense-homework`，文件在 `/var/www/springsense-homework/{updates,downloads}`。环境变量 `SPRINGSENSE_UPDATE_URL` 可以换更新地址（`off` = 不检查，E2E 默认关闭）。
+- 热更新的版本号要比安装包版本大，每次发布都要比服务器上的大（两边都看，`--force` 可以覆盖）。更新包的文件名带版本号和内容哈希（`bundles/<版本>-<哈希>.ssb`），版本清单是单独的 `latest.json`（签过名）。
+- 新的下载站：Cloudflare R2 存储桶 `s2i2-hotupdate` 的 `springsense-homework/` 下面（`scripts/r2.mjs`，S3 兼容 API，用系统自带的 curl 签名，不用装别的）。凭证放环境变量或 `.env.local`：`R2_ACCOUNT_ID`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`（在 Cloudflare 建只对这个存储桶有「对象读和写」权限的令牌）。存储桶是几个项目共用的，脚本只读写 `springsense-homework/` 下面。更新包只新建、不覆盖，`latest.json` 不缓存、最后才换，换之前先从公开地址下回来核对。
+- 原来的服务器：`ubuntu@124.221.78.13` 上的 nginx 站点 `springsense-homework`，文件在 `/var/www/springsense-homework/{updates,downloads}`。旧版本的应用（还有各个安装包自带的代码）只认这个地址，靠它发的热更新换到新地址：**过渡期每次都两边发**，等新的安装包换掉旧的、这里的请求少了，再把 `/updates/` 改成跳转到新地址（不要删：同一个站点上还有免费 AI 的转发 `/ai/v1/`）。
+- 只传一边：`--target r2` 随时可以；`--target legacy` 要加 `--force`（0.2.47 起的应用先问新的下载站，那里答应了就不再问原来的服务器，只传原来的服务器它们看不到）。新安装包（`--installer`）现在还是放在原来的服务器上，学生平时从 GitHub 的发版仓库下载安装包。
+- 两个地址一时不同步（发布时先传新的下载站；后面的地址落后）：应用里已经下载好、等重启的新版本不会被落后的地址上的旧版本顶掉。
+- 环境变量 `SPRINGSENSE_UPDATE_URL` 可以换成一个更新地址（`off` = 不检查，E2E 默认关闭）。
 
 ## 第一次打开安装包
 

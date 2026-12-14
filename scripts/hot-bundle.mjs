@@ -49,11 +49,13 @@ export function unknownRequires(files, dependencies) {
 
 /**
  * 打包并签名。privateKey：PEM 字符串或 KeyObject。
- * 返回 { latest: latest.json 的内容, bundle: 更新包, bundlePath: 相对于 updates/ 的路径 }
+ * 返回 { latest: latest.json 的内容, bundle: 更新包, bundlePath: 相对于更新服务地址（latest.json 所在的目录）的路径 }。
+ * 更新包的文件名带版本号和内容哈希的前 8 位（bundles/<版本>-<哈希>.ssb）：同一个版本重新打包（--force 重发）是另一个文件名，
+ * 下载站、浏览器缓存里的旧包不会顶替新的；客户端照 latest.json 里写的路径下载，不用改
  */
 export function packBundle({ files, version, shell, notes = null, installer = null, privateKey, publishedAt = new Date().toISOString() }) {
   const bundle = gzipSync(Buffer.concat(files.map((f) => f.data)), { level: 9 })
-  const bundlePath = `bundles/${version}.ssb`
+  const bundlePath = `bundles/${version}-${sha256(bundle).slice(0, 8)}.ssb`
   const manifest = JSON.stringify({
     format: 1,
     version,
