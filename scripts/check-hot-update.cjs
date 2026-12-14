@@ -141,7 +141,14 @@ async function updateTo(userData, base, from, to, fromLabel) {
     await nav(a.page, '设置').click()
     await a.page.getByText(`当前版本 ${from}（${fromLabel}）`).waitFor({ timeout: 15_000 })
     await a.page.getByRole('button', { name: '检查更新' }).click()
-    await a.page.getByText(`新版本 ${to} 已下载好`).waitFor({ timeout: 90_000 })
+    try {
+      await a.page.getByText(`新版本 ${to} 已下载好`).waitFor({ timeout: 90_000 })
+    } catch (err) {
+      // 没等到：把设置页上更新那一块的字、更新程序请求过的地址带进错误里（看得出是连不上、校验失败还是别的）
+      const text = await a.page.locator('main').innerText().catch(() => '')
+      const status = text.split('\n').filter((l) => /版本|更新|连不上|超时|失败|不对|返回/.test(l) && !/GitHub|DeepSeek|密钥/.test(l))
+      throw new Error(`${from} → ${to} 没等到「已下载好」。设置页：${status.join(' | ').slice(0, 400)}；请求：${(await updateUrls(a)).join('，')}（${err.message.split('\n')[0]}）`)
+    }
     hosts[`${from} → ${to}`] = await updateUrls(a)
   } finally {
     await a.app.close()
