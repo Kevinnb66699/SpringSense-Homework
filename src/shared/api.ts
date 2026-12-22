@@ -45,6 +45,7 @@ import type {
   ImportResult,
   MoveChoice,
   MoveResult,
+  NotesFolder,
   RefreshState,
   ReminderSettings,
   RemoveResult,
@@ -246,6 +247,17 @@ export interface Api {
     /** 备忘录的偏好（完成的要不要自动排到最下面） */
     prefs(): Promise<MemoPrefs>
     setAutoSort(on: boolean): Promise<MemoPrefs>
+  }
+  /** 「笔记」页的文件夹。里面的文件用 files / tabs / positions 的接口读写：courseId 传 NotesFolder.id，作业文件夹 dir 传 ''（整个笔记文件夹） */
+  notes: {
+    folder(): Promise<NotesFolder>
+    /** 换成 path（已有的文件夹；null = 用回默认的），原来的文件夹不动；不合适的报错说明原因 */
+    setFolder(path: string | null): Promise<NotesFolder>
+    /**
+     * 自动保存。id：NotesFolder.id；saved：编辑器上次读到、存好的内容。磁盘上已经不是它了（在别的程序、别的电脑上改过）：
+     * 先把那一份另存在旁边（kept：它的路径），再写，两份都在
+     */
+    save(id: string, path: string, content: string, saved: string): Promise<{ kept: string | null }>
   }
   /** 手动添加的作业（存在这台电脑上的 manual-assignments.json；每次有变化发 manual-assignments-changed）。每一期的卡片由界面按当前时间算 */
   manual: {

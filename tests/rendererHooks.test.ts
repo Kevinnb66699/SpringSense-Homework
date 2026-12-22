@@ -727,6 +727,386 @@ describe('离开页面时的自动保存', () => {
   })
 })
 
+describe('笔记：停笔后自动保存（useEditorTabs 的 autosave）', () => {
+  /** 自动保存走 notes.save（带上编辑器上次读到、存好的内容） */
+  let save: ReturnType<typeof vi.fn>
+  async function note(autosave = true) {
+    const { useEditorTabs } = await load('hooks/useEditorTabs')
+    save = vi.fn(async () => ({ kept: null }))
+    Object.assign(api, { notes: { save } })
+    api.files.read.mockResolvedValue(text('old'))
+    const onFilesChanged = vi.fn()
+    const h = rt.mount(() => useEditorTabs('~notes-1', { autosave, onFilesChanged }))
+    await h.current.open('a.md')
+    await flush()
+    vi.useFakeTimers()
+    return { h, onFilesChanged }
+  }
+  afterEach(() => vi.useRealTimers())
+
+  it('最后一次输入过了 1 秒才存，接着打字就重新等；存好后不再是未保存', async () => {
+    const { h, onFilesChanged } = await note()
+    h.current.change('a.md', 'n')
+    await vi.advanceTimersByTimeAsync(900)
+    h.current.change('a.md', 'new')
+    await vi.advanceTimersByTimeAsync(900)
+    expect(save).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(save.mock.calls).toEqual([['~notes-1', 'a.md', 'new', 'old']])
+    expect(onFilesChanged).toHaveBeenCalledWith('a.md')
+    expect(h.current.tabs[0]).toMatchObject({ text: 'new', saved: 'new', saving: false })
+    expect(lastUnsaved()).toBe(false)
+  })
+
+  it('Markdown 编辑器晚一点才报告内容：从输入的时候算起，存的是编辑器里最新的', async () => {
+    const { h } = await note()
+    h.current.registerGetter('a.md', () => 'typed')
+    h.current.markEdited('a.md')
+    await vi.advanceTimersByTimeAsync(800)
+    h.current.change('a.md', 'typed')
+    await vi.advanceTimersByTimeAsync(200)
+    expect(save.mock.calls).toEqual([['~notes-1', 'a.md', 'typed', 'old']])
+  })
+
+  it('等着自动保存时改了名：存到新的位置', async () => {
+    const { h } = await note()
+    h.current.change('a.md', 'new')
+    h.current.renamePath('a.md', '数学/a.md')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(save.mock.calls).toEqual([['~notes-1', '数学/a.md', 'new', 'old']])
+  })
+
+  it('关闭标签时没存完的先存好，不问；存不了才问', async () => {
+    const { h } = await note()
+    h.current.change('a.md', 'new')
+    await vi.advanceTimersByTimeAsync(0)
+    save.mockRejectedValueOnce(new Error('找不到笔记文件夹'))
+    feedback.confirm.mockResolvedValueOnce(false)
+    await h.current.close('a.md')
+    expect(feedback.error).toHaveBeenCalledTimes(1)
+    expect(feedback.confirm).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(h.current.tabs).toHaveLength(1)
+    await h.current.close('a.md')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(feedback.confirm).toHaveBeenCalledTimes(1)
+    expect(save).toHaveBeenLastCalledWith('~notes-1', 'a.md', 'new', 'old')
+    expect(h.current.tabs).toHaveLength(0)
+  })
+
+  it('离开页面时没存完的马上存，只存一次', async () => {
+    const { h } = await note()
+    h.current.change('a.md', 'new')
+    await vi.advanceTimersByTimeAsync(0)
+    h.unmount()
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(save.mock.calls).toEqual([['~notes-1', 'a.md', 'new', 'old']])
+  })
+
+  it('从磁盘重新读的时候保存过：读到的旧内容不盖掉编辑器里的', async () => {
+    const { h } = await note()
+    let finishRead!: (c: unknown) => void
+    api.files.read.mockImplementationOnce(() => new Promise((r) => (finishRead = r)))
+    const reading = h.current.reloadFromDisk(null, false)
+    h.current.change('a.md', 'new')
+    await vi.advanceTimersByTimeAsync(1000)
+    finishRead(text('old'))
+    await reading
+    await vi.advanceTimersByTimeAsync(0)
+    expect(h.current.tabs[0]).toMatchObject({ text: 'new', saved: 'new', revision: 0 })
+  })
+
+  /** 存得慢（正在复制很多文件、磁盘慢）：每次保存等手动放行 */
+  function slowSaves(): { wrote: string[]; finish(): Promise<void> } {
+    const wrote: string[] = []
+    const waiting: (() => void)[] = []
+    save.mockImplementation((_id: string, _p: string, content: string) => new Promise((r) => waiting.push(() => (wrote.push(content), r({ kept: null })))))
+    return {
+      wrote,
+      finish: async () => {
+        waiting.shift()?.()
+        await vi.advanceTimersByTimeAsync(0)
+      }
+    }
+  }
+
+  it('点了关闭、还在存的时候又打了字：存到没有剩下的才关', async () => {
+    const { h } = await note()
+    const disk = slowSaves()
+    h.current.change('a.md', 'v1')
+    await vi.advanceTimersByTimeAsync(0)
+    const closing = h.current.close('a.md')
+    await vi.advanceTimersByTimeAsync(0)
+    h.current.change('a.md', 'v1 又打的')
+    await vi.advanceTimersByTimeAsync(0)
+    await disk.finish()
+    expect(h.current.tabs).toHaveLength(1)
+    await disk.finish()
+    await closing
+    await vi.advanceTimersByTimeAsync(0)
+    expect(disk.wrote).toEqual(['v1', 'v1 又打的'])
+    expect(h.current.tabs).toHaveLength(0)
+    expect(feedback.confirm).not.toHaveBeenCalled()
+  })
+
+  it('还有排着队的保存时离开页面：最后写进去的是最新的，不会被排队的旧内容盖掉', async () => {
+    const { h } = await note()
+    const disk = slowSaves()
+    h.current.change('a.md', 'v1')
+    await vi.advanceTimersByTimeAsync(1000)
+    h.current.change('a.md', 'v1 v2')
+    await vi.advanceTimersByTimeAsync(1000)
+    // 编辑器里最新的还没报告（Vditor 晚约 800ms），离开后编辑器就取不到了
+    h.current.registerGetter('a.md', () => 'v1 v2 v3')
+    h.current.markEdited('a.md')
+    const { registerGetter } = h.current
+    h.unmount()
+    registerGetter('a.md', null)
+    for (let i = 0; i < 4; i++) await disk.finish()
+    expect(disk.wrote.at(0)).toBe('v1')
+    expect(disk.wrote.at(-1)).toBe('v1 v2 v3')
+    expect(disk.wrote).not.toContain('v1 v2')
+    // 每次都带上磁盘上现在的内容，不会把自己刚写的当成别处改的
+    expect(save.mock.calls.map((c) => c[3])).toEqual(['old', ...disk.wrote.slice(0, -1)])
+  })
+
+  it('在别处改过：说一声那一份另存成了什么，文件栏里看得到', async () => {
+    const { h, onFilesChanged } = await note()
+    save.mockResolvedValueOnce({ kept: 'a（别处改的）.md' })
+    h.current.change('a.md', 'new')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(feedback.warning).toHaveBeenCalledWith('「a.md」在别处改过，那一份另存成了「a（别处改的）.md」')
+    expect(onFilesChanged).toHaveBeenCalledWith('a（别处改的）.md')
+    expect(h.current.tabs[0]).toMatchObject({ saved: 'new' })
+  })
+
+  it('文件夹暂时找不到（移动硬盘拔了）：从磁盘重新读时标签都留着；文件真的没了才关', async () => {
+    const { h } = await note()
+    api.files.read.mockRejectedValueOnce(new FakeApiError('找不到笔记文件夹：/Volumes/U'))
+    await h.current.reloadFromDisk(null, false)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(h.current.tabs).toHaveLength(1)
+    api.files.read.mockRejectedValueOnce(new FakeApiError('文件不存在或已被删除'))
+    await h.current.reloadFromDisk(null, false)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(h.current.tabs).toHaveLength(0)
+  })
+
+  it('还在存的时候 ⌘Z 改回了原样：写完再存一次，磁盘上也是改回来的（关闭标签、离开页面、留在页面都一样）', async () => {
+    for (const how of ['close', 'leave', 'stay'] as const) {
+      const { h } = await note()
+      const disk = slowSaves()
+      h.current.change('a.md', '删掉了一段')
+      await vi.advanceTimersByTimeAsync(1000)
+      h.current.change('a.md', 'old')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(lastUnsaved()).toBe(true)
+      const closing = how === 'close' ? h.current.close('a.md') : undefined
+      if (how === 'leave') h.unmount()
+      if (how === 'stay') await vi.advanceTimersByTimeAsync(1000)
+      await disk.finish()
+      await disk.finish()
+      await closing
+      await vi.advanceTimersByTimeAsync(0)
+      expect(disk.wrote).toEqual(['删掉了一段', 'old'])
+      expect(save.mock.calls.map((c) => c[3])).toEqual(['old', '删掉了一段'])
+      if (how === 'stay') expect(h.current.tabs[0]).toMatchObject({ text: 'old', saved: 'old' })
+      expect(lastUnsaved()).toBe(false)
+      if (how !== 'leave') h.unmount()
+      vi.useRealTimers()
+    }
+  })
+
+  it('没存上：标签记下来、通知页面看看文件夹还在不在；再打字就不算了', async () => {
+    const { useEditorTabs } = await load('hooks/useEditorTabs')
+    await note()
+    const onSaveFailed = vi.fn()
+    const h = rt.mount(() => useEditorTabs('~notes-1', { autosave: true, onSaveFailed }))
+    await h.current.open('a.md')
+    save.mockRejectedValueOnce(new Error('找不到笔记文件夹'))
+    h.current.change('a.md', 'new')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(onSaveFailed).toHaveBeenCalledTimes(1)
+    expect(h.current.tabs[0]).toMatchObject({ failed: true, saving: false })
+    h.current.change('a.md', 'new2')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(h.current.tabs[0]!.failed).toBe(false)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(h.current.tabs[0]).toMatchObject({ failed: false, saved: 'new2' })
+  })
+
+  /** 有记着的标签的「笔记」页 */
+  async function notesPage() {
+    const { useEditorTabs } = await load('hooks/useEditorTabs')
+    const h = rt.mount(() => useEditorTabs('~notes-1', { autosave: true, memoryKey: '~notes-1' }))
+    await vi.advanceTimersByTimeAsync(0)
+    return h
+  }
+
+  it('离开页面时没存上（文件夹不见了）：先留着，退出前照样会问；回来时放回编辑器接着存', async () => {
+    await note()
+    api.tabs.get.mockResolvedValue({ paths: ['a.md'], active: 'a.md' })
+    const h = await notesPage()
+    save.mockRejectedValue(new Error('找不到笔记文件夹'))
+    h.current.change('a.md', '拔了硬盘以后打的')
+    await vi.advanceTimersByTimeAsync(0)
+    h.unmount()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(feedback.error).toHaveBeenLastCalledWith(expect.anything(), '「a.md」还没存上，先留着，回到「笔记」页会接着存')
+    expect(lastUnsaved()).toBe(true)
+    const quitting = saveAll()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(await quitting).toBe(false)
+    save.mockResolvedValue({ kept: null })
+    const back = await notesPage()
+    expect(back.current.tabs[0]).toMatchObject({ path: 'a.md', text: '拔了硬盘以后打的', saved: 'old' })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(save).toHaveBeenLastCalledWith('~notes-1', 'a.md', '拔了硬盘以后打的', 'old')
+    expect(back.current.tabs[0]).toMatchObject({ saved: '拔了硬盘以后打的' })
+    expect(lastUnsaved()).toBe(false)
+  })
+
+  it('没回「笔记」页就退出、选了保存：留着的那一份存进去', async () => {
+    const { h } = await note()
+    h.current.change('a.md', 'new')
+    await vi.advanceTimersByTimeAsync(0)
+    save.mockRejectedValueOnce(new Error('磁盘已满'))
+    h.unmount()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(lastUnsaved()).toBe(true)
+    const quitting = saveAll()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(await quitting).toBe(true)
+    expect(save).toHaveBeenLastCalledWith('~notes-1', 'a.md', 'new', 'old')
+    expect(lastUnsaved()).toBe(false)
+  })
+
+  it('换文件夹时选了「不保存」：离开时不再存，也不报错', async () => {
+    const { h } = await note()
+    h.current.change('a.md', 'new')
+    await vi.advanceTimersByTimeAsync(0)
+    h.current.discard()
+    h.unmount()
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(save).not.toHaveBeenCalled()
+    expect(feedback.error).not.toHaveBeenCalled()
+    expect(lastUnsaved()).toBe(false)
+  })
+
+  it('离开时的保存还没写完就回来点开这篇：等它写完再读', async () => {
+    const { h } = await note()
+    const disk = slowSaves()
+    h.current.change('a.md', 'new')
+    await vi.advanceTimersByTimeAsync(0)
+    h.unmount()
+    api.tabs.get.mockResolvedValue(null)
+    const back = await notesPage()
+    api.files.read.mockClear()
+    api.files.read.mockImplementation(async () => text(disk.wrote.at(-1) ?? 'old'))
+    void back.current.open('a.md')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(api.files.read).not.toHaveBeenCalled()
+    await disk.finish()
+    expect(back.current.tabs[0]).toMatchObject({ text: 'new', saved: 'new' })
+  })
+
+  it('作业不自动保存：照旧等 ⌘S', async () => {
+    const { h } = await note(false)
+    h.current.change('a.md', 'new')
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(api.files.write).not.toHaveBeenCalled()
+  })
+})
+
+describe('笔记：文件栏（useFileTree 的 notes）', () => {
+  it('noteFileName：没写扩展名的加 .md，写了的不动；名字里的点不当成扩展名', async () => {
+    const { noteFileName } = await load('hooks/useFileTree')
+    for (const [typed, name] of [
+      ['线性代数', '线性代数.md'],
+      ['第 1.2 节', '第 1.2 节.md'],
+      ['v2.0', 'v2.0.md'],
+      ['Week3.Notes', 'Week3.Notes.md'],
+      ['论文.tex', '论文.tex'],
+      ['a.md', 'a.md'],
+      ['A.TXT', 'A.TXT'],
+      ['data.csv', 'data.csv']
+    ])
+      expect(noteFileName(typed), typed).toBe(name)
+  })
+
+  it('新建、改名时加上 .md（文件夹、不是 Markdown 的不加）；以 . 开头的不让起；提示里说笔记文件夹的名字', async () => {
+    // 建好、改好后的淡入按 --ss-motion 算多久（见 useOpenMotion 的 motionMs）
+    vi.stubGlobal('document', { documentElement: {} })
+    vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '0ms' }))
+    const { useFileTree } = await load('hooks/useFileTree')
+    const files = api.files as typeof api.files & Record<'create' | 'rename', ReturnType<typeof vi.fn>>
+    files.create = vi.fn(async () => {})
+    files.rename = vi.fn(async () => {})
+    files.tree.mockResolvedValue({ name: '笔记本', path: '', type: 'dir', children: [] })
+    const h = rt.mount(() => useFileTree('~notes-1', '', { notes: '笔记本' }))
+    await flush()
+    const submit = async (name: string): Promise<void> => {
+      await flush()
+      await h.current.submitDialog(name)
+      await flush()
+    }
+    h.current.openCreate('file')
+    await submit('.隐藏')
+    expect(feedback.warning).toHaveBeenCalledWith(expect.stringContaining('不能以 . 开头'))
+    await submit(' 线代 ')
+    expect(files.create).toHaveBeenLastCalledWith('~notes-1', '线代.md', 'file', '')
+    h.current.openCreate('dir', '数学')
+    await submit('第一章')
+    expect(files.create).toHaveBeenLastCalledWith('~notes-1', '数学/第一章', 'dir', '')
+    h.current.openRename({ name: '线代.md', path: '数学/线代.md', type: 'file' })
+    await submit('线性代数')
+    expect(files.rename).toHaveBeenLastCalledWith('~notes-1', '数学/线代.md', '数学/线性代数.md', '')
+    h.current.openRename({ name: 'Makefile', path: 'Makefile', type: 'file' })
+    await submit('makefile2')
+    expect(files.rename).toHaveBeenLastCalledWith('~notes-1', 'Makefile', 'makefile2', '')
+
+    importFiles.mockResolvedValue({ items: [{ path: '讲义.pdf', type: 'file' }], skipped: [] })
+    await h.current.importFiles('', [fakeFile('讲义.pdf', { path: '/Users/me/讲义.pdf' })])
+    expect(feedback.success).toHaveBeenLastCalledWith('已复制「讲义.pdf」到 笔记本/')
+  })
+})
+
+describe('重命名之前先收好编辑器里的内容（beforeRename）', () => {
+  it('改好了：先收好、再改名、标签换了路径才放行，等着的保存拿到新的路径；没改成也放行，按原来的路径存', async () => {
+    vi.stubGlobal('document', { documentElement: {} })
+    vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '0ms' }))
+    const { useFileTree } = await load('hooks/useFileTree')
+    const calls: unknown[] = []
+    const files = api.files as typeof api.files & Record<'rename', ReturnType<typeof vi.fn>>
+    files.rename = vi.fn(async () => void calls.push('rename'))
+    files.tree.mockResolvedValue({ name: 'a1', path: 'a1', type: 'dir', children: [] })
+    const opts = {
+      beforeRename: vi.fn(async (path: string) => {
+        calls.push(['before', path])
+        return (moves: unknown) => void calls.push(['release', moves])
+      }),
+      onRenamed: () => void calls.push('renamed')
+    }
+    const h = rt.mount(() => useFileTree('c1', 'a1', opts))
+    await flush()
+    const rename = async (name: string): Promise<void> => {
+      h.current.openRename({ name: 'a.md', path: 'a1/a.md', type: 'file' })
+      await flush()
+      await h.current.submitDialog(name)
+      await flush()
+    }
+    await rename('b.md')
+    expect(calls).toEqual([['before', 'a1/a.md'], 'rename', 'renamed', ['release', [{ from: 'a1/a.md', to: 'a1/b.md' }]]])
+    calls.length = 0
+    files.rename.mockRejectedValueOnce(new Error('已存在同名文件或文件夹'))
+    await rename('c.md')
+    expect(calls).toEqual([
+      ['before', 'a1/a.md'],
+      ['release', []]
+    ])
+  })
+})
+
 describe('编辑区标签：拖动换顺序、记住打开的标签（这次运行期间，记在主进程里）', () => {
   const KEY = 'c1/hw1'
   const paths = (h: { current: { tabs: { path: string }[] } }): string[] => h.current.tabs.map((t) => t.path)

@@ -244,6 +244,10 @@ describe('文件栏里的小判断：点的时候按着哪个键、哪些拖不�
     expect(dropHintOf({ dir: 'a/images/old', ok: false }, null)).toEqual({ text: '不能把文件夹移到它自己里面', denied: true })
     expect(dropHintOf(null, 'a/docs')).toEqual({ text: '松开鼠标，复制到「docs」文件夹', denied: false })
     expect(dropHintOf(null, null)).toBeNull()
+    // 笔记：最外层（''）显示文件夹的名字
+    expect(dropHintOf({ dir: '', ok: true }, null, '我的笔记')).toEqual({ text: '松开鼠标，移到「我的笔记」', denied: false })
+    expect(dropHintOf(null, '', '我的笔记')).toEqual({ text: '松开鼠标，复制到「我的笔记」文件夹', denied: false })
+    expect(moveMessage([{ from: '数学/a.md', to: 'a.md' }], '', 0, '我的笔记')).toBe('已移到「我的笔记」')
   })
 })
 

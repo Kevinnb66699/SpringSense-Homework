@@ -101,9 +101,9 @@ export function dropCheck(items: TreeDragItem[], dest: string): 'ok' | 'same' | 
  * 文件栏底部的提示：tree = 在文件栏里拖着（松手会移到哪，见 useTreeDrag 的 target），finder = 从 Finder 拖进来松手会复制到的文件夹；
  * denied = 不能放（红色）。都没有是 null
  */
-export function dropHintOf(tree: { dir: string; ok: boolean } | null, finder: string | null): { text: string; denied: boolean } | null {
-  if (tree) return { text: tree.ok ? `松开鼠标，移到「${baseName(tree.dir)}」` : '不能把文件夹移到它自己里面', denied: !tree.ok }
-  return finder !== null ? { text: `松开鼠标，复制到「${baseName(finder)}」文件夹`, denied: false } : null
+export function dropHintOf(tree: { dir: string; ok: boolean } | null, finder: string | null, rootName = ''): { text: string; denied: boolean } | null {
+  if (tree) return { text: tree.ok ? `松开鼠标，移到「${baseName(tree.dir) || rootName}」` : '不能把文件夹移到它自己里面', denied: !tree.ok }
+  return finder !== null ? { text: `松开鼠标，复制到「${baseName(finder) || rootName}」文件夹`, denied: false } : null
 }
 
 /** 下一个要问的重名（按顺序）；都定了是 null */
@@ -138,9 +138,10 @@ export function expandedAfter(keys: string[], moves: { from: string; to: string 
 }
 
 /** 移好了的提示：已移到「images」/ 已把 3 项移到「images」；重名改了名字、替换了的说一下 */
-export function moveMessage(moved: { from: string; to: string }[], dest: string, replaced: number): string {
+export function moveMessage(moved: { from: string; to: string }[], dest: string, replaced: number, rootName = ''): string {
   const renamed = moved.filter((m) => baseName(m.from) !== baseName(m.to))
-  const head = moved.length === 1 ? `已移到「${baseName(dest)}」` : `已把 ${moved.length} 项移到「${baseName(dest)}」`
+  const where = baseName(dest) || rootName
+  const head = moved.length === 1 ? `已移到「${where}」` : `已把 ${moved.length} 项移到「${where}」`
   const notes = [
     renamed.length === 1 ? `重名的改叫「${baseName(renamed[0].to)}」` : renamed.length ? `${renamed.length} 项重名的名字后面加了编号` : '',
     replaced ? `替换了 ${replaced} 项（原来的会移到废纸篓）` : ''

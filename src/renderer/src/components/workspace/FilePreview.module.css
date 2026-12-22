@@ -180,6 +180,7 @@
   color: var(--ss-text-3);
 }
 .fileNote {
+  max-width: 420px;
   margin-top: 8px;
   font-size: 13px;
   line-height: 20px;

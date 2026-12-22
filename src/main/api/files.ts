@@ -8,7 +8,7 @@ export function createFilesApi(ctx: AppContext): Api['files'] {
   return {
     tree: (courseId, dir) => files.tree(ctx, courseId, dir),
     read: (courseId, path) => files.read(ctx, courseId, path),
-    write: (courseId, path, content) => files.write(ctx, courseId, path, content),
+    write: async (courseId, path, content) => void (await files.write(ctx, courseId, path, content)),
     create: (courseId, path, type, dir) => fileHistory.create(ctx, courseId, path, type, dir),
     rename: (courseId, from, to, dir) => fileHistory.rename(ctx, courseId, from, to, dir),
     remove: (courseId, input) => fileHistory.remove(ctx, courseId, input),

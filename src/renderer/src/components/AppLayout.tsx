@@ -24,6 +24,7 @@ function pageOf(pathname: string): { title: string; navKey: NavKey | null; fullB
   if (pathname.startsWith('/conflicts/')) return { title: '解决冲突', navKey: null, fullBleed: true }
   if (pathname === '/plaza') return { title: '作业广场', navKey: '/plaza', fullBleed: false }
   if (pathname === '/memos') return { title: '备忘录', navKey: '/memos', fullBleed: false }
+  if (pathname === '/notes') return { title: '笔记', navKey: '/notes', fullBleed: true }
   if (pathname === '/courses') return { title: '课程管理', navKey: '/courses', fullBleed: false }
   if (pathname === '/appearance') return { title: '外观与壁纸', navKey: '/appearance', fullBleed: false }
   if (pathname === '/settings') return { title: '设置', navKey: '/settings', fullBleed: false }
@@ -41,7 +42,7 @@ interface HeaderSlots {
 const HeaderSlotContext = createContext<HeaderSlots | null>(null)
 
 /**
- * 页面自定义顶栏（工作区、冲突页用）：title 替换默认的页面标题（如「‹ 看板 | PHY1 标题 倒计时 状态」），
+ * 页面自定义顶栏（工作区、冲突页、笔记页用）：title 替换默认的页面标题（如「‹ 看板 | PHY1 标题 倒计时 状态」），
  * extra 放在全局刷新左边（如「在 Finder 中打开」）。不渲染 PageHeader 的页面显示默认标题。
  */
 export function PageHeader({ title, extra }: { title?: React.ReactNode; extra?: React.ReactNode }): React.JSX.Element | null {

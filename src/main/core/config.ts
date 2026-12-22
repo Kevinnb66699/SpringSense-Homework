@@ -81,6 +81,8 @@ export interface AppConfig {
    * 不放进 overrides（理由同备忘）；旧版本不认识，原样保留（热更新退回旧版本时只是不用它）。移除课程时删掉那门课的
    */
   courseDeadlines?: Record<string, CourseDeadlineRule>
+  /** 「笔记」页自己选的文件夹（见 notes.ts）；没有 = 默认的「~/SpringSense 笔记」。旧版本不认识，原样保留 */
+  notesFolder?: string
 }
 
 export function defaultConfig(): AppConfig {

@@ -4,8 +4,9 @@ import { api } from '../lib/api'
 import { useFeedback } from '../lib/feedback'
 import { baseName, errorText, isMarkdownPath, isUnder, previewKindOf, type TabKind } from './fileKind'
 import { remapPath } from './treeMove'
+import { useDebouncedCallback } from './useDebounced'
 import { useReadingPositions } from './useReadingPositions'
-import { autosaved, trackAutosave, useUnsavedGuard } from './useUnsavedGuard'
+import { autosaved, keepDraft, takeDrafts, trackAutosave, useUnsavedGuard } from './useUnsavedGuard'
 
 export interface EditorTab {
   path: string
@@ -15,8 +16,12 @@ export interface EditorTab {
   /** 编辑器里刚有输入、还没报告内容（Vditor 的 input 回调有约 800ms 延迟），先按未保存显示 */
   pending?: boolean
   size?: number
+  /** 不是 UTF-8 编码的文本（只在笔记里，不让编辑，见 core/files.ts 的 read） */
+  notUtf8?: boolean
   error?: string
   saving?: boolean
+  /** 自动保存没成功：不会自己再试（再打字、窗口回到前台、点一下才再存） */
+  failed?: boolean
   revision: number // 从磁盘重新载入、改名（移动）时换一个新的（见 nextRevision），编辑器据此重建
   /** 在哪一栏（见 Group）：一个文件只在一栏里打开 */
   group: Group
@@ -44,8 +49,8 @@ export function isDirty(tab: EditorTab): boolean {
 }
 
 /** files.read 读到的内容放进标签 */
-function contentOf(path: string, c: FileContent): Pick<EditorTab, 'kind' | 'text' | 'saved'> | Pick<EditorTab, 'kind' | 'size'> {
-  return c.kind === 'text' ? { kind: isMarkdownPath(path) ? 'markdown' : 'text', text: c.content, saved: c.content } : { kind: 'binary', size: c.size }
+function contentOf(path: string, c: FileContent): Pick<EditorTab, 'kind' | 'text' | 'saved'> | Pick<EditorTab, 'kind' | 'size' | 'notUtf8'> {
+  return c.kind === 'text' ? { kind: isMarkdownPath(path) ? 'markdown' : 'text', text: c.content, saved: c.content } : { kind: 'binary', size: c.size, notUtf8: c.notUtf8 }
 }
 
 /** 主进程 files.read 在文件不存在时的报错（core/files.ts） */
@@ -148,9 +153,16 @@ export function openTabsOf(list: Grouped[], v: GroupView): OpenTabs {
   }
 }
 
+/** 停笔这么久（毫秒）后自动保存（Options 的 autosave） */
+const AUTOSAVE_MS = 1000
+
 interface Options {
-  /** 保存文件、插入图片后调用（刷新文件树与改动列表） */
-  onFilesChanged?(): void
+  /** 保存文件、插入图片后调用（刷新文件树与改动列表）；path = 这个文件 */
+  onFilesChanged?(path: string): void
+  /** 停笔后自动保存（笔记）：关闭标签时没存完的先存好，不问 */
+  autosave?: boolean
+  /** 自动保存没成功（已经提示过了） */
+  onSaveFailed?(): void
   /**
    * 记住打开的标签（`${courseId}/${dir}`）：进来时恢复这个作业上次打开的标签（这次运行期间，记在主进程里），
    * 之后打开、关闭、改名、换顺序都记下来。恢复好之前 restored 为 false
@@ -203,6 +215,8 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
   const bump = (path: string): void => {
     edits.current.set(path, (edits.current.get(path) ?? 0) + 1)
   }
+  // 移动文件时标签的路径会变，所以到时候把没保存的都存一遍，不记是哪一个
+  const autosave = useDebouncedCallback(() => void saveAll(), AUTOSAVE_MS)
 
   const latestValue = (tab: EditorTab): string => {
     try {
@@ -214,6 +228,12 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
 
   /** 按编辑器里的最新内容判断是否有未保存的修改 */
   const dirtyNow = (tab: EditorTab): boolean => isTextTab(tab) && latestValue(tab) !== tab.saved
+  /**
+   * 还没存完：有没保存的修改，或者自动保存正在写。写着的时候又改回了原样（⌘Z）看上去没有修改，但写完磁盘上就是改回之前的，还要再存一次
+   */
+  const unsettled = (tab: EditorTab): boolean => dirtyNow(tab) || (!!optsRef.current.autosave && saves.current.has(tab.path))
+  /** 换笔记文件夹时选了「不保存」：卸载时不再存 */
+  const discarded = useRef(false)
 
   /**
    * 改标签列表（关闭、换顺序、挪到另一栏）：两栏的当前标签、焦点跟着换（见 viewAfter）；左边空了只剩一栏。
@@ -273,7 +293,11 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
     if (!existing) setView((v) => ({ actives: group ? [v.actives[0], path] : [path, v.actives[1]], focused: group }))
     if (preview) return
     try {
-      patch(path, contentOf(path, await api.files.read(courseId, path)))
+      // 刚离开「笔记」页时的自动保存可能还没写完：等它写完再读
+      if (optsRef.current.autosave) await autosaved()
+      const content = contentOf(path, await api.files.read(courseId, path))
+      // 等的时候放回了上次没存好的（见下面恢复标签）：不盖掉
+      if (!tabsRef.current.find((t) => t.path === path)?.kind) patch(path, content)
     } catch (err) {
       patch(path, { error: errorText(err) })
     }
@@ -282,7 +306,8 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
   const close = async (path: string): Promise<void> => {
     const tab = tabsRef.current.find((t) => t.path === path)
     if (!tab) return
-    if (dirtyNow(tab)) {
+    // 自动保存的先存好再关；存不了（已经报过错了）才问
+    if (unsettled(tab) && !(optsRef.current.autosave && (await saveUntilClean(path)))) {
       const ok = await feedback.confirm({
         title: `「${baseName(path)}」还没有保存`,
         content: '关闭后这些修改会丢失。',
@@ -292,6 +317,18 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
       if (!ok) return
     }
     removeTabs((p) => p === path)
+  }
+
+  /**
+   * 写到磁盘。自动保存不是你按的，所以带上 saved（上次读到、存好的内容）：磁盘上已经不是它了（在别的程序、别的电脑上改过），
+   * 主进程先把那一份另存在旁边再写，两份都在
+   */
+  const put = async (path: string, value: string, saved: string): Promise<void> => {
+    if (!optsRef.current.autosave) return api.files.write(courseId, path, value)
+    const { kept } = await api.notes.save(courseId, path, value, saved)
+    if (!kept) return
+    feedback.warning(`「${baseName(path)}」在别处改过，那一份另存成了「${baseName(kept)}」`)
+    optsRef.current.onFilesChanged?.(kept)
   }
 
   const write = async (path: string): Promise<boolean> => {
@@ -305,18 +342,19 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
     }
     patch(path, { saving: true })
     try {
-      await api.files.write(courseId, path, value)
+      await put(path, value, tab.saved)
       // 保存期间又有输入时保留新内容；同时更新 ref，紧接着的检查（如关闭窗口前）能读到
       const clean = edits.current.get(path) === seq
       const done = (t: EditorTab): EditorTab =>
-        t.path === path ? { ...t, saved: value, saving: false, ...(clean ? { text: value, pending: false } : {}) } : t
+        t.path === path ? { ...t, saved: value, saving: false, failed: false, ...(clean ? { text: value, pending: false } : {}) } : t
       tabsRef.current = tabsRef.current.map(done)
       setTabs((ts) => ts.map(done))
-      optsRef.current.onFilesChanged?.()
+      optsRef.current.onFilesChanged?.(path)
       return true
     } catch (err) {
-      patch(path, { saving: false })
+      patch(path, { saving: false, failed: !!optsRef.current.autosave })
       feedback.error(err, '保存失败')
+      optsRef.current.onSaveFailed?.()
       return false
     }
   }
@@ -332,20 +370,29 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
     return next
   }
 
+  /** 存到没有未保存的修改为止：存的时候（磁盘慢、正在复制很多文件）标签还开着，可能又打了字。返回是否成功 */
+  const saveUntilClean = async (path: string): Promise<boolean> => {
+    for (;;) {
+      const tab = tabsRef.current.find((t) => t.path === path)
+      if (!tab || !unsettled(tab)) return true
+      if (!(await save(path))) return false
+    }
+  }
+
   /** 保存所有有未保存修改的标签；ok = 全部成功，saved = 需要写入的文件数 */
   const saveAll = async (): Promise<{ ok: boolean; saved: number }> => {
-    const dirty = tabsRef.current.filter(dirtyNow)
+    const dirty = tabsRef.current.filter(unsettled)
     const results = await Promise.all(dirty.map((t) => save(t.path)))
     return { ok: results.every(Boolean), saved: dirty.length }
   }
 
   /**
    * 从磁盘重新读取已打开的文本标签。paths 为空表示全部；
-   * force=false 时跳过有未保存修改的标签；内容没变且无未保存修改时不重建编辑器；文件已不存在则关闭标签。
+   * force=false 时跳过有未保存修改的（和自动保存正在写的）标签；内容没变且无未保存修改时不重建编辑器；文件已不存在则关闭标签。
    */
   const reloadFromDisk = async (paths: string[] | null, force: boolean): Promise<void> => {
     const targets = tabsRef.current.filter(
-      (t) => isTextTab(t) && (!paths || paths.some((p) => isUnder(t.path, p))) && (force || !dirtyNow(t))
+      (t) => isTextTab(t) && (!paths || paths.some((p) => isUnder(t.path, p))) && (force || !unsettled(t))
     )
     await Promise.all(
       targets.map(async (t) => {
@@ -355,13 +402,16 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
           if (c.kind !== 'text') return
           content = c.content
         } catch (err) {
+          // 笔记文件夹暂时找不到（移动硬盘拔了）：标签留着，放回来接着用（页面上会说，见 useNotesFolder）
+          if (optsRef.current.autosave && errorText(err) !== GONE) return
           removeTabs((p) => p === t.path)
           if (errorText(err) === GONE) positions.forget(t.path)
           return
         }
         // 读取期间可能又有了输入：按最新内容再判断一次
         const cur = tabsRef.current.find((x) => x.path === t.path)
-        if (!cur || (!force && dirtyNow(cur))) return
+        // 读取期间保存过的（自动保存）：读到的可能是保存之前的内容
+        if (!cur || (!force && (unsettled(cur) || cur.saved !== t.saved))) return
         if (content === cur.saved && !dirtyNow(cur)) return
         setTabs((ts) =>
           ts.map((x) =>
@@ -379,7 +429,7 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
     try {
       const data = new Uint8Array(await file.arrayBuffer())
       const r = await api.files.saveImage(courseId, mdPath, file.name || 'image.png', data)
-      optsRef.current.onFilesChanged?.()
+      optsRef.current.onFilesChanged?.(r.path)
       return r.relativePath
     } catch (err) {
       feedback.error(err, '图片保存失败')
@@ -407,16 +457,28 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
   // 父组件的清理先于编辑器卸载执行，此时仍能取到编辑器里的最新内容；写完之前关闭窗口会先等它写完，失败时提示
   useEffect(
     () => () => {
-      const writes = tabsRef.current.filter(dirtyNow).map((t) => {
+      if (discarded.current) return
+      // 编辑器马上卸载，之后取不到最新内容了：先记到标签上（还排着队的保存用它，不会把旧的写回去）
+      tabsRef.current = tabsRef.current.map((t) => (isTextTab(t) ? { ...t, text: latestValue(t) } : t))
+      const writes = tabsRef.current.filter(unsettled).map((t) => {
         const value = latestValue(t)
-        const write = (path: string): Promise<boolean> =>
-          api.files.write(courseId, path, value).then(
-            () => true,
-            (err) => {
-              feedback.error(err, `自动保存「${baseName(t.path)}」失败`)
-              return false
-            }
-          )
+        const write = async (path: string): Promise<boolean> => {
+          // 正在存的、排着队的先存完
+          const before = saves.current.get(path)
+          if (before) await before
+          const saved = tabsRef.current.find((x) => x.path === path)?.saved ?? t.saved
+          if (saved === value) return true
+          try {
+            await put(path, value, saved)
+            return true
+          } catch (err) {
+            if (optsRef.current.autosave) {
+              keepDraft(courseId, { path, text: value, saved })
+              feedback.error(err, `「${baseName(t.path)}」还没存上，先留着，回到「笔记」页会接着存`)
+            } else feedback.error(err, `自动保存「${baseName(t.path)}」失败`)
+            return false
+          }
+        }
         // 正在文件树里移动的：等移好了存到移过去的位置
         const moved = movingDone(t.path)
         return moved ? moved.then((moves) => write(remapPath(t.path, moves))) : write(t.path)
@@ -437,12 +499,19 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
       const groups = saved?.groups ?? [{ paths: saved?.paths ?? [], active: saved?.active ?? null }, { paths: [], active: null }]
       const paths = groups.flatMap((g, i) => g.paths.map((path) => ({ path, group: i as Group })))
       // 刚离开这个作业时的自动保存可能还没写完
-      if (paths.length) await autosaved()
+      if (paths.length || optsRef.current.autosave) await autosaved()
+      if (!alive) return
+      // 上次离开时没能存好的：放回编辑器（照样是没保存的，saved 还是那时磁盘上的内容），接着存
+      const drafts = optsRef.current.autosave ? takeDrafts(courseId) : []
+      const textOf = new Map(drafts.map((d) => [d.path, { kind: isMarkdownPath(d.path) ? 'markdown' : 'text', text: d.text, saved: d.saved } as const]))
+      for (const d of drafts) if (!paths.some((p) => p.path === d.path)) paths.push({ path: d.path, group: 0 })
       const loaded = await Promise.all(
         paths.map(async ({ path, group }): Promise<EditorTab | null> => {
           // 图片、PDF 等照常按扩展名预览（读一下只是看看它还在不在）
           const preview = previewKindOf(path)
           const base = { path, text: '', saved: '', revision: 0, group }
+          const draft = textOf.get(path)
+          if (draft) return { ...base, ...draft }
           try {
             const c = await api.files.read(courseId, path)
             return preview ? { ...base, kind: preview } : { ...base, ...contentOf(path, c) }
@@ -454,7 +523,10 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
           }
         })
       )
-      if (!alive) return
+      if (!alive) {
+        for (const d of drafts) keepDraft(courseId, d)
+        return
+      }
       const keep = loaded.filter((t): t is EditorTab => !!t && !tabsRef.current.some((c) => c.path === t.path))
       if (keep.length) {
         // 当前标签不在了：换成它后面的那个（和关闭标签时一样）
@@ -473,6 +545,17 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
           const right = nextIn(1)
           return { actives: [left, right], focused: right && !v.actives[0] && saved?.focused === 1 ? 1 : 0 }
         })
+      }
+      if (drafts.length) {
+        // 等的时候已经点开了的：换成没存好的那一份
+        const revision = nextRevision()
+        setTabs((cur) =>
+          cur.map((t) => {
+            const draft = textOf.get(t.path)
+            return draft && !isDirty(t) ? { ...t, ...draft, error: undefined, revision } : t
+          })
+        )
+        autosave()
       }
       setRestored(true)
     })()
@@ -536,8 +619,8 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
 
   // 关闭窗口/退出前由主进程询问并请求全部保存；重载页面时拦截。没保存的是哪些文件也报上去（AI 工具不改、不提交它们）
   useUnsavedGuard(
-    tabs.some(isDirty),
-    () => tabsRef.current.some(dirtyNow),
+    tabs.some((t) => isDirty(t) || (!!opts.autosave && !!t.saving)),
+    () => tabsRef.current.some(unsettled),
     async () => (await saveAll()).ok,
     { courseId, paths: tabs.filter(isDirty).map((t) => t.path) }
   )
@@ -573,13 +656,16 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
     canOpenRight,
     change: (path: string, value: string) => {
       bump(path)
-      patch(path, { text: value, pending: false })
+      // Markdown 编辑器晚一点才报告的内容（pending）：从输入的时候（markEdited）算起，不重新等
+      if (opts.autosave && !tabsRef.current.find((t) => t.path === path)?.pending) autosave()
+      patch(path, { text: value, pending: false, failed: false })
     },
     /** 编辑器里刚有输入（内容稍后由 change 报告）：立即标记为未保存 */
     markEdited: (path: string) => {
       bump(path)
+      if (opts.autosave) autosave()
       setTabs((ts) =>
-        ts.some((t) => t.path === path && !t.pending) ? ts.map((t) => (t.path === path ? { ...t, pending: true } : t)) : ts
+        ts.some((t) => t.path === path && (!t.pending || t.failed)) ? ts.map((t) => (t.path === path ? { ...t, pending: true, failed: false } : t)) : ts
       )
     },
     flush,
@@ -590,7 +676,7 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
      */
     async settle(paths: string[], replacing: string[] = []): Promise<(moves: { from: string; to: string }[]) => void> {
       const under = (p: string, list: string[]): boolean => list.some((x) => isUnder(p, x))
-      const unsaved = tabsRef.current.filter((t) => under(t.path, replacing) && dirtyNow(t))
+      const unsaved = tabsRef.current.filter((t) => under(t.path, replacing) && unsettled(t))
       if (!(await Promise.all(unsaved.map((t) => save(t.path)))).every(Boolean)) throw new Error('要拿走的文件有没保存的修改，没能先存好，所以没有动它们')
       flush()
       const all = [...paths, ...replacing]
@@ -605,6 +691,10 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
     },
     save,
     saveAll,
+    /** 没保存的都不要了（马上要卸载，见 useNotesFolder 的 change） */
+    discard: () => {
+      discarded.current = true
+    },
     registerGetter(path: string, getter: ValueGetter | null) {
       if (getter) getters.current.set(path, getter)
       else getters.current.delete(path)

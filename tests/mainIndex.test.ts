@@ -1,4 +1,5 @@
 // 主进程入口 src/main/index.ts：用假的 electron 模块驱动窗口、协议、IPC 事件
+import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -267,6 +268,25 @@ describe('hwfile:// 协议', () => {
     // 仓库内部的符号链接照常可用
     expect((await get('inner-link.txt')).status).toBe(200)
     expect(e.net.fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('笔记里的图片：按现在的笔记文件夹的编号读；别的编号、文件夹外面的不给', async () => {
+    const dir = join(root, 'my-notes')
+    mkdirSync(join(dir, 'assets'), { recursive: true })
+    writeFileSync(join(dir, 'assets', 'a.png'), 'x')
+    writeFileSync(join(root, 'secret.txt'), 's')
+    symlinkSync(join(root, 'secret.txt'), join(dir, 'link.png'))
+    mkdirSync(userData, { recursive: true })
+    writeFileSync(join(userData, 'config.json'), JSON.stringify({ version: 1, courses: [], notesFolder: dir }))
+    const e = await loadMain()
+    const handle = e.protocolHandlers.get('hwfile')!
+    const id = `~notes-${createHash('sha256').update(dir).digest('hex').slice(0, 12)}`
+    const get = (courseId: string, path: string): Promise<Response> => handle({ url: `hwfile://repo/${courseId}/${path}`, headers: new Headers() })
+    expect((await get(id, 'assets/a.png')).status).toBe(200)
+    expect((await get(id, 'link.png')).status).toBe(403)
+    expect((await get(id, '..%2Fsecret.txt')).status).toBe(403)
+    expect((await get('~notes-000000000000', 'assets/a.png')).status).toBe(404)
+    expect(e.net.fetch).toHaveBeenCalledTimes(1)
   })
 
   it('hwfile://classmate/ 交给同学文件的处理：不读本地文件；不认识的同学 404，网页类型 415', async () => {

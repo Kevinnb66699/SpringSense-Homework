@@ -21,6 +21,8 @@ interface Props {
   url: string
   name: string
   size?: number
+  /** 不能预览时说明为什么（不给就说「这种文件不能在应用里预览」） */
+  note?: string | undefined
   onOpenExternal(): void
   onReveal(): void
   onMeta?(meta: PreviewMeta): void
@@ -137,6 +139,7 @@ export default function FilePreview({
   url,
   name,
   size,
+  note,
   onOpenExternal,
   onReveal,
   onMeta,
@@ -227,7 +230,7 @@ export default function FilePreview({
               {typeName(ext)}
               {size !== undefined ? ` · ${formatSize(size)}` : ''}
             </span>
-            <span className={styles.fileNote}>这种文件不能在应用里预览</span>
+            <span className={styles.fileNote}>{note ?? '这种文件不能在应用里预览'}</span>
             <div className={styles.actions}>
               <Button type="primary" icon={<IconExternal size={14} />} onClick={onOpenExternal}>
                 用系统程序打开

@@ -21,7 +21,7 @@ import {
 import { errorDetail, UserError } from './errors'
 import { checkFeedback } from './feedback'
 import { getRepo, NETWORK_UNREACHABLE, TOKEN_INVALID } from './githubApi'
-import { enclosingRepo, isEmptyDir, isInside, isOsJunk, OS_JUNK, planLocalFolder, remoteUrl, resolveReusedUpstream, sameDir, sameRepo } from './localFolder'
+import { enclosingRepo, isEmptyDir, isInside, isOsJunk, OS_JUNK, planLocalFolder, refuseNotesInside, remoteUrl, resolveReusedUpstream, sameDir, sameRepo } from './localFolder'
 import { countCommits, countMyUnpushed, courseRepoProblem, currentBranch, isRepo, ownEntries, statusEntries } from './repo'
 import { systemGitHasConfig } from './settings'
 import { findAutostash, mergeIncoming, mergeWouldDisturb, withFetchLock } from './sync'
@@ -280,6 +280,7 @@ export async function addCourse(ctx: AppContext, input: AddCourseInput): Promise
   // 默认位置已经有这个文件夹时必须是这门课的仓库（自己选的位置在 planLocalFolder 里查过，空文件夹也可以）
   if (!plan && existed && !(isRepo(course.localPath) && (await sameOrigin(ctx, course.localPath, parsed))))
     throw new UserError(`本地目录已存在且不是这门课的仓库：${course.localPath}`)
+  if (!plan) refuseNotesInside(ctx, course.localPath)
   // inspect 期间可能已被并发添加
   if (addedCourse(ctx, parsed)) throw new UserError('这门课已经添加过了')
 

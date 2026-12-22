@@ -16,8 +16,10 @@ import IconButton from './IconButton'
 import styles from './FileTree.module.css'
 
 interface Props {
-  /** 作业文件夹名（树的根） */
+  /** 作业文件夹名（树的根）；「笔记」页是 '' */
   dir: string
+  /** 「笔记」页：笔记文件夹的名字（树的根显示它） */
+  notes?: string
   root: FileNode | null
   loading: boolean
   error: string | null
@@ -42,11 +44,12 @@ interface Props {
   onCollapse(): void
   onRename(node: FileNode): void
   onDelete(node: FileNode): void
-  onHistory(node: FileNode): void
+  /** 不传（笔记没有提交记录）就没有「查看版本历史」 */
+  onHistory?(node: FileNode): void
   onReveal(node: FileNode): void
   onOpenExternal(node: FileNode): void
-  /** 右键「添加到 .gitignore」 */
-  onIgnore(node: FileNode): void
+  /** 右键「添加到 .gitignore」；不传（笔记不提交）就没有这一项 */
+  onIgnore?(node: FileNode): void
   /** 从 Finder 拖进来的文件：复制到 dir（文件夹行 = 这个文件夹，文件行 = 它所在的文件夹，空白处 = 作业文件夹） */
   onDropFiles(dir: string, files: File[]): void
   /** 焦点在文件栏里时粘贴（⌘V）剪贴板里的文件、截图：复制到 dir（和拖进来一样按焦点所在的行算，空白处 = 作业文件夹） */
@@ -82,8 +85,8 @@ interface Row {
 }
 
 /** 右键菜单里新建的两项（文件夹行、作业文件夹那一行和空白处都有） */
-const CREATE_ITEMS: NonNullable<MenuProps['items']> = [
-  { key: 'newFile', label: '新建文件', icon: <IconFilePlus size={15} /> },
+const createItems = (newFile: string): NonNullable<MenuProps['items']> => [
+  { key: 'newFile', label: newFile, icon: <IconFilePlus size={15} /> },
   { key: 'newDir', label: '新建文件夹', icon: <IconFolderPlus size={15} /> }
 ]
 
@@ -107,6 +110,8 @@ function visibleRows(nodes: FileNode[], expanded: Set<string>, depth: number, ou
 /** 左栏：作业文件夹的文件树，带改动标记、工具条和右键菜单 */
 export default function FileTree(props: Props): React.JSX.Element {
   const { root, loading, error } = props
+  const rootName = props.notes ?? props.dir
+  const newFile = props.notes === undefined ? '新建文件' : '新建笔记'
   const [menuFor, setMenuFor] = useState<string | null>(null)
   /** 刚点开（或用右方向键展开）的文件夹：里面新出来的行淡入。放不放在点开时就定好，淡入的时长过了就清掉 */
   const [opened, setOpened] = useState<{ path: string; animate: boolean } | null>(null)
@@ -168,7 +173,7 @@ export default function FileTree(props: Props): React.JSX.Element {
   const target = treeDrag.target
   const dragged = (path: string): boolean => !!treeDrag.dragging?.some((it) => isUnder(path, it.path))
   // 底部的提示：从 Finder 拖进来是复制，在文件栏里拖是移动；出现时淡入，消失时淡出后再拿掉
-  const hint = dropHintOf(target, drop.target)
+  const hint = dropHintOf(target, drop.target, rootName)
   const hintMotion = useOpenMotion(hint !== null)
   const lastHint = useRef({ text: '', denied: false })
   if (hint) lastHint.current = hint
@@ -210,17 +215,21 @@ export default function FileTree(props: Props): React.JSX.Element {
             { key: 'openRight', label: '在右边打开', icon: <IconColumns size={15} />, disabled: gone || !props.canOpenRight(n.path) },
             { type: 'divider' as const }
           ]
-        : [...CREATE_ITEMS, { type: 'divider' as const }]),
+        : [...createItems(newFile), { type: 'divider' as const }]),
       { key: 'rename', label: '重命名', icon: <IconPencil size={15} />, disabled: gone },
       { key: 'delete', label: '删除（移到废纸篓）', icon: <IconTrash size={15} />, disabled: gone, danger: true },
-      ...(file ? [{ type: 'divider' as const }, { key: 'history', label: '查看版本历史', icon: <IconHistory size={15} /> }] : []),
+      ...(file && props.onHistory ? [{ type: 'divider' as const }, { key: 'history', label: '查看版本历史', icon: <IconHistory size={15} /> }] : []),
       { type: 'divider' },
       { key: 'reveal', label: '在 Finder 中显示', icon: <IconFolder size={15} />, disabled: gone },
       ...(file ? [{ key: 'open', label: '用系统程序打开', icon: <IconExternal size={15} />, disabled: gone }] : []),
-      { type: 'divider' },
-      { key: 'ignore', label: '添加到 .gitignore', icon: <IconEyeOff size={15} />, disabled: gone || n.name === '.gitignore' }
+      ...(props.onIgnore
+        ? [
+            { type: 'divider' as const },
+            { key: 'ignore', label: '添加到 .gitignore', icon: <IconEyeOff size={15} />, disabled: gone || n.name === '.gitignore' }
+          ]
+        : [])
     ]
-    const actions: Record<string, (node: FileNode) => void> = {
+    const actions: Record<string, ((node: FileNode) => void) | undefined> = {
       newFile: (node) => props.onCreateIn(node.path, 'file'),
       newDir: (node) => props.onCreateIn(node.path, 'dir'),
       openRight: props.onOpenRight,
@@ -279,11 +288,13 @@ export default function FileTree(props: Props): React.JSX.Element {
     )
   } else {
     body = (
-      <div role="tree" aria-label={`${props.dir} 的文件`} aria-multiselectable="true" className={styles.tree} onKeyDown={onKeyDown}>
+      <div role="tree" aria-label={`${rootName} 的文件`} aria-multiselectable="true" className={styles.tree} onKeyDown={onKeyDown}>
         <div className={styles.rootRow}>
           <IconChevronDown size={14} className={styles.rootChevron} />
           <IconFolderOpen size={16} className={styles.rootFolder} />
-          <span className={styles.rootName}>{props.dir}</span>
+          <span className={styles.rootName} title={props.notes}>
+            {rootName}
+          </span>
         </div>
         {rows.map(({ node: n, depth, changed }) => (
           <Dropdown
@@ -331,7 +342,7 @@ export default function FileTree(props: Props): React.JSX.Element {
             </div>
           </Dropdown>
         ))}
-        {!rows.length && <p className={styles.empty}>文件夹是空的</p>}
+        {!rows.length && <p className={styles.empty}>{props.notes === undefined ? '文件夹是空的' : '还没有笔记'}</p>}
       </div>
     )
   }
@@ -359,7 +370,7 @@ export default function FileTree(props: Props): React.JSX.Element {
           <span>文件</span>
           <HelpHint id="fileUndo" placement="bottomLeft" />
         </span>
-        <IconButton label="新建文件" onClick={props.onNewFile}>
+        <IconButton label={newFile} onClick={props.onNewFile}>
           <IconFilePlus size={16} />
         </IconButton>
         <IconButton label="新建文件夹" onClick={props.onNewFolder}>
@@ -372,11 +383,11 @@ export default function FileTree(props: Props): React.JSX.Element {
           <IconPanelLeftClose size={16} />
         </IconButton>
       </div>
-      {/* 作业文件夹那一行和空白处的右键菜单：新建在作业文件夹里（行的路径都是 dir/…，用 dir 本身标记这个菜单不会撞上） */}
+      {/* 作业文件夹那一行和空白处的右键菜单：新建在作业文件夹里（用 dir 本身标记这个菜单，和行的路径不会撞上） */}
       <Dropdown
         trigger={['contextMenu']}
         menu={{
-          items: CREATE_ITEMS,
+          items: createItems(newFile),
           onClick: ({ key, domEvent }) => {
             domEvent.stopPropagation()
             setMenuFor(null)
@@ -423,7 +434,7 @@ export default function FileTree(props: Props): React.JSX.Element {
       </Dropdown>
       {props.importing ? (
         <div className={styles.dropHint} role="status">
-          正在复制 {props.importing.count} 项到「{baseName(props.importing.dir)}」…
+          正在复制 {props.importing.count} 项到「{baseName(props.importing.dir) || rootName}」…
         </div>
       ) : (
         hintMotion.shown && (

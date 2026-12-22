@@ -12,7 +12,8 @@ import type { FileActionKind, FileHistoryStep, FileUndoResult, ImportResult, Rem
 import { withWorktreeLock, type AppContext } from './context'
 import { UserError } from './errors'
 import * as files from './files'
-import { existsNoFollow, normalizeRepoPath, requireRepoCourse, scheduleNotify } from './files'
+import { existsNoFollow, normalizeRepoPath, requireFolder, scheduleNotify } from './files'
+import { isNotesId, type FolderRef } from './notes'
 
 /** 每份作业最多记这么多步 */
 export const MAX_STEPS = 20
@@ -164,11 +165,14 @@ interface Where {
   realRoot: string
   dir: string
   held: string
+  /** 提示里怎么叫最外面那个文件夹 */
+  topName: string
+  check: FolderRef['check']
 }
 
 function whereOf(ctx: AppContext, courseId: string, dir: string, held: string): Where {
-  const root = requireRepoCourse(ctx, courseId).localPath
-  return { root, realRoot: realpathSync(root), dir, held }
+  const { localPath: root, check } = requireFolder(ctx, courseId)
+  return { root, realRoot: realpathSync(root), dir, held, check, topName: isNotesId(courseId) ? '笔记文件夹' : '作业文件夹' }
 }
 
 const absOf = (w: Where, p: Place): string => (isPath(p) ? join(w.root, p.path) : slotPath(w, p))
@@ -177,12 +181,13 @@ const absOf = (w: Where, p: Place): string => (isPath(p) ? join(w.root, p.path) 
 function checkPath(w: Where, path: string): void {
   if (normalizeRepoPath(path) !== path || path === w.dir || !inside(path, w.dir)) throw new UserError('非法路径')
   assertNoLinks(w.root, w.realRoot, parentOf(path))
+  w.check?.(join(w.root, path), true)
 }
 
-/** 放到 to 时那里已经有了：说是哪个文件夹（作业文件夹在仓库根时说「作业文件夹」） */
-const folderOf = (to: Place): string => {
+/** 放到 to 时那里已经有了：说是哪个文件夹（作业文件夹在仓库根时说「作业文件夹」，笔记说「笔记文件夹」） */
+const folderOf = (w: Where, to: Place): string => {
   const parent = isPath(to) ? parentOf(to.path) : ''
-  return parent ? posix.basename(parent) : '作业文件夹'
+  return parent ? posix.basename(parent) : w.topName
 }
 
 /**
@@ -206,7 +211,7 @@ async function transfer(w: Where, from: Place, to: Place, id: string | null): Pr
   if (isPath(from) && id && cur !== id) throw new UserError(`「${nameOf(from)}」已经被换掉了（在别的程序里替换过，或者之后又移动、替换过），没有动它`)
   const there = await idOf(dst)
   // 不区分大小写的磁盘上只改大小写时，那里就是它自己
-  if (there && there !== cur && !(await clearEmptyDir(src, dst))) throw new UserError(`「${folderOf(to)}」里已经有「${nameOf(to)}」了，没有覆盖它`)
+  if (there && there !== cur && !(await clearEmptyDir(src, dst))) throw new UserError(`「${folderOf(w, to)}」里已经有「${nameOf(to)}」了，没有覆盖它`)
   await fsp.mkdir(dirname(dst), { recursive: true })
   if (isPath(from) && isPath(to)) await fsp.rename(src, dst)
   else await moveEntry(src, dst)
@@ -317,7 +322,7 @@ export const redo = (ctx: AppContext, courseId: string, dir: unknown, id: unknow
 
 /** 新建的、复制进来的（paths）：撤销 = 拿走放着，重做 = 放回来（连同后来写进去的内容）。在工作区锁里调用 */
 async function recordArrived(ctx: AppContext, courseId: string, dir: string, kind: FileActionKind, paths: string[]): Promise<void> {
-  const root = requireRepoCourse(ctx, courseId).localPath
+  const root = requireFolder(ctx, courseId).localPath
   const entry = newEntry(ctx, courseId, dir, kind)
   for (const [i, path] of paths.entries()) {
     entry.names.push(posix.basename(path))
@@ -342,7 +347,7 @@ export async function rename(ctx: AppContext, courseId: string, from: unknown, t
     if (f === t) return
     const entry = newEntry(ctx, courseId, d, 'rename')
     entry.names.push(posix.basename(f))
-    entry.steps.push({ a: { path: f }, b: { path: t }, id: await idOf(join(requireRepoCourse(ctx, courseId).localPath, t)) })
+    entry.steps.push({ a: { path: f }, b: { path: t }, id: await idOf(join(requireFolder(ctx, courseId).localPath, t)) })
     await record(ctx, entry)
   })
 }

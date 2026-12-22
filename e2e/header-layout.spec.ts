@@ -42,6 +42,7 @@ const PAGES: PageCase[] = [
   { name: '作业看板', route: '/', heading: '作业看板', items: ['作业看板', ...RIGHT] },
   { name: '作业广场', route: '/plaza', heading: '作业广场', items: ['作业广场', ...RIGHT] },
   { name: '备忘录', route: '/memos', heading: '备忘录', items: ['备忘录', ...RIGHT] },
+  { name: '笔记', route: '/notes', heading: '笔记', items: ['笔记', '笔记文件夹', ...RIGHT] },
   { name: '课程管理', route: '/courses', heading: '课程管理', items: ['课程管理', ...RIGHT] },
   { name: '外观壁纸', route: '/appearance', heading: '外观与壁纸', items: ['外观与壁纸', ...RIGHT] },
   { name: '设置', route: '/settings', heading: '设置', items: ['设置', ...RIGHT] }

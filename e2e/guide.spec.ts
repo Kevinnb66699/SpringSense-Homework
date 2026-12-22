@@ -82,16 +82,16 @@ test.afterAll(async () => {
 test('第一次打开：引导自动出来，一开始就记下放过了；一步一步亮出界面上的东西，上一步 / 下一步 / ← →', async () => {
   await expect(tour()).toBeVisible({ timeout: 15_000 })
   await expect(tour().getByRole('heading', { name: '欢迎使用 SpringSense Homework' })).toBeVisible()
-  // 一共 12 步（导航栏里有「作业广场」）
-  await expect(tour()).toContainText('第 1 步，共 12 步')
+  // 一共 13 步（导航栏里有「作业广场」）
+  await expect(tour()).toContainText('第 1 步，共 13 步')
   await expect(tour().getByRole('button', { name: '上一步' })).toBeDisabled()
   // 焦点在卡片上（和 antd 的弹窗一样，按钮上不亮焦点框），Enter = 下一步、← 回来
   await expect(tour()).toBeFocused()
   await expect(tour().getByRole('button', { name: '下一步' })).not.toBeFocused()
   await page.keyboard.press('Enter')
-  await expect(tour()).toContainText('第 2 步，共 12 步')
+  await expect(tour()).toContainText('第 2 步，共 13 步')
   await page.keyboard.press('ArrowLeft')
-  await expect(tour()).toContainText('第 1 步，共 12 步')
+  await expect(tour()).toContainText('第 1 步，共 13 步')
   // 按钮和别的弹窗一样是 antd 的（主题里的按钮高度 34px）
   for (const name of ['跳过', '上一步', '下一步']) {
     await expect(tour().getByRole('button', { name })).toHaveClass(/\bant-btn\b/)
@@ -111,7 +111,7 @@ test('第一次打开：引导自动出来，一开始就记下放过了；一�
 
   await tour().getByRole('button', { name: '下一步' }).click()
   await expect(tour().getByRole('heading', { name: '作业看板', exact: true })).toBeVisible()
-  await expect(tour()).toContainText('第 2 步，共 12 步')
+  await expect(tour()).toContainText('第 2 步，共 13 步')
   await spotCovers(nav(page, '作业看板'))
   await page.screenshot({ path: 'test-results/guide-tour-nav.png' })
   await page.emulateMedia({ colorScheme: 'dark' })
@@ -139,14 +139,14 @@ test('第一次打开：引导自动出来，一开始就记下放过了；一�
     await page.keyboard.press('Tab')
     expect(await page.evaluate(() => !!document.activeElement?.closest('[data-guide-tour]'))).toBe(true)
   }
-  // 作业广场、备忘录、课程管理、外观壁纸、设置（导航栏从上到下），最后是「?」
-  for (const title of ['作业广场', '备忘录', '课程管理', '外观壁纸', '设置']) {
+  // 作业广场、备忘录、笔记、课程管理、外观壁纸、设置（导航栏从上到下），最后是「?」
+  for (const title of ['作业广场', '备忘录', '笔记', '课程管理', '外观壁纸', '设置']) {
     await tour().getByRole('button', { name: '下一步' }).click()
     await expect(tour().getByRole('heading', { name: title, exact: true })).toBeVisible()
   }
   await tour().getByRole('button', { name: '下一步' }).click()
   await expect(tour().getByRole('heading', { name: '不会用的时候点这里' })).toBeVisible()
-  await expect(tour()).toContainText('第 12 步，共 12 步')
+  await expect(tour()).toContainText('第 13 步，共 13 步')
   await spotCovers(help())
   await page.screenshot({ path: 'test-results/guide-tour-help.png' })
   // 最后一步：「完成」
@@ -280,7 +280,7 @@ test('「重新看一遍引导」：回到看板从第一步放；中途弹出�
   await page.getByRole('button', { name: '重新看一遍引导' }).click()
   await expect(page.getByRole('banner').getByRole('heading', { name: '作业看板', exact: true })).toBeVisible()
   await expect(tour()).toBeVisible({ timeout: 10_000 })
-  await expect(tour()).toContainText('第 1 步，共 12 步')
+  await expect(tour()).toContainText('第 1 步，共 13 步')
   await tour().getByRole('button', { name: '下一步' }).click()
   await expect(tour().getByRole('heading', { name: '作业看板', exact: true })).toBeVisible()
 
@@ -297,7 +297,7 @@ test('「重新看一遍引导」：回到看板从第一步放；中途弹出�
   // 弹窗关了：从停下的那一步接着放，焦点回到卡片上
   await expect(tour()).toBeVisible({ timeout: 10_000 })
   await expect(tour().getByRole('heading', { name: '作业看板', exact: true })).toBeVisible()
-  await expect(tour()).toContainText('第 2 步，共 12 步')
+  await expect(tour()).toContainText('第 2 步，共 13 步')
   await expect(tour()).toBeFocused()
   await spotCovers(nav(page, '作业看板'))
   await page.keyboard.press('Escape')

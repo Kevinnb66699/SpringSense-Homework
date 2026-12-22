@@ -2,13 +2,14 @@
 import type { PageHelp } from './types'
 
 /** 有帮助的页面（路由见 App.tsx） */
-export type HelpPage = 'board' | 'workspace' | 'conflicts' | 'memos' | 'courses' | 'plaza' | 'appearance' | 'settings' | 'guide'
+export type HelpPage = 'board' | 'workspace' | 'conflicts' | 'memos' | 'notes' | 'courses' | 'plaza' | 'appearance' | 'settings' | 'guide'
 
 /** 现在在哪一页（和 components/AppLayout.tsx 的 pageOf 一样按路径分） */
 export function helpPageOf(pathname: string): HelpPage {
   if (pathname.startsWith('/assignment/')) return 'workspace'
   if (pathname.startsWith('/conflicts/')) return 'conflicts'
   if (pathname === '/memos') return 'memos'
+  if (pathname === '/notes') return 'notes'
   if (pathname === '/courses') return 'courses'
   if (pathname === '/plaza' || pathname.startsWith('/plaza/')) return 'plaza'
   if (pathname === '/appearance') return 'appearance'
@@ -72,6 +73,22 @@ export const PAGE_HELP: Record<HelpPage, PageHelp> = {
       { keys: '`↑` / `↓`', action: '换到上一条 / 下一条' }
     ],
     anchor: 'memos'
+  },
+  notes: {
+    title: '笔记',
+    items: [
+      '自己的 Markdown 笔记，和作业无关；编辑器、标签、分栏都和作业工作区里一样。',
+      '点「新建笔记」起个名字就能写，停笔后自动保存。',
+      '左边文件栏：右键新建、重命名、删除；拖动整理到文件夹里，`⌘Z` 撤销。',
+      '笔记只存在这台电脑上，不会上传。右上角「笔记文件夹」里可以换成别的文件夹，已经有笔记的也行。'
+    ],
+    shortcuts: [
+      { keys: '`⌘S`', action: '马上保存' },
+      { keys: '`⌘F` / `⌥⌘F`', action: '查找 / 替换' },
+      { keys: '`⌘\\`', action: '挪到另一栏' },
+      { keys: '`⌘Z` / `⇧⌘Z`', action: '撤销 / 重做（文件栏里是文件操作）' }
+    ],
+    anchor: 'notes'
   },
   courses: {
     title: '课程管理',

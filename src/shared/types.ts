@@ -301,6 +301,18 @@ export interface FileNode {
   children?: FileNode[]
 }
 
+/** 「笔记」页的文件夹（这台电脑上的普通文件夹，不上传）。id：文件接口（api.files 等）里代替课程编号，换了文件夹就换一个 */
+export interface NotesFolder {
+  id: string
+  path: string
+  /** 文件夹的名字 */
+  name: string
+  /** 用的是默认的位置（没换过） */
+  isDefault: boolean
+  /** 文件夹找不到了（移走了、移动硬盘没插）。默认的还没建出来不算，这次运行期间用过、后来不见了的算 */
+  missing: boolean
+}
+
 /** 复制进文件树的结果（从 Finder 拖进来、粘贴） */
 export interface ImportResult {
   /** 复制进来的文件 / 文件夹，每个拖进来的项目一条；和已有的重名时改了名字，renamedFrom 是原来的名字 */
@@ -425,8 +437,11 @@ export interface ReadingPosition {
   time?: number
 }
 
-/** 二进制文件：git.fileAt / conflicts.versions 对 ≤10MB 的文件附带 data（用于图片对比预览）；files.read 不附带（用 hwfile:// URL 预览） */
-export type FileContent = { kind: 'text'; content: string } | { kind: 'binary'; size: number; data?: Uint8Array }
+/**
+ * 二进制文件：git.fileAt / conflicts.versions 对 ≤10MB 的文件附带 data（用于图片对比预览）；files.read 不附带（用 hwfile:// URL 预览）。
+ * notUtf8：笔记里不是 UTF-8 编码的文本，也当二进制（见 core/files.ts 的 read）
+ */
+export type FileContent = { kind: 'text'; content: string } | { kind: 'binary'; size: number; data?: Uint8Array; notUtf8?: true }
 
 export interface ChangedFile {
   path: string

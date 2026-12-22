@@ -4,6 +4,8 @@
 
 配置自己 fork 的作业库链接（https / ssh 自动识别）→ 自动下载到应用内 → 作业看板（进行中 / 历史，DeepSeek 提取截止时间，打开即刷新、开着时定时自动刷新）→ 在应用里打开作业文件夹、新建 / 编辑文件（Typora 式 Markdown 编辑器，支持公式和粘贴图片）→ 勾选文件一键提交并推送，可撤回、可恢复历史版本，拉取课程更新时的冲突可视化解决。
 
+另外有一个和课程无关的「笔记」页：用同一个编辑器写自己的 Markdown 笔记，停笔后自动保存，只存在这台电脑的一个文件夹里（默认 `~/SpringSense 笔记`，可以换），不上传。
+
 技术栈：Electron + React + TypeScript（electron-vite、antd、zustand、Vditor），内置 git（dugite），也可切换为系统 git。
 
 ## AI 工具接入（MCP / 命令行） · Using it from AI tools

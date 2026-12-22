@@ -30,6 +30,7 @@ import { hasHeldFiles, importTracker, trashHeldFiles } from './core/fileHistory'
 import { importPaths } from './core/files'
 import { createMemoReminderScheduler, type MemoReminderScheduler } from './core/memoReminders'
 import { cleanupMemoImages, ensureMemosMigrated, serveMemoImage } from './core/memos'
+import { isNotesId, requireNotesFolder } from './core/notes'
 import { createReminderScheduler, type ReminderScheduler } from './core/reminders'
 import { createTerminalManager, type TerminalManager } from './core/terminal'
 import { createUpdater, updateBasesFromEnv } from './core/updater'
@@ -161,9 +162,14 @@ function registerFileProtocol(ctx: AppContext): void {
     if (req.url.startsWith(`${FILE_SCHEME}://memo/`)) return serveMemoImage(ctx, req.url)
     const parsed = fromFileUrl(req.url)
     if (!parsed) return new Response('bad request', { status: 400 })
-    const course = ctx.config.course(parsed.courseId)
-    if (!course) return new Response('not found', { status: 404 })
-    const root = resolve(course.localPath)
+    let folder: { localPath: string } | undefined
+    try {
+      folder = isNotesId(parsed.courseId) ? requireNotesFolder(ctx, parsed.courseId, false) : ctx.config.course(parsed.courseId)
+    } catch {
+      // 笔记文件夹换了、找不到了
+    }
+    if (!folder) return new Response('not found', { status: 404 })
+    const root = resolve(folder.localPath)
     const abs = resolve(root, parsed.path)
     if (!isInside(root, abs)) return new Response('forbidden', { status: 403 })
     // 仓库里的符号链接可能指向仓库外：按真实路径再检查一次
@@ -567,6 +573,8 @@ async function start(): Promise<void> {
   const ctx = createContext({
     userData: app.getPath('userData'),
     home: homedir(),
+    // E2E 测试：笔记放在临时文件夹里，不碰你的 ~/SpringSense 笔记
+    notes: process.env.SPRINGSENSE_NOTES_DIR,
     secrets,
     emit,
     // E2E 测试：GitHub API 请求发到本地桩（或不可达的地址），不访问 api.github.com

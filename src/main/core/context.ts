@@ -61,6 +61,7 @@ export interface AppPaths {
   cache: string
   ssh: string // 应用专用 SSH 密钥与 known_hosts
   home: string
+  notes: string // 「笔记」页默认的文件夹（见 notes.ts）
 }
 
 /** 主进程所有业务模块共享的上下文。core/ 下的模块不得 import electron，Electron 相关能力都从这里注入。 */
@@ -94,6 +95,8 @@ export interface AppContext {
 export interface CreateContextOptions {
   userData: string
   home: string
+  /** 「笔记」页默认的文件夹；不传时用 <home>/SpringSense 笔记 */
+  notes?: string
   secrets: SecretCodec
   shell: ShellOps
   emit?: (event: AppEvent) => void
@@ -113,7 +116,8 @@ export function createContext(opts: CreateContextOptions): AppContext {
     repos: join(opts.userData, 'repos'),
     cache: join(opts.userData, 'cache'),
     ssh: join(opts.userData, 'ssh'),
-    home: opts.home
+    home: opts.home,
+    notes: opts.notes || join(opts.home, 'SpringSense 笔记')
   }
   const config = new ConfigStore(join(opts.userData, 'config.json'))
   repairAiConfig(config)

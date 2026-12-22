@@ -621,6 +621,17 @@ describe('addCourse / updateCourse / removeCourse', () => {
     expect(ctx.config.get()).not.toHaveProperty('courseDeadlines')
   })
 
+  it('默认位置已有的仓库里面放着「笔记」页的文件夹：不加（不然笔记会和作业一起提交）', async () => {
+    const ctx = testContext(root, { fetch: githubFetch(FORK) })
+    const target = join(ctx.paths.repos, 'student__origin')
+    mkdirSync(ctx.paths.repos, { recursive: true })
+    await git(ctx.paths.repos, ['clone', 'https://github.com/student/origin.git', target])
+    mkdirSync(join(target, '笔记'))
+    ctx.config.update((c) => void (c.notesFolder = join(target, '笔记')))
+    await expect(addCourse(ctx, { originUrl: 'https://github.com/student/origin', upstreamUrl: null })).rejects.toThrow('笔记会和作业一起提交')
+    expect(ctx.config.get().courses).toEqual([])
+  })
+
   it('merges assignments the teacher published after the fork', async () => {
     await fx.teacherCommit({ 'assignment-03/README.md': '# 作业 3' }, 'Publish 03')
     const ctx = testContext(root, { fetch: githubFetch(FORK) })

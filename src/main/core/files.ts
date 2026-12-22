@@ -8,6 +8,7 @@ import { requireCourse, withWorktreeLock, type AppContext } from './context'
 import { emitCourseStatus } from './courses'
 import { UserError } from './errors'
 import { isOsJunk } from './localFolder'
+import { hiddenInNotes, isNotesId, requireNotesFolder, type FolderRef } from './notes'
 import { hasMergeHead, isRepo, statusEntries } from './repo'
 
 const MAX_TEXT_SIZE = 5 * 1024 * 1024
@@ -35,11 +36,12 @@ export function normalizeRepoPath(rel: string, allowRoot = false): string {
 }
 
 /** 仓库内相对路径 → 绝对路径；拒绝空串（除非 allowRoot）、绝对路径、反斜杠、越界、.git，以及经符号链接指到仓库外的路径 */
-export function resolveInRepo(course: Course, rel: string, allowRoot = false): string {
+export function resolveInRepo(course: Pick<FolderRef, 'localPath' | 'check'>, rel: string, allowRoot = false): string {
   const norm = normalizeRepoPath(rel, allowRoot)
   if (!norm) return course.localPath
   const abs = join(course.localPath, norm)
   assertRealInside(course.localPath, abs)
+  course.check?.(abs)
   return abs
 }
 
@@ -47,9 +49,10 @@ export function resolveInRepo(course: Course, rel: string, allowRoot = false): s
  * 同 resolveInRepo，但不跟随最后一级的符号链接：用于移动、删除条目本身（改名、移到废纸篓、丢弃）。
  * 链接文件本身在仓库内即可，指到仓库外或悬空也可以删除、改名；读写仍须经 resolveInRepo。
  */
-export function resolveEntryInRepo(course: Course, rel: string): string {
+export function resolveEntryInRepo(course: Pick<FolderRef, 'localPath' | 'check'>, rel: string): string {
   const abs = join(course.localPath, normalizeRepoPath(rel))
   assertRealInside(course.localPath, dirname(abs))
+  course.check?.(abs, true)
   return abs
 }
 
@@ -92,6 +95,11 @@ export function requireRepoCourse(ctx: AppContext, courseId: string): Course {
   return course
 }
 
+/** 文件栏里的操作在哪个文件夹里做：课程的仓库（同 requireRepoCourse），或「笔记」页的文件夹（见 notes.ts；create：默认的还没有时建出来） */
+export function requireFolder(ctx: AppContext, id: string, create = true): FolderRef {
+  return isNotesId(id) ? requireNotesFolder(ctx, id, create) : requireRepoCourse(ctx, id)
+}
+
 /** 大于 5MB 或前 8000 字节含 \0 视为二进制 */
 export function isBinary(buf: Buffer): boolean {
   return buf.length > MAX_TEXT_SIZE || buf.subarray(0, BINARY_SNIFF).includes(0)
@@ -105,8 +113,9 @@ export async function notifyRepoChanged(ctx: AppContext, courseId: string): Prom
 
 const notifyTimers = new Map<string, ReturnType<typeof setTimeout>>()
 
-/** 编辑器频繁保存时防抖 1s 再通知；在工作区锁内计算状态，避免 git status 占用 index.lock 与提交/合并撞车 */
+/** 编辑器频繁保存时防抖 1s 再通知；在工作区锁内计算状态，避免 git status 占用 index.lock 与提交/合并撞车。笔记和作业无关，不通知 */
 export function scheduleNotify(ctx: AppContext, courseId: string): void {
+  if (isNotesId(courseId)) return
   clearTimeout(notifyTimers.get(courseId))
   notifyTimers.set(
     courseId,
@@ -129,21 +138,31 @@ function sortNodes(nodes: FileNode[]): void {
   for (const n of nodes) if (n.children) sortNodes(n.children)
 }
 
-async function walk(abs: string, rel: string, status: Map<string, FileGitStatus>, seen: Set<string>): Promise<FileNode[]> {
+async function walk(
+  abs: string,
+  rel: string,
+  status: Map<string, FileGitStatus>,
+  seen: Set<string>,
+  hidden: (name: string, abs: string) => boolean,
+  skipUnreadable = false
+): Promise<FileNode[]> {
   let entries
   try {
     entries = await fsp.readdir(abs, { withFileTypes: true })
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
+    const { code } = err as NodeJS.ErrnoException
+    if (code === 'ENOENT') return []
+    // 笔记文件夹是你自己选的，里面可能有没权限打开的文件夹：当成空的，别的照常显示
+    if (skipUnreadable && rel && (code === 'EACCES' || code === 'EPERM')) return []
     throw err
   }
   const nodes: FileNode[] = []
   for (const e of entries) {
-    if (SKIP_NAMES.has(e.name)) continue
     const path = rel ? `${rel}/${e.name}` : e.name
     const childAbs = join(abs, e.name)
+    if (hidden(e.name, childAbs)) continue
     if (e.isDirectory()) {
-      nodes.push({ name: e.name, path, type: 'dir', children: await walk(childAbs, path, status, seen) })
+      nodes.push({ name: e.name, path, type: 'dir', children: await walk(childAbs, path, status, seen, hidden, skipUnreadable) })
     } else {
       seen.add(path)
       const st = await fsp.stat(childAbs).catch(() => null)
@@ -169,10 +188,16 @@ function insertMissing(root: FileNode, path: string, gitStatus: FileGitStatus): 
   node.children!.push({ name: segs[segs.length - 1], path, type: 'file', gitStatus })
 }
 
-/** 递归读取 <localPath>/<dir>，文件带 size 与 gitStatus；已删除但仍被跟踪的文件也出现在树里 */
+/** 递归读取 <localPath>/<dir>，文件带 size 与 gitStatus；已删除但仍被跟踪的文件也出现在树里。笔记没有 gitStatus */
 export async function tree(ctx: AppContext, courseId: string, dir: string): Promise<FileNode> {
-  const course = requireRepoCourse(ctx, courseId)
   const rel = normalizeRepoPath(dir, true)
+  if (isNotesId(courseId)) {
+    const notes = requireNotesFolder(ctx, courseId, false)
+    const children = await walk(resolveInRepo(notes, rel, true), rel, new Map(), new Set(), hiddenInNotes(ctx), true)
+    sortNodes(children)
+    return { name: rel ? posix.basename(rel) : notes.name, path: rel, type: 'dir', children }
+  }
+  const course = requireRepoCourse(ctx, courseId)
   const status = new Map<string, FileGitStatus>()
   // .DS_Store 这类系统放的新文件不标「新文件」、不让文件夹显示有改动（和提交面板一样不算改动）
   for (const e of await statusEntries(ctx, course.localPath, rel ? [rel] : [])) if (!isOsJunk(e)) status.set(e.path, e.status)
@@ -181,7 +206,7 @@ export async function tree(ctx: AppContext, courseId: string, dir: string): Prom
     name: rel ? posix.basename(rel) : course.name,
     path: rel,
     type: 'dir',
-    children: await walk(resolveInRepo(course, rel, true), rel, status, seen)
+    children: await walk(resolveInRepo(course, rel, true), rel, status, seen, (name) => SKIP_NAMES.has(name))
   }
   for (const [path, gitStatus] of status) {
     if (!seen.has(path) && !SKIP_NAMES.has(posix.basename(path))) insertMissing(root, path, gitStatus)
@@ -191,29 +216,71 @@ export async function tree(ctx: AppContext, courseId: string, dir: string): Prom
 }
 
 export async function read(ctx: AppContext, courseId: string, path: string): Promise<FileContent> {
-  const abs = resolveInRepo(requireRepoCourse(ctx, courseId), path)
+  const abs = resolveInRepo(requireFolder(ctx, courseId, false), path)
   const st = await fsp.stat(abs).catch(() => null)
   if (!st?.isFile()) throw new UserError('文件不存在或已被删除')
   if (st.size > MAX_TEXT_SIZE) return { kind: 'binary', size: st.size }
   const buf = await fsp.readFile(abs)
-  return isBinary(buf) ? { kind: 'binary', size: buf.length } : { kind: 'text', content: buf.toString('utf8') }
+  if (isBinary(buf)) return { kind: 'binary', size: buf.length }
+  const content = buf.toString('utf8')
+  // 笔记停笔就自动保存、也没有 git 能找回来：不是 UTF-8 的（GBK 的旧文件）打开是乱码，存回去原来的内容就没了，所以不让编辑
+  if (isNotesId(courseId) && !Buffer.from(content, 'utf8').equals(buf)) return { kind: 'binary', size: buf.length, notUtf8: true }
+  return { kind: 'text', content }
 }
 
 // 写操作都在工作区锁内执行，不会插进同步的 stash → merge → pop 中间，也不用等推送等网络操作（读操作不加锁）
 
-export async function write(ctx: AppContext, courseId: string, path: string, content: string): Promise<void> {
-  await withWorktreeLock(ctx, courseId, async () => {
-    const abs = resolveInRepo(requireRepoCourse(ctx, courseId), path)
+/** expected：见 keepChanged（笔记自动保存时给）；返回另存的那一份的路径，没有另存就是 null */
+export async function write(ctx: AppContext, courseId: string, path: string, content: string, expected?: string): Promise<string | null> {
+  const kept = await withWorktreeLock(ctx, courseId, async () => {
+    const folder = requireFolder(ctx, courseId)
+    const abs = resolveInRepo(folder, path)
     await fsp.mkdir(dirname(abs), { recursive: true })
-    await fsp.writeFile(abs, content, 'utf8')
+    const other = expected === undefined ? null : await keepChanged(folder, path, content, expected)
+    try {
+      await fsp.writeFile(abs, content, 'utf8')
+      halfWritten.delete(abs)
+    } catch (err) {
+      if (expected !== undefined) halfWritten.set(abs, Buffer.from(content, 'utf8'))
+      throw err
+    }
+    return other
   })
   scheduleNotify(ctx, courseId)
+  return kept
+}
+
+/** 自动保存写到一半失败的（磁盘满了、移动硬盘断开）：绝对路径 → 当时要写的内容。磁盘上剩下的半截是自己写的，不当成别处改的 */
+const halfWritten = new Map<string, Buffer>()
+
+/**
+ * 磁盘上的 path 既不是 expected（编辑器上次读到、存好的内容）也不是 content（要写的）：在别的程序、别的电脑（iCloud）上改过。
+ * 自动保存不是你按的，不能悄悄盖掉：先把那一份另存在旁边，返回它的路径
+ */
+async function keepChanged(folder: FolderRef, path: string, content: string, expected: string): Promise<string | null> {
+  const abs = resolveInRepo(folder, path)
+  const disk = await fsp.readFile(abs).catch((err: NodeJS.ErrnoException) => {
+    if (err.code === 'ENOENT') return null
+    throw err
+  })
+  if (!disk?.length || [expected, content].some((t) => disk.equals(Buffer.from(t, 'utf8')))) return null
+  if (halfWritten.get(abs)?.subarray(0, disk.length).equals(disk)) return null
+  const at = (name: string): string => posix.join(posix.dirname(path), name)
+  const ext = posix.extname(path)
+  const kept = at(await freeName(`${posix.basename(path, ext)}（别处改的）${ext}`, false, (n) => exists(resolveInRepo(folder, at(n)))))
+  const keptAbs = resolveInRepo(folder, kept)
+  await fsp.writeFile(keptAbs, disk, { flag: 'wx' }).catch(async (err: NodeJS.ErrnoException) => {
+    // 只写了一半的不留着（下次又会另存一份）
+    if (err.code !== 'EEXIST') await fsp.rm(keptAbs, { force: true }).catch(() => {})
+    throw err
+  })
+  return kept
 }
 
 /** track：做好之后（还在工作区锁里）调用，记到文件栏的撤销历史里（见 fileHistory.ts） */
 export async function create(ctx: AppContext, courseId: string, path: string, type: 'file' | 'dir', track?: () => Promise<void>): Promise<void> {
   await withWorktreeLock(ctx, courseId, async () => {
-    const abs = resolveInRepo(requireRepoCourse(ctx, courseId), path)
+    const abs = resolveInRepo(requireFolder(ctx, courseId), path)
     if (await exists(abs)) throw new UserError('已存在同名文件或文件夹')
     if (type === 'dir') await fsp.mkdir(abs, { recursive: true })
     else {
@@ -228,7 +295,7 @@ export async function create(ctx: AppContext, courseId: string, path: string, ty
 /** track：同 create */
 export async function rename(ctx: AppContext, courseId: string, from: string, to: string, track?: () => Promise<void>): Promise<void> {
   await withWorktreeLock(ctx, courseId, async () => {
-    const course = requireRepoCourse(ctx, courseId)
+    const course = requireFolder(ctx, courseId)
     const fromAbs = resolveEntryInRepo(course, from)
     const toAbs = resolveEntryInRepo(course, to)
     const src = await fsp.lstat(fromAbs).catch(() => null)
@@ -269,7 +336,7 @@ export async function saveImage(
   const assetsDir = md.includes('/') ? `${topDirOf(md)}/assets` : 'assets'
   const { base, ext } = cleanImageName(fileName, ctx.now())
   const path = await withWorktreeLock(ctx, courseId, async () => {
-    const course = requireRepoCourse(ctx, courseId)
+    const course = requireFolder(ctx, courseId)
     await fsp.mkdir(resolveInRepo(course, assetsDir), { recursive: true })
     let name = base + ext
     for (let i = 1; await exists(resolveInRepo(course, `${assetsDir}/${name}`)); i++) name = `${base}-${i}${ext}`
@@ -333,9 +400,9 @@ interface ImportItem {
 
 /**
  * 复制之前先整个看一遍：符号链接、Finder 的替身、特殊文件、名字放不进仓库的（含 .git）跳过，.DS_Store 直接忽略；
- * 有超过 100MB 的文件、一次太多或加起来太大，就一个都不复制
+ * 有超过 100MB 的文件（GitHub 不收；笔记不上传，不管这个）、一次太多或加起来太大，就一个都不复制
  */
-async function scanImport(sources: unknown): Promise<{ items: ImportItem[]; skipped: string[] }> {
+async function scanImport(sources: unknown, notes: boolean): Promise<{ items: ImportItem[]; skipped: string[] }> {
   if (!Array.isArray(sources) || !sources.every((s) => typeof s === 'string' && !s.includes('\0') && isAbsolute(s))) throw new UserError('非法路径')
   const items: ImportItem[] = []
   const skipped: string[] = []
@@ -352,7 +419,7 @@ async function scanImport(sources: unknown): Promise<{ items: ImportItem[]; skip
     }
     if (++count > MAX_IMPORT_ENTRIES) throw new UserError(`一次最多复制 ${MAX_IMPORT_ENTRIES} 个文件和文件夹，请分批复制`)
     if (st.isFile()) {
-      if (st.size > MAX_FILE_SIZE) throw new UserError(`「${rel}」有 ${mb(st.size)} MB，超过了 GitHub 单个文件 100MB 的上限，复制进来也提交不了`)
+      if (!notes && st.size > MAX_FILE_SIZE) throw new UserError(`「${rel}」有 ${mb(st.size)} MB，超过了 GitHub 单个文件 100MB 的上限，复制进来也提交不了`)
       if ((total += st.size) > MAX_IMPORT_TOTAL) throw new UserError('要复制的文件加起来超过了 1 GB，请分批复制')
       entries.push({ src, rel, dir: false, exec: (st.mode & 0o100) !== 0 })
       return
@@ -370,9 +437,9 @@ async function scanImport(sources: unknown): Promise<{ items: ImportItem[]; skip
   return { items, skipped }
 }
 
-/** 复制进来的文件里被 .gitignore 忽略的（树里没有 U 标记，提交时不会带上）：仓库相对路径；查不出来就当没有 */
-async function ignoredPaths(ctx: AppContext, course: Course, paths: string[]): Promise<string[]> {
-  if (!paths.length) return []
+/** 复制进来的文件里被 .gitignore 忽略的（树里没有 U 标记，提交时不会带上）：仓库相对路径；查不出来、笔记里的就当没有 */
+async function ignoredPaths(ctx: AppContext, course: FolderRef, paths: string[]): Promise<string[]> {
+  if (!paths.length || isNotesId(course.id)) return []
   const r = await ctx.git.run(['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--', ...paths], { cwd: course.localPath }).catch(() => null)
   return r?.exitCode === 0 ? r.stdout.split('\0').filter(Boolean) : []
 }
@@ -461,7 +528,7 @@ export async function addToGitignore(ctx: AppContext, courseId: string, path: st
 }
 
 /** 要复制到的文件夹；树里还显示着、磁盘上已经没有的文件夹（里面的文件删除了还没提交）就建出来 */
-async function ensureDir(course: Course, dest: string): Promise<string> {
+async function ensureDir(course: FolderRef, dest: string): Promise<string> {
   const abs = resolveInRepo(course, dest, true)
   await fsp.mkdir(abs, { recursive: true }).catch(() => {})
   if (!(await fsp.stat(abs).catch(() => null))?.isDirectory()) throw new UserError('要复制到的位置不是文件夹')
@@ -480,13 +547,13 @@ export async function importPaths(
   sources: string[],
   track?: (r: ImportResult) => Promise<void>
 ): Promise<ImportResult> {
-  requireRepoCourse(ctx, courseId)
+  requireFolder(ctx, courseId)
   const dest = normalizeRepoPath(destDir, true)
-  const { items, skipped } = await scanImport(sources)
+  const { items, skipped } = await scanImport(sources, isNotesId(courseId))
   const result: ImportResult = { items: [], skipped }
   if (!items.length) return result
   await withWorktreeLock(ctx, courseId, async () => {
-    const course = requireRepoCourse(ctx, courseId)
+    const course = requireFolder(ctx, courseId)
     const realDest = realpathSync(await ensureDir(course, dest))
     for (const it of items) {
       if (it.type !== 'dir') continue
@@ -535,9 +602,9 @@ export async function importData(
   if (!(data instanceof Uint8Array)) throw new UserError('文件内容无效')
   const clean = (typeof fileName === 'string' ? fileName : '').replace(/[/\\\0-\x1f]+/g, '-').trim()
   const name = repoSafeName(clean) ? clean : '未命名'
-  if (data.length > MAX_FILE_SIZE) throw new UserError(`「${name}」有 ${mb(data.length)} MB，超过了 GitHub 单个文件 100MB 的上限，复制进来也提交不了`)
+  if (!isNotesId(courseId) && data.length > MAX_FILE_SIZE) throw new UserError(`「${name}」有 ${mb(data.length)} MB，超过了 GitHub 单个文件 100MB 的上限，复制进来也提交不了`)
   const result = await withWorktreeLock(ctx, courseId, async (): Promise<ImportResult> => {
-    const course = requireRepoCourse(ctx, courseId)
+    const course = requireFolder(ctx, courseId)
     await ensureDir(course, dest)
     const final = await freeName(name, false, (n) => exists(resolveInRepo(course, joinRel(dest, n))))
     const path = joinRel(dest, final)
@@ -552,9 +619,9 @@ export async function importData(
 }
 
 export async function reveal(ctx: AppContext, courseId: string, path: string): Promise<void> {
-  ctx.shell.reveal(resolveInRepo(requireRepoCourse(ctx, courseId), path, true))
+  ctx.shell.reveal(resolveInRepo(requireFolder(ctx, courseId), path, true))
 }
 
 export async function openExternal(ctx: AppContext, courseId: string, path: string): Promise<void> {
-  await ctx.shell.openPath(resolveInRepo(requireRepoCourse(ctx, courseId), path, true))
+  await ctx.shell.openPath(resolveInRepo(requireFolder(ctx, courseId), path, true))
 }

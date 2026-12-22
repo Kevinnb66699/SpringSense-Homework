@@ -207,6 +207,20 @@ tests/               vitest（node 环境），tests/helpers/fixtures.ts 提供�
 - 要提醒的作业：有截止时间、没隐藏、没归档、不是 `extraction: 'pending'`、状态是 `not_submitted` / `editing` / 从没推送成功过的 `unpushed`。到了 `截止时间 - 提前量` 且还没截止就发；几个提前量同时到了（包括应用没开着时错过的）只发一条。发之前先记到 `config.remindersSent[key] = { deadline, leads }`：截止时刻没变就不重复（重启也一样），截止时间变了按新的重新提醒；截止时间已过的记录在检查时清掉（移除课程时不清，马上重新添加也不会再提醒一遍）。设置里后来加了更早的提前量，而已经按更短的提前量提醒过：只记下，不补发。Windows 上主进程设 `app.setAppUserModelId(appId)`，和安装包的开始菜单快捷方式一致，否则通知不显示。
 - 通知走 `ctx.shell.notify({ title, body, open, openMemo })`（主进程的 Electron Notification）；点了回到窗口，带 `open` 的 emit `open-assignment`（窗口已关就新开一个直接打开 `#/assignment/<courseId>/<dir>`），带 `openMemo` 的 emit `open-memo`（或直接打开 `#/memos?memo=<id>`：在已完成里的先展开，滚动过去，描边闪一下）。E2E 设 `SPRINGSENSE_FAKE_NOTIFICATIONS=1`：不弹真的通知，记在主进程的 `globalThis.__ssNotifications`，`globalThis.__ssReminderCheck()` 立即检查一次截止提醒和备忘提醒（见 `e2e/app.ts`）。
 
+### 2.5b 笔记（notes.ts、api/notes.ts；渲染层 pages/NotesPage.tsx、hooks/useNotes.ts、components/notes/）
+
+- 侧栏「笔记」`#/notes`（备忘录下面）：和课程、作业无关的普通文件，只在这台电脑的一个文件夹里，**不上传**。默认 `~/SpringSense 笔记`（E2E 用 `SPRINGSENSE_NOTES_DIR` 换成临时文件夹），换过的记在 `config.notesFolder`（没有这一项 = 默认）。
+- 文件操作和作业的是同一套（files / fileHistory / fileMove）：`courseId` 的位置放笔记文件夹的编号 `~notes-<路径 sha256 前 12 位>`，作业文件夹是 `''`（整个文件夹）。`requireFolder(ctx, id)` 认得两种编号。换了文件夹编号就变，晚到的保存、撤销（旧编号）报「笔记文件夹已经换了」，不会写进新的文件夹；标签、阅读位置、撤销历史也按编号分开。
+- 默认的文件夹第一次写东西时才建（打开页面、读文件树不建）；自己选的文件夹不见了（移走、没接硬盘）报「找不到笔记文件夹」，不在原来的位置另建。
+- `api.notes.setFolder(path | null)` 不收：不存在或不是文件夹、没有写权限、个人文件夹本身或包着它的、应用的 userData 里、课程仓库里、超过 10000 项的（不显示的不算）。null 或默认的路径 = 用回默认的。原来的笔记不搬、不删。
+- 文件树不显示以 `.` 开头的和正好放在里面的课程仓库；没有 git 标记，不查 `.gitignore`，没有 100MB 限制，改动不通知看板；里面没权限打开的文件夹当成空的。
+- 正好放在里面的课程仓库不从笔记页动（`courseGuard`，经 `FolderRef.check` 用在 files / fileHistory / fileMove 里）：仓库里面的不读不写；装着仓库的文件夹（在这里看上去是空的）不改名、不移动、不删除、不替换。反过来，添加课程时不收里面有笔记文件夹的仓库（`refuseNotesInside`；默认的还没建出来不算）。
+- 自动保存用 `api.notes.save(id, path, content, saved)`：磁盘上的既不是编辑器上次读到的（saved）、也不是要写的（在别的程序、iCloud 上改过），先另存成「…（别处改的）」再写，返回 `kept`，界面提示一句。不是 UTF-8 的文本（GBK 旧文件）`read` 返回 `{ kind: 'binary', notUtf8: true }`，不让编辑。
+- 自动保存写到一半失败（磁盘满了）剩下的半截是自己写的，不当成别处改的。正在写的时候 ⌘Z 改回原样也算没存完（`unsettled`），写完再存一次。
+- 用着的时候文件夹不见了（窗口回到前台时、自动保存失败时查；默认的这次运行期间用过、后来不见了的也算，不悄悄另建，按钮是「重新建一个」）：页面上盖一层「找不到笔记文件夹」，标签和没存的字留着；放回来接着存。没存好时换文件夹先问，选了「不保存」就不再存。
+- 没存上的（标签的 `failed`，状态栏「没存上，点这里再试」）窗口回到前台、文件夹在的时候再存一次。离开页面时没存上的留在内存里（`useUnsavedGuard` 的 drafts，按文件夹编号）：回来放回编辑器接着存；关窗口、退出时照样问。
+- 渲染层：两个页面共用 `hooks/useFolderFiles.ts`（标签 + 文件树 + 拖动 + 撤销）；笔记传 `notes`（文件夹的名字）。和作业不一样的只有：停笔 1 秒自动保存（`useEditorTabs` 的 `autosave`，关标签时先存好、存不了才问；⌘S 照样能用）；新建、改名没写扩展名的加 `.md`；README 可以直接编辑；没有提交面板、版本历史、AI 检查。
+
 ### 2.6 预计用时、实际用时、AI 检查（Issue #13、#6）
 
 - `AssignmentInfo.time`：`aiMinutes / aiBasis`（AI 的预计）、`ai`（`pending | done | failed | skipped`）、`manualMinutes`（自己的预计，优先）、`spentMs`（实际用时）。
@@ -300,7 +314,7 @@ tests/               vitest（node 环境），tests/helpers/fixtures.ts 提供�
 - **视觉设计将由用户在 Claude Design 中完成**：本阶段做"功能完整、结构清晰"的实现。展示组件只接收 props、抛出回调；数据获取与状态放在 `store/` 的 zustand store 或页面里的 hooks。不要过度打磨样式。
 - 已有可复用：`lib/api.ts`（`api`、`ApiError`）、`lib/useAppEvent.ts`、`lib/feedback.tsx`（`useFeedback`：success/error(带技术详情)/confirm）、`lib/time.ts`、`components/{DeadlineCountdown,SubmissionStatusTag,CourseTag}.tsx`。
 - stores：`useAssignments`（`items`、`loading`、`load()`；订阅 `assignments-changed`，300ms 防抖重新 `api.assignments.list()`）、`useCourses`（`statuses`；`course-status` 事件就地替换，`courses-changed` 重新 list）、`useSettings`（`view`、`load()`）、刷新状态（`refresh-state` 事件 + `api.app.getRefreshState()`）。事件订阅在 `AppLayout` 挂载时建立一次。
-- AppLayout：左侧 Sider（作业看板 `/`、备忘录 `/memos`、课程管理 `/courses`、设置 `/settings`；底部显示 GitHub 登录名或"未连接 GitHub"）；顶部 Header（页面标题 + `RefreshButton`）。Workspace/Conflict 页面也在 Layout 内。
+- AppLayout：左侧 Sider（作业看板 `/`、备忘录 `/memos`、笔记 `/notes`、课程管理 `/courses`、设置 `/settings`；底部显示 GitHub 登录名或"未连接 GitHub"）；顶部 Header（页面标题 + `RefreshButton`）。Workspace/Conflict 页面也在 Layout 内。
 - RefreshButton：空闲"上次刷新 10:32"；运行中转圈；点击 `api.app.refreshAll()`，结果中有失败 → 警告图标 + Popover 列出失败课程（错误 + 技术详情）。
 - 看板：Tabs 进行中/历史（带数量）；课程筛选（多选 Tag）；"显示已隐藏"开关；卡片字段与状态按 `docs/UI设计提示词.md` A 节；`extraction==='pending'` 显示骨架；`failed` 显示警告 + 重新提取。卡片菜单：修改截止时间（DatePicker showTime，保存为北京时间 ISO）/ 清除手动截止时间 / 重新 AI 提取 / 归档或取消归档 / 隐藏或恢复。用 `setOverride` 时传**完整**的新 override 对象（基于当前值修改）——当前 override 不在 AssignmentInfo 中，按以下规则还原：`deadlineSource==='manual'` 表示有手动 deadline；hidden/archived 取当前值；title 不提供编辑。顶部横幅：冲突课程（→ `/conflicts/:courseId`）、同步失败课程（重试 = `api.courses.sync`）。无课程时显示 OnboardingChecklist（连接 GitHub → 添加课程 → 配置 DeepSeek（可选））。点击卡片 → `/assignment/${encodeURIComponent(courseId)}/${encodeURIComponent(dir)}`。
 - 课程页：按 UI 提示词 E 节。添加课程弹窗：多行粘贴，每行实时 `parseRepoUrl` 显示协议与 owner/repo；协议对应的认证未配置时提示（https 无 Token / ssh mode default 也允许但提示）并给"去设置"；"下一步"对每个链接 `api.courses.inspect` 显示识别到的课程库（可编辑）与 warning；"开始添加"串行 `api.courses.add`，进度来自 `course-status` 事件（busy.message / percent）。编辑弹窗（名称、课程库链接）；移除确认（复选框"同时把本地副本移到废纸篓"）；立即同步；打开文件夹。

@@ -28,6 +28,16 @@ function real(p: string): string {
   }
 }
 
+/**
+ * 课程要放在 target：「笔记」页的文件夹在它里面就报错，笔记不能和作业一起提交（反过来，把笔记文件夹选到仓库里面，在 notes.ts 的 setNotesFolder 里拦）。
+ * 默认的笔记文件夹还没建出来就是还没用过，不算
+ */
+export function refuseNotesInside(ctx: AppContext, target: string): void {
+  const notes = ctx.config.get().notesFolder ?? ctx.paths.notes
+  if (existsSync(notes) && isInside(notes, target))
+    throw new UserError('「笔记」页的文件夹在这个位置里面，笔记会和作业一起提交。请先在「笔记」页换一个文件夹，或者换一个位置')
+}
+
 /** p 是 root 本身或在 root 里面（按真实路径比较） */
 export function isInside(p: string, root: string): boolean {
   const r = relative(real(root), real(p))
@@ -165,6 +175,7 @@ export async function planLocalFolder(
   // 应用自己的数据文件夹（热更新、缓存等）会被应用清理掉；只有自带的课程文件夹可以用
   if (isInside(target, ctx.paths.userData) && !isInside(target, ctx.paths.repos))
     throw new UserError('这是应用自己的数据文件夹，里面的东西可能会被应用清理掉。请换一个文件夹')
+  refuseNotesInside(ctx, target)
   for (const c of ctx.config.get().courses) {
     if (c.id === exceptCourseId) continue
     if (overlaps(target, c.localPath)) throw new UserError(`这个位置和课程「${c.name}」的文件夹重叠了（${c.localPath}），请换一个`)

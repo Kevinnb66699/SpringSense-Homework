@@ -29,6 +29,8 @@ export async function launchApp(opts: { userData?: string; env?: Record<string, 
       ...process.env,
       SPRINGSENSE_USER_DATA: userData,
       SPRINGSENSE_PLAIN_SECRETS: '1',
+      // 「笔记」页默认的文件夹：不碰你自己的 ~/SpringSense 笔记
+      SPRINGSENSE_NOTES_DIR: join(userData, 'notes'),
       // 打包版默认会检查热更新：测试时关掉（热更新测试自己指定本地更新服务）
       SPRINGSENSE_UPDATE_URL: 'off',
       // 没填 AI Key 时不用线上的免费转发（要测它的用例自己指定本地桩）
@@ -109,8 +111,8 @@ export function pdfLoaded(app: ElectronApplication, prefix: string): Promise<boo
   )
 }
 
-/** 左侧导航栏的按钮（作业看板 / 作业广场 / 备忘录 / 课程管理 / 设置） */
-export function nav(page: Page, name: '作业看板' | '作业广场' | '备忘录' | '课程管理' | '设置'): ReturnType<Page['locator']> {
+/** 左侧导航栏的按钮（作业看板 / 作业广场 / 备忘录 / 笔记 / 课程管理 / 设置） */
+export function nav(page: Page, name: '作业看板' | '作业广场' | '备忘录' | '笔记' | '课程管理' | '设置'): ReturnType<Page['locator']> {
   return page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name, exact: true })
 }
 

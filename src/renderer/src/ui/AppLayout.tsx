@@ -1,16 +1,17 @@
 import { useAvatarImage } from '../hooks/useAvatarImage'
 import AppLogo from './AppLogo'
 import { cx } from './format'
-import { IconBoard, IconGithub, IconLibrary, IconNote, IconSettings, IconPicture, IconPlaza } from './icons'
+import { IconBoard, IconGithub, IconLibrary, IconNote, IconNotebook, IconSettings, IconPicture, IconPlaza } from './icons'
 import styles from './AppLayout.module.css'
 
-/** 和程序的路由一致：/ 作业看板、/plaza 作业广场、/memos 备忘录、/courses 课程管理、/settings 设置 */
-export type NavKey = '/' | '/plaza' | '/memos' | '/courses' | '/appearance' | '/settings'
+/** 和程序的路由一致：/ 作业看板、/plaza 作业广场、/memos 备忘录、/notes 笔记、/courses 课程管理、/settings 设置 */
+export type NavKey = '/' | '/plaza' | '/memos' | '/notes' | '/courses' | '/appearance' | '/settings'
 
 const NAV: { key: NavKey; label: string; icon: React.ReactNode }[] = [
   { key: '/', label: '作业看板', icon: <IconBoard size={20} /> },
   { key: '/plaza', label: '作业广场', icon: <IconPlaza size={20} /> },
   { key: '/memos', label: '备忘录', icon: <IconNote size={20} /> },
+  { key: '/notes', label: '笔记', icon: <IconNotebook size={20} /> },
   { key: '/courses', label: '课程管理', icon: <IconLibrary size={20} /> },
   { key: '/appearance', label: '外观壁纸', icon: <IconPicture size={20} /> },
   { key: '/settings', label: '设置', icon: <IconSettings size={20} /> }
@@ -28,7 +29,7 @@ export interface AppLayoutProps {
   headerExtra?: React.ReactNode
   /** 0–1：全局刷新进行中时，在顶栏底部画一条细进度线；不刷新时传 null */
   progress?: number | null
-  /** 工作区、冲突页自己管理内边距和滚动 */
+  /** 工作区、冲突页、笔记页自己管理内边距和滚动 */
   fullBleed?: boolean
   /** 页面自定义顶栏左侧内容的挂载点（工作区：返回、课程、标题…）；customHeader 时不显示 title */
   headerSlotRef?: React.Ref<HTMLDivElement>

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FileNode, ImportResult, RemoveResult } from '@shared/types'
 import { api, importFiles as importLocalFiles, pathForFile } from '../lib/api'
 import { useFeedback } from '../lib/feedback'
-import { baseName, errorText, isUnder, joinPath, parentDir } from './fileKind'
+import { baseName, errorText, isMarkdownPath, isUnder, joinPath, parentDir } from './fileKind'
 import { expandedAfter, remapPath, selectRows, topLevel, trashMessage, type SelectHow, type TreeSelection } from './treeMove'
 import { motionMs } from './useOpenMotion'
 
@@ -13,6 +13,8 @@ type Moves = { from: string; to: string }[]
 
 interface Options {
   onCreated?(path: string, type: 'file' | 'dir'): void
+  /** 重命名之前：编辑器里还没报告的内容记好、等正在进行的保存写完（见 useEditorTabs 的 settle）。返回改好了（或没改成）之后马上调用的 */
+  beforeRename?(path: string): Promise<(moves: Moves) => void>
   onRenamed?(from: string, to: string): void
   /**
    * 删除之前（paths = 要删的）：没保存的先存好（和它一起放着，撤销时回来）、等正在进行的保存写完（见 useEditorTabs 的 settle）。
@@ -26,6 +28,8 @@ interface Options {
   onImported?(items: ImportResult['items']): void
   /** 右键「添加到 .gitignore」加好了规则（仓库根目录的 .gitignore 变了） */
   onIgnored?(): void
+  /** 「笔记」页（dir 是 ''）：笔记文件夹的名字。新建的笔记没写扩展名时加上 .md；没有 GitHub 的大小限制 */
+  notes?: string
 }
 
 /** 手动刷新时按钮至少转这么久（毫秒），免得一闪而过、看不出点了有没有用 */
@@ -55,7 +59,7 @@ const listOf = (paths: string[]): string => paths.slice(0, 3).map((p) => `「${p
 
 /** 没有复制的项目（替身、符号链接、.git 文件夹等） */
 function skippedMessage(skipped: string[]): string {
-  return `有 ${skipped.length} 项没有复制：${listOf(skipped)}。替身、符号链接、.git 文件夹这类不会复制进作业库，需要的话请直接拖原来的文件或文件夹`
+  return `有 ${skipped.length} 项没有复制：${listOf(skipped)}。替身、符号链接、.git 文件夹这类不会复制进来，需要的话请直接拖原来的文件或文件夹`
 }
 
 /** 复制进来了、但被 .gitignore 忽略的文件（提交时不会带上）：路径相对复制到的文件夹显示 */
@@ -64,10 +68,19 @@ function ignoredMessage(ignored: string[], dir: string): string {
   return `有 ${ignored.length} 个文件被 .gitignore 忽略了，提交时不会带上：${listOf(rel)}。要交的话，请改一下 .gitignore 里的规则`
 }
 
-function validateName(name: string): string | null {
+/** 起名字时认得的扩展名（能在编辑器里写的） */
+const TEXT_EXT = /.\.(md|markdown|txt|csv|tsv|json|ya?ml|toml|ini|xml|html?|css|[cm]?[jt]s|[jt]sx|py|ipynb|java|c|h|cpp|hpp|cs|go|rs|rb|php|swift|kt|r|m|jl|sh|sql|tex|bib|org|rst|log)$/i
+
+/** 笔记的名字没写扩展名（「线性代数」「第 1.2 节」「Week3.Notes」）时加上 .md；写了的（a.txt）不动 */
+export function noteFileName(name: string): string {
+  return TEXT_EXT.test(name) ? name : `${name}.md`
+}
+
+function validateName(name: string, notes: boolean): string | null {
   if (!name) return '请输入名称'
   if (/[/\\]/.test(name)) return '名称里不能包含 / 或 \\'
   if (name === '.' || name === '..' || name === '.git') return '不能使用这个名称'
+  if (notes && name.startsWith('.')) return '名称不能以 . 开头：这样的文件是隐藏的，在这里看不到'
   return null
 }
 
@@ -152,9 +165,13 @@ export function useFileTree(courseId: string, dir: string, opts: Options = {}) {
 
   const submitDialog = async (rawName: string): Promise<void> => {
     if (!dialog || dialogBusy) return
-    const name = rawName.trim()
-    const invalid = validateName(name)
+    const typed = rawName.trim()
+    const notes = optsRef.current.notes !== undefined
+    const invalid = validateName(typed, notes)
     if (invalid) return feedback.warning(invalid)
+    // 笔记：新建的、本来是 Markdown 的改名时没写扩展名，都是 .md
+    const note = notes && (dialog.mode === 'file' || (dialog.mode === 'rename' && dialog.node.type === 'file' && isMarkdownPath(dialog.node.path)))
+    const name = note ? noteFileName(typed) : typed
     setDialogBusy(true)
     try {
       let moves: Moves = []
@@ -163,10 +180,15 @@ export function useFileTree(courseId: string, dir: string, opts: Options = {}) {
         const from = dialog.node.path
         const to = joinPath(parentDir(from), name)
         if (to !== from) {
-          await api.files.rename(courseId, from, to, dir)
-          optsRef.current.onRenamed?.(from, to)
-          moves = [{ from, to }]
-          shown = [to]
+          const release = (await optsRef.current.beforeRename?.(from)) ?? (() => {})
+          try {
+            await api.files.rename(courseId, from, to, dir)
+            optsRef.current.onRenamed?.(from, to)
+            moves = [{ from, to }]
+            shown = [to]
+          } finally {
+            release(moves)
+          }
         }
       } else {
         const { parent, mode } = dialog
@@ -255,7 +277,7 @@ export function useFileTree(courseId: string, dir: string, opts: Options = {}) {
       const local = files.filter((f) => !!pathForFile(f))
       if (local.length) add(await importLocalFiles(courseId, destDir, local, dir))
       for (const f of files.filter((x) => !local.includes(x))) {
-        if (f.size > MAX_FILE_SIZE) throw new Error(`「${f.name}」超过了 GitHub 单个文件 100MB 的上限，复制进来也提交不了`)
+        if (optsRef.current.notes === undefined && f.size > MAX_FILE_SIZE) throw new Error(`「${f.name}」超过了 GitHub 单个文件 100MB 的上限，复制进来也提交不了`)
         const name = pasted && /^image\.png$/i.test(f.name) ? screenshotName(new Date()) : f.name
         add(await api.files.importData(courseId, destDir, name, new Uint8Array(await f.arrayBuffer()), dir))
       }
@@ -268,7 +290,7 @@ export function useFileTree(courseId: string, dir: string, opts: Options = {}) {
     if (items.length) {
       if (destDir !== dir) setExpanded((keys) => (keys.includes(destDir) ? keys : [...keys, destDir]))
       optsRef.current.onImported?.(items)
-      feedback.success(importMessage(items, destDir))
+      feedback.success(importMessage(items, destDir || (optsRef.current.notes ?? '')))
     }
     if (skipped.length) feedback.warning(skippedMessage(skipped))
     if (ignored.length) feedback.warning(ignoredMessage(ignored, destDir))

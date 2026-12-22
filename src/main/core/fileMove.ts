@@ -8,7 +8,7 @@ import type { MoveChoice, MoveConflict, MoveResult } from '@shared/types'
 import { withWorktreeLock, type AppContext } from './context'
 import { UserError } from './errors'
 import { assertNoLinks, idOf, inside, MAX_ITEMS, moveEntry, moveError, newEntry, parentOf, record, slotPath, type Step } from './fileHistory'
-import { existsNoFollow, normalizeRepoPath, requireRepoCourse, scheduleNotify } from './files'
+import { existsNoFollow, normalizeRepoPath, requireFolder, scheduleNotify } from './files'
 
 const CHOICES = new Set<unknown>(['replace', 'keepBoth', 'skip'] satisfies MoveChoice[])
 
@@ -55,10 +55,11 @@ interface Item {
 
 async function moveLocked(ctx: AppContext, courseId: string, { dir, paths, dest, resolutions }: Input): Promise<MoveResult> {
   const result: MoveResult = { conflicts: [], moved: [], replaced: [], skipped: [], failed: null, notMoved: [], undoId: null }
-  const root = requireRepoCourse(ctx, courseId).localPath
+  const { localPath: root, check } = requireFolder(ctx, courseId)
   const realRoot = realpathSync(root)
   assertNoLinks(root, realRoot, dest)
   const destAbs = join(root, dest)
+  check?.(destAbs)
 
   // 选了文件夹又选了它里面的：只移动文件夹（里面的跟着走）；已经在这个文件夹里的不动
   const all = [...new Set(paths)]
@@ -69,6 +70,7 @@ async function moveLocked(ctx: AppContext, courseId: string, { dir, paths, dest,
     assertNoLinks(root, realRoot, parentOf(path))
     const st = await fsp.lstat(join(root, path)).catch(() => null)
     if (!st) throw new UserError(`「${name}」不存在或已被删除`)
+    check?.(join(root, path), true)
     const type = st.isDirectory() ? 'dir' : 'file'
     if (type === 'dir' && inside(dest, path)) throw new UserError(`不能把「${name}」移到它自己里面`)
     items.push({ path, name, type })
@@ -91,8 +93,11 @@ async function moveLocked(ctx: AppContext, courseId: string, { dir, paths, dest,
   }
   const open = [...conflicts.values()].filter((c) => !resolutions[c.from])
   if (open.length) return { ...result, conflicts: open }
-  for (const c of conflicts.values())
-    if (resolutions[c.from] === 'replace' && !c.canReplace) throw new UserError(`「${posix.basename(c.existing)}」里面有要移动的项目，不能替换它`)
+  for (const c of conflicts.values()) {
+    if (resolutions[c.from] !== 'replace') continue
+    if (!c.canReplace) throw new UserError(`「${posix.basename(c.existing)}」里面有要移动的项目，不能替换它`)
+    check?.(join(root, c.existing), true)
+  }
 
   // 撤销历史里的这一步：替换掉的先放到这一步的暂存文件夹里（原来的位置 → 放着的地方），移动了的（原来的位置 → 移过去的位置），按做的顺序
   const entry = newEntry(ctx, courseId, dir, 'move')

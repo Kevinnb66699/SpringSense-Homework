@@ -1,0 +1,74 @@
+.page {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ss-paper);
+}
+
+/* 编辑区里没有标签时、找不到文件夹时中间的说明：出现时淡入 */
+.empty {
+  max-width: 420px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+  animation: appear var(--ss-motion) var(--ss-ease);
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+.emptyIcon {
+  color: var(--ss-text-4);
+}
+.warnIcon {
+  color: var(--ss-warning-icon);
+}
+.title {
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--ss-text);
+}
+.text {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ss-text-3);
+  overflow-wrap: anywhere;
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+/* 用着的时候文件夹不见了：说明盖在文件栏和编辑区上面（它们原样留着），淡入淡出 */
+.host {
+  position: relative;
+}
+.over {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  transition: opacity var(--ss-motion) var(--ss-ease);
+  animation: appear var(--ss-motion) var(--ss-ease);
+}
+.overOut {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* 顶栏「笔记文件夹」菜单最上面的位置 */
+.path {
+  display: block;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}

@@ -44,6 +44,7 @@ export const TOUR_STEPS: TourStep[] = [
   },
   { id: 'nav-plaza', target: nav('作业广场'), side: 'right', title: '作业广场', body: '按科目看同学发布的作业，拉到自己的看板上，也可以评论、提异议。' },
   { id: 'nav-memos', target: nav('备忘录'), side: 'right', title: '备忘录', body: '随手记点事：可以设个时间到点提醒你，也能贴图片。只存在这台电脑上。' },
+  { id: 'nav-notes', target: nav('笔记'), side: 'right', title: '笔记', body: '写自己的 Markdown 笔记，和作业用同一个编辑器，停笔后自动保存。只存在这台电脑上。' },
   { id: 'nav-courses', target: nav('课程管理'), side: 'right', title: '课程管理', body: '添加课程（粘贴 fork 后的作业库链接，或者选电脑上已有的文件夹）、同步、移除。' },
   { id: 'nav-appearance', target: nav('外观壁纸'), side: 'right', title: '外观壁纸', body: '换壁纸、浅色 / 深色、强调色、玻璃效果和字体。' },
   { id: 'nav-settings', target: nav('设置'), side: 'right', title: '设置', body: '连接 GitHub（Token 或 SSH 密钥）、AI 供应商（不填 Key 也有免费 AI）、自动刷新、截止提醒。' },

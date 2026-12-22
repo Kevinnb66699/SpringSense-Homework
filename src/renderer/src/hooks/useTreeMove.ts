@@ -27,6 +27,8 @@ interface Options {
   arrive(moves: Moves): Promise<void>
   /** 移好了：提示 text，带「撤销」（撤销历史里的 id 这一步，见 useFileUndo 的 offer） */
   offerUndo(text: string, id: string | null): void
+  /** dir 是 ''（笔记）时最外层的文件夹叫什么 */
+  rootName?: string
 }
 
 /** 提示里列出前 3 个：「a」、「b」、「c」 等 */
@@ -52,7 +54,7 @@ export function useTreeMove(courseId: string, dir: string, opts: Options) {
       const others = conflicts.filter((x) => x !== cur && !res[x.from]).length
       const { choice, all } = await new Promise<{ choice: MoveChoice; all: boolean }>((resolve) => {
         answerRef.current = resolve
-        setAsk({ conflict: cur, dest, others, items })
+        setAsk({ conflict: cur, dest: dest || (optsRef.current.rootName ?? ''), others, items })
       })
       res = applyChoice(conflicts, res, cur, choice, all)
     }
@@ -99,7 +101,7 @@ export function useTreeMove(courseId: string, dir: string, opts: Options) {
       }
       if (r.moved.length) {
         await optsRef.current.arrive(r.moved)
-        optsRef.current.offerUndo(moveMessage(r.moved, dest, r.replaced.length), r.undoId)
+        optsRef.current.offerUndo(moveMessage(r.moved, dest, r.replaced.length, optsRef.current.rootName), r.undoId)
       }
       if (r.failed) {
         const rest = r.notMoved.length ? `，后面的${listOf(r.notMoved)}也没有移动` : ''

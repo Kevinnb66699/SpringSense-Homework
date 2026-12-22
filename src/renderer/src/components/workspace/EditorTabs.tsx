@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Dropdown, Spin, type MenuProps } from 'antd'
 import type { AssignmentInfo, ReadingPosition } from '@shared/types'
-import { toFileUrl } from '@shared/fileUrl'
+import { toFileUrl, topDirOf } from '@shared/fileUrl'
 import { baseName, extOf, formatSize, parentDir } from '../../hooks/fileKind'
 import { isDirty, isTextTab, tabsOf, type EditorTab, type Group, type TextApplier, type ValueGetter } from '../../hooks/useEditorTabs'
 import { leftShare, useGroupDivider } from '../../hooks/useGroupDivider'
@@ -26,9 +26,14 @@ import styles from './EditorTabs.module.css'
 
 interface Props {
   courseId: string
-  /** 作业文件夹 */
+  /** 作业文件夹；「笔记」页是 '' */
   dir: string
-  info: AssignmentInfo
+  /** 作业（README 默认只读预览，显示截止时间）；「笔记」页没有 */
+  info?: AssignmentInfo
+  /** 停笔后自动保存（笔记）：状态栏里这么说 */
+  autosave?: boolean
+  /** 一个标签都没有时显示的；不传是「从左边选一个文件打开」 */
+  empty?: React.ReactNode
   tabs: EditorTab[]
   /** 焦点那一栏的当前标签（状态栏显示它） */
   active: string | null
@@ -96,6 +101,11 @@ const TAB_ICON: Record<FileKind, (p: { size?: number; className?: string }) => R
 function linkBaseOf(courseId: string, mdPath: string): string {
   const url = toFileUrl(courseId, parentDir(mdPath))
   return url.endsWith('/') ? url : url + '/'
+}
+
+/** 粘贴、拖进来的图片存到哪（主进程的 saveImage）：最外层那个文件夹的 assets/ */
+function assetsDirOf(mdPath: string): string {
+  return mdPath.includes('/') ? `${topDirOf(mdPath)}/assets/` : 'assets/'
 }
 
 /** 01:05 / 1:02:03 */
@@ -261,15 +271,19 @@ export default function EditorTabs(props: Props): React.JSX.Element {
   })
 
   const isReadme = (t: EditorTab): boolean =>
-    t.kind === 'markdown' && parentDir(t.path) === dir && README_RE.test(baseName(t.path))
+    !!info && t.kind === 'markdown' && parentDir(t.path) === dir && README_RE.test(baseName(t.path))
   const previewing = (t: EditorTab): boolean => isReadme(t) && !editing.has(t.path) && !isDirty(t)
 
   if (!tabs.length) {
     return (
       <section ref={sectionRef} className={styles.editor} aria-label="编辑区" {...fileDrop.handlers}>
         <div className={styles.none}>
-          <IconFileEmpty size={36} className={styles.noneIcon} />
-          从左边选一个文件打开
+          {props.empty ?? (
+            <>
+              <IconFileEmpty size={36} className={styles.noneIcon} />
+              从左边选一个文件打开
+            </>
+          )}
           {zoneOverlay(true)}
         </div>
       </section>
@@ -296,7 +310,7 @@ export default function EditorTabs(props: Props): React.JSX.Element {
       )
     switch (t.kind) {
       case 'markdown':
-        if (previewing(t))
+        if (info && previewing(t))
           return (
             <ReadmeView
               markdown={t.text}
@@ -319,7 +333,7 @@ export default function EditorTabs(props: Props): React.JSX.Element {
               linkBase={linkBaseOf(courseId, t.path)}
               docPath={t.path}
               onOpenFile={props.onOpenFile}
-              assetsDir={`${dir}/assets/`}
+              assetsDir={assetsDirOf(t.path)}
               onChange={(v) => props.onChange(t.path, v)}
               uploadImage={(file) => props.uploadImage(t.path, file)}
               toolbarEnd={modeSwitch}
@@ -334,7 +348,7 @@ export default function EditorTabs(props: Props): React.JSX.Element {
             linkBase={linkBaseOf(courseId, t.path)}
             docPath={t.path}
             onOpenFile={props.onOpenFile}
-            assetsDir={`${dir}/assets/`}
+            assetsDir={assetsDirOf(t.path)}
             onChange={(v) => props.onChange(t.path, v)}
             onEdited={() => props.onEdited(t.path)}
             uploadImage={(file) => props.uploadImage(t.path, file)}
@@ -363,6 +377,7 @@ export default function EditorTabs(props: Props): React.JSX.Element {
             url={toFileUrl(courseId, t.path)}
             name={baseName(t.path)}
             size={t.size ?? props.sizeOf(t.path)}
+            note={t.notUtf8 ? '这个文件不是 UTF-8 编码，在这里会显示成乱码，保存后原来的内容就没了，所以不能在这里编辑。可以用别的程序另存成 UTF-8 再打开' : undefined}
             onOpenExternal={() => props.onOpenExternal(t.path)}
             onReveal={() => props.onReveal(t.path)}
             onMeta={(m) => patchMeta(t.path, m)}
@@ -382,7 +397,7 @@ export default function EditorTabs(props: Props): React.JSX.Element {
         return (
           <button type="button" className={styles.unsaved} onClick={props.onSave} title="点击保存">
             <span className={styles.unsavedDot} aria-hidden="true" />
-            未保存（{SAVE_KEY} 保存）
+            {t.failed ? '没存上，点这里再试' : props.autosave ? '未保存，停下来会自动保存' : `未保存（${SAVE_KEY} 保存）`}
           </button>
         )
       return (

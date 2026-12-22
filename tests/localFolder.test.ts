@@ -109,6 +109,15 @@ describe('choosing a folder', () => {
     await expect(inspectFolder(ctx, { originUrl: 'https://github.com/student/upstream' }, join(course.localPath, 'assignment-01'))).rejects.toThrow('重叠')
   })
 
+  it('「笔记」页的文件夹在要用的仓库里面：不加（不然笔记会和作业一起提交），换走了就能加', async () => {
+    const dir = await myClone(join(root, 'mine'))
+    mkdirSync(join(dir, 'assignment-01', '笔记'), { recursive: true })
+    ctx.config.update((c) => void (c.notesFolder = join(dir, 'assignment-01', '笔记')))
+    await expect(inspectFolder(ctx, { originUrl: ORIGIN }, dir)).rejects.toThrow('笔记会和作业一起提交')
+    ctx.config.update((c) => void delete c.notesFolder)
+    expect((await inspectFolder(ctx, { originUrl: ORIGIN }, dir)).mode).toBe('reuse')
+  })
+
   it('the download location shown can be passed back as it is (界面把显示的位置原样传给添加)', async () => {
     const parent = join(root, 'courses')
     mkdirSync(parent)

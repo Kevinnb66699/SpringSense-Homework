@@ -15,6 +15,7 @@ import { createGithubApi } from './github'
 import { createGuideApi } from './guide'
 import { createManualApi } from './manualAssignments'
 import { createMemosApi } from './memos'
+import { createNotesApi } from './notes'
 import { createPlazaApi } from './plaza'
 import { createPositionsApi } from './positions'
 import { createSettingsApi } from './settings'
@@ -37,6 +38,7 @@ export function createApi(ctx: AppContext, updater: Updater, wallpaper: Api['wal
     classmates: createClassmatesApi(ctx),
     feedback: createFeedbackApi(ctx),
     memos: createMemosApi(ctx),
+    notes: createNotesApi(ctx),
     manual: createManualApi(ctx),
     plaza: createPlazaApi(ctx),
     themes: createThemesApi(ctx),
