@@ -671,8 +671,8 @@ test('出现 / 离开有过渡：语言补成 mermaid 时图从 0 展开、第�
   await settled()
   let l = await log()
   expect(l.some((e) => e.why === 'add' && e.cls === 'ss-mermaid' && e.anims.some((a) => a.ms === 200 && a.from === '0px'))).toBe(true)
-  // 第一次有图时框在动：从原来的高度长高；图来得早（框还在从 0 展开的开头）时不另外长高，接着那个展开放完（展开结束就是图的高度）——满负荷时会这样
-  expect(l.some((e) => e.why === 'state' && e.state === 'ok' && e.anims.some((a) => a.ms === 200 && (a.from === '0px' || /^[1-9][\d.]*px$/.test(a.from))))).toBe(true)
+  // 第一次有图时框在动：从原来的高度长高；图来得早（框还在从 0 展开的开头）时不另外长高，接着那个展开放完（展开结束就是图的高度）——满负荷时会这样，也可能刚展开不到 1px（0.6px）
+  expect(l.some((e) => e.why === 'state' && e.state === 'ok' && e.anims.some((a) => a.ms === 200 && /^[\d.]+px$/.test(a.from)))).toBe(true)
   // 删掉 d：图收起、淡出，放完拿掉
   await page.keyboard.press('Backspace')
   await expect(editor().locator('.ss-mermaid, .ss-mermaid-out')).toHaveCount(0)
