@@ -91,12 +91,20 @@ test('用电脑上已有的仓库添加课程：不下载、不改它的 origin�
 })
 
 test('移除用你自己文件夹的课程：不提供删除，文件夹原样保留', async () => {
+  // 打开着它的作业时去移除：之后点「作业看板」是看板主页，不会回到已经没了的作业（#50）
+  await nav(page, '作业看板').click()
+  await page.locator('article').filter({ hasText: 'assignment-01' }).first().click()
+  await expect(page.getByRole('button', { name: '返回看板' })).toBeVisible()
+  await nav(page, '课程管理').click()
   await page.getByRole('button', { name: /移除/ }).first().click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByText(/用的是你自己的文件夹/)).toBeVisible()
   await expect(dialog.getByText('同时把本地副本移到废纸篓')).toHaveCount(0)
   await dialog.getByRole('button', { name: '移除课程' }).click()
   await expect(page.getByText('你的仓库', { exact: true })).toHaveCount(0)
+  await nav(page, '作业看板').click()
+  await expect(page.getByRole('banner').getByRole('heading', { name: '作业看板', exact: true })).toBeVisible()
+  await nav(page, '课程管理').click()
   expect(existsSync(join(myRepo, '.git'))).toBe(true)
   expect(existsSync(join(myRepo, 'draft.md'))).toBe(true)
 })

@@ -187,6 +187,7 @@ test('你没提交的修改和老师的批注是同一个文件：定时刷新�
 test('编辑器里有没保存的修改时点「刷新」：先保存再合并，老师的批注合并进来，之后再保存也盖不掉', async () => {
   // 交过之后又改了还没提交（上一步的修改）：在「进行中」里
   await nav(page, '作业看板').click()
+  await page.getByRole('button', { name: '返回看板' }).click()
   await page.getByRole('radio', { name: /^进行中/ }).click()
   await hwCard('assignment-01').first().click()
   await expect(page.getByTitle('作业 1（assignment-01）')).toBeVisible()

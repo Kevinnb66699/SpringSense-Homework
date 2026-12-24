@@ -83,6 +83,7 @@ test.beforeAll(async () => {
     'assignment-02/讲义.pdf': PDF,
     'assignment-02/notes/deep.md': '# 深处\n',
     'assignment-03/README.md': '# 作业 3\n\n截止时间：2099 年 3 月 1 日 21:00\n',
+    '第 5 次作业/README.md': '# 作业 5\n\n截止时间：2099 年 5 月 1 日 21:00\n',
     ...Object.fromEntries(MANY.map((n) => [`assignment-03/${n}`, `# ${n}\n`]))
   })
   course = await cloneFixtureCourse(ctx, fixture)
@@ -189,6 +190,38 @@ test('回看板再回来、中间去过别的作业：每个作业各自的标�
   await enter('assignment-02', '作业 2（assignment-02）')
   expect(await order()).toEqual(['README.md', 'x.md'])
   await expect(activeTab()).toHaveText('x.md')
+})
+
+test('从左侧去别的栏目再点「作业看板」：回到原来打开的作业，标签和当前标签都在；在作业里再点一次、点「‹ 看板」才回看板主页（#50）', async () => {
+  await enter('assignment-01', '作业 1（assignment-01）')
+  const before = await order()
+  const current = await activeTab().innerText()
+  for (const [name, heading] of [['设置', '设置'], ['备忘录', '备忘录'], ['作业广场', '作业广场']] as const) {
+    await nav(page, name).click()
+    await expect(page.getByRole('banner').getByRole('heading', { name: heading, exact: true })).toBeVisible()
+    await nav(page, '作业看板').click()
+    await expect(page.getByTitle('作业 1（assignment-01）')).toBeVisible()
+    await expect(activeTab()).toHaveText(current)
+    expect(await order()).toEqual(before)
+  }
+  // 已经在作业里：再点就是看板主页；之后从别的栏目回来也是看板主页
+  const board = page.getByRole('banner').getByRole('heading', { name: '作业看板', exact: true })
+  await nav(page, '作业看板').click()
+  await expect(board).toBeVisible()
+  await nav(page, '设置').click()
+  await nav(page, '作业看板').click()
+  await expect(board).toBeVisible()
+  // 文件夹名是中文、带空格的也一样回得来
+  await enter('第 5 次作业', '作业 5（第 5 次作业）')
+  await nav(page, '设置').click()
+  await nav(page, '作业看板').click()
+  await expect(page.getByTitle('作业 5（第 5 次作业）')).toBeVisible()
+  // 「‹ 看板」和在作业里再点一次一样
+  await enter('assignment-01', '作业 1（assignment-01）')
+  await back()
+  await nav(page, '设置').click()
+  await nav(page, '作业看板').click()
+  await expect(board).toBeVisible()
 })
 
 test('文件在别处被删掉了：回来时它的标签不再打开，当前标签换成它后面的那个', async () => {

@@ -1,11 +1,13 @@
 import { githubAvatarUrl } from '@shared/githubUrl'
 import { githubConnection } from '../lib/connection'
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useLocation, useNavigate } from 'react-router-dom'
 import UiAppLayout, { type NavKey } from '../ui/AppLayout'
 import { useAssignments } from '../store/assignments'
+import { useCourses } from '../store/courses'
 import { connectStores } from '../store/events'
+import { useManual } from '../store/manualAssignments'
 import { useRefresh } from '../store/refresh'
 import { useSettings } from '../store/settings'
 import { api } from '../lib/api'
@@ -30,6 +32,14 @@ function pageOf(pathname: string): { title: string; navKey: NavKey | null; fullB
   if (pathname === '/settings') return { title: '设置', navKey: '/settings', fullBleed: false }
   if (pathname === '/guide') return { title: '使用指南', navKey: null, fullBleed: false }
   return { title: '作业看板', navKey: '/', fullBleed: false }
+}
+
+/** path 是作业工作区的路由（/assignment/<课程>/<文件夹>，编码过的），那个作业还在（课程没移除、文件夹没删） */
+function assignmentExists(path: string): boolean {
+  const [, , courseId, dir] = path.split('/').map(decodeURIComponent)
+  // 刚移除的课程：作业列表要过一会儿才重新读，先看课程在不在
+  if (!useCourses.getState().statuses.some((s) => s.course.id === courseId)) return false
+  return [...useAssignments.getState().items, ...Object.values(useManual.getState().folders)].some((a) => a.courseId === courseId && a.dir === dir)
 }
 
 interface HeaderSlots {
@@ -94,6 +104,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }): 
   const slots = useMemo(() => ({ main, extra, claim }), [main, extra, claim])
 
   const page = pageOf(pathname)
+  // 「作业看板」这一栏停在哪（看板主页，或打开着的作业）：从别的栏目点回来时回到那里；已经在这一栏里再点就回看板主页。只记这次运行期间
+  const board = useRef('/')
+  if (page.navKey === '/') board.current = pathname
+  const onNavigate = (key: NavKey): void => void navigate(key === '/' && page.navKey !== '/' && assignmentExists(board.current) ? board.current : key)
   const p = refresh.progress
   const progress = refresh.running ? (p && p.total > 0 ? p.done / p.total : 0) : null
   return (
@@ -117,7 +131,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }): 
               <HelpButton />
             </>
           }
-          onNavigate={(key) => navigate(key)}
+          onNavigate={onNavigate}
         >
           {children}
         </UiAppLayout>

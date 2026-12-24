@@ -119,7 +119,9 @@ test('同步合并了老师的更新：老师的提交还没推送到作业库�
   await expect(card()).toContainText('有 4 个文件改了还没提交')
   await expect(card()).not.toContainText('还没推送')
 
+  // 刚才打开着作业 1：点「作业看板」先回到它，再回看板
   await nav(page, '作业看板').click()
+  await page.getByRole('button', { name: '返回看板' }).click()
   await page.getByText('作业 3').first().click()
   await expect(page.getByTitle('作业 3（assignment-03）')).toBeVisible()
   await expect(page.getByText(/提交还没推送到 GitHub/)).toHaveCount(0)
