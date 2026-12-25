@@ -1,7 +1,7 @@
 // 作业用时：你自己填的预计用时、在应用里实际花的时间。单独存在 userData/assignment-time.json，不放进 config.json：
 // 实际用时大约每分钟写一次，不必每次重写整份配置；热更新退回的旧版本也完全不碰这个文件。
-// 实际用时 = 打开着这份作业的工作区、窗口在前台、并且一直有操作（按键、点击、滚动、移动鼠标）的时间，
-// 两次操作隔了超过 5 分钟的那段不算（见渲染进程的 lib/activeTime.ts）；渲染进程每分钟把攒下的时间报上来。
+// 实际用时 = 打开着这份作业的工作区、窗口在前台的时间，不要求有操作（在纸上推导时不会碰电脑）；熄屏、锁屏、睡眠时不算
+// （见渲染进程的 lib/activeTime.ts）。渲染进程每分钟把攒下的时间报上来。
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AppContext } from './context'

@@ -122,6 +122,8 @@ function makeElectron(userData: string, lock: boolean) {
   const dialog = { showMessageBox: vi.fn(async (..._args: unknown[]) => ({ response: 2, checkboxChecked: false })) }
   const net = { fetch: vi.fn(async (url: string, _init?: unknown) => new Response(url)), isOnline: vi.fn(() => true) }
   const powerMonitor = new EventEmitter()
+  /** macOS 的系统通知（熄屏、亮屏）：名字 → 回调 */
+  const workspace = new EventEmitter()
   const session = { defaultSession: { setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn() } }
   const protocolHandlers = new Map<string, ProtocolHandler>()
   const protocol = {
@@ -138,6 +140,7 @@ function makeElectron(userData: string, lock: boolean) {
     dialog,
     net,
     powerMonitor,
+    systemPreferences: { subscribeWorkspaceNotification: (name: string, cb: () => void) => void workspace.on(name, cb) },
     protocol,
     session,
     safeStorage: { isEncryptionAvailable: () => false },
@@ -153,6 +156,7 @@ function makeElectron(userData: string, lock: boolean) {
     dialog,
     net,
     powerMonitor,
+    workspace,
     session,
     protocolHandlers,
     windows,
@@ -511,6 +515,33 @@ describe('定时自动刷新', () => {
     e.windows[0].webContents.emit('did-finish-load')
     await sleep(300)
     expect(refreshAll).not.toHaveBeenCalled()
+  })
+})
+
+describe('熄屏、锁屏、睡眠时通知界面（实际用时不算这段）', () => {
+  it('只在屏幕真的关了 / 又亮了时各发一次：熄屏后锁屏，要解了锁才算亮', async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    Object.defineProperty(process, 'platform', { value: 'darwin' })
+    const e = await loadMain()
+    Object.defineProperty(process, 'platform', platform)
+    const sent = (): boolean[] =>
+      e.windows[0].webContents.sent
+        .map((args) => args[1] as { type?: string; on: boolean })
+        .filter((x) => x?.type === 'screen')
+        .map((x) => x.on)
+    e.workspace.emit('NSWorkspaceScreensDidSleepNotification')
+    e.powerMonitor.emit('lock-screen')
+    e.powerMonitor.emit('suspend')
+    expect(sent()).toEqual([false])
+    e.powerMonitor.emit('resume')
+    e.workspace.emit('NSWorkspaceScreensDidWakeNotification')
+    expect(sent()).toEqual([false])
+    e.powerMonitor.emit('unlock-screen')
+    expect(sent()).toEqual([false, true])
+    // 不锁屏、只是熄屏
+    e.workspace.emit('NSWorkspaceScreensDidSleepNotification')
+    e.workspace.emit('NSWorkspaceScreensDidWakeNotification')
+    expect(sent()).toEqual([false, true, false, true])
   })
 })
 

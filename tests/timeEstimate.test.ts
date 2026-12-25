@@ -14,7 +14,7 @@ import {
   setAssignmentEstimate
 } from '../src/main/core/assignments'
 import type { AppContext } from '../src/main/core/context'
-import { cachedEstimate, estimateAssignment, estimateCacheKey, normalizeEstimate } from '../src/main/core/estimate'
+import { attachedFiles, buildEstimateMessage, cachedEstimate, estimateAssignment, estimateCacheKey, normalizeEstimate } from '../src/main/core/estimate'
 import type { ExtractInput } from '../src/main/core/extractor'
 import { refreshAll } from '../src/main/core/refresh'
 import { cloneFixtureCourse, createCourseFixture, DEFAULT_COURSE_FILES, git, makeTempDir, removeDir, testContext, writeLocal } from './helpers/fixtures'
@@ -168,6 +168,106 @@ describe('estimateAssignment', () => {
     expect(ai.state.estimates).toHaveLength(1)
     // 记在磁盘上（多一个 itemised 字段，回退到旧版本时它只读 minutes、basis）
     expect(cachedEstimate(testContext(root), INPUT)).toMatchObject({ minutes: null, basis: null })
+  })
+})
+
+describe('附上老师放在文件夹里的文件', () => {
+  const f = (path: string, sha = path): { path: string; sha: string } => ({ path, sha })
+
+  it('只要文本：根目录的在前；README、隐藏的、数据、图片、PDF、认不出的不附；最多 20 个', () => {
+    const files = ['hw/README.md', 'hw/.env', 'hw/.hidden/a.py', 'hw/data.csv', 'hw/key.enc', 'hw/log.jsonl', 'hw/pic.png', 'hw/src/deep/x.py', 'hw/src/main.py', 'hw/题目.pdf', 'hw/题目.md', 'hw/练习.ipynb']
+    expect(attachedFiles(files.map((p) => f(p)), 'hw/README.md').map((x) => x.path)).toEqual(['hw/题目.md', 'hw/练习.ipynb', 'hw/src/main.py', 'hw/src/deep/x.py'])
+    expect(attachedFiles(Array.from({ length: 30 }, (_, i) => f(`hw/${i}.py`)), null)).toHaveLength(20)
+  })
+
+  it('消息里附上内容：笔记本转成文字；太长的截断并注明；读不到的、不是文本的、空的不附；加起来最多 4 万字', () => {
+    const nb = JSON.stringify({ cells: [{ cell_type: 'code', source: ['# TODO: 画图'], outputs: [{ data: { 'image/png': 'AAAA' } }] }] })
+    const attached = ['a.py', 'b.ipynb', '长.md', '没了.py', '二进制.txt', '空.py'].map((p) => f(`hw/${p}`))
+    const text = buildEstimateMessage({ ...INPUT, attached }, ['def f():\n    pass', nb, '字'.repeat(13000), null, 'a\0b', ' \n'])
+    expect(text).toContain('=== hw/a.py ===\n<<<\ndef f():\n    pass\n>>>')
+    expect(text).toContain('# 单元格 1（代码）\n# TODO: 画图\n# 输出：[图片]')
+    expect(text).not.toContain('AAAA')
+    expect(text).toContain('=== hw/长.md（太长，只附上前 12000 字） ===')
+    expect(text).not.toMatch(/=== hw\/(没了|二进制|空)/)
+    const many = Array.from({ length: 6 }, (_, i) => f(`hw/${i}.md`))
+    const long = buildEstimateMessage({ ...INPUT, attached: many }, many.map(() => '长'.repeat(12000)))
+    expect(long.match(/长/g)).toHaveLength(40000 + 1)
+    // 没有附上文件的和以前一样
+    expect(buildEstimateMessage(INPUT)).not.toContain('文件内容')
+  })
+
+  it('缓存：没有附上文件的作业键不变（估好的不重新估）；附上的文件内容变了才重新估；命中缓存时不去读文件', async () => {
+    root = makeTempDir()
+    const ai = fakeAi()
+    const ctx = testContext(root, { fetch: ai.fetch })
+    setKey(ctx)
+    expect(estimateCacheKey({ ...INPUT, attached: [] })).toBe(estimateCacheKey(INPUT))
+    const input = { ...INPUT, attached: [f('hw/a.py', 'aaa')] }
+    const read = vi.fn(async () => ['def f(): pass'])
+    await estimateAssignment(ctx, input, { read })
+    await estimateAssignment(ctx, input, { read })
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(ai.state.bodies[0].messages[1].content).toContain('def f(): pass')
+    expect(cachedEstimate(ctx, { ...input, attached: [f('hw/a.py', 'bbb')] })).toBeNull()
+  })
+
+  it('看板：发的是课程库里老师的版本，不是你改过的；以前只看 README 估的先显示着，按内容估好了再换；老师改了文件会重新估', async () => {
+    root = makeTempDir()
+    const fx = await createCourseFixture(root, { 'assignment-01/README.md': '# 作业 1\n', 'assignment-01/main.py': 'def solve():\n    pass  # TODO\n', 'assignment-02/README.md': '# 作业 2\n' })
+    let minutes = 200
+    let gate: Promise<void> | null = null
+    const ai = fakeAi({ estimate: async () => (await gate, { minutes, basis: '按内容' }) })
+    const ctx = testContext(root, { fetch: ai.fetch })
+    const course = await cloneFixtureCourse(ctx, fx, ID)
+    writeLocal(course, { 'assignment-01/main.py': 'def solve():\n    return "我的答案"\n' })
+    // 以前的版本只看 README 估过
+    const old = (dir: string, readme: string, files: string[]): string => estimateCacheKey({ ...INPUT, dir, readme, files })
+    mkdirSync(ctx.paths.cache, { recursive: true })
+    writeFileSync(
+      join(ctx.paths.cache, 'estimates.json'),
+      JSON.stringify({ [old('assignment-01', '# 作业 1\n', ['assignment-01/README.md', 'assignment-01/main.py'])]: { minutes: 60, basis: '旧的' }, [old('assignment-02', '# 作业 2\n', ['assignment-02/README.md'])]: { minutes: 30, basis: '旧的' } })
+    )
+    setKey(ctx)
+    let release = (): void => {}
+    gate = new Promise((r) => (release = r))
+    await scheduleExtraction(ctx)
+    let a = byDir(await listAssignments(ctx))
+    expect(a['assignment-01'].time).toMatchObject({ ai: 'pending', aiMinutes: 60 })
+    expect(a['assignment-02'].time).toMatchObject({ ai: 'done', aiMinutes: 30 })
+    release()
+    await scheduleEstimates(ctx)
+    a = byDir(await listAssignments(ctx))
+    expect(a['assignment-01'].time).toMatchObject({ ai: 'done', aiMinutes: 200, aiBasis: '按内容' })
+    expect(ai.state.estimates).toEqual(['assignment-01'])
+    const sent = ai.state.bodies[0].messages[1].content
+    expect(sent).toContain('=== assignment-01/main.py ===\n<<<\ndef solve():\n    pass  # TODO')
+    expect(sent).not.toContain('我的答案')
+
+    minutes = 90
+    await fx.teacherCommit({ 'assignment-01/main.py': 'def solve():\n    pass  # TODO 改简单了\n' }, 'Easier')
+    await git(course.localPath, ['fetch', 'upstream'])
+    // 还没重新估：显示上一次的，不退回最早的
+    ctx.config.update((c) => void (c.overrides[`${ID}/assignment-01`] = { archived: true }))
+    expect(byDir(await listAssignments(ctx))['assignment-01'].time).toMatchObject({ ai: 'skipped', aiMinutes: 200 })
+    ctx.config.update((c) => void delete c.overrides[`${ID}/assignment-01`])
+    await scheduleEstimates(ctx)
+    expect(byDir(await listAssignments(ctx))['assignment-01'].time).toMatchObject({ ai: 'done', aiMinutes: 90 })
+  })
+
+  it('没有课程库的课：文件夹里是你自己的文件，内容不发', async () => {
+    root = makeTempDir()
+    const fx = await createCourseFixture(root, { 'assignment-01/README.md': '# 作业 1\n', 'assignment-01/answer.py': 'print("我的答案")\n' })
+    const ai = fakeAi()
+    const ctx = testContext(root, { fetch: ai.fetch })
+    await cloneFixtureCourse(ctx, fx, ID)
+    ctx.config.update((c) => {
+      c.courses[0].upstreamUrl = null
+    })
+    setKey(ctx)
+    await scheduleExtraction(ctx)
+    await scheduleEstimates(ctx)
+    expect(ai.state.estimates).toEqual(['assignment-01'])
+    expect(ai.state.bodies[0].messages[1].content).not.toContain('我的答案')
   })
 })
 

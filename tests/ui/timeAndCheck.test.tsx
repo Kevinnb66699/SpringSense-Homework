@@ -7,71 +7,47 @@ import { ConfigProvider } from 'antd'
 import type { AiCheckPreview, AiCheckResult } from '@shared/types'
 import AiCheckPanel, { type AiCheckPanelProps } from '../../src/renderer/src/components/workspace/AiCheckPanel'
 import { sendList } from '../../src/renderer/src/hooks/aiCheckFiles'
-import { ActiveTime, IDLE_MS } from '../../src/renderer/src/lib/activeTime'
+import { ActiveTime, MAX_GAP_MS } from '../../src/renderer/src/lib/activeTime'
 import { lightTheme } from '../../src/renderer/src/theme'
 import { formatDuration, formatSpent, timeSummary } from '../../src/renderer/src/ui/format'
 
 const MIN = 60e3
 
 describe('ActiveTime', () => {
-  it('两次操作隔得不超过 5 分钟才算；最后一次操作之后的时间在窗口到后台时补上', () => {
+  const S = 1000
+  it('在前台就一直算；隔得比 1 分钟还久是电脑睡眠过，那段不算；时钟往回跳不算', () => {
     const t = new ActiveTime()
-    t.activity(0)
-    t.activity(2 * MIN)
-    t.activity(4 * MIN)
-    expect(t.take()).toBe(4 * MIN)
+    for (let i = 0; i <= 30 * 6; i++) t.running(i * 10 * S)
+    expect(t.take()).toBe(30 * MIN)
     expect(t.take()).toBe(0)
-    // 走开了 20 分钟：这一段不算
-    t.activity(24 * MIN)
-    t.activity(25 * MIN)
-    expect(t.take()).toBe(MIN)
-    // 刚好 5 分钟还算
-    t.activity(25 * MIN + IDLE_MS)
-    expect(t.take()).toBe(IDLE_MS)
-  })
-
-  it('到后台（pause）之后的时间不算，回来后的第一次操作重新开始；时钟往回跳不算', () => {
-    const t = new ActiveTime()
-    t.activity(0)
-    t.pause(MIN)
-    expect(t.take()).toBe(MIN)
-    t.activity(3 * MIN)
+    t.running(8 * 60 * MIN)
     expect(t.take()).toBe(0)
-    t.activity(2 * MIN)
-    expect(t.take()).toBe(0)
-    // 停了 10 分钟后才到后台：这一段不算
-    t.pause(12 * MIN)
+    t.running(8 * 60 * MIN + MAX_GAP_MS)
+    expect(t.take()).toBe(MAX_GAP_MS)
+    t.running(MIN)
     expect(t.take()).toBe(0)
   })
 
-  it('事后才知道的操作（PDF 预览里，按系统空闲时间推算）：比上一次操作早的不用；不知道什么时候离开的（stop）那段不算', () => {
+  it('离开（pause）时算到那一刻，之后的不算，回来重新开始；不知道什么时候离开的（stop）从上一次之后不算', () => {
     const t = new ActiveTime()
-    t.activity(0)
-    t.pastActivity(3 * MIN)
-    expect(t.take()).toBe(3 * MIN)
-    // 一分钟后再看，最后一次操作还是那时：不往回算、不重复算
-    t.pastActivity(2 * MIN)
-    t.pastActivity(3 * MIN)
-    t.activity(4 * MIN)
-    expect(t.take()).toBe(MIN)
+    t.running(0)
+    t.pause(8 * S)
+    t.pause(20 * S)
+    expect(t.take()).toBe(8 * S)
+    t.running(30 * S)
+    t.running(40 * S)
     t.stop()
-    t.activity(6 * MIN)
-    expect(t.take()).toBe(0)
-    // stop 之后，事后知道的操作也只是重新开始
-    t.stop()
-    t.pastActivity(7 * MIN)
-    t.activity(8 * MIN)
-    expect(t.take()).toBe(MIN)
+    t.running(50 * S)
+    expect(t.take()).toBe(10 * S)
   })
 
   it('报给主进程失败时放回去，下次一起报', () => {
     const t = new ActiveTime()
-    t.activity(0)
-    t.activity(MIN)
-    const ms = t.take()
-    t.restore(ms)
-    t.activity(2 * MIN)
-    expect(t.take()).toBe(2 * MIN)
+    t.running(0)
+    t.running(10 * S)
+    t.restore(t.take())
+    t.running(20 * S)
+    expect(t.take()).toBe(20 * S)
   })
 })
 

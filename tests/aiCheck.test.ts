@@ -11,7 +11,6 @@ import {
   FILE_MAX_CHARS,
   FILES_MAX,
   normalizeCheckResult,
-  notebookText,
   PREVIEW_FILES_MAX,
   readCheckFiles,
   runAiCheck,
@@ -19,6 +18,7 @@ import {
   setAiCheckExclude,
   TOTAL_MAX_CHARS
 } from '../src/main/core/aiCheck'
+import { notebookText } from '../src/main/core/notebook'
 import type { AppContext } from '../src/main/core/context'
 import { removeCourse } from '../src/main/core/courses'
 import { syncCourse } from '../src/main/core/sync'

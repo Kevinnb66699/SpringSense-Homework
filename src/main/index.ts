@@ -8,7 +8,7 @@ import { realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, Notification, powerMonitor, protocol, safeStorage, session, shell, type WebContents } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, Notification, powerMonitor, protocol, safeStorage, session, shell, systemPreferences, type WebContents } from 'electron'
 import type { Api } from '@shared/api'
 import { externalUrl } from '@shared/externalUrl'
 import { FILE_SCHEME, fromFileUrl } from '@shared/fileUrl'
@@ -498,6 +498,24 @@ function startAutoRefresh(ctx: AppContext): void {
   powerMonitor.on('resume', () => auto.resume())
 }
 
+/** 熄屏、锁屏、睡眠时通知界面（作业的实际用时不算这段，见 useActiveTime）。这时窗口不一定收得到 blur */
+function watchScreen(ctx: AppContext): void {
+  const off = new Set<'display' | 'lock' | 'sleep'>()
+  const change = (apply: () => void) => (): void => {
+    const was = off.size > 0
+    apply()
+    if (off.size > 0 !== was) ctx.emit({ type: 'screen', on: was })
+  }
+  powerMonitor.on('suspend', change(() => off.add('sleep')))
+  powerMonitor.on('resume', change(() => off.delete('sleep')))
+  powerMonitor.on('lock-screen', change(() => off.add('lock')))
+  // 解了锁屏幕一定亮着
+  powerMonitor.on('unlock-screen', change(() => off.clear()))
+  if (process.platform !== 'darwin') return
+  systemPreferences.subscribeWorkspaceNotification('NSWorkspaceScreensDidSleepNotification', change(() => off.add('display')))
+  systemPreferences.subscribeWorkspaceNotification('NSWorkspaceScreensDidWakeNotification', change(() => off.delete('display')))
+}
+
 /**
  * 当前运行的代码版本。经过启动器（src/boot）的打包版才有热更新：启动器通过环境变量告诉应用代码安装包信息和代码来源；
  * 开发运行、直接运行 out/main/index.js 的测试都算 dev，不检查更新。
@@ -611,7 +629,6 @@ async function start(): Promise<void> {
       },
       // 通知只会在下面建好 api 之后才发出（定时器在那之后才开始）
       notify: (n) => showNotification(n, () => openFromNotification(api, n)),
-      idleMs: () => powerMonitor.getSystemIdleTime() * 1000,
       // 刷新时合并作业库之前：编辑器里有没保存的修改就请它全部保存（同关闭窗口前）
       async saveEdits() {
         const wc = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null
@@ -675,6 +692,7 @@ async function start(): Promise<void> {
   createWindow(api)
   updater.start()
   startAutoRefresh(ctx)
+  watchScreen(ctx)
   reminders.start()
   memoReminders.start()
   deadlineTray.start()

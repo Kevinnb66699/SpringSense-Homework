@@ -148,10 +148,15 @@ const saveAll = async (): Promise<boolean> =>
 const lastUnsaved = (): unknown => setUnsaved.mock.calls.at(-1)?.[0]
 const text = (content: string): { kind: 'text'; content: string } => ({ kind: 'text', content })
 
+/** 主进程的事件（onAppEvent） */
+let eventHandlers: Set<(e: unknown) => void>
+const emit = (e: unknown): void => [...eventHandlers].forEach((h) => h(e))
+
 beforeEach(() => {
   vi.resetModules()
   rt = createHookRuntime()
   saveHandlers = new Set()
+  eventHandlers = new Set()
   api = {
     app: { getRefreshState: vi.fn(), getAutoRefreshState: vi.fn(), refreshAll: vi.fn(), openExternal: vi.fn(async () => {}) },
     conflicts: { get: vi.fn(), versions: vi.fn(), abort: vi.fn(), complete: vi.fn() },
@@ -192,6 +197,10 @@ beforeEach(() => {
     importFiles,
     // 测试里的「File」带着 path 字段时算有本地路径（Finder 里的文件），和 preload 的 webUtils.getPathForFile 一样
     pathForFile: (f: { path?: string }) => f.path ?? '',
+    onAppEvent: (h: (e: unknown) => void) => {
+      eventHandlers.add(h)
+      return () => eventHandlers.delete(h)
+    },
     onSaveAllRequest: (h: () => Promise<boolean>) => {
       saveHandlers.add(h)
       return () => saveHandlers.delete(h)
@@ -2666,17 +2675,16 @@ describe('文件树：手动刷新、右键新建 / 添加到 .gitignore、不�
   })
 })
 
-describe('实际用时（useActiveTime）：窗口在前台、有操作的时间；每分钟、到后台、离开作业时报给主进程', () => {
+describe('实际用时（useActiveTime）：打开着作业、窗口在前台的时间；每分钟、到后台、熄屏、离开作业时报给主进程', () => {
   const KEY = 'c1/assignment-01'
   const S = 1000
   let focused: boolean
-  let doc: EventTarget & { visibilityState: string; hasFocus(): boolean; activeElement: { tagName: string } | null }
+  let doc: EventTarget & { visibilityState: string; hasFocus(): boolean }
   let win: EventTarget
   let addTime: ReturnType<typeof vi.fn>
-  let idleMs: ReturnType<typeof vi.fn>
   let setSpent: ReturnType<typeof vi.fn>
   const fire = (target: EventTarget, type: string): void => void target.dispatchEvent(new Event(type))
-  /** 假时钟往前走（每分钟的 setInterval 跟着走），再等报给主进程的 Promise */
+  /** 假时钟往前走（setInterval 跟着走），再等报给主进程的 Promise */
   const pass = async (ms: number): Promise<void> => {
     vi.advanceTimersByTime(ms)
     await flush()
@@ -2688,15 +2696,13 @@ describe('实际用时（useActiveTime）：窗口在前台、有操作的时间
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'], now: 0 })
     focused = true
     win = new EventTarget()
-    doc = Object.assign(new EventTarget(), { visibilityState: 'visible', hasFocus: () => focused, activeElement: null })
+    doc = Object.assign(new EventTarget(), { visibilityState: 'visible', hasFocus: () => focused })
     vi.stubGlobal('window', win)
     vi.stubGlobal('document', doc)
     let total = 0
     addTime = vi.fn(async (_key: string, ms: number) => (total += ms))
-    idleMs = vi.fn(async () => 0)
     setSpent = vi.fn()
     Object.assign(api, { assignments: { addTime } })
-    Object.assign(api.app, { idleMs })
     vi.doMock(R + 'store/assignments', () => ({ useAssignments: { getState: () => ({ setSpent }) } }))
   })
 
@@ -2705,108 +2711,85 @@ describe('实际用时（useActiveTime）：窗口在前台、有操作的时间
     vi.doUnmock(R + 'store/assignments')
   })
 
-  it('有操作的时间每分钟报一次；窗口到后台马上报，后台的时间不算；离开作业时报最后一段，之后不再记', async () => {
+  it('没有任何操作也一直算（在纸上推导），每分钟报一次；窗口到后台马上报，后台的不算；离开作业时报最后一段', async () => {
     const { useActiveTime } = await load('hooks/useActiveTime')
     const h = rt.mount(() => useActiveTime(KEY, true))
-    await pass(30 * S)
-    fire(win, 'keydown')
-    await pass(30 * S)
-    expect(reported()).toEqual([30 * S])
-    expect(setSpent).toHaveBeenLastCalledWith(KEY, 30 * S)
+    await pass(10 * 60 * S)
+    expect(reported()).toEqual(Array(10).fill(60 * S))
+    expect(setSpent).toHaveBeenLastCalledWith(KEY, 600 * S)
 
-    // 第 30 秒到第 80 秒都在操作（上一分钟报的是第 0 到 30 秒）
-    await pass(20 * S)
-    fire(win, 'pointermove')
+    await pass(25 * S)
     focused = false
     fire(win, 'blur')
     await flush()
-    expect(reported()).toEqual([30 * S, 50 * S])
-    // 在别的程序里：操作不算，每分钟也不报
-    await pass(4 * 60 * S)
-    fire(win, 'keydown')
-    await pass(60 * S)
-    expect(reported()).toHaveLength(2)
+    expect(reported().slice(10)).toEqual([25 * S])
+    await pass(5 * 60 * S)
+    expect(reported()).toHaveLength(11)
 
     focused = true
     fire(win, 'focus')
-    await pass(10 * S)
-    fire(win, 'wheel')
-    await pass(5 * S)
+    await pass(15 * S)
     h.unmount()
     await flush()
-    expect(reported()).toEqual([30 * S, 50 * S, 15 * S])
-    expect(setSpent).toHaveBeenLastCalledWith(KEY, 95 * S)
-    fire(win, 'keydown')
+    expect(reported().slice(11)).toEqual([15 * S])
+    expect(setSpent).toHaveBeenLastCalledWith(KEY, 640 * S)
     await pass(2 * 60 * S)
-    expect(reported()).toHaveLength(3)
+    expect(reported()).toHaveLength(12)
+  })
+
+  it('熄屏、锁屏（主进程通知）：马上停，窗口还说自己在前台也不算；亮了接着算', async () => {
+    const { useActiveTime } = await load('hooks/useActiveTime')
+    const h = rt.mount(() => useActiveTime(KEY, true))
+    await pass(35 * S)
+    emit({ type: 'screen', on: false })
+    await flush()
+    expect(reported()).toEqual([35 * S])
+    await pass(30 * 60 * S)
+    fire(win, 'focus')
+    await pass(60 * S)
+    expect(reported()).toHaveLength(1)
+    emit({ type: 'screen', on: true })
+    await pass(20 * S)
+    h.unmount()
+    await flush()
+    expect(reported()).toEqual([35 * S, 20 * S])
+    emit({ type: 'screen', on: false })
+    await flush()
+    expect(reported()).toHaveLength(2)
   })
 
   it('报给主进程失败：放回去，下次一起报；enabled = false 时不记', async () => {
     const { useActiveTime } = await load('hooks/useActiveTime')
     addTime.mockRejectedValueOnce(new Error('磁盘已满'))
     const h = rt.mount(() => useActiveTime(KEY, true))
-    await pass(40 * S)
-    fire(win, 'keydown')
-    await pass(20 * S)
-    await pass(20 * S)
-    fire(win, 'keydown')
-    await pass(40 * S)
-    expect(reported()).toEqual([40 * S, 80 * S])
+    await pass(60 * S)
+    await pass(60 * S)
+    expect(reported()).toEqual([60 * S, 120 * S])
     h.unmount()
     await flush()
-    expect(reported()).toEqual([40 * S, 80 * S, 40 * S])
-
-    const off = rt.mount(() => useActiveTime(KEY, false))
-    fire(win, 'keydown')
-    await pass(2 * 60 * S)
-    off.unmount()
-    expect(reported()).toHaveLength(3)
-  })
-
-  it('点进 PDF 预览（iframe）：窗口收到 blur 但还在前台，不算离开；里面的操作按整台电脑的空闲时间算；焦点在里面时切到别的程序，那段不算', async () => {
-    const { useActiveTime } = await load('hooks/useActiveTime')
-    const h = rt.mount(() => useActiveTime(KEY, true))
-    await pass(10 * S)
-    // 点进 PDF：焦点到了 iframe，document.hasFocus() 仍为 true
-    doc.activeElement = { tagName: 'IFRAME' }
-    fire(win, 'blur')
-    await flush()
-    expect(reported()).toEqual([])
-    expect(idleMs).not.toHaveBeenCalled()
-
-    // 第 1 分钟：20 秒前还在 PDF 里滚动 → 算到第 40 秒
-    idleMs.mockResolvedValueOnce(20 * S)
-    await pass(50 * S)
-    expect(reported()).toEqual([40 * S])
-    // 第 2 分钟：80 秒没动了（最后一次还是第 40 秒），不重复算
-    idleMs.mockResolvedValueOnce(80 * S)
-    await pass(60 * S)
-    expect(reported()).toEqual([40 * S])
-    // 第 3 分钟：10 秒前又滚动了 → 第 40 到 170 秒都算（间隔不超过 5 分钟）
-    idleMs.mockResolvedValueOnce(10 * S)
-    await pass(60 * S)
-    expect(reported()).toEqual([40 * S, 130 * S])
-    // 太久没动（超过 5 分钟）：不算
-    idleMs.mockResolvedValueOnce(6 * 60 * S)
-    await pass(60 * S)
     expect(reported()).toHaveLength(2)
 
-    // 5 秒前又动了：第 170 到 295 秒算
-    idleMs.mockResolvedValueOnce(5 * S)
-    await pass(60 * S)
-    expect(reported()).toEqual([40 * S, 130 * S, 125 * S])
-    // 焦点还在 PDF 里时切到了别的程序（收不到 blur）：下一分钟发现不在前台，第 295 秒之后的不算
+    const off = rt.mount(() => useActiveTime(KEY, false))
+    await pass(2 * 60 * S)
+    off.unmount()
+    expect(reported()).toHaveLength(2)
+  })
+
+  it('点进 PDF 预览（iframe）：窗口收到 blur 但还在前台，照样算；焦点在里面时切到别的程序（收不到 blur）：最多少算一次检查的间隔', async () => {
+    const { useActiveTime } = await load('hooks/useActiveTime')
+    const h = rt.mount(() => useActiveTime(KEY, true))
+    await pass(5 * S)
+    fire(win, 'blur')
+    await pass(55 * S)
+    expect(reported()).toEqual([60 * S])
+    await pass(25 * S)
     focused = false
-    await pass(60 * S)
-    focused = true
-    doc.activeElement = null
-    fire(win, 'focus')
-    await pass(10 * S)
-    fire(win, 'keydown')
+    await pass(5 * 60 * S)
+    // 第 80 秒看的时候还在，第 90 秒看的时候已经不在了
+    expect(reported()).toEqual([60 * S, 20 * S])
     h.unmount()
     await flush()
-    expect(reported()).toEqual([40 * S, 130 * S, 125 * S, 10 * S])
-    expect(idleMs).toHaveBeenCalledTimes(5)
+    expect(reported()).toHaveLength(2)
   })
 })
 

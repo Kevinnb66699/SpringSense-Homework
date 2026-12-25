@@ -5,11 +5,11 @@ import { cycles, type ManualAssignment } from '@shared/manualAssignments'
 import type { AssignmentInfo, AssignmentOverride, AssignmentTime, Course, SubmissionStatus } from '@shared/types'
 import { activeAiProvider, aiFingerprint, RELAY_ID } from './aiProvider'
 import { setEstimateMinutes, timeRecord } from './assignmentTime'
-import { getDeepseekKey, type AppContext } from './context'
+import { getDeepseekKey, requireCourse, type AppContext } from './context'
 import { courseDeadlineRule } from './courseDeadlines'
 import { deadlineLine, extractByRules, looksLikeAssignmentDir } from './deadlineRules'
 import { GitError, UserError } from './errors'
-import { cachedEstimate, estimateAssignment } from './estimate'
+import { attachedFiles, cachedEstimate, estimateAssignment, type AttachedFile, type Estimate, type EstimateInput } from './estimate'
 import { cachedExtraction, extractAssignment, type ExtractInput, type Extracted } from './extractor'
 import { manualFolders } from './manualAssignments'
 import { isOsJunk } from './localFolder'
@@ -19,6 +19,8 @@ export const README_NAME = /^readme(\.(md|markdown|txt))?$/i
 export const README_MAX_CHARS = 12000
 const FILES_MAX = 60
 const LOG_HEADER = /^[0-9a-f]{40,64}\t(\S+)\t(.*)$/
+/** `git ls-tree -z` 的一条：<mode> <type> <sha>\t<path> */
+const TREE_ENTRY = /^(\d+) \w+ ([0-9a-f]+)\t([\s\S]+)$/
 const BATCH_HEADER = /^([0-9a-f]{40,64}) (\w+) (\d+)$/
 const EXTRACT_CONCURRENCY = 3
 const ESTIMATE_CONCURRENCY = 2
@@ -29,8 +31,8 @@ const MANUAL_EDIT_ON_BOARD = '这是你自己添加的作业，名称和截止�
 
 export interface ScannedAssignment {
   info: AssignmentInfo
-  /** 交给 extractAssignment 的输入（refresh / 重新提取用） */
-  input: ExtractInput
+  /** 交给 extractAssignment、estimateAssignment 的输入（refresh / 重新提取用） */
+  input: EstimateInput
   /** 课程库版本里作业的 README 路径（input.readme 读的就是它；input.files 有数量上限，不一定包含它）；没有为 null */
   readmePath: string | null
   /** 作业说明读自课程库（老师的）；false = 没有课程库，读的是你自己的仓库 */
@@ -186,13 +188,17 @@ function submissionStatus(unpushed: boolean, submitted: boolean, changedFiles: n
   return changedFiles > 0 ? 'editing' : 'not_submitted'
 }
 
-/** 预计用时和实际用时；wantsEstimate：还没有 AI 的预计时，要不要在后台估计 */
-function assignmentTime(ctx: AppContext, key: string, input: ExtractInput, wantsEstimate: boolean, failed: Map<string, string>): AssignmentTime {
+/**
+ * 预计用时和实际用时；wantsEstimate：还没有 AI 的预计时，要不要在后台估计。
+ * 还没按现在附上的文件估过的（正在等、没配置 AI、历史作业不再估），先显示上一次估的（或者以前只看 README 估的）
+ */
+function assignmentTime(ctx: AppContext, key: string, input: EstimateInput, wantsEstimate: boolean, failed: Map<string, string>): AssignmentTime {
   const est = cachedEstimate(ctx, input)
+  const shown = est ?? cachedEstimate(ctx, { ...input, attached: [] })
   const rec = timeRecord(ctx, key)
   return {
-    aiMinutes: est?.minutes ?? null,
-    aiBasis: est?.basis ?? null,
+    aiMinutes: shown?.minutes ?? null,
+    aiBasis: shown?.basis ?? null,
     ai: est ? 'done' : !wantsEstimate ? 'skipped' : failed.has(key) ? 'failed' : 'pending',
     manualMinutes: rec.estimateMinutes ?? null,
     spentMs: rec.spentMs ?? 0
@@ -259,10 +265,14 @@ export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: stri
   const ref = upstreamSha ? upstreamRef : 'HEAD'
 
   // 课程库版本的文件树；仓库还没有任何提交（如正在 clone）时为空
-  const tree = await ctx.git.run(['ls-tree', '-r', '--name-only', '-z', ref], { cwd })
+  const tree = await ctx.git.run(['ls-tree', '-r', '-z', ref], { cwd })
   if (tree.exitCode !== 0) return []
   const filesByDir = new Map<string, string[]>()
-  for (const path of tree.stdout.split('\0')) {
+  // 普通文件的 git 对象（符号链接、子模块不算）
+  const blobs = new Map<string, string>()
+  for (const entry of tree.stdout.split('\0')) {
+    const [, mode, sha, path] = TREE_ENTRY.exec(entry) ?? []
+    if (!path) continue
     const slash = path.indexOf('/')
     if (slash <= 0) continue
     const dir = path.slice(0, slash)
@@ -270,6 +280,7 @@ export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: stri
     const list = filesByDir.get(dir)
     if (list) list.push(path)
     else filesByDir.set(dir, [path])
+    if (mode.startsWith('100')) blobs.set(path, sha)
   }
   // 手动作业的文件夹：没有课程库时作业库（HEAD）里有它们也不算课程里的作业
   const manualByDir = new Map<string, ManualAssignment>()
@@ -341,11 +352,14 @@ export async function scanCourse(ctx: AppContext, course: Course, onlyDir?: stri
     if (m) return manualScanned(ctx, course, dir, m, { status, lastSubmittedAt, changedFiles }, now, estimateFailed)
     const pub = published.dirs.get(dir)
     const readmePath = readmePaths[i]
-    const input: ExtractInput = {
+    const files = filesByDir.get(dir) ?? []
+    const input: EstimateInput = {
       courseName: course.name,
       dir,
       readme: readmeTexts[i],
-      files: (filesByDir.get(dir) ?? []).slice(0, FILES_MAX),
+      files: files.slice(0, FILES_MAX),
+      // 没有课程库时这些是你自己的文件：不发
+      attached: upstreamSha ? attachedFiles(files.flatMap((path) => { const sha = blobs.get(path); return sha ? [{ path, sha }] : [] }), readmePath ?? null) : [],
       publishedAt: pub?.first ?? null,
       // 找不到截止时间那一行时退回 README 最后修改时间
       deadlineWrittenAt: writtenAt[i] ?? (readmePath && published.files.get(readmePath)) ?? null,
@@ -489,6 +503,12 @@ export function scheduleExtraction(ctx: AppContext): Promise<void> {
   )
 }
 
+function estimate(ctx: AppContext, s: ScannedAssignment, force = false): Promise<Estimate> {
+  const cwd = requireCourse(ctx, s.info.courseId).localPath
+  const read = async (files: AttachedFile[]): Promise<(string | null)[]> => (await readBlobs(ctx, cwd, files.map((f) => f.sha))).map((b) => b?.text ?? null)
+  return estimateAssignment(ctx, s.input, { force, read })
+}
+
 /**
  * 后台为等待中的作业（进行中、没隐藏、已经提取完）估计用时，并发 2；规则同 scheduleExtraction，失败记入 estimateFailures。
  * 后台提取还在进行时先等它结束：不和提取抢供应商的并发和请求额度（提取失败在卡片上更显眼）
@@ -497,7 +517,7 @@ export function scheduleEstimates(ctx: AppContext): Promise<void> {
   return runJob(ctx, estimateJobs, async (c) => {
     await extractionJobs.get(c)?.promise.catch(() => {})
     await processPending(c, (s) => waitsForEstimate(s.info), ESTIMATE_CONCURRENCY, estimateFailures(c), (s) =>
-      relayBlocked(c, s) ? Promise.resolve() : estimateAssignment(c, s.input)
+      relayBlocked(c, s) ? Promise.resolve() : estimate(c, s)
     )
   })
 }
@@ -630,7 +650,7 @@ export async function reextractAssignment(ctx: AppContext, key: string): Promise
   if (found.info.manualId) throw new UserError(MANUAL_EDIT_ON_BOARD)
   if (relayBlocked(ctx, found)) throw new UserError('这门课没有课程库，作业说明读的是你自己的仓库，不会发给免费 AI；在设置里填自己的 DeepSeek Key 后可以重新提取')
   if (!found.info.hidden) {
-    estimateAssignment(ctx, found.input, { force: true })
+    estimate(ctx, found, true)
       .then(
         () => estimateFailures(ctx).delete(key),
         (err: unknown) => estimateFailures(ctx).set(key, err instanceof Error ? err.message : String(err))

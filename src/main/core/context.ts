@@ -29,8 +29,6 @@ export interface ShellOps {
    * 这台电脑不支持系统通知时返回 false
    */
   notify(n: { title: string; body: string; open?: { courseId: string; dir: string }; openMemo?: string; openBoard?: boolean }): boolean
-  /** 整台电脑多久没有键盘、鼠标操作了（毫秒，不只是这个应用） */
-  idleMs(): number
   /**
    * 请编辑器把没保存的修改都保存到文件里（和关闭窗口前的「全部保存」一样）：都保存好了、本来就没有时为 true。
    * 刷新时合并作业库之前用（见 sync.ts）；没有窗口（测试）时不提供，当作没有没保存的修改

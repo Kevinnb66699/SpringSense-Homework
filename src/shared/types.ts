@@ -205,7 +205,7 @@ export interface AssignmentTime {
   ai: 'pending' | 'done' | 'failed' | 'skipped'
   /** 你自己填的预计用时（分钟），优先于 AI 的 */
   manualMinutes: number | null
-  /** 实际花的时间（毫秒）：打开着这份作业、窗口在前台、并且一直有操作的时间（停下超过 5 分钟的那段不算） */
+  /** 实际花的时间（毫秒）：打开着这份作业、窗口在前台的时间（不要求有操作；熄屏、锁屏时不算） */
   spentMs: number
 }
 
@@ -773,6 +773,8 @@ export type AppEvent =
   | { type: 'manual-assignments-changed' }
   /** 老师的评语有变化（获取更新后发现了新的评语、看过了、提示过了）：重新取 feedback.list */
   | { type: 'feedback-changed' }
+  /** 屏幕关了（熄屏、锁屏、睡眠）/ 又亮了：作业的实际用时不算中间这段 */
+  | { type: 'screen'; on: boolean }
   /** 点了手动添加的作业的截止提醒：打开作业看板 */
   | { type: 'open-board' }
   /** 终端的输出（seq 从 1 开始递增；打开终端时拿到的 output 已经包含序号 ≤ TerminalSession.seq 的块） */

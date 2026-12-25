@@ -1,4 +1,4 @@
-// 预计用时（看板卡片：AI 的预计、自己改、已花的时间，在工作区里操作的时间离开时记上）+ AI 检查（工作区右栏：第一次确认、结果、打开建议里的文件、取消、报错）。
+// 预计用时（看板卡片：AI 的预计、自己改、已花的时间，打开着作业、窗口在前台的时间离开时记上，锁屏时不算）+ AI 检查（工作区右栏：第一次确认、结果、打开建议里的文件、取消、报错）。
 // 离线：课程是本地裸仓库（直接写进配置，不同步），AI 是本机的假接口（http://127.0.0.1 允许用 http），GitHub API 指向不可达的本地地址。
 import { writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
@@ -90,7 +90,7 @@ async function cardMenu(page: Page, title: string, item: string): Promise<void> 
   await page.getByRole('menuitem', { name: item }).click()
 }
 
-test('预计用时：AI 的预计、自己改、清除，已花的时间（工作区里操作的时间离开时记上）；AI 检查：确认、结果、打开文件、取消、报错', async () => {
+test('预计用时：AI 的预计、自己改、清除，已花的时间（打开着作业、窗口在前台的时间，离开时记上；锁屏时不算）；AI 检查：确认、结果、打开文件、取消、报错', async () => {
   const root = makeTempDir('ai-time-check-')
   const ctx = testContext(root)
   const fixture = await createCourseFixture(root, {
@@ -210,7 +210,7 @@ test('预计用时：AI 的预计、自己改、清除，已花的时间（工�
     await expect(panel.getByRole('button', { name: '重新检查' })).toBeEnabled()
     expect(seen.every((s) => s.auth === 'Bearer sk-local')).toBe(true)
 
-    // ---- 实际用时：工作区里有操作的时间，离开作业时报上来，看板上的「已花」跟着变 ----
+    // ---- 实际用时：打开着作业、窗口在前台的时间（不用操作），离开作业时报上来，看板上的「已花」跟着变 ----
     // 测试里窗口是隐藏的：假装它在前台；时钟拨快，不用真等几分钟
     await page.evaluate(() => {
       const realNow = Date.now.bind(Date)
@@ -226,13 +226,20 @@ test('预计用时：AI 的预计、自己改、清除，已花的时间（工�
         ;(window as unknown as { __skew: number }).__skew += skew
         window.dispatchEvent(new Event(t))
       }, [ms, type] as const)
-    await after(0, 'keydown')
-    await after(2 * 60e3, 'keydown')
+    await after(0, 'focus')
+    // 一次拨 50 秒（隔得超过 1 分钟算电脑睡眠过）
+    for (let i = 0; i < 4; i++) await after(50e3, 'focus')
+    // 锁屏：那段不算，解了锁接着算
+    const power = (type: string): Promise<boolean> => launched!.app.evaluate(({ powerMonitor }, t) => powerMonitor.emit(t), type)
+    await power('lock-screen')
+    await page.waitForTimeout(200)
+    for (let i = 0; i < 6; i++) await after(50e3, 'focus')
+    await power('unlock-screen')
+    await page.waitForTimeout(200)
     // 点进 PDF 预览时窗口收到 blur，但焦点还在窗口里：不算离开
-    await after(60e3, 'blur')
-    await after(60e3, 'pointerdown')
+    await after(50e3, 'blur')
     await nav(page, '作业看板').click()
-    // 之前的 45 分 20 秒 + 刚才的 4 分钟
+    // 之前的 45 分 20 秒 + 刚才的 4 分 10 秒
     await expect(card(page, '万有引力').getByText('预计约 2 小时 · 已花 49 分钟')).toBeVisible()
   } finally {
     await launched?.app.close()

@@ -57,8 +57,7 @@ export function testContext(
       notify: (n) => {
         notifications.push(n)
         return true
-      },
-      idleMs: () => 0
+      }
     },
     emit: (e) => events.push(e),
     fetch: opts.fetch,

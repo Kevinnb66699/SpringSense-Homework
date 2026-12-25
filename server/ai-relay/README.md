@@ -1,6 +1,6 @@
 # 免费 AI 转发
 
-应用里没有填自己的 AI Key 时，识别截止时间、预计用时、AI 检查都发到 `https://homework.jiling.chat/ai/v1/chat/completions`，由这个服务换上服务器上的 DeepSeek Key 转给 DeepSeek。同学们装好应用就能用 AI，不用自己配置。（没有课程库的课程，「作业说明」读的是同学自己的仓库，可能就是答案，应用不会自动把它发过来；AI 检查发送文件前要同学同意。）
+应用里没有填自己的 AI Key 时，识别截止时间、预计用时、AI 检查都发到 `https://homework.jiling.chat/ai/v1/chat/completions`，由这个服务换上服务器上的 DeepSeek Key 转给 DeepSeek。同学们装好应用就能用 AI，不用自己配置。（预计用时会带上课程库里老师放在作业文件夹里的文本文件，最多约 4 万字。没有课程库的课程，「作业说明」读的是同学自己的仓库，可能就是答案，应用不会自动把它发过来；AI 检查发送文件前要同学同意。）
 
 - 固定用 `deepseek-flash`；只放行文字消息和 `response_format`、`temperature`、`max_tokens`（限制在 1024–16384 之间：它会先思考，思考也算在里面），不支持流式。一次最多 15 万字、请求体最大 1 MB。
 - 额度（北京时间 0 点重置）：

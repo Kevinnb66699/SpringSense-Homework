@@ -116,8 +116,6 @@ export interface Api {
     restartToUpdate(): Promise<void>
     /** 界面已正常显示：这个版本算启动成功（启动器据此决定是否回退） */
     reportReady(): Promise<void>
-    /** 整台电脑多久没有键盘、鼠标操作了（毫秒）：焦点在 PDF 预览里时，实际用时靠它判断还在不在看 */
-    idleMs(): Promise<number>
   }
   settings: {
     get(): Promise<SettingsView>
