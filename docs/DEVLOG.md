@@ -1719,3 +1719,14 @@ UI 接入时各区域 agent 报告的四个小遗留，每项都有单元测试�
 - **本地实测**：0.2.0 → 0.2.49（线上）→ 0.2.50 全部通过。**发布**：`--no-build`，两边都发（先 R2），manifest 和实测的那份只有 publishedAt 不同；本地两份、两边下载回来的更新包逐字节相同（`bundles/0.2.50-cfeaa9b3.ssb` sha256 cfeaa9b3…），两边的 `latest.json` 也一样。
 - **线上复核**：0.2.0 → 0.2.50 用默认地址、用新的下载站各跑一遍，全部通过。发版仓库的 CHANGELOG 补上了 0.2.50。
 - **之后留意**：更新后同学们的应用会把带文件的进行中作业重新估一次，免费 AI 这几天的用量会高一些（上限每天 500 万 token）。
+
+---
+
+## 2026-12-29 · 1.0.0：第一个正式版（热更新 + 安装包）
+
+- **用户定的**：版本已经稳定，发 1.0.0；热更新和新安装包一起发；应用图标还是保持 Electron 默认的（11 月画的三个方向看过对比图，没换）。没有功能改动：更新包和 0.2.50 逐字节相同（`bundles/1.0.0-cfeaa9b3.ssb` sha256 cfeaa9b3…），只有清单里的版本号、说明不同。
+- **版本号**：`package.json` / `package-lock.json` 从 0.2.33 改成 1.0.0，以后的热更新要比 1.0.0 大。安装包兼容指纹没变（b039f553ede75315）。启动器这次也没改（同时启动多次偶尔弹错的问题还留着）。
+- **安装包**：`electron-builder --mac dmg --arm64 -c.directories.output=release/1.0.0`（`release/mac-arm64/` 还是 0.2.0，release:check 要用）。171,086,086 字节，sha256 d1cca17a…。`codesign --verify --deep --strict`、`hdiutil verify` 通过；app.asar 和资源共 817 个文件里没有密钥（DeepSeek、R2、gh Token、签名私钥都逐字查过）。
+- **测试**：单元 2001 个通过；**第一次用打包版跑全套 E2E**：541 个通过、1 个失败、13 个没跑——失败的是测试的前提不对（打包版本来就没有「重新载入」「开发者工具」菜单），改成两种情况都查，那个文件 14 个在打包版、开发版都重跑通过。1.0.0 安装包 → 本机的 1.0.1 测试包（没上传）也能更新。
+- **热更新发布**：两边都发（先 R2），四份更新包、三份 latest.json 各自一致。本地 0.2.0 → 0.2.50 → 1.0.0、线上 0.2.0 → 1.0.0（默认地址、新的下载站各一遍）全部通过。挂载 DMG 直接运行：「1.0.0（安装包自带）」「已是最新版本」，没有下载热更新。
+- **高速下载**（用户要的）：安装包也放到下载站 `https://dl.s2i2.si/springsense-homework/downloads/SpringSense-Homework-1.0.0-arm64.dmg`，新脚本 `npm run release:installer -- <dmg>`（只新建、不覆盖，传完下回来核对）。发版仓库的 README「下载」、[v1.0.0](https://github.com/Kevinnb66699/SpringSense-Homework-Releases/releases/tag/v1.0.0) 的说明、CHANGELOG 都放了链接；README 里的链接带版本号，每次发新安装包要改。这台 Mac（开着代理）量到下载站约 0.3 MB/s、GitHub 约 0.016 MB/s；国内不开代理的网络还没测。
