@@ -64,7 +64,9 @@ E2E_EXECUTABLE="release/mac-arm64/SpringSense Homework.app/Contents/MacOS/Spring
 npm run dist:mac     # 产出 release/SpringSense Homework-<版本>-arm64.dmg（Apple Silicon）
 ```
 
-给同学下载的安装包放在公开仓库 [SpringSense-Homework-Releases](https://github.com/Kevinnb66699/SpringSense-Homework-Releases)（只有 README、CHANGELOG 和 Releases 里的安装包，没有源代码）。发新安装包时：把 dmg 复制成不带空格的文件名 `SpringSense-Homework-<版本>-arm64.dmg`，`gh release create v<版本> <dmg> -R Kevinnb66699/SpringSense-Homework-Releases --title "SpringSense Homework <版本>" --notes-file <说明>`（说明里附 SHA-256），再在那个仓库的 CHANGELOG.md 里补上这一版。
+给同学下载的安装包放在公开仓库 [SpringSense-Homework-Releases](https://github.com/Kevinnb66699/SpringSense-Homework-Releases)（只有 README、CHANGELOG 和 Releases 里的安装包，没有源代码）。发新安装包时：把 dmg 复制成不带空格的文件名 `SpringSense-Homework-<版本>-arm64.dmg`，`gh release create v<版本> <dmg> -R Kevinnb66699/SpringSense-Homework-Releases --title "SpringSense Homework <版本>" --notes-file <说明>`（说明里附 SHA-256 和高速下载链接），再在那个仓库的 CHANGELOG.md 里补上这一版。
+
+高速下载：`npm run release:installer -- "release/<版本>/SpringSense Homework-<版本>-arm64.dmg"` 把同一个 dmg 传到下载站，地址是 `https://dl.s2i2.si/springsense-homework/downloads/SpringSense-Homework-<版本>-arm64.dmg`（只新建、不覆盖）。那个仓库的 README「下载」里的链接带着版本号，每次发新安装包都要改。
 
 Windows 安装包的配置已写好（`electron-builder.yml`），但**必须在 Windows 上** `npm install` 后再运行 `npx electron-vite build && npx electron-builder --win`：内置 git 只会下载当前系统的版本，在 Mac 上打的 Windows 包里是 macOS 的 git，无法使用。
 
@@ -85,7 +87,7 @@ npm run release:check -- live https://dl.s2i2.si/springsense-homework/   # 安�
 - 热更新的版本号要比安装包版本大，每次发布都要比服务器上的大（两边都看，`--force` 可以覆盖）。更新包的文件名带版本号和内容哈希（`bundles/<版本>-<哈希>.ssb`），版本清单是单独的 `latest.json`（签过名）。
 - 新的下载站：Cloudflare R2 存储桶 `s2i2-hotupdate` 的 `springsense-homework/` 下面（`scripts/r2.mjs`，S3 兼容 API，用系统自带的 curl 签名，不用装别的）。凭证放环境变量或 `.env.local`：`R2_ACCOUNT_ID`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`（在 Cloudflare 建只对这个存储桶有「对象读和写」权限的令牌）。存储桶是几个项目共用的，脚本只读写 `springsense-homework/` 下面。更新包只新建、不覆盖，`latest.json` 不缓存、最后才换，换之前先从公开地址下回来核对。
 - 原来的服务器：`ubuntu@124.221.78.13` 上的 nginx 站点 `springsense-homework`，文件在 `/var/www/springsense-homework/{updates,downloads}`。旧版本的应用（还有各个安装包自带的代码）只认这个地址，靠它发的热更新换到新地址：**过渡期每次都两边发**，等新的安装包换掉旧的、这里的请求少了，再把 `/updates/` 改成跳转到新地址（不要删：同一个站点上还有免费 AI 的转发 `/ai/v1/`）。
-- 只传一边：`--target r2` 随时可以；`--target legacy` 要加 `--force`（0.2.47 起的应用先问新的下载站，那里答应了就不再问原来的服务器，只传原来的服务器它们看不到）。新安装包（`--installer`）现在还是放在原来的服务器上，学生平时从 GitHub 的发版仓库下载安装包。
+- 只传一边：`--target r2` 随时可以；`--target legacy` 要加 `--force`（0.2.47 起的应用先问新的下载站，那里答应了就不再问原来的服务器，只传原来的服务器它们看不到）。`--installer`（旧版本的应用提示下载新安装包时用的）还是放在原来的服务器上，学生平时从 GitHub 的发版仓库或那里的高速下载链接下载安装包。
 - 两个地址一时不同步（发布时先传新的下载站；后面的地址落后）：应用里已经下载好、等重启的新版本不会被落后的地址上的旧版本顶掉。
 - 环境变量 `SPRINGSENSE_UPDATE_URL` 可以换成一个更新地址（`off` = 不检查，E2E 默认关闭）。
 

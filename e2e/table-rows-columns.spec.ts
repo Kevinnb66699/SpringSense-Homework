@@ -141,8 +141,9 @@ test('应用菜单：没有放大 / 缩小 / 实际大小（⌘= ⌘- 留给表�
       'selectall:CommandOrControl+A'
     ])
   )
-  // 开发时（没打包）还有重新载入、开发者工具；全屏、窗口菜单照旧
-  for (const r of ['reload', 'forcereload', 'toggledevtools', 'togglefullscreen', 'minimize']) expect(roles).toContain(r)
+  // 开发时（没打包）还有重新载入、开发者工具，打包版没有；全屏、窗口菜单照旧
+  for (const r of ['reload', 'forcereload', 'toggledevtools']) expect(roles.includes(r)).toBe(!process.env.E2E_EXECUTABLE)
+  for (const r of ['togglefullscreen', 'minimize']) expect(roles).toContain(r)
 })
 
 test('工具条：光标进表格时出现在表格上面，离开表格、编辑区没有焦点时收起（动画放完才拿掉）；对齐按钮按下的是这一列的对齐，表头上「删除行」灰掉', async () => {
