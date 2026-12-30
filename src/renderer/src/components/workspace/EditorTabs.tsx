@@ -192,11 +192,11 @@ export default function EditorTabs(props: Props): React.JSX.Element {
     el?.focus({ preventScroll: true })
   })
 
-  // Markdown 的编辑模式（即时渲染 / 源码 + 预览）：所有 Markdown 标签一起换，记在本机（见 useMarkdownMode）
+  // Markdown 的编辑模式（即时渲染 / 源码 + 预览）：两栏各换各的，同一栏里的标签一起换，记在本机（见 useMarkdownMode）
   const bodyRef = useRef<HTMLDivElement>(null)
   const barsRef = useRef<HTMLDivElement>(null)
   const md = useMarkdownMode(bodyRef, props.onFlush)
-  const modeSwitch = <MarkdownModeSwitch mode={md.mode} onChange={md.switchMode} />
+  const modeSwitch = (g: Group): React.ReactNode => <MarkdownModeSwitch group={g} mode={md.modes[g]} onChange={(mode) => md.switchMode(g, mode)} />
 
   // 拖动标签换顺序、挪到另一栏（见 useTabDrag），两栏的列宽和中间的拖动条（见 useGroupDivider）
   const { drag, onTabPointerDown } = useTabDrag({
@@ -325,10 +325,11 @@ export default function EditorTabs(props: Props): React.JSX.Element {
               {...reading}
             />
           )
-        if (md.mode === 'source')
+        if (md.modes[t.group] === 'source')
           return (
             <MarkdownSourceEditor
               key={`${t.revision}-source`}
+              group={t.group}
               value={t.text}
               linkBase={linkBaseOf(courseId, t.path)}
               docPath={t.path}
@@ -336,7 +337,7 @@ export default function EditorTabs(props: Props): React.JSX.Element {
               assetsDir={assetsDirOf(t.path)}
               onChange={(v) => props.onChange(t.path, v)}
               uploadImage={(file) => props.uploadImage(t.path, file)}
-              toolbarEnd={modeSwitch}
+              toolbarEnd={modeSwitch(t.group)}
               registerApplier={(a) => props.registerApplier?.(t.path, a)}
               {...reading}
             />
@@ -354,7 +355,7 @@ export default function EditorTabs(props: Props): React.JSX.Element {
             uploadImage={(file) => props.uploadImage(t.path, file)}
             registerGetter={(g) => props.registerGetter(t.path, g)}
             registerApplier={(a) => props.registerApplier?.(t.path, a)}
-            toolbarEnd={modeSwitch}
+            toolbarEnd={modeSwitch(t.group)}
             {...reading}
           />
         )
@@ -572,6 +573,7 @@ export default function EditorTabs(props: Props): React.JSX.Element {
           <div
             key={t.path}
             data-pane={t.path}
+            data-group={t.group}
             // 另一栏（焦点不在的那栏）的编辑器：焦点不在编辑器里时按 ⌘F 不归它管（findReplace.ts 的 ownsFindKey）
             data-group-idle={split && t.group !== focused ? '' : undefined}
             className={styles.pane}

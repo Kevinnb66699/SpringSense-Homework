@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
-import { useMarkdownPrefs, type MarkdownMode } from './useMarkdownPrefs'
+import type { Group } from './useEditorTabs'
+import { usePaneMarkdown, type MarkdownMode } from './useMarkdownPrefs'
 import { motionEase, motionMs } from './useOpenMotion'
 
 /**
@@ -41,39 +42,45 @@ function crossFade(pane: HTMLElement): void {
 }
 
 /**
- * Markdown 的编辑模式（即时渲染 / 源码 + 预览）怎么换（逻辑部分，EditorTabs 用）：所有 Markdown 标签一起换，记在本机（useMarkdownPrefs）。
+ * Markdown 的编辑模式（即时渲染 / 源码 + 预览）怎么换（逻辑部分，EditorTabs 用）：分成两栏时各换各的，同一栏里的 Markdown 标签一起换，记在本机（usePaneMarkdown）。
  * 换掉编辑器之前先把还没报告的内容记到标签上（flush：即时渲染的有约 1 秒延迟），新的编辑器打开的是最新的内容，未保存照旧（撤销记录不带过去）；
  * 光标两种编辑器数法不一样，各自只放回自己记的（ReadingPosition 的 caret.view），滚到哪按比例换算（readingPosition.ts）。
- * 看得见的编辑区（分成两栏时两边的）交叉淡化；换的时候焦点在「即时渲染 | 源码 + 预览」上的，换好后放回同一栏新工具条的这个按钮上（旧的工具条整个换掉了）。
- * body：放各个标签编辑区的元素（每个标签一个带 data-pane 的子元素，没切过来的 display: none）
+ * 这一栏看得见的编辑区交叉淡化；换的时候焦点在「即时渲染 | 源码 + 预览」上的，换好后放回同一栏新工具条的这个按钮上（旧的工具条整个换掉了）。
+ * body：放各个标签编辑区的元素（每个标签一个带 data-pane 的子元素，data-group 是在哪一栏，没切过来的 display: none）
  */
-export function useMarkdownMode(body: React.RefObject<HTMLElement | null>, flush: () => void): { mode: MarkdownMode; switchMode(mode: MarkdownMode): void } {
-  const md = useMarkdownPrefs()
-  /** 换的时候焦点在「即时渲染 | 源码 + 预览」上：在哪个标签的编辑区里 */
-  const modeFocus = useRef<Element | null>(null)
+export function useMarkdownMode(
+  body: React.RefObject<HTMLElement | null>,
+  flush: () => void
+): { modes: [MarkdownMode, MarkdownMode]; switchMode(group: Group, mode: MarkdownMode): void } {
+  const left = usePaneMarkdown(0)
+  const right = usePaneMarkdown(1)
+  /** 换的时候焦点在「即时渲染 | 源码 + 预览」上：在哪个标签的编辑区里、换成了哪种 */
+  const modeFocus = useRef<{ pane: Element; mode: MarkdownMode } | null>(null)
   useEffect(() => {
-    const pane = modeFocus.current
-    if (!pane) return
+    const at = modeFocus.current
+    if (!at) return
     modeFocus.current = null
-    Array.from(pane.querySelectorAll<HTMLElement>(`[data-md-mode="${md.mode}"]`))
+    Array.from(at.pane.querySelectorAll<HTMLElement>(`[data-md-mode="${at.mode}"]`))
       .find((el) => el.checkVisibility())
       ?.focus({ preventScroll: true })
-  }, [md.mode])
+  }, [left.mode, right.mode])
 
   return {
-    mode: md.mode,
-    switchMode(mode) {
+    modes: [left.mode, right.mode],
+    switchMode(group, mode) {
+      const md = group ? right : left
       if (mode === md.mode) return
       flush()
-      // 看得见的 Markdown 编辑器（分成两栏时两边各一个；另一栏的 PDF、图片等不动；不算上次换模式还没淡出完的那一层）
+      // 这一栏看得见的 Markdown 编辑器（不算上次换模式还没淡出完的那一层）
       Array.from(body.current?.children ?? [])
         .filter(
           (el): el is HTMLElement =>
-            el instanceof HTMLElement && 'pane' in el.dataset && el.style.display !== 'none' && !('fading' in el.dataset) && !!el.querySelector('[data-md-mode]')
+            el instanceof HTMLElement && 'pane' in el.dataset && el.dataset.group === String(group) && el.style.display !== 'none' && !('fading' in el.dataset) && !!el.querySelector('[data-md-mode]')
         )
         .forEach(crossFade)
       const at = document.activeElement instanceof Element && document.activeElement.closest('[data-md-mode]')
-      modeFocus.current = at ? (at.closest('[data-pane]') ?? body.current) : null
+      const pane = at && at.closest('[data-pane]')
+      modeFocus.current = pane ? { pane, mode } : null
       md.set({ mode })
     }
   }

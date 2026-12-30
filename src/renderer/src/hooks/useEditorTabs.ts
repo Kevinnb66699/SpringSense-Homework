@@ -5,6 +5,7 @@ import { useFeedback } from '../lib/feedback'
 import { baseName, errorText, isMarkdownPath, isUnder, previewKindOf, type TabKind } from './fileKind'
 import { remapPath } from './treeMove'
 import { useDebouncedCallback } from './useDebounced'
+import { copyPaneMarkdown, getPaneMarkdown } from './useMarkdownPrefs'
 import { useReadingPositions } from './useReadingPositions'
 import { autosaved, keepDraft, takeDrafts, trackAutosave, useUnsavedGuard } from './useUnsavedGuard'
 
@@ -137,6 +138,15 @@ export function viewAfter<T extends Grouped>(before: T[], raw: T[], v: GroupView
   return { actives, focused }
 }
 
+/**
+ * 标签列表从 before 变成 raw（还没 oneGroupIfLeftEmpty）时两栏的 Markdown 编辑模式等跟着走（见 copyPaneMarkdown）：
+ * 刚多出右边那一栏时它和左边一样；左边空了、右边的都挪到左边时左边和右边一样
+ */
+function keepPaneLook(before: Grouped[], raw: Grouped[]): void {
+  if (oneGroupIfLeftEmpty(raw) !== raw) copyPaneMarkdown(1, 0)
+  else if (!before.some((t) => t.group === 1) && raw.some((t) => t.group === 1)) copyPaneMarkdown(0, 1)
+}
+
 /** 记到主进程里的样子：不分栏时和以前一样只有 paths / active；分栏时另外记两栏各自的标签和焦点（paths 是两栏合起来的，active 是焦点那一栏的） */
 export function openTabsOf(list: Grouped[], v: GroupView): OpenTabs {
   const left = tabsOf(list, 0).map((t) => t.path)
@@ -242,6 +252,7 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
   const reshape = (change: (ts: EditorTab[]) => EditorTab[], shown?: string): void => {
     const before = tabsRef.current
     const raw = change(before)
+    keepPaneLook(before, raw)
     // 紧接着的操作（连着关几个标签）按改好的算
     tabsRef.current = oneGroupIfLeftEmpty(raw)
     setTabs((ts) => oneGroupIfLeftEmpty(change(ts)))
@@ -264,6 +275,8 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
   const moveToGroup = (path: string, group: Group, gap?: number): void => {
     const tab = tabsRef.current.find((t) => t.path === path)
     if (!tab) return
+    // 那一栏的编辑模式不一样：挪过去会换一种编辑器，还没报告的内容先记到标签上（和换模式时一样）
+    if (tab.group !== group && getPaneMarkdown(0).mode !== getPaneMarkdown(1).mode) flush()
     reshape((ts) => placeTab(ts, path, group, gap), tab.group === group ? undefined : path)
   }
 
@@ -288,6 +301,7 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
     const preview = previewKindOf(path)
     const group: Group = (where.group ?? focused) === 1 && tabsRef.current.some((t) => t.group === 0) ? 1 : 0
     const fresh: EditorTab = { path, kind: preview, text: '', saved: '', revision: 0, group }
+    if (!existing) keepPaneLook(tabsRef.current, [...tabsRef.current, fresh])
     // 之前打开失败的标签再次点击时重新读取（还在原来那一栏）
     setTabs((ts) => (ts.some((t) => t.path === path) ? ts.map((t) => (t.path === path ? { ...fresh, group: t.group } : t)) : [...ts, fresh]))
     if (!existing) setView((v) => ({ actives: group ? [v.actives[0], path] : [path, v.actives[1]], focused: group }))
@@ -537,6 +551,8 @@ export function useEditorTabs(courseId: string, opts: Options = {}) {
           return (mine.find((t) => ps.indexOf(t.path) >= at) ?? mine[mine.length - 1])?.path ?? null
         }
         const raw = [...keep, ...tabsRef.current]
+        // 左边的文件都不在了：剩下的一栏和原来的右边一样（分着栏的，两边还是记着的样子）
+        if (oneGroupIfLeftEmpty(raw) !== raw) copyPaneMarkdown(1, 0)
         setTabs((cur) => oneGroupIfLeftEmpty([...keep.filter((t) => !cur.some((c) => c.path === t.path)), ...cur]))
         setView((v) => {
           // 恢复好之前已经打开了别的文件（开在左边）：左边的当前标签不变

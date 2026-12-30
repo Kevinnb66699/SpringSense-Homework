@@ -27,9 +27,11 @@ import {
 import { htmlMathSources, inInlineMath, mathConvert, OWN_COPY, ownCopy } from '../components/workspace/markdownPasteMath'
 import { askPasteMath, pasteMathPref } from './usePasteMathPrompt'
 import { useFeedback } from '../lib/feedback'
-import { clampRatio, useMarkdownPrefs } from './useMarkdownPrefs'
+import { clampRatio, usePaneMarkdown } from './useMarkdownPrefs'
 
 interface Options {
+  /** 在编辑区哪一栏（0 = 左边，1 = 右边） */
+  group: 0 | 1
   /** 打开时的内容；之后外部内容变化时由父组件更换 key 重建编辑器 */
   value: string
   /** 每次改动马上报告（换回文件原来的换行） */
@@ -136,7 +138,7 @@ function hardBreak(view: EditorView, tip: (text: string) => void): boolean {
 
 /**
  * 「源码 + 预览」的逻辑部分（MarkdownSourceEditor 显示它）：编辑器里的原文和换行、CodeMirror 的扩展（自动换行、⇧↵、⌘B、⌘K、⌥⌘1–6、粘贴 / 拖进来的图片）、
- * 工具条按钮往原文里插的记号、图片存到 assets/、停顿一下再画的预览、两边按块一起滚、拖动条调原文和预览的比例（记在本机）
+ * 工具条按钮往原文里插的记号、图片存到 assets/、停顿一下再画的预览、两边按块一起滚、拖动条调原文和预览的比例（记在本机，分栏时两栏各用各的）
  */
 export function useMarkdownSource(opts: Options) {
   const latest = useRef(opts)
@@ -144,7 +146,7 @@ export function useMarkdownSource(opts: Options) {
   const feedback = useFeedback()
   const feedbackRef = useRef(feedback)
   feedbackRef.current = feedback
-  const prefs = useMarkdownPrefs()
+  const prefs = usePaneMarkdown(opts.group)
   // 文件原来用哪种换行：编辑器里都是 \n，报告出去时换回来（见 toLf / fromLf）
   const [eol] = useState(() => eolOf(opts.value))
   const doc = toLf(opts.value)

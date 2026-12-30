@@ -1436,6 +1436,39 @@ describe('编辑区分成左右两栏：一个文件只在一栏里，「在右�
     })
   })
 
+  it('两栏的编辑模式等：各改各的；刚分栏时右边跟左边一样，左边空了时左边跟右边一样；以前存的没有 right，两边都用那一份', async () => {
+    const disk = new Map([['ss.workspace.markdown', JSON.stringify({ mode: 'source', preview: false, ratio: 0.3, pasteMath: 'keep' })]])
+    vi.stubGlobal('localStorage', { getItem: (k: string) => disk.get(k) ?? null, setItem: (k: string, v: string) => void disk.set(k, v) })
+    const { getPaneMarkdown, setMarkdownPrefs, getMarkdownPrefs } = await load('hooks/useMarkdownPrefs')
+    const { useEditorTabs } = await load('hooks/useEditorTabs')
+    const old = { mode: 'source', preview: false, ratio: 0.3 }
+    expect([getPaneMarkdown(0), getPaneMarkdown(1)]).toEqual([expect.objectContaining(old), old])
+    api.files.read.mockResolvedValue(text('x'))
+    const h = rt.mount(() => useEditorTabs('c1', {}))
+    for (const p of ['a.md', 'b.md']) await h.current.open(p)
+    await flush()
+    setMarkdownPrefs({ mode: 'ir' })
+    expect(getPaneMarkdown(1).mode).toBe('source')
+    // 刚分栏：右边跟左边一样
+    h.current.moveToGroup('b.md', 1)
+    await flush()
+    expect(getPaneMarkdown(1)).toEqual({ ...old, mode: 'ir' })
+    // 分着栏时再挪一个过去：右边的不动
+    setMarkdownPrefs({ right: { ...old, mode: 'source', preview: true } })
+    await h.current.open('c.md', { group: 0 })
+    await flush()
+    h.current.moveToGroup('c.md', 1)
+    await flush()
+    expect([getPaneMarkdown(0).mode, getPaneMarkdown(1).mode]).toEqual(['ir', 'source'])
+    // 左边关空了：剩下的一栏和原来的右边一样
+    await h.current.close('a.md')
+    await flush()
+    expect(h.current.split).toBe(false)
+    expect(getPaneMarkdown(0)).toMatchObject({ mode: 'source', preview: true })
+    expect(getMarkdownPrefs().pasteMath).toBe('keep')
+    expect(JSON.parse(disk.get('ss.workspace.markdown')!)).toMatchObject({ mode: 'source', pasteMath: 'keep', right: { mode: 'source' } })
+  })
+
   it('拖动标签松开会放到哪（dropTargetOf）、两栏的列宽（columnsOf / clampRatio）：左边唯一的标签不能放到右边；两栏都至少 280 宽', async () => {
     const { dropTargetOf } = await load('hooks/useTabDrag')
     const { columnsOf, clampRatio } = await load('hooks/useGroupDivider')

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { MarkdownMode } from '../../hooks/useMarkdownPrefs'
 import { useOpenMotion } from '../../hooks/useOpenMotion'
-import { useSegmentThumb } from '../../hooks/useSegmentThumb'
+import { segmentChanged, useSegmentThumb } from '../../hooks/useSegmentThumb'
 import { cx } from '../../ui/format'
 import { IconChevronDown, IconPencil, IconTable } from '../../ui/icons'
 import { IconBold, IconCode, IconHeading, IconImagePlus, IconList, IconSigma } from './icons'
@@ -193,19 +193,17 @@ const MODES: { mode: MarkdownMode; label: string; title: string; Icon: typeof Ic
   { mode: 'source', label: '源码 + 预览', title: '源码 + 预览：左边写 Markdown 原文，右边看效果', Icon: IconCode }
 ]
 
-/** 「即时渲染 | 源码 + 预览」：放在两种编辑器工具条的最右边，所有 Markdown 标签一起换 */
-export function MarkdownModeSwitch({ mode, onChange }: { mode: MarkdownMode; onChange(mode: MarkdownMode): void }): React.JSX.Element {
+/** 「即时渲染 | 源码 + 预览」：放在两种编辑器工具条的最右边，这一栏（group）里的 Markdown 标签一起换 */
+export function MarkdownModeSwitch({ group: at, mode, onChange }: { group: 0 | 1; mode: MarkdownMode; onChange(mode: MarkdownMode): void }): React.JSX.Element {
   const group = useRef<HTMLDivElement>(null)
   // 选中的底色从原来那一格滑过来（换模式时工具条整个换成新的，见 useSegmentThumb）
-  useSegmentThumb(
-    group,
-    MODES.findIndex((m) => m.mode === mode),
-    'markdown-mode'
-  )
+  const name = `markdown-mode-${at}`
+  const active = MODES.findIndex((m) => m.mode === mode)
+  useSegmentThumb(group, active, name)
   return (
     <div ref={group} role="group" aria-label="编辑模式" className={s.modes} data-md-switch="">
       <span className={s.modeThumb} data-seg-thumb="" aria-hidden="true" />
-      {MODES.map((m) => (
+      {MODES.map((m, i) => (
         <button
           key={m.mode}
           type="button"
@@ -215,7 +213,10 @@ export function MarkdownModeSwitch({ mode, onChange }: { mode: MarkdownMode; onC
           aria-pressed={m.mode === mode}
           aria-label={m.label}
           title={m.title}
-          onClick={() => onChange(m.mode)}
+          onClick={() => {
+            if (i !== active) segmentChanged(name, active, i)
+            onChange(m.mode)
+          }}
         >
           <m.Icon size={14} />
           <span className={s.modeLabel}>{m.label}</span>

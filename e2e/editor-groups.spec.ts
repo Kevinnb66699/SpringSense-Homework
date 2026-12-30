@@ -1,6 +1,6 @@
 // 编辑区分成左右两栏（离线，#29）：标签右键「在右边打开 / 移到左边 / 关闭 / 关闭其他」、标签栏最后的「向右拆分」、⌘\、把标签拖到编辑区右半边（拖到另一栏的标签栏、编辑区上）、
 // 文件树右键「在右边打开」都能分栏；一个文件只在一栏里（再打开另一栏里的文件是切过去）；两边都能编辑，⌘S 存焦点那一栏的，状态栏、文件树的高亮跟着焦点那一栏；
-// ⌘F 在焦点那一栏开查找栏；右边空了合成一栏；标签挪到另一栏时编辑器不重建（撤销记录、滚到哪、PDF 都还在）；「源码 + 预览」在右边照样用；
+// ⌘F 在焦点那一栏开查找栏；右边空了合成一栏；标签挪到另一栏时编辑器不重建（撤销记录、滚到哪、PDF 都还在）；「源码 + 预览」在右边照样用；编辑模式、预览开关两栏各用各的；
 // 窗口窄（1024）时分栏先收起右栏（第一次提示一下），还不够再收起文件栏；按作业记住分栏（回看板再回来、重新加载页面都还在）；
 // 分栏 / 合成一栏、挪过去的标签、拖到编辑区上的提示都有过渡，系统设置了「减少动态效果」时是 0
 import { readFileSync } from 'node:fs'
@@ -414,6 +414,78 @@ test('挪到另一栏时编辑器不重建：Markdown 的撤销记录、滚到�
   await expect(editorIn('notes.md')).toBeVisible()
   await tabMenu('notes.md', '移到左边')
   await oneGroup()
+})
+
+test('编辑模式、预览开关左右两栏各用各的：换一边另一边不动、不重建；同一栏里的标签一起换；挪到模式不同的那一栏时刚打的字不丢；左边关空了样子不变', async () => {
+  const button = (name: string, label: string): Locator => pane(name).getByRole('toolbar', { name: '格式' }).getByRole('button', { name: label, exact: true })
+  const source = (name: string): Locator => pane(name).locator('.cm-content')
+  const preview = (name: string): Locator => pane(name).getByRole('region', { name: '预览' })
+  await openInTree('b.md')
+  await openInTree('notes.md')
+  await openInTree('answer.md')
+  await tabMenu('answer.md', '在右边打开')
+  await tabMenu('b.md', '在右边打开')
+  await tabIn(leftBar(), 'notes.md').click()
+  await expect(editorIn('notes.md')).toBeVisible()
+  await expect(editorIn('b.md')).toBeVisible()
+  const mark = (name: string): Promise<void> => editorIn(name).evaluate((el) => void ((el as unknown as { __mark: boolean }).__mark = true))
+  const marked = (name: string): Promise<boolean> => editorIn(name).evaluate((el) => !!(el as unknown as { __mark?: boolean }).__mark)
+  await mark('notes.md')
+
+  // 右边换成「源码 + 预览」：左边不动，也没有重建；右边没在看的标签一起换了
+  await button('b.md', '源码 + 预览').click()
+  await expect(source('b.md')).toBeVisible()
+  await expect(button('notes.md', '即时渲染')).toHaveAttribute('aria-pressed', 'true')
+  expect(await marked('notes.md')).toBe(true)
+  await tabIn(rightBar(), 'answer.md').click()
+  await expect(source('answer.md')).toBeVisible()
+  // 左边也换：收起预览只收左边的
+  await button('notes.md', '源码 + 预览').click()
+  await expect(source('notes.md')).toBeVisible()
+  await button('notes.md', '预览').click()
+  await expect(preview('notes.md')).toHaveCount(0)
+  await expect(preview('answer.md')).toBeVisible()
+  await button('notes.md', '预览').click()
+  await expect(preview('notes.md')).toBeVisible()
+  await button('notes.md', '即时渲染').click()
+  await expect(editorIn('notes.md')).toBeVisible()
+  await expect(source('answer.md')).toBeVisible()
+  await expect(page.locator('[data-fading]')).toHaveCount(0)
+  await page.screenshot({ path: 'test-results/editor-groups-modes.png' })
+
+  // 回看板再回来：两边还是各自的
+  await back()
+  await enter()
+  await expect(source('answer.md')).toBeVisible()
+  await expect(editorIn('notes.md')).toBeVisible()
+
+  // 左边刚打完字（Vditor 还没报告）马上挪到右边：换成右边的模式，字还在
+  await openInTree('README.md')
+  await tabIn(leftBar(), 'notes.md').click()
+  await typeAfter('notes.md', '第 3 段：这是一段用来把编辑器撑满的文字。', '马上挪过去')
+  await page.keyboard.press('Meta+Backslash')
+  expect(await names(rightBar())).toContain('notes.md')
+  await expect(source('notes.md')).toContainText('马上挪过去')
+  await expect(rightBar().getByRole('tab', { name: 'notes.md', exact: true }).locator('..').getByRole('img', { name: '未保存' })).toBeVisible()
+  await page.keyboard.press('Meta+S')
+  await expect.poll(() => onDisk('notes.md')).toContain('马上挪过去')
+
+  // 左边的都关了，只剩原来右边的：样子不变，编辑器没有重建
+  await source('notes.md').evaluate((el) => void ((el as unknown as { __mark: boolean }).__mark = true))
+  for (const name of await names(leftBar())) await tabMenu(name, '关闭')
+  await oneGroup()
+  await expect(source('notes.md')).toBeVisible()
+  expect(await source('notes.md').evaluate((el) => !!(el as unknown as { __mark?: boolean }).__mark)).toBe(true)
+  // 换回即时渲染，再分栏：新的一栏和现在的一样
+  await button('notes.md', '即时渲染').click()
+  await expect(editorIn('notes.md')).toBeVisible()
+  await mark('notes.md')
+  await tabMenu('notes.md', '在右边打开')
+  await expect(editorIn('notes.md')).toBeVisible()
+  expect(await marked('notes.md')).toBe(true)
+  await tabMenu('notes.md', '移到左边')
+  await oneGroup()
+  for (const name of ['README.md', 'answer.md', 'b.md', 'c.py']) await openInTree(name)
 })
 
 test('按作业记住分栏：回看板再回来、去过别的作业、重新加载页面，两栏的标签、当前标签、焦点那一栏都还在', async () => {

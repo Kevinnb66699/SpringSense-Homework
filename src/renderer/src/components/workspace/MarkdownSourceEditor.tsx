@@ -1,6 +1,6 @@
 import { useRef } from 'react'
 import type { ReadingPosition } from '@shared/types'
-import type { TextApplier } from '../../hooks/useEditorTabs'
+import type { Group, TextApplier } from '../../hooks/useEditorTabs'
 import { useMarkdownSource } from '../../hooks/useMarkdownSource'
 import { useOpenMotion } from '../../hooks/useOpenMotion'
 import { cx } from '../../ui/format'
@@ -30,6 +30,8 @@ interface Props {
   /** 上次读到哪：打开时滚回去（见 CodeEditor） */
   position?: ReadingPosition | null
   onPosition?(p: ReadingPosition): void
+  /** 在编辑区哪一栏：预览开没开、原文占多宽两栏各用各的 */
+  group: Group
   /** 工具条最右边放的东西（「即时渲染 | 源码 + 预览」） */
   toolbarEnd?: React.ReactNode
   /** 注册改字函数（AI 订正「应用」时把一处改到原文里，⌘Z 能撤回） */
@@ -39,10 +41,10 @@ interface Props {
 /**
  * 源码 + 预览（只管样子，逻辑在 useMarkdownSource）：左边是 Markdown 原文（CodeMirror：语法高亮、自动换行、中文的查找面板），右边是实时预览（停顿一下再画，只换变了的块），两边按块一起滚。
  * 保存的就是原文里的字，一个字节都不改（\r\n 的文件照样是 \r\n）。工具条和即时渲染模式的是同一个（MarkdownToolbar），按钮往原文里插 Markdown 记号；⇧↵ 和即时渲染一样（见 breakEdit）。
- * 图片（选文件、粘贴、拖进来）和即时渲染一样存到 assets/。编辑区窄时预览放到原文下面；「预览」按钮收起 / 展开预览，中间的拖动条调宽度（记在本机）
+ * 图片（选文件、粘贴、拖进来）和即时渲染一样存到 assets/。编辑区窄时预览放到原文下面；「预览」按钮收起 / 展开预览，中间的拖动条调宽度（记在本机，分栏时两栏各用各的）
  */
 export default function MarkdownSourceEditor(props: Props): React.JSX.Element {
-  const src = useMarkdownSource({ value: props.value, onChange: props.onChange, uploadImage: props.uploadImage })
+  const src = useMarkdownSource({ group: props.group, value: props.value, onChange: props.onChange, uploadImage: props.uploadImage })
   const fileRef = useRef<HTMLInputElement>(null)
   // 预览收起 / 展开，拖入图片的提示、图片存好的提示：出现时淡入，消失时淡出后再拿掉
   const motion = useOpenMotion(src.preview.open)

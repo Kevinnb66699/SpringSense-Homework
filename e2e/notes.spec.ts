@@ -286,7 +286,8 @@ test('文件夹不见了：说清楚，不另建一个空的；放回来再找�
   await nav(page, '备忘录').click()
   renameSync(vault, `${vault}-moved`)
   await nav(page, '笔记').click()
-  await expect(page.getByText('找不到笔记文件夹')).toBeVisible()
+  // 上一个测试的「保存失败：找不到笔记文件夹…」提示可能还在
+  await expect(page.getByText('找不到笔记文件夹', { exact: true })).toBeVisible()
   await page.screenshot({ path: 'test-results/notes-missing.png' })
   expect(existsSync(vault)).toBe(false)
   renameSync(`${vault}-moved`, vault)
