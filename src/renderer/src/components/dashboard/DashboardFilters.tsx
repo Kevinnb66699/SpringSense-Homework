@@ -2,6 +2,7 @@ import { Segmented, Switch } from 'antd'
 import { courseCode, courseColorVars } from '../../ui/courseColors'
 import { cx } from '../../ui/format'
 import { IconMessage, IconPlus } from '../../ui/icons'
+import { MINE } from '../../store/assignments'
 import Btn from '../courses/Btn'
 import styles from './DashboardFilters.module.css'
 
@@ -12,7 +13,7 @@ interface Props {
   /** 各分类的数量；读取中传 null（不显示数字） */
   counts: Record<DashboardTab, number> | null
   courses: { id: string; name: string }[]
-  /** 空 = 全部 */
+  /** 课程 id 和 MINE（「我的」）；空 = 全部 */
   selected: string[]
   showHidden: boolean
   /** 当前分类、当前筛选下被隐藏的项目数 */
@@ -28,12 +29,12 @@ interface Props {
   onOpenFeedback?(): void
 }
 
-/** 看板顶部一行：进行中 / 历史作业（Segmented）+「添加作业」+「老师的评语」（有评语时）+ 课程筛选（多选）+「显示已隐藏的项目」开关 */
+/** 看板顶部一行：进行中 / 历史作业（Segmented）+「添加作业」+「老师的评语」（有评语时）+ 课程筛选（多选，最后是「我的」）+「显示已隐藏的项目」开关 */
 export default function DashboardFilters(p: Props): React.JSX.Element {
   const toggle = (id: string): void => {
     const next = p.selected.includes(id) ? p.selected.filter((x) => x !== id) : [...p.selected, id]
     // 全选了等于「全部」
-    p.onSelectedChange(next.length === p.courses.length ? [] : next)
+    p.onSelectedChange(next.length === p.courses.length + 1 ? [] : next)
   }
   const tabLabel = (key: DashboardTab, text: string): React.ReactNode => (
     <span className={styles.segLabel}>
@@ -42,6 +43,7 @@ export default function DashboardFilters(p: Props): React.JSX.Element {
     </span>
   )
   const all = p.selected.length === 0
+  const mine = p.selected.includes(MINE)
   return (
     <div className={styles.bar}>
       <Segmented<DashboardTab>
@@ -95,6 +97,16 @@ export default function DashboardFilters(p: Props): React.JSX.Element {
                 </button>
               )
             })}
+            <button
+              type="button"
+              aria-pressed={mine}
+              title="自己添加的、不属于任何课的作业"
+              className={cx(styles.chip, mine && styles.mineOn)}
+              onClick={() => toggle(MINE)}
+            >
+              <span className={cx(styles.swatch, styles.mineSwatch)} aria-hidden="true" />
+              我的
+            </button>
           </div>
         )}
         {p.courses.length > 0 && <span className={styles.divider} aria-hidden="true" />}

@@ -2,9 +2,12 @@ import { create } from 'zustand'
 import type { AssignmentInfo } from '@shared/types'
 import { api } from '../lib/api'
 
+/** 课程筛选里的「我的」：自己添加的、不属于任何课的作业，和课程 id 一起放在 courseIds 里（课程 id 里没有 @，不会重） */
+export const MINE = '@mine'
+
 export interface DashboardFilter {
   tab: 'ongoing' | 'history'
-  courseIds: string[] // 空 = 全部课程
+  courseIds: string[] // 空 = 全部；可以有 MINE
   showHidden: boolean
 }
 

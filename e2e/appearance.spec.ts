@@ -297,7 +297,7 @@ for (const variant of ['blob', 'child'] as const) test(`动态壁纸抢不走键
   launched.page.on('pageerror', error => errors.push(error.message))
   const { page, app } = launched
   const wallpaperFrame = () => page.frames().find(f => f.url().startsWith(`blob:sswallpaper://${webId}/`))
-  await expect.poll(() => wallpaperFrame()?.evaluate(() => typeof (window as unknown as { captured?: string }).captured), { timeout: 30000 }).toBe('string')
+  await expect.poll(() => wallpaperFrame()?.evaluate(() => typeof (window as unknown as { captured?: string }).captured).catch(() => null), { timeout: 30000 }).toBe('string')
   await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '设置', exact: true }).click()
   await page.locator('#gh-token').click()
   // 壁纸一直在抢：焦点要么根本过不去（没有用户操作的子 frame 不能自己拿焦点），要么马上被抢回来

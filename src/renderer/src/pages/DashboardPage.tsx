@@ -27,7 +27,7 @@ import { usePlazaActions } from '../hooks/usePlazaActions'
 import { usePlazaSubjects, usePublishToPlaza } from '../hooks/usePublishToPlaza'
 import { api, ApiError } from '../lib/api'
 import { openErrorDetail, useFeedback } from '../lib/feedback'
-import { useAssignments } from '../store/assignments'
+import { MINE, useAssignments } from '../store/assignments'
 import { cardClassmates, classmatesFor, useClassmates } from '../store/classmates'
 import { useCourses } from '../store/courses'
 import { useManual } from '../store/manualAssignments'
@@ -291,13 +291,13 @@ export default function DashboardPage(): React.JSX.Element {
     }
   }
 
-  // 已移除课程的筛选项忽略
-  const courseIds = filter.courseIds.filter((id) => statuses.some((s) => s.course.id === id))
+  // 已移除课程的筛选项忽略；一门课都没有时不显示筛选，「我的」也忽略
+  const courseIds = filter.courseIds.filter((id) => (id === MINE ? statuses.length > 0 : statuses.some((s) => s.course.id === id)))
   const inFilter = items.filter((a) => courseIds.length === 0 || courseIds.includes(a.courseId))
   const inTab = (tab: 'ongoing' | 'history'): AssignmentInfo[] => inFilter.filter((a) => a.category === tab)
-  // 手动作业：按课程筛选时只看属于这些课的（不属于任何课的只在「全部」里）
+  // 手动作业：按课程筛选时只看属于这些课的（不属于任何课的算「我的」）
   const manualIn = (tab: 'ongoing' | 'history'): ManualCard[] =>
-    manualAll.filter((c) => c.category === tab && (courseIds.length === 0 || (c.item.courseId !== null && courseIds.includes(c.item.courseId))))
+    manualAll.filter((c) => c.category === tab && (courseIds.length === 0 || courseIds.includes(c.item.courseId ?? MINE)))
   const counts = {
     ongoing: inTab('ongoing').filter((a) => !a.hidden).length + manualIn('ongoing').length,
     history: inTab('history').filter((a) => !a.hidden).length + manualIn('history').length
@@ -385,7 +385,12 @@ export default function DashboardPage(): React.JSX.Element {
         refreshing && items.length === 0 ? (
           <CardGridSkeleton count={3} />
         ) : (
-          <EmptyAssignments tab={filter.tab} filtered={courseIds.map(courseCode)} onShowAll={() => setFilter({ courseIds: [] })} />
+          <EmptyAssignments
+            tab={filter.tab}
+            filtered={courseIds.map((id) => (id === MINE ? '我的' : courseCode(id)))}
+            mineOnly={courseIds.length === 1 && courseIds[0] === MINE}
+            onShowAll={() => setFilter({ courseIds: [] })}
+          />
         )
       ) : (
         <div className={styles.grid}>

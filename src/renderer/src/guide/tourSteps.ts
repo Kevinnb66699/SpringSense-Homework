@@ -33,7 +33,7 @@ export const TOUR_STEPS: TourStep[] = [
     target: { selector: '[role="group"][aria-label="按课程筛选"]' },
     side: 'bottom',
     title: '按课程筛选',
-    body: '点课程标签只看这几门课，可以多选；点「全部」看所有课。'
+    body: '点课程标签只看这几门课，可以多选；「我的」是自己添加的、不属于任何课的作业；点「全部」看所有作业。'
   },
   {
     id: 'refresh',

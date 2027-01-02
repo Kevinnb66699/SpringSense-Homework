@@ -83,6 +83,10 @@
   font-weight: 600;
   letter-spacing: 0.02em;
   cursor: pointer;
+  transition:
+    background-color var(--ss-motion-fast) var(--ss-ease),
+    border-color var(--ss-motion-fast) var(--ss-ease),
+    color var(--ss-motion-fast) var(--ss-ease);
 }
 .chip:hover {
   border-color: var(--ss-border-hover);
@@ -106,6 +110,16 @@
   width: 8px;
   height: 8px;
   border-radius: 2px;
+}
+/* 「我的」：颜色和卡片上的「我的」标签一样（中性灰，不占课程色） */
+.mineOn,
+.mineOn:hover {
+  border-color: var(--ss-neutral);
+  background: var(--ss-neutral-tint);
+  color: var(--ss-neutral);
+}
+.mineSwatch {
+  background: var(--ss-neutral-dot);
 }
 
 .divider {

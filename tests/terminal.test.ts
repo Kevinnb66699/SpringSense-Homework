@@ -101,6 +101,8 @@ describe.runIf(mac)('作业终端', () => {
     terms.write(next.id, 'sleep 60 & echo PID=$!\n')
     const pid = Number((await waitFor(() => /PID=(\d+)/.exec(outputOf(next.id))))[1])
     expect(alive(pid)).toBe(true)
+    // 等 zsh 把后台任务登记好、回到提示符：刚打出 PID 的几毫秒里终端就没了的话，zsh 来不及结束它
+    await waitFor(async () => (await terms.busy()).includes('sleep'))
     terms.close(next.id)
     await waitFor(() => !alive(pid))
     expect(terms.live()).toBe(0)

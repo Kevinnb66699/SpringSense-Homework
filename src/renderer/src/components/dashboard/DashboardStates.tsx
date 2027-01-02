@@ -26,16 +26,23 @@ export function CardGridSkeleton({ count = 6 }: { count?: number }): React.JSX.E
 
 interface EmptyProps {
   tab: 'ongoing' | 'history'
-  /** 筛选中的课程代号；空 = 全部课程 */
+  /** 筛选中的课程代号（和「我的」）；空 = 全部 */
   filtered: string[]
+  /** 只选了「我的」：自己添加的、不属于任何课的作业 */
+  mineOnly: boolean
   onShowAll(): void
 }
 
 /** 当前分类（和筛选）下没有作业 */
-export function EmptyAssignments({ tab, filtered, onShowAll }: EmptyProps): React.JSX.Element {
+export function EmptyAssignments({ tab, filtered, mineOnly, onShowAll }: EmptyProps): React.JSX.Element {
   const who = filtered.join('、')
-  const [icon, title, text] =
-    filtered.length > 0
+  const [icon, title, text] = mineOnly
+    ? [
+        <IconFilter size={22} strokeWidth={1.9} />,
+        tab === 'ongoing' ? '「我的」里现在没有进行中的作业' : '「我的」里还没有历史作业',
+        tab === 'ongoing' ? '点「添加作业」，不选课程，就会出现在这里。' : '自己添加的、不属于任何课的作业，完成以后会出现在这里。'
+      ]
+    : filtered.length > 0
       ? [
           <IconFilter size={22} strokeWidth={1.9} />,
           tab === 'ongoing' ? `${who} 现在没有进行中的作业` : `${who} 还没有历史作业`,
@@ -51,7 +58,7 @@ export function EmptyAssignments({ tab, filtered, onShowAll }: EmptyProps): Reac
       <span className={styles.emptyText}>{text}</span>
       {filtered.length > 0 && (
         <Button size="small" className={styles.emptyBtn} onClick={onShowAll}>
-          看全部课程
+          {mineOnly ? '看全部作业' : '看全部课程'}
         </Button>
       )}
     </div>
